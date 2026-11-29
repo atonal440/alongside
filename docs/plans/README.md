@@ -13,6 +13,10 @@ do, across the plans below, the Android docs and the ideas file.
 - [MCP surface](mcp-surface.md): how operations are grouped into MCP tools,
   risk tiers, and the migration of the current tools. Refines §10 of the
   power-user plan.
+- [Durable Objects migration](durable-objects-migration.md): architecture
+  design and phased cutover plan for moving workspace storage from D1 to a
+  SQLite-backed Durable Object (`WorkspaceDO`), with exact-time Alarms and
+  Hibernatable WebSockets.
 
 These are plans, not descriptions of implemented features. UI redesign is
 deferred. Existing API/reference docs describe shipped contracts.
