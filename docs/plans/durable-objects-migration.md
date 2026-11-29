@@ -1,6 +1,9 @@
 # Backend Architecture & Migration Plan: D1 → SQLite Durable Object
 
-Status: proposed. Created 2026-11-28.
+Status: Phases 0–2 implemented (cutover-ready). Created 2026-11-28.
+
+> [!NOTE]
+> **Implementation status:** Phases 0–2 are implemented and verified in code and tests: v1 REST endpoints are retired, `WorkspaceDO` + `WorkspaceEngine` + `DoSqlDriver` + bundled SQLite migrations (`worker/src/workspace/`) are wired behind `STORAGE_BACKEND` (`"d1"` default vs `"do"`), `MAINTENANCE_READ_ONLY="true"` read-only maintenance guards return HTTP `503` + `Retry-After: 5` on writes, and Option B live migration (`POST /api/admin/migrate-d1-to-do`) copies and verifies all 16 workspace tables. **Phases 3–6** (production cutover execution, deleting legacy D1 workspace code & triggers, Hibernatable WebSockets, and optional OAuth migration) remain for subsequent passes.
 
 This document designs the migration of Alongside's workspace backend from stateless Cloudflare Workers + D1 to a **SQLite-backed Cloudflare Durable Object (`WorkspaceDO`)**, and lays out a phased, reversible cutover plan that preserves existing PWA, Android, and MCP contracts.
 
@@ -355,9 +358,10 @@ worker/src/
 
 ---
 
-## 10. Open Decisions Before Implementation
+## 10. Resolved Decisions & Status
 
-1. **OAuth storage:** Keep OAuth tables (`oauth_codes`, `oauth_clients`, `oauth_tokens`) on D1 long-term (zero risk, edge-friendly, free) or migrate them to a second `OAuthDO` in Phase 6 so D1 can be deleted completely?
-2. **Legacy v1 REST endpoints:** Retire v1 `/api/tasks*` / `/api/projects*` write endpoints before Phase 1 (after confirming no PWA clients have old un-migrated IDB v1 ops), or carry v1 compatibility through cutover?
-3. **Cutover method:** Use **Option B (Direct Raw Table Copy)** to preserve receipts, `command_audit`, and zero-disruption client cursors, or **Option A (v2 Export/Restore + epoch bump)** for a simpler one-off migration script?
-4. **DO location hint:** Confirm preferred region hint (e.g. `wnam` for US West) when initializing the singleton `WorkspaceDO`.
+1. **Implementation scope (this pass):** Phases 0–2 are complete and cutover-ready (`STORAGE_BACKEND` toggle, `WorkspaceDO`, `MAINTENANCE_READ_ONLY` freeze, and Option B live migration). Phases 3–6 remain out of scope for this pass.
+2. **OAuth storage:** Keep OAuth tables (`oauth_codes`, `oauth_clients`, `oauth_tokens`) on D1 (`env.DB`) long-term so edge OAuth validation stays low-latency and reversible.
+3. **Legacy v1 REST endpoints:** Retired in Phase 0 (`/api/tasks*`, `/api/projects*`, `/api/action-log`, `/api/export`, `/api/import` return `404`), while `worker/src/db.ts` (`DB`) stays intact until Phase 4 so D1 remains a clean fallback target and parity reference.
+4. **Cutover method:** **Option B (Direct Raw Table Copy)** via owner-only `POST /api/admin/migrate-d1-to-do` preserves receipts, `command_audit`, `entity_versions` tombstones, and sync cursors, verified by 16-table row counts and canonical `readWorkspaceSnapshot()` SHA-256 checksums.
+5. **DO location hint:** Initialize the singleton workspace (`owner:default`) with `locationHint: 'wnam'` (US West).
