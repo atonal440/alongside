@@ -11,6 +11,7 @@
     "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:workers": "vitest run --config vitest.workers.config.mts",
     "build:dry": "wrangler deploy --dry-run",
     "oauth:client": "node scripts/oauth-client.mjs"
   },

@@ -6,7 +6,7 @@ import type { DeleteContext } from '../storage/deletion';
 import { CommandError, entityCommandConflict, type ChildState } from './commands';
 import { taskFromRow } from './task';
 
-export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext, children: ChildState[], hash: string, now: EventInstant): {plan:Plan;result:ChangesResult} {
+export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext, children: ChildState[], hash: string, now: EventInstant, options: { maxStatements?: number | null } = { maxStatements: 100 }): {plan:Plan;result:ChangesResult} {
   const command = input.commands[0]!;
   if (command.kind !== 'task.delete' && command.kind !== 'project.delete') throw new Error('Expected deletion command.');
   const {current} = context;
@@ -17,7 +17,7 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
   if (context.hasDutyReferences) throw new CommandError({code:'invalid_transition',path:['commands','0'],message:'This project still owns duties.',retryable:false,currentEntity:current,recoveryHint:'Retain intent; inspect duty ownership. Reliable duty reassignment is required before project deletion.'});
   // Count every guard, mutation and feed image before expanding an atomic plan.
   const requiredStatements = 7 + context.affectedCount * (command.kind === 'task.delete' ? 1 : 3);
-  if (requiredStatements > 100) throw new CommandError({code:'capacity_exceeded',path:['commands'],message:`Atomic deletion requires ${requiredStatements} SQL statements; the limit is 100.`,retryable:false,requiredStatements,limit:100,recoveryHint:'Retain deletion intent. Inspect the affected graph and explicitly reduce the scope before resubmitting; this command cannot be split silently.'},413);
+  if (options.maxStatements !== null && options.maxStatements !== undefined && requiredStatements > options.maxStatements) throw new CommandError({code:'capacity_exceeded',path:['commands'],message:`Atomic deletion requires ${requiredStatements} SQL statements; the limit is ${options.maxStatements}.`,retryable:false,requiredStatements,limit:100,recoveryHint:'Retain deletion intent. Inspect the affected graph and explicitly reduce the scope before resubmitting; this command cannot be split silently.'},413);
   if (context.affectedCount !== context.links.length + context.members.length) throw new Error('Incomplete bounded deletion context.');
   const next = (revision: number) => {
     const parsed = parseRevision(revision+1);

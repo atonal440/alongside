@@ -52,7 +52,7 @@ export const CapabilitiesSchema = v.strictObject({
   timezoneSource: TimezoneSourceSchema, setupRequired: v.boolean(),
   features: v.strictObject({ temporalResolution: v.literal(true), legacyDatePreview: v.literal(true), reliableCommands: v.literal(true), hierarchy: v.literal(true), taskDates: v.literal(true), timeblocks: v.literal(false), reminders: v.literal(false), seriesMaterialization: v.literal(true), deltaSync: v.literal(true) }),
   clientProtocol: v.strictObject({ current: v.literal(CLIENT_PROTOCOL), minimumWrite: v.literal(MIN_WRITE_PROTOCOL), minimumSyncRead: v.literal(MIN_SYNC_READ_PROTOCOL) }),
-  limits: v.strictObject({ atomicStatements: v.literal(100), maxHierarchyDepth: v.literal(32), maxPreviewRows: v.literal(500), maxDurationMinutes: PositiveMinutesSchema }),
+  limits: v.strictObject({ atomicStatements: v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(Number.MAX_SAFE_INTEGER))), maxHierarchyDepth: v.literal(32), maxPreviewRows: v.literal(500), maxDurationMinutes: PositiveMinutesSchema }),
   delivery: v.strictObject({ inbox: v.literal('unavailable'), webPush: v.literal('unconfigured'), backgroundEnabled: v.literal(false) }),
   recurrencePolicy: v.strictObject({ gap: v.literal('skip'), fold: v.literal('earlier') }),
   toolSurface: v.strictObject({ version: v.literal(TOOL_SURFACE_VERSION), commandCatalog: v.literal(COMMAND_CATALOG_VERSION), adminEndpoint: v.literal('/mcp/admin') }),

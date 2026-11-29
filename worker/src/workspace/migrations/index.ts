@@ -1,0 +1,443 @@
+import type { SqlDriver } from '../sqlDriver';
+
+/** Workspace tables in forward foreign-key dependency order (excludes Edge OAuth tables). */
+export const WORKSPACE_TABLES = [
+  'projects',
+  'duties',
+  'tasks',
+  'task_links',
+  'user_preferences',
+  'action_log',
+  'planning_settings',
+  'planning_working_hours',
+  'command_receipts',
+  'command_audit',
+  'change_feed',
+  'workspace_versions',
+  'entity_versions',
+  'sync_metadata',
+  'sync_aux_versions',
+  'sync_feed',
+] as const;
+
+export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
+
+/** Workspace tables in reverse FK dependency order for trigger-free wipes. */
+export const WORKSPACE_TABLES_REVERSE = [...WORKSPACE_TABLES].reverse() as readonly WorkspaceTableName[];
+
+const TASK_ROW_JSON =
+  "json_object('id',id,'title',title,'notes',notes,'status',status,'due_date',due_date,'due_all_day',CASE due_all_day WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE due_all_day END,'recurrence',recurrence,'created_at',created_at,'updated_at',updated_at,'defer_until',defer_until,'defer_kind',defer_kind,'task_type',task_type,'project_id',project_id,'kickoff_note',kickoff_note,'session_log',session_log,'focused_until',focused_until,'duty_id',duty_id,'occurrence_at',occurrence_at,'available_from',available_from,'deadline',deadline,'parent_id',parent_id,'position',position)";
+const PROJECT_ROW_JSON =
+  "json_object('id',id,'title',title,'notes',notes,'kickoff_note',kickoff_note,'status',status,'created_at',created_at,'updated_at',updated_at)";
+const LINK_ROW_JSON =
+  "json_object('from_task_id',from_task_id,'to_task_id',to_task_id,'link_type',link_type)";
+const DUTY_ROW_JSON =
+  "json_object('id',id,'title',title,'notes',notes,'kickoff_note',kickoff_note,'task_type',task_type,'project_id',project_id,'rrule',rrule,'dtstart',dtstart,'timezone',timezone,'status',status,'catch_up',catch_up,'last_spawned_at',last_spawned_at,'next_occurrence_at',next_occurrence_at,'created_at',created_at,'updated_at',updated_at)";
+const PREF_ROW_JSON = "json_object('key',key,'value',value)";
+const LOG_ROW_JSON =
+  "json_object('id',id,'tool_name',tool_name,'task_id',task_id,'duty_id',duty_id,'title',title,'detail',detail,'created_at',created_at)";
+const AUDIT_ROW_JSON =
+  "json_object('command_id',command_id,'actor',actor,'reason',reason,'changes_json',changes_json,'created_at',created_at)";
+const PLANNING_ROW_JSON =
+  "json_object('id',id,'timezone',timezone,'buffer_minutes',buffer_minutes,'revision',revision,'created_at',created_at,'updated_at',updated_at,'working_hours',json((SELECT COALESCE(json_group_array(json_object('weekday',weekday,'start_time',start_time,'end_time',end_time)),'[]') FROM (SELECT weekday,start_time,end_time FROM planning_working_hours WHERE settings_id=1 ORDER BY weekday,start_time))))";
+
+export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS projects (
+    id           TEXT PRIMARY KEY,
+    title        TEXT NOT NULL,
+    notes        TEXT,
+    kickoff_note TEXT,
+    status       TEXT NOT NULL DEFAULT 'active',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS duties (
+    id                 TEXT PRIMARY KEY,
+    title              TEXT NOT NULL,
+    notes              TEXT,
+    kickoff_note       TEXT,
+    task_type          TEXT NOT NULL DEFAULT 'action',
+    project_id         TEXT REFERENCES projects(id),
+    rrule              TEXT NOT NULL,
+    dtstart            TEXT NOT NULL,
+    timezone           TEXT,
+    status             TEXT NOT NULL DEFAULT 'active',
+    catch_up           TEXT NOT NULL DEFAULT 'next',
+    last_spawned_at    TEXT,
+    next_occurrence_at TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS duties_next_occurrence_at ON duties(next_occurrence_at)`,
+  `CREATE TABLE IF NOT EXISTS tasks (
+    id            TEXT PRIMARY KEY,
+    title         TEXT NOT NULL,
+    notes         TEXT,
+    status        TEXT NOT NULL DEFAULT 'pending',
+    due_date      TEXT,
+    due_all_day   INTEGER,
+    recurrence    TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    defer_until   TEXT,
+    defer_kind    TEXT NOT NULL DEFAULT 'none',
+    task_type     TEXT NOT NULL DEFAULT 'action',
+    project_id    TEXT REFERENCES projects(id),
+    kickoff_note  TEXT,
+    session_log   TEXT,
+    focused_until TEXT,
+    duty_id       TEXT REFERENCES duties(id),
+    occurrence_at TEXT,
+    available_from TEXT CHECK (available_from IS NULL OR (json_valid(available_from) AND json_type(available_from) = 'object')),
+    deadline      TEXT CHECK (deadline IS NULL OR (json_valid(deadline) AND json_type(deadline) = 'object')),
+    parent_id     TEXT,
+    position      REAL CHECK (position IS NULL OR (typeof(position) IN ('integer','real') AND position = position))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS tasks_duty_occurrence ON tasks(duty_id, occurrence_at)`,
+  `CREATE INDEX IF NOT EXISTS tasks_legacy_recurrence ON tasks(id) WHERE status = 'pending' AND recurrence IS NOT NULL AND duty_id IS NULL`,
+  `CREATE TABLE IF NOT EXISTS task_links (
+    from_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    to_task_id   TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    link_type    TEXT NOT NULL,
+    PRIMARY KEY (from_task_id, to_task_id, link_type)
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_preferences (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS action_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tool_name  TEXT NOT NULL,
+    task_id    TEXT,
+    duty_id    TEXT,
+    title      TEXT NOT NULL,
+    detail     TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS planning_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    timezone TEXT NOT NULL,
+    buffer_minutes INTEGER NOT NULL DEFAULT 0 CHECK (typeof(buffer_minutes) = 'integer' AND buffer_minutes BETWEEN 0 AND 1440),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision) = 'integer' AND revision >= 0 AND revision <= 9007199254740991),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS planning_working_hours (
+    settings_id INTEGER NOT NULL REFERENCES planning_settings(id) ON DELETE CASCADE CHECK (settings_id = 1),
+    weekday INTEGER NOT NULL CHECK (typeof(weekday) = 'integer' AND weekday BETWEEN 1 AND 7),
+    start_time TEXT NOT NULL CHECK (start_time GLOB '[0-2][0-9]:[0-5][0-9]' AND start_time < '24:00'),
+    end_time TEXT NOT NULL CHECK (end_time GLOB '[0-2][0-9]:[0-5][0-9]' AND end_time < '24:00' AND end_time > start_time),
+    PRIMARY KEY (settings_id, weekday, start_time)
+  )`,
+  `CREATE TABLE IF NOT EXISTS command_receipts (
+    command_id TEXT PRIMARY KEY NOT NULL,
+    payload_hash TEXT NOT NULL CHECK (length(payload_hash) = 64 AND payload_hash NOT GLOB '*[^0-9a-f]*'),
+    result_json TEXT NOT NULL CHECK (json_valid(result_json)),
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS command_audit (
+    command_id TEXT PRIMARY KEY NOT NULL REFERENCES command_receipts(command_id),
+    actor TEXT NOT NULL CHECK (actor IN ('user','llm','import','system')),
+    reason TEXT,
+    changes_json TEXT NOT NULL CHECK (json_valid(changes_json)),
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS change_feed (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    command_id TEXT NOT NULL REFERENCES command_receipts(command_id),
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
+    operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    created_at TEXT NOT NULL,
+    CHECK ((entity = 'planning_settings' AND entity_id = 'workspace') OR (entity = 'task' AND entity_id GLOB 't_*') OR (entity = 'project' AND entity_id GLOB 'p_*') OR (entity = 'duty' AND entity_id GLOB 'd_*') OR (entity = 'link' AND CASE WHEN json_valid(entity_id) THEN json_type(entity_id) = 'array' AND json_array_length(entity_id) = 3 AND json_type(entity_id,'$[0]') = 'text' AND json_extract(entity_id,'$[0]') GLOB 't_*' AND json_type(entity_id,'$[1]') = 'text' AND json_extract(entity_id,'$[1]') GLOB 't_*' AND json_type(entity_id,'$[2]') = 'text' AND json_extract(entity_id,'$[2]') IN ('blocks','related') ELSE 0 END))
+  )`,
+  `CREATE INDEX IF NOT EXISTS change_feed_entity ON change_feed(entity, entity_id, seq)`,
+  `CREATE TABLE IF NOT EXISTS workspace_versions (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    structural_revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(structural_revision) = 'integer' AND structural_revision BETWEEN 0 AND 9007199254740991)
+  )`,
+  `INSERT OR IGNORE INTO workspace_versions (id, structural_revision) VALUES (1, 0)`,
+  `CREATE TABLE IF NOT EXISTS entity_versions (
+    entity TEXT NOT NULL CHECK (entity IN ('task','project','link','duty')),
+    entity_key TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
+    deleted_at TEXT,
+    PRIMARY KEY (entity, entity_key)
+  )`,
+  `CREATE TABLE IF NOT EXISTS sync_metadata (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    epoch INTEGER NOT NULL DEFAULT 0 CHECK (typeof(epoch) = 'integer' AND epoch BETWEEN 0 AND 9007199254740991),
+    watermark INTEGER NOT NULL DEFAULT 0 CHECK (typeof(watermark) = 'integer' AND watermark BETWEEN 0 AND 9007199254740991),
+    retention_floor INTEGER NOT NULL DEFAULT 0 CHECK (typeof(retention_floor) = 'integer' AND retention_floor BETWEEN 0 AND watermark)
+  )`,
+  `INSERT INTO sync_metadata(id) SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM sync_metadata)`,
+  `CREATE TABLE IF NOT EXISTS sync_aux_versions (
+    entity TEXT NOT NULL CHECK (entity IN ('preference','planning_settings','action_log','command_audit')),
+    entity_key TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
+    deleted_at TEXT,
+    PRIMARY KEY(entity,entity_key)
+  )`,
+  `CREATE TABLE IF NOT EXISTS sync_feed (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(seq) = 'integer' AND seq BETWEEN 1 AND 9007199254740991),
+    epoch INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch BETWEEN 0 AND 9007199254740991),
+    entity TEXT NOT NULL CHECK (entity IN ('task','project','link','duty','preference','planning_settings','action_log','command_audit')),
+    entity_key TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
+    operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
+    row_json TEXT NOT NULL CHECK (json_valid(row_json)),
+    deleted_at TEXT,
+    recorded_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS sync_feed_entity ON sync_feed(entity,entity_key,seq)`,
+];
+
+function entityVersionTriggers(table: string, entity: 'task' | 'project' | 'duty'): string[] {
+  return [
+    `CREATE TRIGGER IF NOT EXISTS ${table}_immutable_identity BEFORE UPDATE ON ${table}
+     WHEN OLD.id IS NOT NEW.id
+     BEGIN
+       SELECT RAISE(ABORT, 'Entity identity is immutable; delete/create explicitly.');
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_version_insert AFTER INSERT ON ${table}
+     BEGIN
+       SELECT RAISE(ABORT, 'Revision exhausted or workspace version missing.')
+       WHERE NOT EXISTS (SELECT 1 FROM workspace_versions WHERE id=1 AND structural_revision < 9007199254740991)
+         OR EXISTS (SELECT 1 FROM entity_versions WHERE entity='${entity}' AND entity_key=NEW.id AND revision >= 9007199254740991);
+       INSERT INTO entity_versions(entity,entity_key,revision,deleted_at)
+       VALUES('${entity}',NEW.id,1,NULL)
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=entity_versions.revision+1,deleted_at=excluded.deleted_at;
+       UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_version_update AFTER UPDATE ON ${table}
+     BEGIN
+       SELECT RAISE(ABORT, 'Revision exhausted or workspace version missing.')
+       WHERE NOT EXISTS (SELECT 1 FROM workspace_versions WHERE id=1 AND structural_revision < 9007199254740991)
+         OR EXISTS (SELECT 1 FROM entity_versions WHERE entity='${entity}' AND entity_key=NEW.id AND revision >= 9007199254740991);
+       INSERT INTO entity_versions(entity,entity_key,revision,deleted_at)
+       VALUES('${entity}',NEW.id,1,NULL)
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=entity_versions.revision+1,deleted_at=excluded.deleted_at;
+       UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_version_delete AFTER DELETE ON ${table}
+     BEGIN
+       SELECT RAISE(ABORT, 'Revision exhausted or workspace version missing.')
+       WHERE NOT EXISTS (SELECT 1 FROM workspace_versions WHERE id=1 AND structural_revision < 9007199254740991)
+         OR EXISTS (SELECT 1 FROM entity_versions WHERE entity='${entity}' AND entity_key=OLD.id AND revision >= 9007199254740991);
+       INSERT INTO entity_versions(entity,entity_key,revision,deleted_at)
+       VALUES('${entity}',OLD.id,1,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=entity_versions.revision+1,deleted_at=excluded.deleted_at;
+       UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
+     END`,
+  ];
+}
+
+function syncEntityTriggers(
+  ledger: 'entity_versions' | 'sync_aux_versions',
+  entity: string,
+  table: string,
+  keyExpr: string,
+  rowJsonExpr: string,
+): string[] {
+  return (['insert', 'update'] as const).map(op => {
+    const suffix = op === 'insert' ? 'insert' : 'update';
+    const event = op === 'insert' ? 'INSERT' : 'UPDATE';
+    return `CREATE TRIGGER IF NOT EXISTS sync_${entity}_${suffix} AFTER ${event} ON ${ledger}
+      WHEN NEW.entity='${entity}'
+      BEGIN
+        SELECT RAISE(ABORT,'Sync metadata missing or live source row missing.')
+        WHERE NOT EXISTS(SELECT 1 FROM sync_metadata WHERE id=1)
+          OR (NEW.deleted_at IS NULL AND (SELECT ${rowJsonExpr} FROM ${table} WHERE ${keyExpr}=NEW.entity_key) IS NULL);
+        INSERT INTO sync_feed(epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at)
+        VALUES((SELECT epoch FROM sync_metadata WHERE id=1),NEW.entity,NEW.entity_key,NEW.revision,
+          CASE WHEN NEW.deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,
+          CASE WHEN NEW.deleted_at IS NULL THEN (SELECT ${rowJsonExpr} FROM ${table} WHERE ${keyExpr}=NEW.entity_key) ELSE 'null' END,
+          NEW.deleted_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+      END`;
+  });
+}
+
+function syncAuxSourceTriggers(table: string, entity: string, keyNew: string, keyOld: string): string[] {
+  return [
+    `CREATE TRIGGER IF NOT EXISTS ${table}_sync_identity BEFORE UPDATE ON ${table}
+     WHEN ${keyNew} IS NOT ${keyOld}
+     BEGIN SELECT RAISE(ABORT,'Sync source identity is immutable.'); END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_sync_insert AFTER INSERT ON ${table}
+     BEGIN
+       SELECT RAISE(ABORT,'Sync revision exhausted.')
+       WHERE EXISTS(SELECT 1 FROM sync_aux_versions WHERE entity='${entity}' AND entity_key=${keyNew} AND revision >= 9007199254740991);
+       INSERT INTO sync_aux_versions(entity,entity_key,revision,deleted_at) VALUES('${entity}',${keyNew},1,NULL)
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=sync_aux_versions.revision+1,deleted_at=excluded.deleted_at;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_sync_update AFTER UPDATE ON ${table}
+     BEGIN
+       SELECT RAISE(ABORT,'Sync revision exhausted.')
+       WHERE EXISTS(SELECT 1 FROM sync_aux_versions WHERE entity='${entity}' AND entity_key=${keyNew} AND revision >= 9007199254740991);
+       INSERT INTO sync_aux_versions(entity,entity_key,revision,deleted_at) VALUES('${entity}',${keyNew},1,NULL)
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=sync_aux_versions.revision+1,deleted_at=excluded.deleted_at;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_sync_delete AFTER DELETE ON ${table}
+     BEGIN
+       SELECT RAISE(ABORT,'Sync revision exhausted.')
+       WHERE EXISTS(SELECT 1 FROM sync_aux_versions WHERE entity='${entity}' AND entity_key=${keyOld} AND revision >= 9007199254740991);
+       INSERT INTO sync_aux_versions(entity,entity_key,revision,deleted_at) VALUES('${entity}',${keyOld},1,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=sync_aux_versions.revision+1,deleted_at=excluded.deleted_at;
+     END`,
+  ];
+}
+
+export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
+  ...entityVersionTriggers('tasks', 'task'),
+  ...entityVersionTriggers('projects', 'project'),
+  `CREATE TRIGGER IF NOT EXISTS task_links_immutable_identity BEFORE UPDATE ON task_links
+   WHEN OLD.from_task_id IS NOT NEW.from_task_id OR OLD.to_task_id IS NOT NEW.to_task_id OR OLD.link_type IS NOT NEW.link_type
+   BEGIN
+     SELECT RAISE(ABORT, 'Entity identity is immutable; delete/create explicitly.');
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS task_links_version_insert AFTER INSERT ON task_links
+   BEGIN
+     SELECT RAISE(ABORT, 'Revision exhausted or workspace version missing.')
+     WHERE NOT EXISTS (SELECT 1 FROM workspace_versions WHERE id=1 AND structural_revision < 9007199254740991)
+       OR EXISTS (SELECT 1 FROM entity_versions WHERE entity='link' AND entity_key=json_array(NEW.from_task_id,NEW.to_task_id,NEW.link_type) AND revision >= 9007199254740991);
+     INSERT INTO entity_versions(entity,entity_key,revision,deleted_at)
+     VALUES('link',json_array(NEW.from_task_id,NEW.to_task_id,NEW.link_type),1,NULL)
+     ON CONFLICT(entity,entity_key) DO UPDATE SET revision=entity_versions.revision+1,deleted_at=excluded.deleted_at;
+     UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS task_links_version_update AFTER UPDATE ON task_links
+   BEGIN
+     SELECT RAISE(ABORT, 'Revision exhausted or workspace version missing.')
+     WHERE NOT EXISTS (SELECT 1 FROM workspace_versions WHERE id=1 AND structural_revision < 9007199254740991)
+       OR EXISTS (SELECT 1 FROM entity_versions WHERE entity='link' AND entity_key=json_array(NEW.from_task_id,NEW.to_task_id,NEW.link_type) AND revision >= 9007199254740991);
+     INSERT INTO entity_versions(entity,entity_key,revision,deleted_at)
+     VALUES('link',json_array(NEW.from_task_id,NEW.to_task_id,NEW.link_type),1,NULL)
+     ON CONFLICT(entity,entity_key) DO UPDATE SET revision=entity_versions.revision+1,deleted_at=excluded.deleted_at;
+     UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS task_links_version_delete AFTER DELETE ON task_links
+   BEGIN
+     SELECT RAISE(ABORT, 'Revision exhausted or workspace version missing.')
+     WHERE NOT EXISTS (SELECT 1 FROM workspace_versions WHERE id=1 AND structural_revision < 9007199254740991)
+       OR EXISTS (SELECT 1 FROM entity_versions WHERE entity='link' AND entity_key=json_array(OLD.from_task_id,OLD.to_task_id,OLD.link_type) AND revision >= 9007199254740991);
+     INSERT INTO entity_versions(entity,entity_key,revision,deleted_at)
+     VALUES('link',json_array(OLD.from_task_id,OLD.to_task_id,OLD.link_type),1,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+     ON CONFLICT(entity,entity_key) DO UPDATE SET revision=entity_versions.revision+1,deleted_at=excluded.deleted_at;
+     UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
+   END`,
+  ...entityVersionTriggers('duties', 'duty'),
+  `CREATE TRIGGER IF NOT EXISTS sync_feed_capacity BEFORE INSERT ON sync_feed
+   BEGIN
+     SELECT RAISE(ABORT,'Sync sequence exhausted or metadata missing.')
+     WHERE NOT EXISTS(SELECT 1 FROM sync_metadata WHERE id=1 AND watermark < 9007199254740991 AND epoch=NEW.epoch)
+       OR EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='sync_feed' AND seq >= 9007199254740991)
+       OR (NEW.seq != -1 AND (typeof(NEW.seq) != 'integer' OR NEW.seq <= (SELECT watermark FROM sync_metadata WHERE id=1) OR NEW.seq > 9007199254740991))
+       OR NEW.revision < 0 OR NEW.revision > 9007199254740991 OR typeof(NEW.revision) != 'integer'
+       OR NOT json_valid(NEW.row_json)
+       OR (NEW.operation='upsert' AND (NEW.deleted_at IS NOT NULL OR json_type(NEW.row_json) != 'object'))
+       OR (NEW.operation='delete' AND (NEW.deleted_at IS NULL OR NEW.row_json != 'null'));
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_feed_watermark AFTER INSERT ON sync_feed
+   BEGIN
+     UPDATE sync_metadata SET watermark=MAX(watermark,NEW.seq) WHERE id=1;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_feed_retention AFTER DELETE ON sync_feed
+   BEGIN
+     UPDATE sync_metadata SET retention_floor=MAX(retention_floor,OLD.seq) WHERE id=1;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_feed_immutable BEFORE UPDATE ON sync_feed
+   BEGIN SELECT RAISE(ABORT,'Sync history is immutable.'); END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_metadata_singleton BEFORE INSERT ON sync_metadata
+   WHEN EXISTS(SELECT 1 FROM sync_metadata)
+   BEGIN SELECT RAISE(ABORT,'Sync metadata cannot be replaced.'); END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_metadata_monotonic BEFORE UPDATE ON sync_metadata
+   WHEN NEW.id IS NOT OLD.id OR NEW.epoch < OLD.epoch OR NEW.watermark < OLD.watermark OR NEW.retention_floor < OLD.retention_floor
+   BEGIN SELECT RAISE(ABORT,'Sync metadata must be monotonic.'); END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_metadata_retained BEFORE DELETE ON sync_metadata
+   BEGIN SELECT RAISE(ABORT,'Sync metadata must be retained.'); END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_aux_identity BEFORE UPDATE ON sync_aux_versions
+   WHEN NEW.entity IS NOT OLD.entity OR NEW.entity_key IS NOT OLD.entity_key OR NEW.revision <= OLD.revision
+   BEGIN SELECT RAISE(ABORT,'Sync identity is immutable and revision must advance.'); END`,
+  `CREATE TRIGGER IF NOT EXISTS sync_aux_retained BEFORE DELETE ON sync_aux_versions
+   BEGIN SELECT RAISE(ABORT,'Sync revisions must be retained.'); END`,
+  ...syncEntityTriggers('entity_versions', 'task', 'tasks', 'id', TASK_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'project', 'projects', 'id', PROJECT_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'link', 'task_links', 'json_array(from_task_id,to_task_id,link_type)', LINK_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'duty', 'duties', 'id', DUTY_ROW_JSON),
+  ...syncEntityTriggers('sync_aux_versions', 'preference', 'user_preferences', 'key', PREF_ROW_JSON),
+  ...syncEntityTriggers('sync_aux_versions', 'action_log', 'action_log', 'CAST(id AS TEXT)', LOG_ROW_JSON),
+  ...syncEntityTriggers('sync_aux_versions', 'command_audit', 'command_audit', 'command_id', AUDIT_ROW_JSON),
+  ...syncEntityTriggers('sync_aux_versions', 'planning_settings', 'planning_settings', "'workspace'", PLANNING_ROW_JSON),
+  ...syncAuxSourceTriggers('user_preferences', 'preference', 'NEW.key', 'OLD.key'),
+  ...syncAuxSourceTriggers('action_log', 'action_log', 'CAST(NEW.id AS TEXT)', 'CAST(OLD.id AS TEXT)'),
+  ...syncAuxSourceTriggers('command_audit', 'command_audit', 'NEW.command_id', 'OLD.command_id'),
+  ...syncAuxSourceTriggers('planning_settings', 'planning_settings', "'workspace'", "'workspace'").map((sql, i) =>
+    i === 0
+      ? `CREATE TRIGGER IF NOT EXISTS planning_settings_sync_identity BEFORE UPDATE ON planning_settings
+         WHEN NEW.id IS NOT OLD.id
+         BEGIN SELECT RAISE(ABORT,'Sync source identity is immutable.'); END`
+      : sql,
+  ),
+  ...(['insert', 'update', 'delete'] as const).map(
+    op => `CREATE TRIGGER IF NOT EXISTS planning_hours_sync_${op} AFTER ${op.toUpperCase()} ON planning_working_hours
+     BEGIN
+       SELECT RAISE(ABORT,'Sync revision exhausted.')
+       WHERE EXISTS(SELECT 1 FROM sync_aux_versions WHERE entity='planning_settings' AND entity_key='workspace' AND revision >= 9007199254740991);
+       INSERT INTO sync_aux_versions(entity,entity_key,revision,deleted_at)
+       VALUES('planning_settings','workspace',1,CASE WHEN EXISTS(SELECT 1 FROM planning_settings WHERE id=1) THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END)
+       ON CONFLICT(entity,entity_key) DO UPDATE SET revision=sync_aux_versions.revision+1,deleted_at=excluded.deleted_at;
+     END`,
+  ),
+];
+
+export const WORKSPACE_TRIGGER_NAMES: readonly string[] = WORKSPACE_TRIGGER_STATEMENTS.map(stmt => {
+  const match = /CREATE TRIGGER IF NOT EXISTS (\S+)/.exec(stmt);
+  if (!match) throw new Error(`Invalid trigger statement: ${stmt}`);
+  return match[1]!;
+});
+
+export interface WorkspaceMigration {
+  id: string;
+  statements: readonly string[];
+}
+
+export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
+  {
+    id: '001_workspace_baseline',
+    statements: [...WORKSPACE_TABLE_STATEMENTS, ...WORKSPACE_TRIGGER_STATEMENTS],
+  },
+];
+
+export function applyWorkspaceMigrations(driver: SqlDriver): void {
+  driver.run(
+    `CREATE TABLE IF NOT EXISTS _schema_migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )`,
+  );
+  const applied = new Set(
+    driver.exec<{ id: string }>('SELECT id FROM _schema_migrations').map(row => row.id),
+  );
+  for (const migration of WORKSPACE_MIGRATIONS) {
+    if (applied.has(migration.id)) continue;
+    driver.transactionSync(() => {
+      const again = driver.first<{ id: string }>(
+        'SELECT id FROM _schema_migrations WHERE id = ?',
+        migration.id,
+      );
+      if (again) return;
+      for (const statement of migration.statements) {
+        driver.run(statement);
+      }
+      driver.run(
+        'INSERT INTO _schema_migrations (id, applied_at) VALUES (?, ?)',
+        migration.id,
+        new Date().toISOString(),
+      );
+    });
+  }
+}

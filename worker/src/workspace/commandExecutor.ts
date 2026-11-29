@@ -1,0 +1,819 @@
+import { nanoid } from 'nanoid';
+import { parseEventInstant, parseSchema, type CommandId, type EventInstant } from '@shared/parse';
+import { parseTemporalPoint, temporalPointText } from '@shared/temporal';
+import { CommandEnvelopeSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
+import type { ReceiptTool } from '@shared/wire/receipts';
+import { parseEntityKey, type EntitySnapshot } from '@shared/wire/versions';
+import { derivedId } from '../adapters/runner';
+import type { ToolLogDraft } from '../db';
+import { planBatchCommandSync, type SyncCommandReader } from '../domain/batchCommands';
+import { commandLogDrafts, linkEndpoints, titlesFrom } from '../domain/commandLog';
+import {
+  CommandError,
+  commandEntityKey,
+  commandHash,
+  MAX_TASK_DEPTH,
+  payloadConflict,
+  planCompleteCommand,
+  planContentCommand,
+  planCreateCommand,
+  planPreferenceCommand,
+  planSettingsCommand,
+  planStateCommand,
+  planTaskParentCommand,
+  planTaskProjectCommand,
+  toolRequestHash,
+} from '../domain/commands';
+import { planDeleteCommand } from '../domain/deleteCommands';
+import { isDutyCommand, planDutyCommand } from '../domain/dutyCommands';
+import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
+import type { Op, Plan } from '../domain/Op';
+import { invalidInput } from '../domain/temporalFoundation';
+import { applyPlanSync, countPlanStatements } from './planExecutor';
+import { getTaskSync } from './queryService';
+import {
+  readChildrenSync,
+  readDeleteContextSync,
+  readEntitySnapshotSync,
+  readEntityVersionSync,
+  readLinkContextSync,
+  readPlanningSettingsSync,
+  readPreferenceStateSync,
+  readReceiptSync,
+  validateBatchGraphSync,
+} from './readers';
+import type { SqlDriver } from './sqlDriver';
+import { refuseVerb, SYNC_TASK_VERBS, type Json, type SyncVerbCtx } from './toolVerbs';
+
+const COMMAND_ID = /^c_[0-9A-Za-z_-]{5,64}$/;
+const REF = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+function serverClock(): EventInstant {
+  const clock = parseEventInstant(new Date().toISOString());
+  if (!clock.ok) throw new Error('Invalid server clock.');
+  return clock.value;
+}
+
+function getCommandReceiptSync(driver: SqlDriver, id: CommandId): ChangesResult | null {
+  const receipt = readReceiptSync(driver, id);
+  if (!receipt) return null;
+  if (receipt.stored.receiptVersion === 2 || receipt.stored.result === null) throw payloadConflict();
+  return receipt.stored.result;
+}
+
+function findToolReceiptSync(
+  driver: SqlDriver,
+  id: CommandId,
+  tool: ReceiptTool,
+  requestHash: string,
+): { response: unknown; result: ChangesResult | null } | null {
+  const receipt = readReceiptSync(driver, id);
+  if (!receipt) return null;
+  if (receipt.stored.receiptVersion !== 2 || receipt.stored.tool !== tool || receipt.payloadHash !== requestHash) {
+    throw payloadConflict();
+  }
+  return { response: receipt.stored.response, result: receipt.stored.result };
+}
+
+function defaultSyncReader(driver: SqlDriver): SyncCommandReader {
+  return {
+    entity: key => readEntitySnapshotSync(driver, key),
+    link: key => readLinkContextSync(driver, key),
+    deletion: key => readDeleteContextSync(driver, key),
+    children: ids => readChildrenSync(driver, ids),
+  };
+}
+
+export function planCommandSync(
+  driver: SqlDriver,
+  input: CommandEnvelope,
+  hash: string,
+  clock: EventInstant,
+  reader: SyncCommandReader = defaultSyncReader(driver),
+): { plan: Plan; result: ChangesResult } {
+  if (input.commands.length > 1) {
+    return planBatchCommandSync(
+      input,
+      reader,
+      (atom, virtual) => planCommandSync(driver, atom, hash, clock, virtual),
+      (changes, expected) => validateBatchGraphSync(driver, changes, expected),
+      hash,
+      clock,
+    );
+  }
+  const command = input.commands[0]!;
+  if (isDutyCommand(command)) {
+    const current = reader.entity({ entity: 'duty', id: command.id });
+    const selected = command.kind === 'duty.status.set' ? null : command.values.project;
+    const project = selected === null ? null : reader.entity({ entity: 'project', id: selected.id });
+    return planDutyCommand(input, current, project, hash, clock);
+  }
+  if (command.kind === 'task.delete' || command.kind === 'project.delete') {
+    return planDeleteCommand(
+      input,
+      reader.deletion(commandEntityKey(command)),
+      command.kind === 'task.delete' ? reader.children([command.id]) : [],
+      hash,
+      clock,
+      { maxStatements: null },
+    );
+  }
+  if (command.kind === 'link.add' || command.kind === 'link.remove') {
+    return planLinkCommand(input, reader.link(linkCommandKey(command)), hash, clock);
+  }
+  if (command.kind === 'planning.set') {
+    return planSettingsCommand(input, readPlanningSettingsSync(driver), hash, clock);
+  }
+  if (command.kind === 'preference.set') {
+    return planPreferenceCommand(input, readPreferenceStateSync(driver, command.key), hash, clock);
+  }
+  if (command.kind === 'task.project.set') {
+    const current = reader.entity({ entity: 'task', id: command.id });
+    const project = command.project === null ? null : reader.entity({ entity: 'project', id: command.project.id });
+    return planTaskProjectCommand(input, current, project, reader.children([command.id]), hash, clock);
+  }
+  if (command.kind === 'task.parent.set') {
+    const current = reader.entity({ entity: 'task', id: command.id });
+    const parent = command.parent === null ? null : reader.entity({ entity: 'task', id: command.parent.id });
+    const ancestors: EntitySnapshot[] = [];
+    const parentOf = (snapshot: EntitySnapshot | null) => (snapshot?.entity === 'task' ? snapshot.row?.parent_id ?? null : null);
+    let next = parentOf(parent);
+    while (next !== null && ancestors.length < MAX_TASK_DEPTH) {
+      const above = reader.entity({ entity: 'task', id: next as never });
+      ancestors.push(above);
+      if (above.id === command.id) break;
+      next = parentOf(above);
+    }
+    let height = 0;
+    if (parent !== null) {
+      let level = [command.id as string];
+      while (level.length > 0 && height <= MAX_TASK_DEPTH) {
+        const below = reader.children(level).map(child => child.id);
+        if (below.length > 0) height++;
+        level = below;
+      }
+    }
+    return planTaskParentCommand(input, current, parent, ancestors, height, hash, clock);
+  }
+  if (command.kind === 'task.complete') {
+    const current = reader.entity({ entity: 'task', id: command.id });
+    const successor = command.successor === null ? null : reader.entity({ entity: 'task', id: command.successor.id });
+    return planCompleteCommand(input, current, successor, reader.children([command.id]), hash, clock);
+  }
+  if (command.kind !== 'task.create' && command.kind !== 'project.create') {
+    const snapshot = reader.entity(commandEntityKey(command));
+    return command.kind === 'task.content.set' || command.kind === 'project.content.set'
+      ? planContentCommand(input, snapshot, hash, clock)
+      : planStateCommand(input, snapshot, hash, clock);
+  }
+  const current = reader.entity(
+    command.kind === 'task.create' ? { entity: 'task', id: command.id } : { entity: 'project', id: command.id },
+  );
+  const project =
+    command.kind === 'task.create' && command.values.project !== null
+      ? reader.entity({ entity: 'project', id: command.values.project.id })
+      : null;
+  if (project !== null && project.structuralRevision !== current.structuralRevision) {
+    throw new CommandError({
+      code: 'structural_conflict',
+      path: ['commands', '0', 'expectedStructuralRevision'],
+      message: 'Workspace changed between entity reads.',
+      retryable: false,
+      currentEntity: project,
+      expectedStructuralRevision: command.expectedStructuralRevision,
+      recoveryHint: 'Retain the proposed creation and preview again with a fresh command ID after rebasing.',
+    });
+  }
+  return planCreateCommand(input, current, project, hash, clock);
+}
+
+function logOp(log: ToolLogDraft, at: EventInstant): Op {
+  return {
+    kind: 'log.insert',
+    entry: { id: 0, tool_name: log.tool_name, task_id: log.task_id, duty_id: null, title: log.title, detail: log.detail, created_at: at },
+  };
+}
+
+function withActionLogSync(
+  driver: SqlDriver,
+  plan: Plan,
+  input: CommandEnvelope,
+  result: ChangesResult,
+  at: EventInstant,
+): Plan {
+  const missing = linkEndpoints(input).filter(id => !titlesFrom(result).task.has(id));
+  const extra = new Map<string, string>();
+  for (const id of new Set(missing)) {
+    const task = getTaskSync(driver, id);
+    if (task?.title) extra.set(id, task.title);
+  }
+  return { ...plan, ops: [...plan.ops, ...commandLogDrafts(input, result, extra).map(log => logOp(log, at))] };
+}
+
+export async function previewChangesExec(
+  driver: SqlDriver,
+  input: CommandEnvelope,
+  options: { actionLog?: boolean } = {},
+): Promise<ChangesPreview> {
+  // Async crypto runs strictly outside transactionSync.
+  const hash = await commandHash(input);
+  return driver.transactionSync(() => {
+    const receipt = getCommandReceiptSync(driver, input.commandId);
+    if (receipt) {
+      if (receipt.payloadHash !== hash) throw payloadConflict();
+      throw new CommandError({
+        code: 'already_applied',
+        path: ['commandId'],
+        message: 'This command has already committed.',
+        retryable: false,
+        recoveryHint: 'Call apply_changes with the identical envelope to retrieve its original receipt; use a new command ID for another change.',
+      });
+    }
+    const clock = serverClock();
+    const planned = planCommandSync(driver, input, hash, clock);
+    const plan = options.actionLog ? withActionLogSync(driver, planned.plan, input, planned.result, clock) : planned.plan;
+    const requiredStatements = countPlanStatements(plan);
+    const { applied: _applied, ...result } = planned.result;
+    return { ...result, dryRun: true, requiredStatements };
+  });
+}
+
+export async function applyChangesExec(
+  driver: SqlDriver,
+  input: CommandEnvelope,
+  options: { actionLog?: boolean } = {},
+): Promise<ChangesResult> {
+  // Async crypto runs strictly outside transactionSync.
+  const hash = await commandHash(input);
+  return driver.transactionSync(() => {
+    const replay = getCommandReceiptSync(driver, input.commandId);
+    if (replay) {
+      if (replay.payloadHash !== hash) throw payloadConflict();
+      return replay;
+    }
+    const clock = serverClock();
+    const planned = planCommandSync(driver, input, hash, clock);
+    const plan = options.actionLog ? withActionLogSync(driver, planned.plan, input, planned.result, clock) : planned.plan;
+    const applied = applyPlanSync(driver, plan);
+    if (!applied.ok) {
+      throw new CommandError(
+        {
+          code: 'storage_unavailable',
+          path: [],
+          message: 'The command could not be committed.',
+          retryable: true,
+          recoveryHint: 'Keep this command ID and payload; retry after the service recovers. No partial command was committed.',
+        },
+        503,
+      );
+    }
+    return planned.result;
+  });
+}
+
+/** Synchronous loose-intent pinning inside one transactionSync (zero retry loop). */
+export function pinIntentSync(driver: SqlDriver, args: Json): Json {
+  return driver.transactionSync(() => {
+    const fail = (path: string[], message: string): CommandError =>
+      new CommandError(invalidInput([{ code: 'invalid_input', path, message }]), 400);
+    const allowed = ['intent', 'contractVersion', 'commandId', 'actor', 'reason', 'commands'];
+    for (const key of Object.keys(args)) if (!allowed.includes(key)) throw fail([key], `Unknown key "${key}".`);
+    if (args.contractVersion !== 2) throw fail(['contractVersion'], 'contractVersion must be 2.');
+    if (!Array.isArray(args.commands) || args.commands.length < 1 || args.commands.length > 100) {
+      throw fail(['commands'], 'commands must hold 1–100 loose commands.');
+    }
+    const commandId = args.commandId === undefined ? `c_${nanoid(12)}` : args.commandId;
+    const actor = args.actor === undefined ? 'llm' : args.actor;
+
+    const probe = parseEntityKey({ entity: 'task', id: 't_pinprobe' });
+    if (!probe.ok) throw new Error('Invalid probe key.');
+    const structural = readEntityVersionSync(driver, probe.value).structuralRevision;
+
+    const snapshots = new Map<string, EntitySnapshot>();
+    const refs = new Map<string, { id: string; entity: 'task' | 'project' | 'duty' }>();
+    const predicted = new Map<string, { revision: number }>();
+    const written = (entity: string, id: string, revision: number) => predicted.set(`${entity}:${id}`, { revision });
+
+    const read = (entity: 'task' | 'project' | 'duty', id: string, path: string[]) => {
+      const key = `${entity}:${id}`;
+      let snapshot = snapshots.get(key);
+      if (!snapshot) {
+        const parsed = parseEntityKey({ entity, id });
+        if (!parsed.ok || parsed.value.entity === 'link') throw fail(path, `"${id}" is not a valid ${entity} ID.`);
+        snapshot = readEntitySnapshotSync(driver, { entity, id: parsed.value.id } as never);
+        snapshots.set(key, snapshot);
+      }
+      return snapshot;
+    };
+    const resolve = (value: unknown, entity: 'task' | 'project' | 'duty', path: string[]): { id: string; created: boolean } => {
+      if (typeof value !== 'string') throw fail(path, `Expected a ${entity} ID or @clientRef.`);
+      if (!value.startsWith('@')) return { id: value, created: false };
+      const ref = refs.get(value.slice(1));
+      if (!ref) throw fail(path, `No earlier command created "${value}"; creation commands set clientRef.`);
+      if (ref.entity !== entity) throw fail(path, `"${value}" refers to a ${ref.entity}, not a ${entity}.`);
+      return { id: ref.id, created: true };
+    };
+    const revisionOf = (entity: 'task' | 'project' | 'duty', id: string, path: string[]): number => {
+      const local = predicted.get(`${entity}:${id}`);
+      if (local) return local.revision;
+      const snapshot = read(entity, id, path);
+      if (snapshot.row === null || snapshot.version === null) throw fail(path, `${entity} ${id} does not exist.`);
+      return snapshot.version.revision;
+    };
+    const overlay = new Map<string, Json>();
+    const liveRow = (entity: 'task' | 'project' | 'duty', id: string, path: string[]) => {
+      const key = `${entity}:${id}`;
+      const pending = overlay.get(key);
+      if (predicted.get(key)?.revision === 1 && pending && !snapshots.has(key)) return pending;
+      const snapshot = read(entity, id, path);
+      if (snapshot.row === null) throw fail(path, `${entity} ${id} does not exist.`);
+      return { ...(snapshot.row as Json), ...(pending ?? {}) };
+    };
+    const remember = (entity: 'task' | 'project' | 'duty', id: string, fields: Json) =>
+      overlay.set(`${entity}:${id}`, { ...(overlay.get(`${entity}:${id}`) ?? {}), ...fields });
+    const project = (value: unknown, path: string[]) => {
+      if (value === null) return null;
+      const { id } = resolve(value, 'project', path);
+      return { id, expectedRevision: revisionOf('project', id, path) };
+    };
+
+    const commands: Json[] = [];
+    for (const [index, raw] of (args.commands as unknown[]).entries()) {
+      const at = ['commands', String(index)];
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw fail(at, 'Each command must be an object.');
+      const command = raw as Json;
+      const keys = (...allowedKeys: string[]) => {
+        for (const key of Object.keys(command)) {
+          if (key !== 'kind' && !allowedKeys.includes(key)) throw fail([...at, key], `Unknown key "${key}" for ${String(command.kind)}.`);
+        }
+      };
+      const idOf = (entity: 'task' | 'project' | 'duty') => resolve(command.id, entity, [...at, 'id']).id;
+      const clientRef = () => {
+        if (command.clientRef === undefined) return {};
+        if (typeof command.clientRef !== 'string' || !REF.test(command.clientRef)) {
+          throw fail([...at, 'clientRef'], 'clientRef must start with a letter and use letters, digits, _ or -.');
+        }
+        return { clientRef: command.clientRef };
+      };
+      const values = (): Json => {
+        if (command.values === null || typeof command.values !== 'object' || Array.isArray(command.values)) {
+          throw fail([...at, 'values'], 'values must be an object.');
+        }
+        return command.values as Json;
+      };
+      const register = (entity: 'task' | 'project' | 'duty', id: string) => {
+        if (typeof command.clientRef === 'string') {
+          if (refs.has(command.clientRef)) throw fail([...at, 'clientRef'], `clientRef "${command.clientRef}" is used twice.`);
+          refs.set(command.clientRef, { id, entity });
+        }
+        written(entity, id, 1);
+      };
+      const edit = (entity: 'task' | 'project' | 'duty', id: string) => {
+        const revision = revisionOf(entity, id, [...at, 'id']);
+        if (!predicted.has(`${entity}:${id}`)) written(entity, id, revision + 1);
+        return revision;
+      };
+      const standalone = () => {
+        if ((args.commands as unknown[]).length > 1) throw fail(at, 'Duty commands are standalone; send one command per call.');
+      };
+      const only = (input: Json, allowedKeys: string[], path: string[]) => {
+        for (const key of Object.keys(input)) if (!allowedKeys.includes(key)) throw fail([...path, key], `Unknown key "${key}".`);
+      };
+
+      switch (command.kind) {
+        case 'task.create': {
+          keys('clientRef', 'values');
+          const input = values();
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project'], [...at, 'values']);
+          const id = `t_${nanoid(5)}`;
+          commands.push({
+            kind: 'task.create',
+            id,
+            ...clientRef(),
+            expectedRevision: null,
+            expectedStructuralRevision: structural,
+            values: {
+              title: input.title,
+              notes: input.notes ?? null,
+              kickoffNote: input.kickoffNote ?? null,
+              taskType: input.taskType ?? 'action',
+              project: project(input.project ?? null, [...at, 'values', 'project']),
+            },
+          });
+          register('task', id);
+          remember('task', id, {
+            title: input.title,
+            notes: input.notes ?? null,
+            kickoff_note: input.kickoffNote ?? null,
+            session_log: null,
+            due_date: null,
+            due_all_day: null,
+            recurrence: null,
+          });
+          break;
+        }
+        case 'project.create': {
+          keys('clientRef', 'values');
+          const input = values();
+          only(input, ['title', 'notes', 'kickoffNote'], [...at, 'values']);
+          const id = `p_${nanoid(5)}`;
+          commands.push({
+            kind: 'project.create',
+            id,
+            ...clientRef(),
+            expectedRevision: null,
+            expectedStructuralRevision: structural,
+            values: { title: input.title, notes: input.notes ?? null, kickoffNote: input.kickoffNote ?? null },
+          });
+          register('project', id);
+          remember('project', id, { title: input.title, notes: input.notes ?? null, kickoff_note: input.kickoffNote ?? null });
+          break;
+        }
+        case 'task.content.set':
+        case 'project.content.set': {
+          keys('id', 'values');
+          const entity = command.kind === 'task.content.set' ? 'task' : 'project';
+          const id = idOf(entity);
+          const input = values();
+          const names = entity === 'task' ? ['title', 'notes', 'kickoffNote', 'sessionLog'] : ['title', 'notes', 'kickoffNote'];
+          only(input, names, [...at, 'values']);
+          const row = liveRow(entity, id, [...at, 'id']);
+          const current: Json = {
+            title: row.title,
+            notes: row.notes,
+            kickoffNote: row.kickoff_note,
+            ...(entity === 'task' ? { sessionLog: row.session_log } : {}),
+          };
+          const merged = { ...current, ...input };
+          commands.push({ kind: command.kind, id, expectedRevision: edit(entity, id), values: merged });
+          remember(entity, id, {
+            title: merged.title,
+            notes: merged.notes,
+            kickoff_note: merged.kickoffNote,
+            ...(entity === 'task' ? { session_log: merged.sessionLog } : {}),
+          });
+          break;
+        }
+        case 'duty.create': {
+          keys('clientRef', 'values');
+          standalone();
+          const input = values();
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'schedule'], [...at, 'values']);
+          if (input.schedule === null || typeof input.schedule !== 'object' || Array.isArray(input.schedule)) {
+            throw fail([...at, 'values', 'schedule'], 'schedule must be an object with rrule and dtstart.');
+          }
+          const schedule = input.schedule as Json;
+          only(schedule, ['rrule', 'dtstart', 'timezone'], [...at, 'values', 'schedule']);
+          const timezone = schedule.timezone === undefined ? readPlanningSettingsSync(driver)?.timezone ?? null : schedule.timezone;
+          const id = `d_${nanoid(5)}`;
+          commands.push({
+            kind: 'duty.create',
+            id,
+            ...clientRef(),
+            expectedRevision: null,
+            expectedStructuralRevision: structural,
+            values: {
+              title: input.title,
+              notes: input.notes ?? null,
+              kickoffNote: input.kickoffNote ?? null,
+              taskType: input.taskType ?? 'action',
+              project: project(input.project ?? null, [...at, 'values', 'project']),
+              catchUp: input.catchUp ?? 'next',
+              schedule: { rrule: schedule.rrule, dtstart: schedule.dtstart, timezone },
+            },
+          });
+          register('duty', id);
+          break;
+        }
+        case 'duty.content.set': {
+          keys('id', 'values');
+          standalone();
+          const id = idOf('duty');
+          const input = values();
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp'], [...at, 'values']);
+          const row = liveRow('duty', id, [...at, 'id']);
+          const current: Json = {
+            title: row.title,
+            notes: row.notes,
+            kickoffNote: row.kickoff_note,
+            taskType: row.task_type,
+            catchUp: row.catch_up,
+          };
+          const merged = { ...current, ...input };
+          const selected = input.project !== undefined ? input.project : (row.project_id ?? null);
+          commands.push({
+            kind: command.kind,
+            id,
+            expectedRevision: edit('duty', id),
+            values: { ...merged, project: project(selected, [...at, 'values', 'project']) },
+          });
+          break;
+        }
+        case 'duty.status.set': {
+          keys('id', 'status');
+          standalone();
+          const id = idOf('duty');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('duty', id), status: command.status });
+          break;
+        }
+        case 'task.focus.set': {
+          keys('id', 'focusedUntil');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), focusedUntil: command.focusedUntil });
+          break;
+        }
+        case 'task.defer.set': {
+          keys('id', 'defer');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), defer: command.defer });
+          break;
+        }
+        case 'task.type.set': {
+          keys('id', 'taskType');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), taskType: command.taskType });
+          break;
+        }
+        case 'task.reopen': {
+          keys('id');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id) });
+          break;
+        }
+        case 'project.archive':
+        case 'project.reopen': {
+          keys('id');
+          const id = idOf('project');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('project', id) });
+          break;
+        }
+        case 'task.legacy-schedule.set': {
+          keys('id', 'values');
+          const id = idOf('task');
+          const input = values();
+          only(input, ['dueDate', 'dueAllDay', 'recurrence'], [...at, 'values']);
+          const row = liveRow('task', id, [...at, 'id']);
+          const merged = { dueDate: row.due_date, dueAllDay: row.due_all_day, recurrence: row.recurrence, ...input };
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), values: merged });
+          remember('task', id, { due_date: merged.dueDate, due_all_day: merged.dueAllDay, recurrence: merged.recurrence });
+          break;
+        }
+        case 'task.dates.set': {
+          keys('id', 'values');
+          const id = idOf('task');
+          const input = values();
+          only(input, ['availableFrom', 'deadline'], [...at, 'values']);
+          const asPoint = (text: unknown): unknown => {
+            try {
+              return typeof text === 'string' ? JSON.parse(text) : null;
+            } catch {
+              return null;
+            }
+          };
+          const asText = (point: unknown): string | null => {
+            const parsed = parseTemporalPoint(point);
+            return parsed.ok ? temporalPointText(parsed.value) : null;
+          };
+          const row = liveRow('task', id, [...at, 'id']);
+          const merged = { availableFrom: asPoint(row.available_from), deadline: asPoint(row.deadline), ...input };
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), values: merged });
+          remember('task', id, { available_from: asText(merged.availableFrom), deadline: asText(merged.deadline) });
+          break;
+        }
+        case 'task.complete': {
+          keys('id', 'clientRef');
+          const id = idOf('task');
+          const row = liveRow('task', id, [...at, 'id']);
+          const successorId = `t_${nanoid(5)}`;
+          const recurring = row.recurrence !== null && row.recurrence !== undefined;
+          commands.push({
+            kind: command.kind,
+            id,
+            expectedRevision: edit('task', id),
+            expectedStructuralRevision: structural,
+            successor: recurring ? { id: successorId, ...clientRef() } : null,
+          });
+          if (recurring) {
+            register('task', successorId);
+            remember('task', successorId, {
+              title: row.title,
+              notes: row.notes ?? null,
+              kickoff_note: row.kickoff_note ?? null,
+              session_log: null,
+              due_date: row.due_date ?? null,
+              due_all_day: row.due_all_day ?? null,
+              recurrence: row.recurrence,
+            });
+          }
+          break;
+        }
+        case 'task.project.set': {
+          keys('id', 'project');
+          const id = idOf('task');
+          commands.push({
+            kind: command.kind,
+            id,
+            expectedRevision: edit('task', id),
+            expectedStructuralRevision: structural,
+            project: project(command.project, [...at, 'project']),
+          });
+          break;
+        }
+        case 'task.parent.set': {
+          keys('id', 'parent', 'position');
+          const id = idOf('task');
+          let parent: { id: string; expectedRevision: number } | null = null;
+          if (command.parent !== null) {
+            const { id: parentId } = resolve(command.parent, 'task', [...at, 'parent']);
+            parent = { id: parentId, expectedRevision: revisionOf('task', parentId, [...at, 'parent']) };
+          }
+          const position = command.position === undefined ? null : command.position;
+          commands.push({
+            kind: command.kind,
+            id,
+            expectedRevision: edit('task', id),
+            expectedStructuralRevision: structural,
+            parent,
+            position,
+          });
+          remember('task', id, { parent_id: parent?.id ?? null, position });
+          break;
+        }
+        case 'task.delete':
+        case 'project.delete': {
+          keys('id');
+          const entity = command.kind === 'task.delete' ? 'task' : 'project';
+          const id = idOf(entity);
+          commands.push({ kind: command.kind, id, expectedRevision: edit(entity, id), expectedStructuralRevision: structural });
+          break;
+        }
+        case 'link.add':
+        case 'link.remove': {
+          keys('from', 'to', 'linkType');
+          const from = resolve(command.from, 'task', [...at, 'from']);
+          const to = resolve(command.to, 'task', [...at, 'to']);
+          const linkType = command.linkType ?? 'blocks';
+          let expectedRevision: number | null = null;
+          if (!from.created && !to.created) {
+            const link = readLinkContextSync(driver, { entity: 'link', from: from.id, to: to.id, linkType } as never).current;
+            expectedRevision = link.version?.revision ?? null;
+          }
+          if (command.kind === 'link.remove' && expectedRevision === null) throw fail(at, 'That link does not exist.');
+          commands.push({
+            kind: command.kind,
+            from: from.id,
+            to: to.id,
+            linkType,
+            expectedRevision,
+            expectedStructuralRevision: structural,
+          });
+          break;
+        }
+        case 'preference.set': {
+          keys('key', 'value');
+          if (typeof command.key !== 'string') throw fail([...at, 'key'], 'key must be a string.');
+          commands.push({
+            kind: command.kind,
+            key: command.key,
+            value: command.value,
+            expectedRevision: readPreferenceStateSync(driver, command.key).revision,
+          });
+          break;
+        }
+        case 'planning.set': {
+          keys('values');
+          commands.push({
+            kind: command.kind,
+            expectedRevision: readPlanningSettingsSync(driver)?.revision ?? null,
+            values: command.values,
+          });
+          break;
+        }
+        default:
+          throw fail([...at, 'kind'], `Unknown command kind "${String(command.kind)}"; see describe_commands.`);
+      }
+    }
+
+    return {
+      contractVersion: 2,
+      commandId,
+      actor,
+      ...(args.reason === undefined ? {} : { reason: args.reason }),
+      ...(commands.length > 1 ? { expectedStructuralRevision: structural } : {}),
+      commands,
+    };
+  });
+}
+
+export type SyncVerbName = keyof typeof SYNC_TASK_VERBS;
+
+/**
+ * Single-transaction MCP verb execution inside `WorkspaceDO`:
+ * computes SHA-256 requestHash & derivedId BEFORE entering `transactionSync`,
+ * then reads, compiles, validates, and commits atomically with zero retry loop.
+ */
+export async function executeToolVerbSync(
+  driver: SqlDriver,
+  tool: SyncVerbName,
+  rawArgs: unknown,
+): Promise<unknown> {
+  if (rawArgs === null || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+    throw refuseVerb('Expected an input object.');
+  }
+  const { commandId: suppliedId, expectedRevision, ...args } = rawArgs as Json;
+  if (suppliedId !== undefined && (typeof suppliedId !== 'string' || !COMMAND_ID.test(suppliedId))) {
+    throw refuseVerb('commandId must look like c_ followed by 5–64 letters, digits, _ or -.', ['commandId']);
+  }
+  if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || (expectedRevision as number) < 0)) {
+    throw refuseVerb('expectedRevision must be a non-negative integer.', ['expectedRevision']);
+  }
+
+  const requestHash = await toolRequestHash(tool, { ...args, ...(expectedRevision === undefined ? {} : { expectedRevision }) });
+  const commandId = (suppliedId as string | undefined) ?? `c_${nanoid(16)}`;
+  const derivedTaskId = await derivedId('t', commandId, 0);
+  const compile = SYNC_TASK_VERBS[tool];
+
+  return driver.transactionSync(() => {
+    if (suppliedId !== undefined) {
+      const replay = findToolReceiptSync(driver, commandId as never, tool, requestHash);
+      if (replay) return replay.response;
+    }
+
+    const structural = driver.first<{ structural_revision: number }>('SELECT structural_revision FROM workspace_versions WHERE id=1')?.structural_revision;
+    if (structural === undefined) throw new Error('Workspace version singleton is missing.');
+
+    const ctx: SyncVerbCtx = {
+      tool,
+      commandId,
+      structural,
+      expectedRevision: expectedRevision as number | null | undefined,
+      derivedTaskId,
+      read(entity, id) {
+        return readEntitySnapshotSync(driver, { entity, id } as never);
+      },
+      readLink(from, to, linkType) {
+        return readLinkContextSync(driver, { entity: 'link', from, to, linkType } as never).current;
+      },
+      getPlanningSettings() {
+        return readPlanningSettingsSync(driver);
+      },
+    };
+
+    const draft = compile(ctx, args);
+    const clock = serverClock();
+    if (draft.kind === 'noop') {
+      const ops: Op[] = [
+        {
+          kind: 'receipt.insert_noop',
+          commandId: commandId as never,
+          payloadHash: requestHash,
+          serverNow: clock,
+          tool,
+          response: draft.response,
+        },
+      ];
+      if (draft.log) ops.push(logOp(draft.log, clock));
+      const applied = applyPlanSync(driver, { assertions: draft.guards, ops });
+      if (!applied.ok) {
+        throw new CommandError({
+          code: 'revision_conflict',
+          path: [],
+          message: 'State changed while the call was being classified.',
+          retryable: true,
+          recoveryHint: 'Repeat the call; it is re-evaluated against current state.',
+        });
+      }
+      return draft.response;
+    }
+
+    const parsed = parseSchema(CommandEnvelopeSchema, {
+      contractVersion: 2,
+      commandId,
+      actor: 'llm',
+      ...(draft.commands.length > 1 ? { expectedStructuralRevision: structural } : {}),
+      commands: draft.commands,
+    });
+    if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
+
+    const planned = planCommandSync(driver, parsed.value, requestHash, clock);
+    const { response, log } = draft.respond(planned.result);
+    const ops: Op[] = planned.plan.ops.map(op =>
+      op.kind === 'receipt.insert' ? { ...op, stored: { tool, response } } : op,
+    );
+    if (log) ops.push(logOp(log, clock));
+    const applied = applyPlanSync(driver, { ...planned.plan, ops });
+    if (!applied.ok) {
+      throw new CommandError(
+        {
+          code: 'storage_unavailable',
+          path: [],
+          message: 'The command could not be committed.',
+          retryable: true,
+          recoveryHint: 'Keep this command ID and arguments; retry after the service recovers. No partial command was committed.',
+        },
+        503,
+      );
+    }
+    return response;
+  });
+}

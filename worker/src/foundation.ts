@@ -3,6 +3,7 @@ import { CapabilitiesInputSchema, LegacyDatesPreviewInputSchema, ResolveTimeInpu
 import { classifyLegacyDue, getCapabilities, interpretedZone, invalidInput, resolveTime, type FoundationError } from './domain/temporalFoundation';
 import type { DB } from './db';
 import { readJson } from './parse/request';
+import { isWorkspaceBackend, type WorkspaceBackend } from './workspace/backend';
 
 const timezone = { type: 'string', description: 'Canonical IANA timezone or UTC. If omitted, workspace setting or explicitly reported UTC fallback.' };
 const disambiguation = { type: 'string', enum: ['earlier', 'later', 'reject'], description: 'One-off fold selection. Default reject; gaps always return alternatives.' };
@@ -40,7 +41,13 @@ function checked<T>(parsed: { ok: true; value: T } | { ok: false; error: Validat
   if (!parsed.ok) throw new FoundationInputError(invalidInput(parsed.error));
   return parsed.value;
 }
-export async function callFoundationTool(name: string, args: unknown, db: DB, now = new Date().toISOString()): Promise<unknown> {
+export async function callFoundationTool(
+  name: string,
+  args: unknown,
+  db: DB | WorkspaceBackend,
+  now = new Date().toISOString(),
+): Promise<unknown> {
+  if (isWorkspaceBackend(db)) return db.callFoundationTool(name, args, now);
   switch (name) {
     case 'get_capabilities': {
       const input = checked(parseSchema(CapabilitiesInputSchema, args));
@@ -70,7 +77,7 @@ export async function callFoundationTool(name: string, args: unknown, db: DB, no
   }
 }
 function json(data: unknown, status = 200) { return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }); }
-export async function handleFoundationRequest(request: Request, url: URL, db: DB): Promise<Response | null> {
+export async function handleFoundationRequest(request: Request, url: URL, db: DB | WorkspaceBackend): Promise<Response | null> {
   const route = [
     ['GET', '/api/v2/capabilities', 'get_capabilities'],
     ['POST', '/api/v2/resolve-time', 'resolve_time'],
