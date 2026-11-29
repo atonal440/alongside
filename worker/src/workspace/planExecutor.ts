@@ -1,4 +1,5 @@
 import { err, ok, type Result } from '@shared/result';
+import { CommandError } from '../domain/commands';
 import type { AppError } from '../domain/errors';
 import type { DutyRowPatch, Op, Plan, PreCheck, ProjectRowPatch, TaskRow, TaskRowPatch } from '../domain/Op';
 import type { ApplyResult } from '../storage/apply';
@@ -121,11 +122,15 @@ function runPreCheckSync(driver: SqlDriver, check: PreCheck): Result<void, AppEr
         : err({ kind: 'conflict', message: 'Planning settings revision changed.' });
     }
     case 'preference.revision': {
+      if (check.expected === null) {
+        const existing = driver.first('SELECT 1 FROM user_preferences WHERE key = ?', check.key);
+        return existing === null ? ok(undefined) : err({ kind: 'conflict', message: 'Preference revision changed.' });
+      }
       const row = driver.first<{ revision: number }>(
         `SELECT a.revision FROM user_preferences p JOIN sync_aux_versions a ON a.entity='preference' AND a.entity_key=p.key AND a.deleted_at IS NULL WHERE p.key=?`,
         check.key,
       );
-      return (row?.revision ?? null) === check.expected
+      return row?.revision === check.expected
         ? ok(undefined)
         : err({ kind: 'conflict', message: 'Preference revision changed.' });
     }
@@ -165,7 +170,9 @@ function runUpdate<Patch extends Record<string, unknown>>(
   patch: Patch,
   entity: 'task' | 'project',
 ): void {
-  const columns = allowedColumns.filter(column => Object.prototype.hasOwnProperty.call(patch, column));
+  const columns = allowedColumns.filter(
+    column => Object.prototype.hasOwnProperty.call(patch, column) && patch[column] !== undefined,
+  );
   if (columns.length === 0) return;
   const exists = runExistingRowCheckSync(driver, entity, id);
   if (!exists.ok) throw new AbortPlan(exists.error);
@@ -268,7 +275,9 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       return;
     }
     case 'duty.update': {
-      const columns = DUTY_UPDATE_COLUMNS.filter(column => Object.prototype.hasOwnProperty.call(op.patch, column));
+      const columns = DUTY_UPDATE_COLUMNS.filter(
+        column => Object.prototype.hasOwnProperty.call(op.patch, column) && op.patch[column] !== undefined,
+      );
       if (columns.length === 0) return;
       const exists = runExistingRowCheckSync(driver, 'duty', op.id);
       if (!exists.ok) throw new AbortPlan(exists.error);
@@ -419,14 +428,20 @@ function opStatementCount(op: Op): number {
     case 'duty.adopt_task':
       return 2;
     case 'duty.update':
-      return DUTY_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c)) ? 2 : 0;
+      return DUTY_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined)
+        ? 2
+        : 0;
     case 'task.update':
-      return TASK_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c)) ? 2 : 0;
+      return TASK_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined)
+        ? 2
+        : 0;
     case 'task.delete':
     case 'project.delete_empty':
       return 2;
     case 'project.update':
-      return PROJECT_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c)) ? 2 : 0;
+      return PROJECT_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined)
+        ? 2
+        : 0;
     case 'project.delete':
       return 3;
     case 'workspace.wipe':
@@ -448,6 +463,57 @@ export function countPlanStatements(plan: Plan): number {
     total += opStatementCount(op);
   }
   return total;
+}
+
+export function mapPlanFailure(
+  error: AppError,
+  options: { fallbackMessage: string; recoveryHint: string },
+): CommandError {
+  const causeMsg =
+    error.kind === 'storage' && error.cause !== undefined
+      ? error.cause instanceof Error
+        ? error.cause.message
+        : String(error.cause)
+      : '';
+  console.error('workspace applyPlanSync failed', { kind: error.kind, cause: causeMsg || undefined });
+  if (
+    causeMsg.includes('Revision exhausted') ||
+    causeMsg.includes('Sync sequence exhausted') ||
+    causeMsg.includes('Sync revision exhausted')
+  ) {
+    return new CommandError(
+      {
+        code: 'revision_exhausted',
+        path: [],
+        message: causeMsg,
+        retryable: false,
+        recoveryHint: 'Contact the administrator; do not reset any revision.',
+      },
+      409,
+    );
+  }
+  if (error.kind === 'conflict' || error.kind === 'invalid_transition' || error.kind === 'invariant_violation') {
+    return new CommandError(
+      {
+        code: 'revision_conflict',
+        path: [],
+        message: error.message,
+        retryable: false,
+        recoveryHint: 'Read current state and resubmit with a fresh command ID.',
+      },
+      409,
+    );
+  }
+  return new CommandError(
+    {
+      code: 'storage_unavailable',
+      path: [],
+      message: options.fallbackMessage,
+      retryable: true,
+      recoveryHint: options.recoveryHint,
+    },
+    503,
+  );
 }
 
 /** Execute a validated Plan inside one synchronous SQLite transaction with no statement limit. */

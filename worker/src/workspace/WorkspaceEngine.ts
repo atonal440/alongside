@@ -284,10 +284,26 @@ export class WorkspaceEngine {
       return exported.value;
     }
     if (name === 'preview_changes' && this.isLooseIntent(args)) {
-      const pinnedEnvelope = pinIntentSync(this.driver, args);
-      const pinned = parseSchema(CommandEnvelopeSchema, pinnedEnvelope);
-      if (!pinned.ok) throw new CommandError(invalidInput(pinned.error), 400);
-      return { ...(await previewChangesExec(this.driver, pinned.value, { actionLog: options.source === 'mcp' })), pinnedEnvelope };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const pinnedEnvelope = pinIntentSync(this.driver, args);
+        const pinned = parseSchema(CommandEnvelopeSchema, pinnedEnvelope);
+        if (!pinned.ok) throw new CommandError(invalidInput(pinned.error), 400);
+        try {
+          return {
+            ...(await previewChangesExec(this.driver, pinned.value, { actionLog: options.source === 'mcp' })),
+            pinnedEnvelope,
+          };
+        } catch (error) {
+          if (
+            attempt === 0 &&
+            error instanceof CommandError &&
+            (error.detail.code === 'structural_conflict' || error.detail.code === 'revision_conflict')
+          ) {
+            continue;
+          }
+          throw error;
+        }
+      }
     }
     const input = parseSchema(CommandEnvelopeSchema, args);
     if (!input.ok) throw new CommandError(invalidInput(input.error), 400);

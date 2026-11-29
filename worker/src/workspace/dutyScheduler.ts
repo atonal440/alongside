@@ -30,15 +30,17 @@ function warnOnce(id: string, message: string): void {
 export function adoptLegacyRecurrenceSync(driver: SqlDriver, now: IsoDateTime, summary: MaterializeSummary): void {
   let after = '';
   for (let page = 0; page < ADOPTION_PAGES; page += 1) {
-    const legacy = driver
-      .exec(
-        `SELECT ${TASK_SELECT} FROM tasks WHERE status='pending' AND recurrence IS NOT NULL AND duty_id IS NULL AND id > ? ORDER BY id LIMIT ?`,
-        after,
-        ADOPTIONS_PER_PAGE,
-      )
-      .map(normalizeTaskRow);
-    for (const task of legacy) {
+    const legacy = driver.exec(
+      `SELECT ${TASK_SELECT} FROM tasks WHERE status='pending' AND recurrence IS NOT NULL AND duty_id IS NULL AND id > ? ORDER BY id LIMIT ?`,
+      after,
+      ADOPTIONS_PER_PAGE,
+    );
+    let lastId: string | undefined;
+    for (const raw of legacy) {
+      if (typeof raw.id === 'string') lastId = raw.id;
       try {
+        const task = normalizeTaskRow(raw);
+        lastId = task.id;
         const adoption = adoptLegacyTaskPlan(task, now);
         if (!adoption.ok) {
           warnOnce(task.id, `legacy recurring task ${task.id} stays on the completion path: ${adoption.error}`);
@@ -58,12 +60,11 @@ export function adoptLegacyRecurrenceSync(driver: SqlDriver, now: IsoDateTime, s
         }
       } catch (cause) {
         summary.failed += 1;
-        console.error(`legacy recurring task ${task.id} threw while being adopted`, cause);
+        console.error(`legacy recurring task ${String(raw.id ?? '?')} threw while being adopted`, cause);
       }
     }
-    const last = legacy[legacy.length - 1];
-    if (legacy.length < ADOPTIONS_PER_PAGE || last === undefined) break;
-    after = last.id;
+    if (legacy.length < ADOPTIONS_PER_PAGE || lastId === undefined) break;
+    after = lastId;
   }
 }
 

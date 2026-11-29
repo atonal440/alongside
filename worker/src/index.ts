@@ -8,7 +8,7 @@ import { bearerChallenge, checkAccessToken, handleOAuthRequest, isOwnerToken, re
 import { getHarnessHtml } from './dev-harness';
 import { getAppHtml } from './app-ui';
 import { handleScheduled } from './scheduled';
-import type { WorkspaceBackend } from './workspace/backend';
+import { resolveStorageBackend, type WorkspaceBackend } from './workspace/backend';
 import { D1WorkspaceBackend } from './workspace/d1Backend';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
 import { handleMigrateD1ToDo } from './workspace/migrateD1ToDo';
@@ -130,8 +130,9 @@ export default {
         response = await handleMigrateD1ToDo(request, env);
       }
     } else {
+      const storageBackend = resolveStorageBackend(env);
       const backend: WorkspaceBackend =
-        env.STORAGE_BACKEND === 'do'
+        storageBackend === 'do'
           ? new DoWorkspaceBackend(resolveWorkspaceStub(env))
           : new D1WorkspaceBackend(new DB(env.DB));
 

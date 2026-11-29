@@ -6,7 +6,7 @@ The Alongside worker exposes a REST API used by the PWA. All endpoints require a
 
 **Auth:** `Authorization: Bearer {AUTH_TOKEN}` on every request.
 
-**CORS:** All origins allowed (`Access-Control-Allow-Origin: *`). Preflight OPTIONS requests return 204.
+**CORS:** All origins allowed (`Access-Control-Allow-Origin: *`). Preflight OPTIONS requests return 200 with allowed methods and headers.
 
 ---
 
@@ -52,7 +52,7 @@ migration or background delivery occurs through these endpoints.
 ## Client protocol and the write gate
 
 Browser clients announce themselves with `X-Alongside-Client: <name>/<protocol>` (the PWA sends
-`pwa/4`; the protocol constants live in `shared/wire/clientVersion.ts`). `GET /api/v2/capabilities`
+`pwa/6`; the protocol constants live in `shared/wire/clientVersion.ts`). `GET /api/v2/capabilities`
 reports `clientProtocol: {current, minimumWrite, minimumSyncRead}` and `features.deltaSync` / `features.reliableCommands: true`.
 
 A **write** (any non-`GET/HEAD/OPTIONS` request under `/api/`) that carries an `Origin` header but
@@ -73,8 +73,8 @@ safely write after a future contract change. CORS preflight allows the header.
 
 `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` have their own, stricter gate because a
 feed page the client cannot parse fails every pull, and stays stuck until the client is replaced. Protocol 3
-is the first to parse command-kind names in `action_log.tool_name` and protocol 4 adds `task.dates.set` and protocol 5 `task.parent.set`, so a request announcing
-`pwa/<n>` with `n` below `minimumSyncRead` (5) gets the same 426 body, **whether or not it carries
+is the first to parse command-kind names in `action_log.tool_name`, protocol 4 adds `task.dates.set`, protocol 5 adds `task.parent.set`, and protocol 6 adds `duty.*`, so a request announcing
+`pwa/<n>` with `n` below `minimumSyncRead` (6) gets the same 426 body, **whether or not it carries
 `Origin`** (browsers omit `Origin` on same-origin GETs, so an Origin check alone would let an old
 tab through if the PWA and API ever share an origin). A browser that announces nothing is treated as an
 old build only when it sends `Origin`. Scripts that announce nothing and send no `Origin`, and clients
@@ -110,6 +110,10 @@ Full field reference for the task object returned by all endpoints:
 | `defer_until` | `string` | yes | ISO 8601 timestamp; required when `defer_kind = 'until'`, otherwise null |
 | `defer_kind` | `string` | no | `none` (default), `until` (timed), or `someday` (indefinite) |
 | `focused_until` | `string` | yes | ISO 8601 timestamp; task is "focused" while now < this value. Deferred and done tasks must keep this null |
+| `duty_id` | `string` | yes | Owning duty ID (`d_*`) when materialized from a duty; paired with `occurrence_at` |
+| `occurrence_at` | `string` | yes | Scheduled occurrence timestamp (`YYYY-MM-DDTHH:MM:00Z`) for a duty instance |
+| `parent_id` | `string` | yes | Parent task ID (`t_*`) or null for top-level tasks; written by `task.parent.set` |
+| `position` | `number` | yes | Sibling sort key ascending (null sorts last, then oldest first); written by `task.parent.set` |
 | `created_at` | `string` | no | ISO 8601 datetime |
 | `updated_at` | `string` | no | ISO 8601 datetime |
 
@@ -117,16 +121,20 @@ Full field reference for the task object returned by all endpoints:
 
 ## Error Responses
 
-Legacy errors return `{ error: string }` with an appropriate HTTP status code.
+Unauthenticated/routing errors return `{ error: string }` with an appropriate HTTP status code.
 V2 errors use `{contractVersion: 2, error: {code, path, message, retryable,
 recoveryHint, ...}}`. Validation errors may also include `details`, an array of field/path issues.
 
 | Status | Meaning |
 |---|---|
+| 400 | Malformed route param, query param, or request body (`invalid_input`) |
 | 401 | Missing or invalid bearer token |
-| 403 | Invalid UI signature |
-| 404 | Resource not found |
-| 400 | Malformed route param, query param, or request body |
+| 403 | Invalid UI signature or insufficient OAuth scope |
+| 404 | Resource or retired route not found |
+| 409 | Revision conflict, structural conflict, invalid state transition, or sync reset required |
+| 413 | Atomic capacity limit exceeded (`capacity_exceeded`) |
+| 426 | Outdated browser client protocol (`upgrade_required`) |
+| 503 | Transient commit failure or `MAINTENANCE_READ_ONLY` freeze (`retryable: true`) |
 
 ---
 
@@ -152,13 +160,13 @@ Complete a task from within the iframe widget.
 
 ## Atomic capacity errors
 
-When running on the legacy D1 backend (`STORAGE_BACKEND="d1"`), mutation plans (including `POST /api/v2/restore` and its preflight) are bounded at **100 generated SQL statements**, including guards, logs, and wipe effects (`limits.atomicStatements: 100`). An oversized plan returns HTTP 413 before any write:
+When running on the legacy D1 backend (`STORAGE_BACKEND="d1"`), mutation plans (`POST /api/v2/changes`, `POST /api/v2/changes/preview`, `POST /api/v2/restore`) are bounded at **100 generated SQL statements**, including guards, logs, and wipe effects (`limits.atomicStatements: 100`). An oversized plan returns HTTP 413 before any write:
 
 ```json
-{"error":"Atomic plan requires 101 SQL statements; the limit is 100.","code":"capacity_exceeded","requiredStatements":101,"limit":100,"retryable":false,"recoveryHint":"Reduce the atomic scope. Replacement imports cannot be split into independent wipes."}
+{"contractVersion":2,"error":{"code":"capacity_exceeded","path":["document"],"message":"Atomic restore requires 101 SQL statements; the limit is 100.","retryable":false,"requiredStatements":101,"limit":100,"recoveryHint":"Reduce the atomic scope; replacement imports cannot be split into independent wipes."}}
 ```
 
-When running on Durable Objects (`STORAGE_BACKEND="do"`), plans execute inside a single synchronous SQLite transaction without a statement-count ceiling, and `GET /api/v2/capabilities` / `POST /api/v2/restore` report `limit: null` (`limits.atomicStatements: null`).
+When running on Durable Objects (`STORAGE_BACKEND="do"`), plans execute inside a single synchronous SQLite transaction without a statement-count ceiling, and `GET /api/v2/capabilities` / `POST /api/v2/restore` report `limit: null` (`limits.atomicStatements: null`). Receipt/change arrays are still capped at 10,000 change entries (`capacity_exceeded` 413 if exceeded).
 
 ## V2 planning settings and reliable commands
 
@@ -180,7 +188,8 @@ identities (including derived effects) and unique scoped refs; settings stay sta
 See [bounded mixed batches](shared/reliable-batches.md) for ordering, final-graph
 validation and atomic capacity. Supported families:
 
-- `planning.set` for workspace settings.
+- `planning.set` for workspace settings, and `preference.set` for user preferences.
+- `duty.create`, `duty.content.set`, and `duty.status.set` for recurring series (standalone).
 - `task.create`/`project.create` with stable caller IDs and structural guards;
   see [reliable creation](shared/reliable-creation.md).
 - `task.content.set`/`project.content.set` for conversational text;
@@ -247,7 +256,7 @@ the structured error includes `code`, `path`, `message`, `retryable` and a
   identity history. A changed selected project is reported as that project's
   `currentEntity`, not the proposed task. A used completion successor identity
   reports that successor with `expectedRevision: null`.
-- Creation/completion `structural_conflict includes `expectedStructuralRevision` and
+- Creation/completion `structural_conflict` includes `expectedStructuralRevision` and
   `currentEntity` with the current structural revision.
 - `command_id_conflict` reports command-ID/payload reuse; it does not provide
   current row or settings values.
@@ -264,8 +273,7 @@ values with a fresh command ID. A transient commit failure returns HTTP 503 with
 `retryable: true`; retain the command ID/payload for retry.
 
 Portable preference values restore through this same command endpoint with
-`actor: import`, a fresh ID and the destination's expected revision. V1 backup
-scope is unchanged; it excludes and preserves planning settings/receipts.
+`actor: import`, a fresh ID and the destination's expected revision.
 
 
 ## V2 entity version lookup
@@ -283,7 +291,7 @@ legacy compatibility and the transition to guarded task commands.
 
 ## V2 coherent entity read
 
-`POST /api/v2/entity` accepts a strict `{entity: "task"|"project", id}` key and
+`POST /api/v2/entity` accepts a strict `{entity: "task"|"project"|"duty", id}` key and
 rejects query parameters. Returns `{contractVersion: 2, entity, id, row,
 version, structuralRevision}` from one SQL statement. Missing/deleted rows are
 null; versions distinguish no history from tombstones. The row's ID and
@@ -298,9 +306,8 @@ for creation envelopes, project guards and conflict/replay behavior.
 consistent SQL read. Each entity has `entity`, `key`, `revision`, `deletedAt`
 and `row`; tombstones retain versions with null rows. Includes all eight current
 user-data families and provenance, excluding credentials and command receipts.
-See [workspace sync](shared/workspace-sync.md) for keys, validation, all-writer
-capture and rollout boundaries. This is bootstrap; delta pagination and offline
-queue integration follow later. Capability gates remain false during rollout.
+See [workspace sync](shared/workspace-sync.md) for keys, validation, and all-writer
+capture.
 
 ### Workspace delta pages
 
@@ -314,7 +321,6 @@ HTTP 409 `sync_reset_required` includes parsed `syncReset` diagnostics with
 reason, current cursor and retention floor. Fetch a fresh snapshot and rebase
 retained intent; a diagnostic cursor alone cannot replace lost contents.
 See [fixed-watermark delta pulls](shared/workspace-sync.md#fixed-watermark-delta-pulls).
-Broad capability gates remain false pending restore/offline integration.
 
 ### Version 2 workspace export
 
@@ -343,11 +349,11 @@ return 400. Destructive: see
 
 ### `POST /api/admin/migrate-d1-to-do`
 
-Owner-only endpoint (`Authorization: Bearer {AUTH_TOKEN}`, bypassing `MAINTENANCE_READ_ONLY` and browser client gates; non-owner or missing tokens return `401` / `403`). Accepts an optional JSON body `{ dryRun?: boolean, workspaceKey?: string }` (default `{ dryRun: false, workspaceKey: "owner:default" }`).
+Owner-only endpoint (`Authorization: Bearer {AUTH_TOKEN}`, bypassing `MAINTENANCE_READ_ONLY` and browser client gates; missing, invalid, or non-owner tokens are rejected at auth with `401` `{"error":"Unauthorized"}`). Accepts an optional strict JSON body `{ dryRun?: boolean, workspaceKey?: string }` (default `{ dryRun: false, workspaceKey: "owner:default" }`; unknown keys or malformed JSON return `400`, non-POST methods return `405`, using `{ ok: false, error: { code, message, ... } }`).
 
-- **Dry-run (`dryRun: true`):** Dumps all 16 workspace tables and returns `200` with `{ ok: true, dryRun: true, workspaceKey, source: { tableCounts, snapshotChecksum, cursor } }`.
-- **Live apply (`dryRun: false`):** Refuses with `409` unless `STORAGE_BACKEND !== "do"` (`already_on_do`) and `MAINTENANCE_READ_ONLY === "true"` (`maintenance_mode_required`). Rejects mid-dump writes with `409` `d1_changed_during_dump`. Copies raw rows, tombstones, `command_receipts`, `command_audit`, `sqlite_sequence`, and sync cursors atomically into `WorkspaceDO`, verifies 16-table row counts + cursor + canonical SHA-256 `snapshotChecksum` (`500` `verification_mismatch` on discrepancy), and returns `200` with `{ ok: true, dryRun: false, verified: true, workspaceKey, source, target }`.
+- **Dry-run (`dryRun: true`):** Batches a read snapshot of all 16 workspace tables from D1, checks for mid-dump sync-cursor changes (`409` `d1_changed_during_dump`), and returns `200` with `{ ok: true, dryRun: true, workspaceKey, source: { tableCounts, snapshotChecksum, cursor: { epoch, sequence, retentionFloor } } }`.
+- **Live apply (`dryRun: false`):** Refuses with `409` unless `STORAGE_BACKEND !== "do"` (`already_on_do`) and `MAINTENANCE_READ_ONLY === "true"` (`maintenance_mode_required`), and rejects mid-dump writes with `409` `d1_changed_during_dump`. Copies raw rows, tombstones, `command_receipts`, `command_audit`, `sqlite_sequence`, and sync cursors atomically into `WorkspaceDO`, verifies 16-table row counts + `{ epoch, sequence, retentionFloor }` cursor + `sqlite_sequence` bounds + canonical SHA-256 `snapshotChecksum` (`500` `verification_mismatch` or `migration_failed` on failure), and returns `200` with `{ ok: true, dryRun: false, verified: true, workspaceKey, source, target }`.
 
 ### Maintenance freeze (`MAINTENANCE_READ_ONLY="true"`)
 
-When `MAINTENANCE_READ_ONLY` is `"true"`, mutating routes (`POST /api/v2/changes`, `POST /api/v2/restore`, `POST /ui/complete/:id`, and mutating MCP tools) return HTTP `503` with `Retry-After: 5` and `{ contractVersion: 2, error: { code: "maintenance_read_only", retryable: true, ... } }`. Read paths (`GET /api/v2/capabilities`, `GET /api/v2/sync/snapshot`, `POST /api/v2/sync/delta`, read-only MCP tools `find`/`show_tasks`) stay available and skip lazy duty materialization so sync cursors remain frozen during migration; cron duty materialization is likewise skipped while OAuth cleanup still runs.
+When `MAINTENANCE_READ_ONLY` is `"true"`, mutating REST/UI routes (`POST /api/v2/changes`, `POST /api/v2/restore` including `mode: "preflight"`, `POST /ui/complete/:id`) return HTTP `503` with `Retry-After: 5` and top-level `{ contractVersion: 2, error: { code: "maintenance_read_only", path: [], message, retryable: true, recoveryHint } }`. Mutating MCP tools (`apply_changes`, `restore_workspace`, `add_task`, `complete_task`, `defer_task`, `update_task`, `focus_task`) return HTTP `503` with `Retry-After: 5` and a JSON-RPC 2.0 `result: { isError: true, content: [...], structuredContent: { contractVersion: 2, error: { code: "maintenance_read_only", ... } } }` payload. Read paths (`GET /api/v2/capabilities`, `GET /api/v2/sync/snapshot`, `POST /api/v2/sync/delta`, read-only MCP tools `find`/`show_tasks`/`get_workspace_snapshot`) stay available and skip lazy duty materialization so sync cursors remain frozen during migration; cron duty materialization and DO alarms are likewise skipped while OAuth cleanup still runs.

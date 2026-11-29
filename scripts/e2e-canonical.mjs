@@ -123,7 +123,11 @@ try {
   assert.equal(old.status, 426);
   assert.equal((await old.json()).error, 'upgrade_required');
   assert.equal((await probe({ Origin: 'https://old.example', 'X-Alongside-Client': 'pwa/1' })).status, 426);
-  assert.equal((await probe({ Origin: 'https://old.example' }, 'GET')).status, 200);
+  const capProbe = await probe({ Origin: 'https://old.example' }, 'GET');
+  assert.equal(capProbe.status, 200);
+  const capBody = await capProbe.json();
+  const expectedLimit = process.env.STORAGE_BACKEND === 'do' ? null : 100;
+  assert.equal(capBody.limits.atomicStatements, expectedLimit, `expected atomicStatements=${expectedLimit}`);
   assert.equal((await probe({ Origin: 'https://new.example', 'X-Alongside-Client': 'pwa/2' })).status, 200);
   assert.equal((await probe({})).status, 200);
   step('old browser writes get 426; current clients, scripts and reads pass');
@@ -158,21 +162,29 @@ try {
   assert.equal((await page.locator('body').innerText()).split(name('offline add')).length - 1 >= 1, true);
   step('offline add survives reload and flushes exactly once');
 
-  // 4. An offline edit the server then refuses is retained for review instead of vanishing.
+  // 4. An offline command the server then refuses is retained for review instead of vanishing.
   const victim = (await serverTasks()).find(t => t.title === name('online add'));
-  await page.evaluate(async ({ id }) => {
+  const victimEntity = await v2('POST', '/api/v2/entity', { entity: 'task', id: victim.id });
+  await page.evaluate(async ({ id, revision, commandId }) => {
     const open = indexedDB.open('alongside');
     const db = await new Promise((res, rej) => { open.onsuccess = () => res(open.result); open.onerror = () => rej(open.error); });
     await new Promise((res, rej) => {
       const tx = db.transaction('pending_ops', 'readwrite');
-      tx.objectStore('pending_ops').put({ op: 'task.update', taskId: id, body: { title: '' }, created_at: new Date().toISOString(), attempts: 0 });
+      tx.objectStore('pending_ops').put({
+        op: 'command',
+        commandId,
+        intent: { kind: 'task.reopen', id },
+        base: revision,
+        created_at: new Date().toISOString(),
+        attempts: 0,
+      });
       tx.oncomplete = res; tx.onerror = () => rej(tx.error);
     });
     db.close();
-  }, { id: victim.id });
+  }, { id: victim.id, revision: victimEntity.version.revision, commandId: uid('c') });
   await open();
   await waitFor('needs attention list', () => seen('Needs attention (1)'));
-  assert.ok(await seen('Edit task title'));
+  assert.ok(await seen('Reopen a task'));
   assert.ok(await seen(name('online add')), 'task keeps its server title after the refusal');
   await page.getByText('Discard').first().click();
   await waitFor('list cleared', async () => !(await seen('Needs attention')));

@@ -73,9 +73,12 @@ export function getHarnessHtml(): string {
       logEl.scrollTop = logEl.scrollHeight;
     }
 
-    function fetchTasks(statuses) {
+    function fetchTasks(statuses, limit, cursor) {
       var list = (statuses || ['pending']).filter(function(s) { return s === 'pending' || s === 'done'; });
       if (list.length === 0) list = ['pending'];
+      var args = { entity: 'task', filter: { statuses: list } };
+      if (limit !== undefined) args.limit = limit;
+      if (cursor !== undefined) args.cursor = cursor;
       return fetch(API + '/mcp', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
@@ -83,17 +86,21 @@ export function getHarnessHtml(): string {
           jsonrpc: '2.0',
           id: Date.now(),
           method: 'tools/call',
-          params: { name: 'find', arguments: { entity: 'task', filter: { statuses: list } } },
+          params: { name: 'find', arguments: args },
         }),
       }).then(function(res) {
         if (res.ok) return res.json();
         return null;
       }).then(function(body) {
-        tasks = (body && body.result && body.result.structuredContent && body.result.structuredContent.items) || [];
-        return tasks;
+        var sc = body && body.result && body.result.structuredContent;
+        if (sc && Array.isArray(sc.items)) {
+          tasks = sc.items;
+          return sc;
+        }
+        return { items: [], nextCursor: null };
       }).catch(function(e) {
         log('in', 'ERROR fetching tasks: ' + e.message);
-        return tasks;
+        return { items: tasks, nextCursor: null };
       });
     }
 
@@ -108,13 +115,16 @@ export function getHarnessHtml(): string {
           params: { name: 'complete_task', arguments: { task_id: taskId } },
         }),
       }).then(function(res) {
-        if (res.ok) return res.json();
-        return null;
-      }).then(function(body) {
-        return body && body.result && !body.result.isError ? body.result.structuredContent : null;
+        return res.json().catch(function() { return null; }).then(function(body) {
+          if (body && body.result) return body.result;
+          return {
+            isError: true,
+            content: [{ type: 'text', text: (body && body.error && body.error.message) || ('HTTP ' + res.status) }],
+          };
+        });
       }).catch(function(e) {
         log('in', 'ERROR completing task: ' + e.message);
-        return null;
+        return { isError: true, content: [{ type: 'text', text: e.message }] };
       });
     }
 
@@ -162,24 +172,22 @@ export function getHarnessHtml(): string {
           log('in', 'tools/call: ' + name);
 
           if (name === 'find') {
-            fetchTasks(args.filter && args.filter.statuses).then(function(t) {
+            fetchTasks(args.filter && args.filter.statuses, args.limit, args.cursor).then(function(sc) {
+              var items = (sc && sc.items) || [];
               frame.contentWindow.postMessage({
                 jsonrpc: '2.0', id: msg.id,
                 result: {
-                  content: [{ type: 'text', text: JSON.stringify({ items: t }) }],
-                  structuredContent: { items: t },
+                  content: [{ type: 'text', text: JSON.stringify(sc) }],
+                  structuredContent: sc,
                 },
               }, '*');
-              log('out', 'find result (' + t.length + ' tasks)');
+              log('out', 'find result (' + items.length + ' tasks)');
             });
           } else if (name === 'complete_task') {
-            completeTask(args.task_id).then(function(result) {
+            completeTask(args.task_id).then(function(mcpResult) {
               frame.contentWindow.postMessage({
                 jsonrpc: '2.0', id: msg.id,
-                result: {
-                  content: [{ type: 'text', text: JSON.stringify(result) }],
-                  structuredContent: result,
-                },
+                result: mcpResult,
               }, '*');
               log('out', 'complete_task result');
             });

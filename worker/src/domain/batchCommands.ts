@@ -396,6 +396,17 @@ function finalizeBatchPlan(
     else
       throw new Error('Unsupported mixed-batch assertion.');
   }
+  if (changes.length > 10_000) {
+    throw new CommandError({
+      code: 'capacity_exceeded',
+      path: ['commands'],
+      message: `Atomic batch produces ${changes.length} changes; the receipt limit is 10000.`,
+      retryable: false,
+      requiredStatements: changes.length,
+      limit: 10_000,
+      recoveryHint: 'Split the batch into smaller commits; the combined diff exceeds the receipt schema limit.',
+    }, 413);
+  }
   const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, batch: true, ...(composed ? { commandChanges } : { changeGroups: groups }), applied: true, changes, refs, warnings: [] };
   // Edge removals run before additions; endpoint/project creation keeps declared order.
   const merged = composed ? composeOps(mutations) : mutations;

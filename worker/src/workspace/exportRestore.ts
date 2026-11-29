@@ -21,7 +21,7 @@ import {
   WORKSPACE_TRIGGER_STATEMENTS,
   type WorkspaceTableName,
 } from './migrations';
-import { applyPlanSync, countPlanStatements } from './planExecutor';
+import { applyPlanSync, countPlanStatements, mapPlanFailure } from './planExecutor';
 import type { SqlDriver } from './sqlDriver';
 import { readSyncCursorSync, readWorkspaceSnapshotSync } from './syncStore';
 
@@ -63,6 +63,7 @@ export interface MigrationVerification {
   tableCounts: Record<WorkspaceTableName, number>;
   snapshotChecksum: string;
   cursor: { epoch: number; sequence: number; retentionFloor: number };
+  sequences: Record<WorkspaceSequenceTable, number>;
 }
 
 function readRestoreBaselineSync(driver: SqlDriver): {
@@ -145,16 +146,10 @@ export function restoreWorkspaceSync(driver: SqlDriver, input: WorkspaceRestoreI
       const applied = applyPlanSync(driver, plan.value);
       if (!applied.ok) {
         if (applied.error.kind === 'conflict') throw restoreCursorConflict(readRestoreBaselineSync(driver).cursor);
-        throw new CommandError(
-          {
-            code: 'storage_unavailable',
-            path: [],
-            message: 'The restore could not be committed. Nothing was changed.',
-            retryable: true,
-            recoveryHint: 'Run preflight again with the current cursor, then retry apply.',
-          },
-          503,
-        );
+        throw mapPlanFailure(applied.error, {
+          fallbackMessage: 'The restore could not be committed. Nothing was changed.',
+          recoveryHint: 'Run preflight again with the current cursor, then retry apply.',
+        });
       }
       resultingCursor = { epoch: baseline.cursor.epoch + 1, sequence: baseline.cursor.sequence };
     }
@@ -179,12 +174,33 @@ export async function workspaceSnapshotChecksum(snapshot: WorkspaceSnapshot): Pr
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function readSequenceMapSync(driver: SqlDriver): Record<WorkspaceSequenceTable, number> {
+  const sequences: Record<WorkspaceSequenceTable, number> = {
+    action_log: 0,
+    change_feed: 0,
+    sync_feed: 0,
+  };
+  const hasSeq =
+    driver.first("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'") !== null;
+  if (!hasSeq) return sequences;
+  const rows = driver.exec<{ name: WorkspaceSequenceTable; seq: number }>(
+    "SELECT name, seq FROM sqlite_sequence WHERE name IN ('action_log', 'change_feed', 'sync_feed')",
+  );
+  for (const row of rows) {
+    if (row.name in sequences) {
+      sequences[row.name] = typeof row.seq === 'number' && Number.isSafeInteger(row.seq) ? row.seq : 0;
+    }
+  }
+  return sequences;
+}
+
 export async function getMigrationVerificationSync(driver: SqlDriver): Promise<MigrationVerification> {
   const snapshot = readWorkspaceSnapshotSync(driver);
   const tableCounts = readTableCountsSync(driver);
   const cursor = readSyncCursorSync(driver);
+  const sequences = readSequenceMapSync(driver);
   const snapshotChecksum = await workspaceSnapshotChecksum(snapshot);
-  return { tableCounts, snapshotChecksum, cursor };
+  return { tableCounts, snapshotChecksum, cursor, sequences };
 }
 
 /**
@@ -211,7 +227,7 @@ export function importRawD1DumpSync(
       const placeholders = columns.map(() => '?').join(',');
       const sql = `INSERT INTO ${table} (${columns.join(',')}) VALUES (${placeholders})`;
       for (const row of rows) {
-        driver.run(sql, ...columns.map(col => (col in row ? row[col] : null)));
+        driver.run(sql, ...columns.map(col => row[col] ?? null));
       }
     }
     driver.run('INSERT OR IGNORE INTO workspace_versions (id, structural_revision) VALUES (1, 0)');
@@ -224,7 +240,8 @@ export function importRawD1DumpSync(
       for (const table of SEQUENCE_TABLES) {
         const pk = table === 'sync_feed' || table === 'change_feed' ? 'seq' : 'id';
         const maxRow = driver.first<{ m: number | null }>(`SELECT MAX(${pk}) AS m FROM ${table}`)?.m ?? 0;
-        const dumpSeq = dump.sequences[table] ?? 0;
+        const rawSeq = dump.sequences?.[table];
+        const dumpSeq = typeof rawSeq === 'number' && Number.isSafeInteger(rawSeq) && rawSeq > 0 ? rawSeq : 0;
         const target = Math.max(dumpSeq, maxRow, table === 'sync_feed' ? watermark : 0);
         driver.run('DELETE FROM sqlite_sequence WHERE name = ?', table);
         if (target > 0) {

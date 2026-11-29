@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DB } from '../../src/db';
-import { handleMcpRequest } from '../../src/mcp';
+import { handleScheduled } from '../../src/scheduled';
+import { signUrl } from '../../src/sign';
 import worker, { type Env } from '../../src/index';
 import { getMigrationVerificationSync, importRawD1DumpSync } from '../../src/workspace/exportRestore';
 import { applyWorkspaceMigrations } from '../../src/workspace/migrations';
@@ -119,11 +120,23 @@ describe('Option B D1 -> DO migration and maintenance read-only mode', () => {
     const nodeDriver = new NodeSqlDriver();
     applyWorkspaceMigrations(nodeDriver);
     importRawD1DumpSync(nodeDriver, d1Dump.dump);
+    // Re-running importRawD1DumpSync must be idempotent
+    importRawD1DumpSync(nodeDriver, d1Dump.dump);
     const verified = await getMigrationVerificationSync(nodeDriver);
 
     expect(verified.tableCounts).toEqual(d1Dump.tableCounts);
     expect(verified.snapshotChecksum).toBe(d1Dump.snapshotChecksum);
     expect(verified.cursor).toEqual(d1Dump.afterCursor);
+    expect(verified.sequences.sync_feed).toBeGreaterThanOrEqual(d1Dump.afterCursor.sequence);
+
+    // Empty D1 dump also imports cleanly
+    const { d1: emptyD1 } = sqliteD1('fresh');
+    const emptyDump = await dumpD1Workspace(emptyD1);
+    const emptyDriver = new NodeSqlDriver();
+    applyWorkspaceMigrations(emptyDriver);
+    importRawD1DumpSync(emptyDriver, emptyDump.dump);
+    const emptyVerified = await getMigrationVerificationSync(emptyDriver);
+    expect(emptyVerified.snapshotChecksum).toBe(emptyDump.snapshotChecksum);
 
     // Tombstone preserved in entity_versions
     expect(
@@ -177,6 +190,24 @@ describe('Option B D1 -> DO migration and maintenance read-only mode', () => {
       baseEnv,
     );
     expect(unauth.status).toBe(401);
+
+    // Typo keys (e.g. dry_run) must be rejected cleanly with 400 rather than running live wipe
+    const typoBody = await worker.fetch(
+      authedRequest('https://example.com/api/admin/migrate-d1-to-do', {
+        method: 'POST',
+        body: JSON.stringify({ dry_run: true }),
+      }),
+      baseEnv,
+    );
+    expect(typoBody.status).toBe(400);
+    expect((await typoBody.json<{ error: { code: string } }>()).error.code).toBe('invalid_input');
+
+    // Non-owner / OAuth-shaped token fails before admin handler (401)
+    const oauthRes = await worker.fetch(
+      authedRequest('https://example.com/api/admin/migrate-d1-to-do', { method: 'POST', body: '{}' }, 'alo_at_fake'),
+      baseEnv,
+    );
+    expect(oauthRes.status).toBe(401);
 
     // Live apply without MAINTENANCE_READ_ONLY="true" -> 409
     const notFrozen = await worker.fetch(
@@ -280,17 +311,43 @@ describe('Option B D1 -> DO migration and maintenance read-only mode', () => {
     const snapBody = await snapRead.json<{ cursor: { epoch: number; sequence: number } }>();
     expect(snapBody.cursor).toEqual(cursorBeforeFreeze);
 
-    const mcpFind = await handleMcpRequest(
+    const mcpFind = await worker.fetch(
       authedRequest('https://example.com/mcp', {
         method: 'POST',
-        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'find', arguments: {} } }),
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'find', arguments: { entity: 'task' } },
+        }),
       }),
-      db,
       frozenEnv,
-      'default',
-      { readOnly: true },
     );
     expect(mcpFind.status).toBe(200);
+    const mcpFindBody = await mcpFind.json<{ result: { isError?: boolean } }>();
+    expect(mcpFindBody.result.isError).not.toBe(true);
+
+    const mcpAdminMutate = await worker.fetch(
+      authedRequest('https://example.com/mcp/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'restore_workspace', arguments: {} },
+        }),
+      }),
+      frozenEnv,
+    );
+    expect(mcpAdminMutate.status).toBe(503);
+    expect(mcpAdminMutate.headers.get('Retry-After')).toBe('5');
+
+    const signedUiUrl = await signUrl('https://example.com', '/ui/complete/t_any01', 'owner-secret');
+    const uiComplete = await worker.fetch(new Request(signedUiUrl, { method: 'POST' }), frozenEnv);
+    expect(uiComplete.status).toBe(503);
+    expect(uiComplete.headers.get('Retry-After')).toBe('5');
+
+    await handleScheduled(frozenEnv);
 
     const cursorAfterReads = (await db.getWorkspaceSnapshot()).cursor;
     expect(cursorAfterReads).toEqual(cursorBeforeFreeze);

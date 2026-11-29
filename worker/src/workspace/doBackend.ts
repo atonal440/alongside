@@ -29,7 +29,7 @@ export class DoWorkspaceBackend implements WorkspaceBackend {
   constructor(readonly stub: DurableObjectStub<WorkspaceDO>) {}
 
   async callFoundationTool(name: string, args: unknown, now?: string): Promise<unknown> {
-    return unwrapRpcJson(await this.stub.rpcFoundationTool(name, JSON.stringify(args), now));
+    return unwrapRpcJson(await this.stub.rpcFoundationTool(name, JSON.stringify({ args }), now));
   }
 
   async callCommandTool(
@@ -38,7 +38,7 @@ export class DoWorkspaceBackend implements WorkspaceBackend {
     options: { source?: 'mcp' | 'rest'; readOnly?: boolean } = {},
   ): Promise<unknown> {
     return unwrapRpcJson(
-      await this.stub.rpcCommandTool(name, JSON.stringify(args), options.source ?? 'rest', options.readOnly ?? false),
+      await this.stub.rpcCommandTool(name, JSON.stringify({ args }), options.source ?? 'rest', options.readOnly ?? false),
     );
   }
 
@@ -47,7 +47,7 @@ export class DoWorkspaceBackend implements WorkspaceBackend {
     args: Record<string, unknown>,
     options: { readOnly?: boolean } = {},
   ): Promise<unknown> {
-    return unwrapRpcJson(await this.stub.rpcMcpTool(name, JSON.stringify(args), options.readOnly ?? false));
+    return unwrapRpcJson(await this.stub.rpcMcpTool(name, JSON.stringify({ args }), options.readOnly ?? false));
   }
 
   async getUiFocusedTasks(): Promise<Task[]> {

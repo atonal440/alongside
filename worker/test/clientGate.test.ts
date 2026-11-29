@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkClientGate, checkSyncReadGate } from '../src/clientGate';
 import { MIN_SYNC_READ_PROTOCOL, MIN_WRITE_PROTOCOL, parseClientAnnouncement } from '@shared/wire/clientVersion';
 
-const req = (method: string, headers: Record<string, string> = {}) => new Request('https://alongside.test/api/tasks', { method, headers });
+const req = (method: string, headers: Record<string, string> = {}) => new Request('https://alongside.test/api/v2/changes', { method, headers });
 
 describe('client protocol gate', () => {
   it('parses announcements strictly', () => {
@@ -67,7 +67,7 @@ describe('sync read gate', () => {
     expect(gate('/api/v2/sync/snapshot', 'GET', { 'X-Alongside-Client': `pwa/${MIN_SYNC_READ_PROTOCOL}`, Origin: 'https://app.test' })).toBeNull();
     expect(gate('/api/v2/sync/delta', 'POST', { 'X-Alongside-Client': `pwa/${MIN_SYNC_READ_PROTOCOL + 4}` })).toBeNull();
     expect(gate('/api/v2/sync/snapshot', 'GET', { 'X-Alongside-Client': 'cli/1' })).toBeNull();
-    expect(gate('/api/tasks', 'GET', { 'X-Alongside-Client': 'pwa/2', Origin: 'https://app.test' })).toBeNull();
+    expect(gate('/api/v2/capabilities', 'GET', { 'X-Alongside-Client': 'pwa/2', Origin: 'https://app.test' })).toBeNull();
     expect(gate('/api/v2/entity', 'POST', { 'X-Alongside-Client': 'pwa/2' })).toBeNull();
     expect(gate('/api/v2/sync/snapshot', 'OPTIONS', { 'X-Alongside-Client': 'pwa/2' })).toBeNull();
   });

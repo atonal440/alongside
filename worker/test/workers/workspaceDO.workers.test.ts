@@ -88,10 +88,20 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     const replayed = await backend.callCommandTool('apply_changes', createParent);
     expect(replayed).toEqual(applied);
 
+    // undefined args survive DO RPC without SyntaxError and match D1's FoundationInputError
+    await expect(backend.callFoundationTool('get_capabilities', undefined)).rejects.toBeInstanceOf(
+      FoundationInputError,
+    );
+    await expect(backend.callFoundationTool('get_capabilities', undefined)).rejects.toMatchObject({
+      detail: { code: 'invalid_input' },
+    });
+
     // CommandError (409 command_id_conflict) survives DO RPC
     await expect(
       backend.callCommandTool('apply_changes', {
-        ...createParent,
+        contractVersion: 2,
+        commandId: 'c_doCreate01',
+        actor: 'user',
         commands: [
           {
             kind: 'task.create',
@@ -102,15 +112,17 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
           },
         ],
       }),
-    ).rejects.toBeInstanceOf(CommandError);
+    ).rejects.toMatchObject({ status: 409, detail: { code: 'command_id_conflict' } });
 
-    // FoundationInputError survives DO RPC
-    await expect(backend.callFoundationTool('resolve_time', { kind: 'wall_time' })).rejects.toBeInstanceOf(
-      FoundationInputError,
-    );
+    // FoundationInputError survives DO RPC with exact detail.code
+    await expect(backend.callFoundationTool('resolve_time', { kind: 'wall_time' })).rejects.toMatchObject({
+      detail: { code: 'invalid_input' },
+    });
 
-    // DomainOperationError survives DO RPC when completing parent with open child
-    await expect(backend.completeUiTask('t_doParent1')).rejects.toBeInstanceOf(DomainOperationError);
+    // DomainOperationError survives DO RPC with exact appError.kind when completing parent with open child
+    await expect(backend.completeUiTask('t_doParent1')).rejects.toMatchObject({
+      appError: { kind: 'invalid_transition' },
+    });
   });
 
   it('rolls back failed batches atomically and supports 160-task uncapped restore_workspace', async () => {
@@ -261,10 +273,33 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     const ran = await runDurableObjectAlarm(stub);
     expect(ran).toBe(true);
 
-    const found = (await backend.callMcpTool('find', { entity: 'task' })) as {
+    // readOnly=true guarantees `find` does NOT lazily materialize; the spawned instance must come from alarm().
+    const found = (await backend.callMcpTool('find', { entity: 'task' }, { readOnly: true })) as {
       items: Array<{ title: string; duty_id: string | null }>;
     };
     expect(found.items.some(t => t.title === 'Alarmed duty' && t.duty_id === 'd_alarm01')).toBe(true);
+
+    // Alarm was rescheduled into the future for tomorrow's occurrence
+    const nextAlarm = await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm());
+    expect(nextAlarm).not.toBeNull();
+    expect(nextAlarm!).toBeGreaterThan(Date.now());
+
+    // Ending the duty clears the scheduled alarm
+    await backend.callCommandTool('apply_changes', {
+      contractVersion: 2,
+      commandId: 'c_doDutyEnd1',
+      actor: 'user',
+      commands: [
+        {
+          kind: 'duty.status.set',
+          id: 'd_alarm01',
+          expectedRevision: 2,
+          status: 'ended',
+        },
+      ],
+    });
+    const clearedAlarm = await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm());
+    expect(clearedAlarm).toBeNull();
   });
 
   it('migrates populated D1 -> DO via /api/admin/migrate-d1-to-do and serves subsequent traffic on DO', async () => {

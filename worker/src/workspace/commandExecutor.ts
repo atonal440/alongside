@@ -29,7 +29,7 @@ import { isDutyCommand, planDutyCommand } from '../domain/dutyCommands';
 import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
 import type { Op, Plan } from '../domain/Op';
 import { invalidInput } from '../domain/temporalFoundation';
-import { applyPlanSync, countPlanStatements } from './planExecutor';
+import { applyPlanSync, countPlanStatements, mapPlanFailure } from './planExecutor';
 import { getTaskSync } from './queryService';
 import {
   readChildrenSync,
@@ -256,16 +256,10 @@ export async function applyChangesExec(
     const plan = options.actionLog ? withActionLogSync(driver, planned.plan, input, planned.result, clock) : planned.plan;
     const applied = applyPlanSync(driver, plan);
     if (!applied.ok) {
-      throw new CommandError(
-        {
-          code: 'storage_unavailable',
-          path: [],
-          message: 'The command could not be committed.',
-          retryable: true,
-          recoveryHint: 'Keep this command ID and payload; retry after the service recovers. No partial command was committed.',
-        },
-        503,
-      );
+      throw mapPlanFailure(applied.error, {
+        fallbackMessage: 'The command could not be committed.',
+        recoveryHint: 'Keep this command ID and payload; retry after the service recovers. No partial command was committed.',
+      });
     }
     return planned.result;
   });
@@ -775,12 +769,9 @@ export async function executeToolVerbSync(
       if (draft.log) ops.push(logOp(draft.log, clock));
       const applied = applyPlanSync(driver, { assertions: draft.guards, ops });
       if (!applied.ok) {
-        throw new CommandError({
-          code: 'revision_conflict',
-          path: [],
-          message: 'State changed while the call was being classified.',
-          retryable: true,
-          recoveryHint: 'Repeat the call; it is re-evaluated against current state.',
+        throw mapPlanFailure(applied.error, {
+          fallbackMessage: 'The command receipt could not be committed.',
+          recoveryHint: 'Keep this command ID and arguments; retry after the service recovers.',
         });
       }
       return draft.response;
@@ -803,16 +794,10 @@ export async function executeToolVerbSync(
     if (log) ops.push(logOp(log, clock));
     const applied = applyPlanSync(driver, { ...planned.plan, ops });
     if (!applied.ok) {
-      throw new CommandError(
-        {
-          code: 'storage_unavailable',
-          path: [],
-          message: 'The command could not be committed.',
-          retryable: true,
-          recoveryHint: 'Keep this command ID and arguments; retry after the service recovers. No partial command was committed.',
-        },
-        503,
-      );
+      throw mapPlanFailure(applied.error, {
+        fallbackMessage: 'The command could not be committed.',
+        recoveryHint: 'Keep this command ID and arguments; retry after the service recovers. No partial command was committed.',
+      });
     }
     return response;
   });

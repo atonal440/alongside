@@ -1,6 +1,7 @@
 import { DB } from './db';
 import type { Env } from './index';
 import { purgeExpiredOAuth } from './oauth';
+import { resolveStorageBackend } from './workspace/backend';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
 
 /** The cron entry point: creates the instances due duties owe while no client is connected, then purges expired OAuth rows. Never throws. */
@@ -9,8 +10,9 @@ export async function handleScheduled(env: Env): Promise<void> {
     console.log('scheduled duty materialization skipped: MAINTENANCE_READ_ONLY=true');
   } else {
     try {
+      const storageBackend = resolveStorageBackend(env);
       const summary =
-        env.STORAGE_BACKEND === 'do'
+        storageBackend === 'do'
           ? await new DoWorkspaceBackend(resolveWorkspaceStub(env)).materializeDueDuties()
           : await new DB(env.DB).materializeDueDuties();
       if (summary.duties > 0 || summary.failed > 0) {

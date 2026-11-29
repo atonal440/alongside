@@ -137,102 +137,71 @@ export function readLinkContextSync(driver: SqlDriver, key: LinkKey): LinkPlanni
   };
 }
 
-const fields = (columns: string[], alias: string) => columns.map(column => `'${column}',${alias}.${column}`).join(',');
-
 /** Unbounded deletion context: reads every cascaded link or detached member inside one transactionSync. */
 export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): DeleteContext {
-  const task = key.entity === 'task';
-  const table = task ? 'tasks' : 'projects';
-  const affected = task
-    ? 'SELECT * FROM task_links WHERE from_task_id=? OR to_task_id=? ORDER BY from_task_id,to_task_id,link_type'
-    : 'SELECT * FROM tasks WHERE project_id=? ORDER BY id';
-  const effectJson = task
-    ? `json_object('from',a.from_task_id,'to',a.to_task_id,'linkType',a.link_type,'revision',e.revision,'deletedAt',e.deleted_at)`
-    : `json_object('id',a.id,'revision',e.revision,'deletedAt',e.deleted_at,'row',json_object(${fields(TASK_COLUMNS, 'a')}))`;
-  const effectIdentity = task ? 'json_array(a.from_task_id,a.to_task_id,a.link_type)' : 'a.id';
-  const params = task ? [key.id, key.id, key.id, key.entity, key.id] : [key.id, key.id, key.entity, key.id];
-  const stored = driver.first<{
-    structural_revision: number;
-    revision: number | null;
-    deleted_at: string | null;
-    row_json: string | null;
-    affected_count: number;
-    effects_json: string;
-    duty_references: number;
-  }>(
-    `WITH affected AS (${affected})
-     SELECT w.structural_revision,e.revision,e.deleted_at,
-       (SELECT json_object(${fields(task ? TASK_COLUMNS : PROJECT_COLUMNS, 'r')}) FROM ${table} r WHERE r.id=?) AS row_json,
-       (SELECT COUNT(*) FROM affected) AS affected_count,
-       (SELECT json_group_array(${effectJson}) FROM affected a LEFT JOIN entity_versions e ON e.entity='${task ? 'link' : 'task'}' AND e.entity_key=${effectIdentity}) AS effects_json,
-       ${task ? '0' : '(SELECT EXISTS(SELECT 1 FROM duties WHERE project_id=e.entity_key))'} AS duty_references
-     FROM workspace_versions w LEFT JOIN entity_versions e ON e.entity=? AND e.entity_key=? WHERE w.id=1`,
-    ...params,
-  );
-  if (!stored || !Number.isSafeInteger(stored.affected_count) || stored.affected_count < 0) {
-    throw new Error('Invalid deletion context.');
-  }
+  const current = readEntitySnapshotSync(driver, key);
   const normalizeTask = (row: Record<string, unknown>) => {
     if (![null, 0, 1].includes(row.due_all_day as number | null)) throw new Error('Invalid stored all-day marker.');
     return { ...row, due_all_day: row.due_all_day === null ? null : row.due_all_day === 1 };
   };
-  const snapshot = (
-    selected: EntityReadKey,
-    row: Record<string, unknown> | null,
-    revision: number | null,
-    deletedAt: string | null,
-  ) => {
+  if (key.entity === 'task') {
+    const rows = driver.exec<{
+      from_task_id: string;
+      to_task_id: string;
+      link_type: string;
+      revision: number | null;
+      deleted_at: string | null;
+    }>(
+      `SELECT l.from_task_id, l.to_task_id, l.link_type, e.revision, e.deleted_at
+       FROM task_links l
+       LEFT JOIN entity_versions e ON e.entity=? AND e.entity_key=json_array(l.from_task_id,l.to_task_id,l.link_type)
+       WHERE l.from_task_id=? OR l.to_task_id=?
+       ORDER BY l.from_task_id, l.to_task_id, l.link_type`,
+      'link',
+      key.id,
+      key.id,
+    );
+    const links: LinkSnapshot[] = rows.map(row => {
+      const parsed = parseLinkSnapshot({
+        contractVersion: 2,
+        key: { entity: 'link', from: row.from_task_id, to: row.to_task_id, linkType: row.link_type },
+        row: { from_task_id: row.from_task_id, to_task_id: row.to_task_id, link_type: row.link_type },
+        structuralRevision: current.structuralRevision,
+        version: row.revision === null ? null : { revision: row.revision, deletedAt: row.deleted_at },
+      });
+      if (!parsed.ok) throw new Error('Invalid cascaded link snapshot.');
+      return parsed.value;
+    });
+    return { current, affectedCount: rows.length, members: [], links, hasDutyReferences: false };
+  }
+
+  const rows = driver.exec<Record<string, unknown>>(
+    `SELECT ${TASK_COLUMNS.map(column => `t.${column}`).join(', ')}, e.revision AS _rev, e.deleted_at AS _del
+     FROM tasks t
+     LEFT JOIN entity_versions e ON e.entity=? AND e.entity_key=t.id
+     WHERE t.project_id=?
+     ORDER BY t.id`,
+    'task',
+    key.id,
+  );
+  const members: EntitySnapshot[] = rows.map(row => {
+    const { _rev, _del, ...taskRow } = row;
+    const revision = _rev as number | null;
+    const deletedAt = _del as string | null;
     const parsed = parseEntitySnapshot({
       contractVersion: 2,
-      ...selected,
-      row: row === null ? null : selected.entity === 'task' ? normalizeTask(row) : row,
-      structuralRevision: stored.structural_revision,
+      entity: 'task',
+      id: taskRow.id as Extract<EntityReadKey, { entity: 'task' }>['id'],
+      row: normalizeTask(taskRow),
+      structuralRevision: current.structuralRevision,
       version: revision === null ? null : { revision, deletedAt },
     });
     if (!parsed.ok) throw new Error('Invalid stored deletion image.');
     return parsed.value;
-  };
-  const current = snapshot(
-    key,
-    stored.row_json === null ? null : (JSON.parse(stored.row_json) as Record<string, unknown>),
-    stored.revision,
-    stored.deleted_at,
-  );
-  const effects = JSON.parse(stored.effects_json) as Array<{
-    id: EntityReadKey['id'];
-    from: LinkSnapshot['key']['from'];
-    to: LinkSnapshot['key']['to'];
-    linkType: LinkSnapshot['key']['linkType'];
-    revision: number;
-    deletedAt: string | null;
-    row: Record<string, unknown>;
-  }>;
-  const links: LinkSnapshot[] = [];
-  const members: EntitySnapshot[] = [];
-  for (const effect of effects) {
-    if (task) {
-      const parsed = parseLinkSnapshot({
-        contractVersion: 2,
-        key: { entity: 'link', from: effect.from, to: effect.to, linkType: effect.linkType },
-        row: { from_task_id: effect.from, to_task_id: effect.to, link_type: effect.linkType },
-        structuralRevision: stored.structural_revision,
-        version: { revision: effect.revision, deletedAt: effect.deletedAt },
-      });
-      if (!parsed.ok) throw new Error('Invalid cascaded link snapshot.');
-      links.push(parsed.value);
-    } else {
-      members.push(
-        snapshot(
-          { entity: 'task', id: effect.id as Extract<EntityReadKey, { entity: 'task' }>['id'] },
-          effect.row,
-          effect.revision,
-          effect.deletedAt,
-        ),
-      );
-    }
-  }
-  if (stored.duty_references !== 0 && stored.duty_references !== 1) throw new Error('Invalid duty-reference flag.');
-  return { current, affectedCount: stored.affected_count, members, links, hasDutyReferences: stored.duty_references === 1 };
+  });
+  const dutyRow = driver.first<{ n: number }>('SELECT EXISTS(SELECT 1 FROM duties WHERE project_id=?) AS n', key.id);
+  if (dutyRow?.n !== 0 && dutyRow?.n !== 1) throw new Error('Invalid duty-reference flag.');
+  return { current, affectedCount: rows.length, members, links: [], hasDutyReferences: dutyRow.n === 1 };
 }
 
 export function readChildrenSync(driver: SqlDriver, ids: string[]): ChildState[] {
@@ -304,13 +273,35 @@ export function validateBatchGraphSync(
   changes: ChangesResult['changes'],
   expected: Revision,
 ): void {
+  const linkChanges = changes.filter(c => c.entity === 'link');
+  const addsBlocks = linkChanges.some(c => 'row' in c.after && c.after.row.link_type === 'blocks');
+  if (!addsBlocks) {
+    const row = driver.first<{ structural_revision: number }>('SELECT structural_revision FROM workspace_versions WHERE id=1');
+    if (!row) throw new Error('Workspace singleton is missing.');
+    if (row.structural_revision !== expected) {
+      throw new CommandError({
+        code: 'structural_conflict',
+        path: ['expectedStructuralRevision'],
+        message: 'Workspace changed while validating the final graph.',
+        retryable: false,
+        expectedStructuralRevision: expected,
+        recoveryHint: 'Retain the entire batch and explicitly rebase after inspecting current state.',
+      });
+    }
+    return;
+  }
+  const minimalLinks = linkChanges.map(c => ({
+    entity: 'link',
+    id: c.id,
+    after: 'deleted' in c.after ? { deleted: true } : { row: c.after.row },
+  }));
   const row = driver.first<{ structural_revision: number; has_cycle: number }>(
     `WITH RECURSIVE input AS (SELECT value FROM json_each(?)),
      additions AS (SELECT json_extract(value,'$.after.row.from_task_id') AS from_id,json_extract(value,'$.after.row.to_task_id') AS to_id FROM input WHERE json_extract(value,'$.entity')='link' AND json_extract(value,'$.after.row.link_type')='blocks'),
      edges AS (SELECT from_task_id AS from_id,to_task_id AS to_id FROM task_links WHERE link_type='blocks' AND NOT EXISTS(SELECT 1 FROM input WHERE json_extract(value,'$.entity')='link' AND json_extract(value,'$.after.deleted')=1 AND json_extract(value,'$.id')=json_array(from_task_id,to_task_id,link_type)) UNION SELECT from_id,to_id FROM additions),
      reachable(origin,id) AS (SELECT from_id,to_id FROM additions UNION SELECT r.origin,e.to_id FROM reachable r JOIN edges e ON e.from_id=r.id)
      SELECT structural_revision,EXISTS(SELECT 1 FROM reachable WHERE origin=id) AS has_cycle FROM workspace_versions WHERE id=1`,
-    JSON.stringify(changes),
+    JSON.stringify(minimalLinks),
   );
   if (!row) throw new Error('Workspace singleton is missing.');
   if (row.structural_revision !== expected) {

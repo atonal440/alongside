@@ -265,14 +265,14 @@ describe('token endpoint', () => {
     const { call } = setup();
     const { tokens } = await connect(call);
     expect((await mcpList(call, tokens.access_token)).status).toBe(200);
-    expect((await call('/api/tasks', { headers: { Authorization: `Bearer ${tokens.access_token}` } })).status).toBe(401);
+    expect((await call('/api/v2/capabilities', { headers: { Authorization: `Bearer ${tokens.access_token}` } })).status).toBe(401);
     expect((await mcpList(call, 'alo_at_unknown')).status).toBe(401);
   });
 
   it('still accepts the owner token everywhere', async () => {
     const { call } = setup();
     expect((await mcpList(call, OWNER)).status).toBe(200);
-    expect((await call('/api/tasks', { headers: { Authorization: `Bearer ${OWNER}` } })).status).not.toBe(401);
+    expect((await call('/api/v2/capabilities', { headers: { Authorization: `Bearer ${OWNER}` } })).status).toBe(200);
   });
 
   it('redeems a code once, and only with the matching verifier and redirect', async () => {

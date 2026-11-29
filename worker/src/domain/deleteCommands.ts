@@ -6,6 +6,8 @@ import type { DeleteContext } from '../storage/deletion';
 import { CommandError, entityCommandConflict, type ChildState } from './commands';
 import { taskFromRow } from './task';
 
+export const MAX_RESULT_CHANGES = 10_000;
+
 export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext, children: ChildState[], hash: string, now: EventInstant, options: { maxStatements?: number | null } = { maxStatements: 100 }): {plan:Plan;result:ChangesResult} {
   const command = input.commands[0]!;
   if (command.kind !== 'task.delete' && command.kind !== 'project.delete') throw new Error('Expected deletion command.');
@@ -17,7 +19,7 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
   if (context.hasDutyReferences) throw new CommandError({code:'invalid_transition',path:['commands','0'],message:'This project still owns duties.',retryable:false,currentEntity:current,recoveryHint:'Retain intent; inspect duty ownership. Reliable duty reassignment is required before project deletion.'});
   // Count every guard, mutation and feed image before expanding an atomic plan.
   const requiredStatements = 7 + context.affectedCount * (command.kind === 'task.delete' ? 1 : 3);
-  if (options.maxStatements !== null && options.maxStatements !== undefined && requiredStatements > options.maxStatements) throw new CommandError({code:'capacity_exceeded',path:['commands'],message:`Atomic deletion requires ${requiredStatements} SQL statements; the limit is ${options.maxStatements}.`,retryable:false,requiredStatements,limit:100,recoveryHint:'Retain deletion intent. Inspect the affected graph and explicitly reduce the scope before resubmitting; this command cannot be split silently.'},413);
+  if (options.maxStatements !== null && options.maxStatements !== undefined && requiredStatements > options.maxStatements) throw new CommandError({code:'capacity_exceeded',path:['commands'],message:`Atomic deletion requires ${requiredStatements} SQL statements; the limit is ${options.maxStatements}.`,retryable:false,requiredStatements,limit:options.maxStatements,recoveryHint:'Retain deletion intent. Inspect the affected graph and explicitly reduce the scope before resubmitting; this command cannot be split silently.'},413);
   if (context.affectedCount !== context.links.length + context.members.length) throw new Error('Incomplete bounded deletion context.');
   const next = (revision: number) => {
     const parsed = parseRevision(revision+1);
@@ -44,6 +46,17 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
     mutations.push({kind:'task.update',id:member.id,patch:{project_id:null,updated_at:now}});
   }
   mutations.push(command.kind === 'task.delete' ? {kind:'task.delete',id:command.id} : {kind:'project.delete_empty',id:command.id});
+  if (changes.length > MAX_RESULT_CHANGES) {
+    throw new CommandError({
+      code: 'capacity_exceeded',
+      path: ['commands'],
+      message: `Atomic delete produces ${changes.length} changes; the receipt limit is ${MAX_RESULT_CHANGES}.`,
+      retryable: false,
+      requiredStatements: changes.length,
+      limit: MAX_RESULT_CHANGES,
+      recoveryHint: 'Retain deletion intent. Reduce the affected graph before resubmitting; this command exceeds the receipt schema limit.',
+    }, 413);
+  }
   const result:ChangesResult = {contractVersion:2,commandId:input.commandId,payloadHash:hash,serverNow:now,applied:true,changes,warnings:[],refs:{}};
   return {result,plan:{assertions:[{kind:'entity.revision',key:current.entity === 'task' ? {entity:'task',id:current.id} : {entity:'project',id:current.id},expected:command.expectedRevision},{kind:'workspace.structural_revision',expected:command.expectedStructuralRevision}],ops:[{kind:'receipt.insert',result},...mutations,{kind:'command.audit',commandId:input.commandId,actor:input.actor,reason:input.reason??null,result},{kind:'command.feed',result}]}};
 }

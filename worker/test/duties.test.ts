@@ -173,7 +173,7 @@ describe('triggers', () => {
           new URL('https://t/api/v2/sync/snapshot'),
           db,
         )
-      ).json()) as { entities: { entity: string }[] };
+      ).json()) as { entities: { entity: string; row: unknown }[] };
       expect(snapshotRead.entities.filter(e => e.entity === 'task' && e.row !== null)).toHaveLength(1);
       sql.prepare('DELETE FROM tasks').run();
       sql.prepare("UPDATE duties SET last_spawned_at=NULL, next_occurrence_at='2020-01-01T09:00:00Z'").run();

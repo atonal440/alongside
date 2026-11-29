@@ -12,6 +12,12 @@ export interface WorkspaceBackend {
   materializeDueDuties(at?: IsoDateTime): Promise<MaterializeSummary>;
 }
 
+export function resolveStorageBackend(env: { STORAGE_BACKEND?: string }): 'd1' | 'do' {
+  if (env.STORAGE_BACKEND === undefined || env.STORAGE_BACKEND === 'd1') return 'd1';
+  if (env.STORAGE_BACKEND === 'do') return 'do';
+  throw new Error(`Invalid STORAGE_BACKEND: "${env.STORAGE_BACKEND}". Expected "d1" or "do".`);
+}
+
 export function isWorkspaceBackend(value: unknown): value is WorkspaceBackend {
   return (
     value !== null &&

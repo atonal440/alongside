@@ -78,7 +78,7 @@ export const FoundationErrorSchema = v.strictObject({
   currentLink: v.optional(LinkSnapshotSchema),
   expectedStructuralRevision: v.optional(RevisionSchema),
   requiredStatements: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(Number.MAX_SAFE_INTEGER))),
-  limit: v.optional(v.literal(100)),
+  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(Number.MAX_SAFE_INTEGER))),
   syncReset: v.optional(SyncResetSchema),
 });
 export const LegacyDatesPreviewSchema = v.strictObject({

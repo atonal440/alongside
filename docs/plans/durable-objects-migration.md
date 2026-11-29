@@ -261,9 +261,9 @@ Keep the sync protocol simple: **WebSockets are a wake-up signal, not a second r
 1. Deploy Worker containing **both** D1 binding (`env.DB`) and `WorkspaceDO` binding (`env.WORKSPACES`), with `STORAGE_BACKEND = "d1"` (live traffic still on D1).
 2. Flip `MAINTENANCE_READ_ONLY = "true"` (rejects writes with `503` retryable; PWA and Android safely hold pending ops in their local queues).
 3. Run the owner-authenticated admin migration endpoint (`POST /api/admin/migrate-d1-to-do`):
-   - Reads all workspace tables from D1 (`projects`, `duties`, `tasks`, `task_links`, `user_preferences`, `action_log`, `planning_settings`, `planning_working_hours`, `command_receipts`, `command_audit`, `workspace_versions`, `entity_versions`, `sync_metadata`, `sync_aux_versions`, `sync_feed`).
-   - Calls `WorkspaceDO.importRawD1Dump(dump)`, which disables FK checks inside `transactionSync`, inserts all rows verbatim, re-enables `PRAGMA foreign_key_check`, and sets the initial Duty Alarm.
-   - Compares `sha256(canonicalJson(d1Snapshot))` against `sha256(canonicalJson(doSnapshot))` and checks row counts across every table. Aborts if any mismatch.
+   - Reads all 16 workspace tables from D1 (`projects`, `duties`, `tasks`, `task_links`, `user_preferences`, `action_log`, `planning_settings`, `planning_working_hours`, `command_receipts`, `command_audit`, `change_feed`, `workspace_versions`, `entity_versions`, `sync_metadata`, `sync_aux_versions`, `sync_feed`) plus `sqlite_sequence` in a batch read snapshot.
+   - Calls `WorkspaceDO.rpcImportRawD1Dump(dumpJson)` (via `DoWorkspaceBackend.importRawD1Dump`), which drops workspace triggers, clears and inserts all rows verbatim in FK order, syncs `sqlite_sequence`, runs `PRAGMA foreign_key_check`, and restores all 60 triggers inside `transactionSync`.
+   - Compares `sha256(canonicalJson(d1Snapshot))` against `sha256(canonicalJson(doSnapshot))`, checks row counts across all 16 tables, verifies cursor equality (`{ epoch, sequence, retentionFloor }`), and verifies `sqlite_sequence` bounds. Aborts on any mismatch.
 4. Flip `STORAGE_BACKEND = "do"` and `MAINTENANCE_READ_ONLY = "false"`.
 5. Keep D1 untouched (read-only) for 7–14 days as an instant rollback fallback.
 
@@ -291,8 +291,8 @@ Keep the sync protocol simple: **WebSockets are a wake-up signal, not a second r
 - **Verify `wrangler deploy --dry-run`** cleanly bundles the DO class export.
 
 ### Phase 1 — `SqlDriver`, `WorkspaceEngine`, and `WorkspaceDO` Skeleton (3–4 days)
-- Create `worker/src/workspace/`:
-  - `sqlDriver.ts` (`SqlDriver`, `DoSqlDriver`, `NodeSqlDriver`)
+- Create `worker/src/workspace/` (and `NodeSqlDriver` in `worker/test/helpers/nodeSqlDriver.ts`):
+  - `sqlDriver.ts` (`SqlDriver`, `DoSqlDriver`, strictly Workers-safe)
   - `migrations/index.ts` (initial baseline matching current schema, minus `oauth_*` tables)
   - `WorkspaceEngine.ts` (orchestrates synchronous `CommandExecutor`, `SyncStore`, `QueryService`, `DutyScheduler`, `ExportRestoreService`)
   - `WorkspaceDO.ts` (thin `DurableObject` class exposing typed RPC methods, `alarm()`, and `fetch()` for WS)
@@ -315,7 +315,7 @@ Keep the sync protocol simple: **WebSockets are a wake-up signal, not a second r
   - `/api/v2/export` + `/api/v2/restore` preflight on the full live workspace (verifying >100-statement restore now passes)
 
 ### Phase 4 — Post-Cutover Simplification & Exact-Time Alarms (2–3 days)
-- Activate `WorkspaceDO.alarm()` for duty materialization and daily `sync_feed` compaction; remove `*/15 * * * *` duty materialization from `worker/src/scheduled.ts` (keep a daily cron only for `purgeExpiredOAuth` if OAuth remains in D1).
+- Rely solely on `WorkspaceDO.alarm()` (implemented in Phase 1) for duty materialization plus add daily `sync_feed` compaction; remove `*/15 * * * *` duty materialization from `worker/src/scheduled.ts` (keep a daily cron only for `purgeExpiredOAuth` while OAuth remains in D1).
 - Remove lazy `materializeDueDuties()` calls from read endpoints.
 - Delete the legacy D1 backend code (`worker/src/db.ts`, `worker/src/storage/apply.ts` D1 batching, `STORAGE_BACKEND` toggle).
 - Drop the SQLite sync/version trigger tower via a DO migration and switch to typed TypeScript emission in `MutationLedger` inside `transactionSync`. Drop unused `change_feed` table.
@@ -342,7 +342,7 @@ worker/src/
   workspace/
     WorkspaceDO.ts         # DurableObject class: RPC entrypoint, alarm(), Hibernatable WebSockets
     WorkspaceEngine.ts     # Pure synchronous facade over SqlDriver (fully testable in Node)
-    sqlDriver.ts           # SqlDriver interface + DoSqlDriver + NodeSqlDriver
+    sqlDriver.ts           # SqlDriver + DoSqlDriver (NodeSqlDriver lives in worker/test/helpers/)
     mutationLedger.ts      # Typed entity_versions / workspace_versions / sync_feed writer (replaces SQL triggers)
     commandExecutor.ts     # Receipt replay, planning, synchronous atomic execution
     syncStore.ts           # Snapshot, delta, cursor validation, compaction
