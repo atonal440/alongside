@@ -28,11 +28,13 @@ async function ready(url, label, ms = 90_000) {
   throw new Error(`${label} did not become ready at ${url} within ${ms / 1000}s (see ${logDir}/e2e-*.log)`);
 }
 
-const worker = start('worker', path.join(root, 'worker'), ['wrangler', 'dev', '--ip', '127.0.0.1', '--port', '8787']);
+const workerArgs = ['wrangler', 'dev', '--ip', '127.0.0.1', '--port', '8787'];
+if (process.env.STORAGE_BACKEND) workerArgs.push('--var', `STORAGE_BACKEND:${process.env.STORAGE_BACKEND}`);
+const worker = start('worker', path.join(root, 'worker'), workerArgs);
 const pwa = start('pwa', path.join(root, 'pwa'), ['vite', '--host', '127.0.0.1', '--port', '5173', '--strictPort']);
 let code = 1;
 try {
-  await Promise.all([ready(`${WORKER}/api/tasks/sync`, 'worker'), ready(APP, 'pwa')]);
+  await Promise.all([ready(`${WORKER}/api/v2/capabilities`, 'worker'), ready(APP, 'pwa')]);
   code = await new Promise(resolve => {
     const run = spawn(process.execPath, [path.join(import.meta.dirname, 'e2e-canonical.mjs')], { stdio: 'inherit', env: { ...process.env, E2E_API: WORKER, E2E_APP: APP } });
     run.on('exit', c => resolve(c ?? 1));

@@ -74,14 +74,22 @@ export function getHarnessHtml(): string {
     }
 
     function fetchTasks(statuses) {
-      var qs = (statuses || ['pending', 'active']).map(function(s) { return 'status=' + s; }).join('&');
-      return fetch(API + '/api/tasks?' + qs, {
-        headers: { 'Authorization': 'Bearer ' + TOKEN },
+      var list = (statuses || ['pending']).filter(function(s) { return s === 'pending' || s === 'done'; });
+      if (list.length === 0) list = ['pending'];
+      return fetch(API + '/mcp', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: Date.now(),
+          method: 'tools/call',
+          params: { name: 'find', arguments: { entity: 'task', filter: { statuses: list } } },
+        }),
       }).then(function(res) {
         if (res.ok) return res.json();
-        return [];
-      }).then(function(t) {
-        tasks = t;
+        return null;
+      }).then(function(body) {
+        tasks = (body && body.result && body.result.structuredContent && body.result.structuredContent.items) || [];
         return tasks;
       }).catch(function(e) {
         log('in', 'ERROR fetching tasks: ' + e.message);
@@ -90,12 +98,20 @@ export function getHarnessHtml(): string {
     }
 
     function completeTask(taskId) {
-      return fetch(API + '/api/tasks/' + taskId + '/complete', {
+      return fetch(API + '/mcp', {
         method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + TOKEN },
+        headers: { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: Date.now(),
+          method: 'tools/call',
+          params: { name: 'complete_task', arguments: { task_id: taskId } },
+        }),
       }).then(function(res) {
         if (res.ok) return res.json();
         return null;
+      }).then(function(body) {
+        return body && body.result && !body.result.isError ? body.result.structuredContent : null;
       }).catch(function(e) {
         log('in', 'ERROR completing task: ' + e.message);
         return null;

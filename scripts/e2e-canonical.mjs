@@ -14,12 +14,68 @@ const APP = process.env.E2E_APP ?? 'http://127.0.0.1:5173';
 const TOKEN = 'dev-token-change-me';
 const run = Math.random().toString(36).slice(2, 7);
 const name = label => `e2e-${run} ${label}`;
+const uid = prefix => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-const rest = async (method, path, body) => {
-  const res = await fetch(`${API}${path}`, { method, headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-  return res.status === 204 ? null : res.json();
+const v2 = async (method, path, body) => {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`v2 ${method} ${path} failed (${res.status}): ${JSON.stringify(data)}`);
+  return data;
 };
-const serverTasks = async () => (await rest('GET', '/api/tasks/sync')).filter(t => t.title.startsWith(`e2e-${run}`));
+const snapshot = () => v2('GET', '/api/v2/sync/snapshot');
+const serverTasks = async () => (await snapshot()).entities
+  .filter(e => e.entity === 'task' && e.row !== null && e.row.title.startsWith(`e2e-${run}`))
+  .map(e => e.row);
+const getTask = async id => (await v2('POST', '/api/v2/entity', { entity: 'task', id })).row;
+const createTask = async title => {
+  const snap = await snapshot();
+  const res = await v2('POST', '/api/v2/changes', {
+    contractVersion: 2,
+    commandId: uid('c'),
+    actor: 'user',
+    commands: [{
+      kind: 'task.create',
+      id: uid('t'),
+      expectedRevision: null,
+      expectedStructuralRevision: snap.structuralRevision,
+      values: { title, notes: null, kickoffNote: null, taskType: 'action', project: null },
+    }],
+  });
+  return res.changes[0].after.row;
+};
+const renameTask = async (id, title) => {
+  const ent = await v2('POST', '/api/v2/entity', { entity: 'task', id });
+  await v2('POST', '/api/v2/changes', {
+    contractVersion: 2,
+    commandId: uid('c'),
+    actor: 'user',
+    commands: [{
+      kind: 'task.content.set',
+      id,
+      expectedRevision: ent.version.revision,
+      values: { title, notes: ent.row.notes, kickoffNote: ent.row.kickoff_note, sessionLog: ent.row.session_log },
+    }],
+  });
+};
+const deleteTask = async id => {
+  const ent = await v2('POST', '/api/v2/entity', { entity: 'task', id });
+  if (!ent.row || !ent.version) return;
+  await v2('POST', '/api/v2/changes', {
+    contractVersion: 2,
+    commandId: uid('c'),
+    actor: 'user',
+    commands: [{
+      kind: 'task.delete',
+      id,
+      expectedRevision: ent.version.revision,
+      expectedStructuralRevision: ent.structuralRevision,
+    }],
+  });
+};
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? undefined });
 const ctx = await browser.newContext();
@@ -43,18 +99,37 @@ const step = label => console.log(`ok - ${label}`);
 try {
   // 0. The protocol gate: a browser-origin write with no (old PWA) or too-old announcement is refused;
   //    a current announcement and a header-less script are not. Reads are never gated.
-  const probe = (headers, method = 'POST') => fetch(`${API}/api/tasks`, { method, headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', ...headers }, body: method === 'GET' ? undefined : JSON.stringify({ title: name('gate probe') }) });
+  const gateEnvelope = async () => {
+    const snap = await snapshot();
+    return JSON.stringify({
+      contractVersion: 2,
+      commandId: uid('c'),
+      actor: 'user',
+      commands: [{
+        kind: 'task.create',
+        id: uid('t'),
+        expectedRevision: null,
+        expectedStructuralRevision: snap.structuralRevision,
+        values: { title: name('gate probe'), notes: null, kickoffNote: null, taskType: 'action', project: null },
+      }],
+    });
+  };
+  const probe = async (headers, method = 'POST') => fetch(`${API}${method === 'GET' ? '/api/v2/capabilities' : '/api/v2/changes'}`, {
+    method,
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', ...headers },
+    body: method === 'GET' ? undefined : await gateEnvelope(),
+  });
   const old = await probe({ Origin: 'https://old.example' });
   assert.equal(old.status, 426);
   assert.equal((await old.json()).error, 'upgrade_required');
   assert.equal((await probe({ Origin: 'https://old.example', 'X-Alongside-Client': 'pwa/1' })).status, 426);
   assert.equal((await probe({ Origin: 'https://old.example' }, 'GET')).status, 200);
-  assert.equal((await probe({ Origin: 'https://new.example', 'X-Alongside-Client': 'pwa/2' })).status, 201);
-  assert.equal((await probe({})).status, 201);
+  assert.equal((await probe({ Origin: 'https://new.example', 'X-Alongside-Client': 'pwa/2' })).status, 200);
+  assert.equal((await probe({})).status, 200);
   step('old browser writes get 426; current clients, scripts and reads pass');
 
-  // 1. A task created elsewhere (REST) arrives through the canonical pull.
-  const remote = await rest('POST', '/api/tasks', { title: name('from server') });
+  // 1. A task created elsewhere (v2 commands) arrives through the canonical pull.
+  const remote = await createTask(name('from server'));
   await open();
   await waitFor('server task on screen', () => seen(remote.title));
   step('server-created task appears via canonical pull');
@@ -114,10 +189,10 @@ try {
   await page.reload();
   await page.getByText('Log out').first().waitFor();
   await page.waitForTimeout(1500);
-  assert.equal((await rest('GET', `/api/tasks/${doomed.id}`)).status, 'pending');
+  assert.equal((await getTask(doomed.id)).status, 'pending');
   await setOffline(false);
   await open();
-  await waitFor('completion flushed', async () => (await rest('GET', `/api/tasks/${doomed.id}`)).status === 'done');
+  await waitFor('completion flushed', async () => (await getTask(doomed.id)).status === 'done');
   step('offline completion survives a reload, then flushes');
 
   // 4c. A create whose response is lost after the server applied it is replayed, not duplicated.
@@ -132,26 +207,26 @@ try {
   step('a create whose response was lost is replayed, not duplicated');
 
   // 4d. A change made elsewhere while this device was offline is a conflict to review, never a silent overwrite.
-  const contested = await rest('POST', '/api/tasks', { title: name('contested') });
+  const contested = await createTask(name('contested'));
   await open();
   await page.getByRole('button', { name: 'All Tasks' }).first().click();
   await page.getByText(name('contested')).first().click();
   await setOffline(true);
   await page.getByRole('button', { name: /Focus this/ }).click();
   await page.waitForTimeout(500);
-  await rest('PATCH', `/api/tasks/${contested.id}`, { title: name('contested elsewhere') });
+  await renameTask(contested.id, name('contested elsewhere'));
   await setOffline(false);
   await open();
   await waitFor('conflict retained', () => seen('Needs attention (1)'));
   assert.ok(await seen('Focus a task'));
-  assert.equal((await rest('GET', `/api/tasks/${contested.id}`)).focused_until, null);
+  assert.equal((await getTask(contested.id)).focused_until, null);
   await page.getByText('Retry', { exact: true }).first().click();
-  await waitFor('rebased focus applied', async () => (await rest('GET', `/api/tasks/${contested.id}`)).focused_until !== null);
-  assert.equal((await rest('GET', `/api/tasks/${contested.id}`)).title, name('contested elsewhere'));
+  await waitFor('rebased focus applied', async () => (await getTask(contested.id)).focused_until !== null);
+  assert.equal((await getTask(contested.id)).title, name('contested elsewhere'));
   step('an offline edit that raced another device is retained as a conflict; retry rebases it');
 
   // 5. A task deleted on the server disappears on the next refresh.
-  await rest('DELETE', `/api/tasks/${remote.id}`);
+  await deleteTask(remote.id);
   await open();
   await waitFor('deleted task gone', async () => !(await seen(remote.title)));
   step('server-side delete propagates');
@@ -175,5 +250,5 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close();
-  for (const t of await serverTasks()) await rest('DELETE', `/api/tasks/${t.id}`).catch(() => {});
+  for (const t of await serverTasks()) await deleteTask(t.id).catch(() => {});
 }

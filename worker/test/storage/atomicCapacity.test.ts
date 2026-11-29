@@ -99,13 +99,27 @@ describe('atomic SQL acceptance', () => {
     expect(sql.prepare('SELECT title FROM projects').get()).toMatchObject({ title: 'Keep me' });
     sql.close();
   });
-  it('returns structured capacity diagnostics from the existing REST import adapter', async () => {
+  it('returns structured capacity diagnostics from the REST v2 restore adapter', async () => {
     const { d1, sql, batches } = sqliteD1();
-    const payload = { version: 1, exported_at: now, projects: Array.from({ length: 96 }, (_, i) => project(i)), tasks: [], links: [], preferences: {} };
-    const request = new Request('https://alongside.test/api/import', { method: 'POST', body: JSON.stringify(payload) });
+    const document = {
+      version: 2,
+      exported_at: now,
+      projects: Array.from({ length: 96 }, (_, i) => project(i)),
+      tasks: [],
+      links: [],
+      duties: [],
+      preferences: [],
+      planning_settings: null,
+      action_log: [],
+      command_audit: [],
+    };
+    const request = new Request('https://alongside.test/api/v2/restore', {
+      method: 'POST',
+      body: JSON.stringify({ contractVersion: 2, mode: 'apply', expectedCursor: { epoch: 0, sequence: 0 }, document }),
+    });
     const response = await handleApiRequest(request, new URL(request.url), new DB(d1));
     expect(response.status).toBe(413);
-    expect(await response.json()).toMatchObject({ code: 'capacity_exceeded', requiredStatements: 101, limit: 100, retryable: false });
+    expect(await response.json()).toMatchObject({ contractVersion: 2, error: { code: 'capacity_exceeded', requiredStatements: 105, limit: 100, retryable: false } });
     expect(batches).toEqual([]);
     sql.close();
   });

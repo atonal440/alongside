@@ -87,7 +87,7 @@ describe('sync read gate', () => {
       expect((await fetchAs('/api/v2/sync/snapshot', 'GET', { 'X-Alongside-Client': 'pwa/6', Origin: 'https://app.test' })).status).toBe(200);
       expect((await fetchAs('/api/v2/sync/snapshot', 'GET', { 'X-Alongside-Client': 'pwa/3', Origin: 'https://app.test' })).status).toBe(426);
       expect((await fetchAs('/api/v2/sync/snapshot', 'GET', {})).status).toBe(200);
-      expect((await fetchAs('/api/tasks', 'GET', { 'X-Alongside-Client': 'pwa/2', Origin: 'https://app.test' })).status).toBe(200);
+      expect((await fetchAs('/api/v2/capabilities', 'GET', { 'X-Alongside-Client': 'pwa/2', Origin: 'https://app.test' })).status).toBe(200);
     } finally { sql.close(); }
   });
 });
