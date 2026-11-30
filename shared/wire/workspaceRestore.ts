@@ -36,11 +36,12 @@ export const WorkspaceRestoreResultSchema = v.pipe(v.strictObject({
   restores: RestoreCountsSchema,
   /** Incoming command audit is validated but kept out of the restored workspace. */
   notRestored: v.strictObject({ command_audit: count }),
-  requiredStatements: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100)),
-  limit: v.literal(100),
+  requiredStatements: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(Number.MAX_SAFE_INTEGER)),
+  limit: v.nullable(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(Number.MAX_SAFE_INTEGER))),
   nextEpoch: RevisionSchema,
 }), v.check(value => value.applied === (value.mode === 'apply') && (value.resultingCursor === null) === !value.applied
   && value.nextEpoch === value.previousCursor.epoch + 1
+  && (value.limit === null || value.requiredStatements <= value.limit)
   && (value.resultingCursor === null
     || (value.resultingCursor.epoch === value.nextEpoch && value.resultingCursor.sequence === value.previousCursor.sequence)),
 'Restore result must agree with its mode, epoch transition and cursor.'));

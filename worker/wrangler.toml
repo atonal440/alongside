@@ -1,6 +1,6 @@
 name = "alongside"
 main = "src/index.ts"
-compatibility_date = "2024-12-01"
+compatibility_date = "2025-05-01"
 
 [alias]
 "@shared" = "../shared"
@@ -18,10 +18,22 @@ compatibility_date = "2024-12-01"
 # For local dev, override in .dev.vars:
 #   AUTH_TOKEN=dev-token-change-me
 
+[vars]
+STORAGE_BACKEND = "d1"
+MAINTENANCE_READ_ONLY = "false"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "alongside-db"
 database_id = "10a76313-bd36-41ff-ad76-52f591e002c4"
+
+[[durable_objects.bindings]]
+name = "WORKSPACES"
+class_name = "WorkspaceDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceDO"]
 
 [triggers]
 crons = ["*/15 * * * *"]

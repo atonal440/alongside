@@ -8,12 +8,44 @@ import { bearerChallenge, checkAccessToken, handleOAuthRequest, isOwnerToken, re
 import { getHarnessHtml } from './dev-harness';
 import { getAppHtml } from './app-ui';
 import { handleScheduled } from './scheduled';
+import { resolveStorageBackend, type WorkspaceBackend } from './workspace/backend';
+import { D1WorkspaceBackend } from './workspace/d1Backend';
+import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
+import { handleMigrateD1ToDo } from './workspace/migrateD1ToDo';
+import { WorkspaceDO } from './workspace/WorkspaceDO';
+
+export { WorkspaceDO };
 
 export interface Env {
   DB: D1Database;
+  WORKSPACES?: DurableObjectNamespace<WorkspaceDO>;
+  STORAGE_BACKEND?: 'd1' | 'do';
+  MAINTENANCE_READ_ONLY?: string;
   AUTH_TOKEN: string;
   /** JSON list of pre-registered OAuth clients (see docs/worker/oauth.md). Optional. */
   OAUTH_CLIENTS?: string;
+}
+
+function maintenanceReadOnlyResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      contractVersion: 2,
+      error: {
+        code: 'maintenance_read_only',
+        path: [],
+        message: 'Workspace is temporarily read-only for storage maintenance. Retry shortly.',
+        retryable: true,
+        recoveryHint: 'Wait a few seconds and retry the request.',
+      },
+    }),
+    {
+      status: 503,
+      headers: {
+        'Content-Type': 'application/json',
+        'Retry-After': '5',
+      },
+    },
+  );
 }
 
 export default {
@@ -51,7 +83,8 @@ export default {
     const authHeader = request.headers.get('Authorization');
     const token = authHeader?.replace('Bearer ', '');
     // AUTH_TOKEN opens everything. Tokens issued through OAuth only open /mcp, and /mcp/admin needs the admin scope.
-    let authorized = await isOwnerToken(env, token);
+    const isOwner = await isOwnerToken(env, token);
+    let authorized = isOwner;
     let insufficientScope = false;
     if (!authorized && token && url.pathname.startsWith('/mcp')) {
       const check = await checkAccessToken(env, token, requiredScopeFor(url.pathname));
@@ -79,7 +112,7 @@ export default {
       }
     }
 
-    const db = new DB(env.DB);
+    const readOnly = env.MAINTENANCE_READ_ONLY === 'true';
 
     const corsHeaders: Record<string, string> = {
       'Access-Control-Allow-Origin': '*',
@@ -87,16 +120,54 @@ export default {
 
     let response: Response;
 
-    if (url.pathname.startsWith('/api/')) {
-      response = checkClientGate(request) ?? checkSyncReadGate(request, url) ?? await handleApiRequest(request, url, db);
-    } else if (url.pathname.startsWith('/mcp')) {
-      response = await handleMcpRequest(request, db, env, url.pathname.replace(/\/+$/, '') === '/mcp/admin' ? 'admin' : 'default');
-    } else if (url.pathname.startsWith('/ui')) {
-      response = await handleUiRequest(request, url, db);
+    if (url.pathname === '/api/admin/migrate-d1-to-do') {
+      if (!isOwner) {
+        response = new Response(JSON.stringify({ error: 'Owner token required' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      } else {
+        response = await handleMigrateD1ToDo(request, env);
+      }
     } else {
-      response = new Response(JSON.stringify({ name: 'alongside', version: '1.0.0' }), {
-        headers: { 'Content-Type': 'application/json' },
-      });
+      const storageBackend = resolveStorageBackend(env);
+      const backend: WorkspaceBackend =
+        storageBackend === 'do'
+          ? new DoWorkspaceBackend(resolveWorkspaceStub(env))
+          : new D1WorkspaceBackend(new DB(env.DB));
+
+      if (url.pathname.startsWith('/api/')) {
+        if (
+          readOnly &&
+          request.method === 'POST' &&
+          (url.pathname === '/api/v2/changes' || url.pathname === '/api/v2/restore')
+        ) {
+          response = maintenanceReadOnlyResponse();
+        } else {
+          response =
+            checkClientGate(request) ??
+            checkSyncReadGate(request, url) ??
+            (await handleApiRequest(request, url, backend, { readOnly }));
+        }
+      } else if (url.pathname.startsWith('/mcp')) {
+        response = await handleMcpRequest(
+          request,
+          backend,
+          env,
+          url.pathname.replace(/\/+$/, '') === '/mcp/admin' ? 'admin' : 'default',
+          { readOnly },
+        );
+      } else if (url.pathname.startsWith('/ui')) {
+        if (readOnly && request.method === 'POST' && url.pathname.startsWith('/ui/complete/')) {
+          response = maintenanceReadOnlyResponse();
+        } else {
+          response = await handleUiRequest(request, url, backend);
+        }
+      } else {
+        response = new Response(JSON.stringify({ name: 'alongside', version: '1.0.0' }), {
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
     }
 
     // Add CORS headers to all responses

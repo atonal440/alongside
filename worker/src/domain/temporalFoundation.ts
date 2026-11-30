@@ -20,12 +20,12 @@ export function interpretedZone(request: Timezone | undefined, settings: Plannin
   if (!utc.ok) throw new Error('UTC must be supported.');
   return { timezone: utc.value, timezoneSource: 'fallback_utc' };
 }
-export function getCapabilities(requestZone: Timezone | undefined, settings: PlanningSettings | null, now: string): Capabilities {
+export function getCapabilities(requestZone: Timezone | undefined, settings: PlanningSettings | null, now: string, options?: { atomicStatements?: number | null }): Capabilities {
   const parsed = parseSchema(CapabilitiesSchema, {
     contractVersion: 2, serverNow: now, ...interpretedZone(requestZone, settings), setupRequired: settings === null,
     features: { temporalResolution: true, legacyDatePreview: true, reliableCommands: true, hierarchy: true, taskDates: true, timeblocks: false, reminders: false, seriesMaterialization: true, deltaSync: true },
     clientProtocol: { current: CLIENT_PROTOCOL, minimumWrite: MIN_WRITE_PROTOCOL, minimumSyncRead: MIN_SYNC_READ_PROTOCOL },
-    limits: { atomicStatements: 100, maxHierarchyDepth: 32, maxPreviewRows: 500, maxDurationMinutes: 525_600 },
+    limits: { atomicStatements: options?.atomicStatements === undefined ? 100 : options.atomicStatements, maxHierarchyDepth: 32, maxPreviewRows: 500, maxDurationMinutes: 525_600 },
     delivery: { inbox: 'unavailable', webPush: 'unconfigured', backgroundEnabled: false },
     recurrencePolicy: { gap: 'skip', fold: 'earlier' },
     toolSurface: { version: TOOL_SURFACE_VERSION, commandCatalog: COMMAND_CATALOG_VERSION, adminEndpoint: '/mcp/admin' },

@@ -9,6 +9,7 @@ import { addTask, completeTask, deferTask, focusTask, updateTask } from './adapt
 import { callReadTool, READ_TOOLS, READ_TOOL_NAMES } from './reads';
 import { ADMIN_TOOL_NAMES, annotate } from './toolSurface';
 import { presentDateRoles } from './present';
+import { isWorkspaceBackend, type WorkspaceBackend } from './workspace/backend';
 
 interface McpRequest {
   jsonrpc: '2.0';
@@ -18,6 +19,15 @@ interface McpRequest {
 }
 
 const PORTABLE_TOOLS = new Set(['export_workspace', 'restore_workspace', 'get_workspace_snapshot', 'get_workspace_delta']);
+export const MUTATING_MCP_TOOLS = new Set([
+  'apply_changes',
+  'restore_workspace',
+  'add_task',
+  'complete_task',
+  'defer_task',
+  'update_task',
+  'focus_task',
+]);
 
 function mcpResponse(id: string | number, result: unknown) {
   return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), {
@@ -198,10 +208,15 @@ const UI_RESOURCES = [
   },
 ];
 
-async function handleToolCall(name: string, args: Record<string, unknown>, db: DB) {
+export async function callMcpToolOnDb(
+  name: string,
+  args: Record<string, unknown>,
+  db: DB,
+  options: { readOnly?: boolean } = {},
+) {
   if (FOUNDATION_TOOLS.some(tool => tool.name === name)) return callFoundationTool(name, args, db);
-  if (COMMAND_TOOLS.some(tool => tool.name === name)) return callCommandTool(name, args, db, { source: 'mcp' });
-  if (READ_TOOL_NAMES.includes(name)) return callReadTool(name, args, db);
+  if (COMMAND_TOOLS.some(tool => tool.name === name)) return callCommandTool(name, args, db, { source: 'mcp', readOnly: options.readOnly });
+  if (READ_TOOL_NAMES.includes(name)) return callReadTool(name, args, db, options);
   switch (name) {
     case 'add_task': return runTool('add_task', args, db, addTask);
     case 'complete_task': return runTool('complete_task', args, db, completeTask);
@@ -209,7 +224,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, db: D
     case 'update_task': return runTool('update_task', args, db, updateTask);
     case 'focus_task': return runTool('focus_task', args, db, focusTask);
     case 'show_tasks': {
-      await db.materializeDueDuties();
+      if (!options.readOnly) await db.materializeDueDuties();
       const projectId = args.project_id as string | undefined;
       const taskIds = args.task_ids as string[] | undefined;
       if ((projectId === undefined) === (taskIds === undefined)) throw new Error('Give exactly one of task_ids or project_id.');
@@ -236,7 +251,13 @@ async function handleToolCall(name: string, args: Record<string, unknown>, db: D
   }
 }
 
-export async function handleMcpRequest(request: Request, db: DB, env: Env, surface: McpSurface = 'default'): Promise<Response> {
+export async function handleMcpRequest(
+  request: Request,
+  db: DB | WorkspaceBackend,
+  env: Env,
+  surface: McpSurface = 'default',
+  options: { readOnly?: boolean } = {},
+): Promise<Response> {
   const admin = surface === 'admin';
   const endpoint = admin ? '/mcp/admin' : '/mcp';
   if (request.method === 'GET') {
@@ -308,7 +329,38 @@ export async function handleMcpRequest(request: Request, db: DB, env: Env, surfa
       try {
         const listed = admin ? ADMIN_TOOLS : TOOLS;
         if (!listed.some(tool => tool.name === params.name)) throw new Error(`Unknown tool: ${params.name}`);
-        const raw = await handleToolCall(params.name, params.arguments || {}, db);
+        if (options.readOnly && MUTATING_MCP_TOOLS.has(params.name)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: {
+                isError: true,
+                content: [{ type: 'text', text: 'Workspace is temporarily read-only for storage maintenance. Retry shortly.' }],
+                structuredContent: {
+                  contractVersion: 2,
+                  error: {
+                    code: 'maintenance_read_only',
+                    path: [],
+                    message: 'Workspace is temporarily read-only for storage maintenance. Retry shortly.',
+                    retryable: true,
+                    recoveryHint: 'Wait a few seconds and retry the request.',
+                  },
+                },
+              },
+            }),
+            {
+              status: 503,
+              headers: {
+                'Content-Type': 'application/json',
+                'Retry-After': '5',
+              },
+            },
+          );
+        }
+        const raw = isWorkspaceBackend(db)
+          ? await db.callMcpTool(params.name, params.arguments || {}, options)
+          : await callMcpToolOnDb(params.name, params.arguments || {}, db, options);
         // Portable documents and the sync feed keep the stored spelling so they restore exactly.
         const result = PORTABLE_TOOLS.has(params.name) ? raw : presentDateRoles(raw);
         const toolDef = listed.find(t => t.name === params.name) as { _meta?: Record<string, unknown> } | undefined;

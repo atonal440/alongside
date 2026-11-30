@@ -33,6 +33,7 @@ jobs:
       - run: npm ci --prefix worker
       - run: npm --prefix worker run typecheck
       - run: npm --prefix worker run test
+      - run: npm --prefix worker run test:workers
       - run: npm --prefix worker run build:dry
 
   pwa:
@@ -94,11 +95,17 @@ jobs:
         run: |
           cp worker/.dev.vars.example worker/.dev.vars
           npm --prefix worker run db:init
-      - name: Run sync e2e
+      - name: Run sync e2e (D1)
         run: npm run e2e:stack
         env:
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
           E2E_SHOT: ${{ runner.temp }}/e2e-logs/failure.png
+      - name: Run sync e2e (Durable Object)
+        run: npm run e2e:stack
+        env:
+          STORAGE_BACKEND: do
+          E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs/do
+          E2E_SHOT: ${{ runner.temp }}/e2e-logs/do/failure.png
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4

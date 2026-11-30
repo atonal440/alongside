@@ -9,6 +9,7 @@ import { invalidInput } from './domain/temporalFoundation';
 import { readJson } from './parse/request';
 import { isLooseIntent, pinIntent } from './pinning';
 import type { DB } from './db';
+import { isWorkspaceBackend, type WorkspaceBackend } from './workspace/backend';
 
 const envelope = {
   type: 'object', additionalProperties: false,
@@ -167,7 +168,7 @@ const looseIntentSchema = {
 export const COMMAND_VARIANTS = commandEnvelope.properties.commands.items.oneOf as { properties: { kind: { const: string } } }[];
 export const COMMAND_ENVELOPE_PROPERTIES = { contractVersion: envelope.properties.contractVersion, commandId: envelope.properties.commandId, actor: envelope.properties.actor, reason: envelope.properties.reason, expectedStructuralRevision: envelope.properties.expectedStructuralRevision };
 export const COMMAND_TOOLS = [
-  { name: 'export_workspace', description: 'Export version 2 portable data for all current user-owned families from one coherent snapshot, including duties, planning values and historical provenance. Excludes credentials, replay receipts, sync cursors, entity revisions and tombstones. Read-only; restore it with restore_workspace. Existing v1 exports/imports remain available.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'export_workspace', description: 'Export version 2 portable data for all current user-owned families from one coherent snapshot, including duties, planning values and historical provenance. Excludes credentials, replay receipts, sync cursors, entity revisions and tombstones. Read-only; restore it with restore_workspace.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'restore_workspace', description: 'Replace the whole workspace from a version 2 export document in one atomic batch, advancing the sync epoch so every client must re-bootstrap. Requires the expectedCursor from a current get_workspace_snapshot (an export carries none); any intervening write conflicts and changes nothing. mode "preflight" validates, counts and reports without writing; use it first, then repeat identical input with mode "apply". Restores tasks, projects, links, duties, preferences, planning settings and action log; incoming command_audit is validated but not restored, and receipts/credentials are untouched. Blocks cycles and duplicate duty occurrences are rejected; documents needing more than 100 SQL statements are rejected with capacity_exceeded, never split. Destructive: it deletes all current user data.', inputSchema: {
     type: 'object', additionalProperties: false, properties: {
       contractVersion: { const: 2 }, mode: { enum: ['preflight', 'apply'] },
@@ -201,12 +202,18 @@ export const COMMAND_TOOLS = [
   { name: 'apply_changes', description: 'Atomically apply a supported standalone command or mixed batch of 2–100 task/project/link commands (the 100-statement atomic limit is the practical ceiling) including lifecycle effects, with a caller-minted command ID and expected revision. Same ID/payload returns the original result; a different payload conflicts. Includes receipt, audit and command feed. Creation supports scoped clientRef/ID mapping. Content commands change only title/notes/kickoff and task session log; Focus/deferral follow existing pending-task transitions; reopening clears both. Project state preserves members/links. Completion uses structural guards and requires a stable successor ID for legacy recurrence, or successor:null otherwise. Membership uses structural and selected-project guards. Legacy schedule changes replace only existing due-date classification/recurrence, not future explicit date roles. Link add/remove are guarded; related additions use ascending IDs and prevent reversed duplicates, blocks additions reject cycles. Task deletion returns cascade link tombstones; project deletion detaches members and rejects duty ownership. Both require structural revisions and reject oversized atomic effects before writes. Mixed batches require an envelope structural revision and unique scoped clientRefs. Several commands may write one task or project: they apply in order and commit as one net change with one revision step, and each later command names the revision after the first write (existing: current+1; created in the batch: 1). A link, or an identity written by a delete lifecycle effect, may be written only once. Create referenced entities earlier in the array. Final blocks graph validation allows atomic edge replacement; the complete generated SQL must fit 100 statements. Mixed results include changeGroups with one derived-image count per command, or commandChanges (the change indexes each command contributed to) when commands were composed. Lifecycle effects must not overlap other written identities; settings stay standalone. Offline overlays follow later.', inputSchema: commandEnvelope },
 ];
 /** `source: 'mcp'` makes apply_changes also record its commands in the action log. */
-export async function callCommandTool(name: string, args: unknown, db: DB, options: { source?: 'mcp' | 'rest' } = {}): Promise<unknown> {
+export async function callCommandTool(
+  name: string,
+  args: unknown,
+  db: DB | WorkspaceBackend,
+  options: { source?: 'mcp' | 'rest'; readOnly?: boolean } = {},
+): Promise<unknown> {
+  if (isWorkspaceBackend(db)) return db.callCommandTool(name, args, options);
   if (name === 'get_workspace_delta') {
     const input = parseWorkspaceDeltaInput(args);
     if (!input.ok) throw new CommandError(invalidInput(input.error), 400);
     // A first page (no fixed watermark) is a fresh pull: bring due duties up to date first.
-    if (input.value.watermark === undefined) await db.materializeDueDuties();
+    if (input.value.watermark === undefined && !options.readOnly) await db.materializeDueDuties();
     return db.getWorkspaceDelta(input.value);
   }
   if (name === 'restore_workspace') {
@@ -233,7 +240,10 @@ export async function callCommandTool(name: string, args: unknown, db: DB, optio
     if (args === null || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) {
       throw new CommandError(invalidInput([{ code: 'invalid_input', path: [], message: 'Expected an empty input object.' }]), 400);
     }
-    if (name === 'get_workspace_snapshot') { await db.materializeDueDuties(); return db.getWorkspaceSnapshot(); }
+    if (name === 'get_workspace_snapshot') {
+      if (!options.readOnly) await db.materializeDueDuties();
+      return db.getWorkspaceSnapshot();
+    }
     if (name === 'export_workspace') return db.exportWorkspace();
     const settings = await db.getPlanningSettings();
     if (name === 'get_planning_settings') return { contractVersion: 2, settings };
@@ -255,7 +265,12 @@ export async function callCommandTool(name: string, args: unknown, db: DB, optio
   if (name === 'apply_changes') return db.applyChanges(input.value, { actionLog: options.source === 'mcp' });
   throw new Error(`Unknown command tool: ${name}`);
 }
-export async function handleCommandRequest(request: Request, url: URL, db: DB): Promise<Response | null> {
+export async function handleCommandRequest(
+  request: Request,
+  url: URL,
+  db: DB | WorkspaceBackend,
+  options: { readOnly?: boolean } = {},
+): Promise<Response | null> {
   const route = [
     ['GET', '/api/v2/export', 'export_workspace'],
     ['POST', '/api/v2/restore', 'restore_workspace'],
@@ -278,7 +293,7 @@ export async function handleCommandRequest(request: Request, url: URL, db: DB): 
       if (!body.ok) throw new CommandError(invalidInput(body.error), 400);
       args = body.value;
     }
-    const result = await callCommandTool(route[2]!, args, db);
+    const result = await callCommandTool(route[2]!, args, db, { readOnly: options.readOnly });
     return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
   } catch (error) {
     if (error instanceof CommandError) return new Response(JSON.stringify({ contractVersion: 2, error: error.detail }), { status: error.status, headers: { 'Content-Type': 'application/json' } });

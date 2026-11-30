@@ -152,10 +152,8 @@ Run `wrangler deploy --dry-run` before merging worker changes that touch `wrangl
 With the worker running:
 
 ```sh
-curl -X POST http://127.0.0.1:8787/api/tasks \
-  -H "Authorization: Bearer dev-token-change-me" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Test task"}'
+curl http://127.0.0.1:8787/api/v2/capabilities \
+  -H "Authorization: Bearer dev-token-change-me"
 
 curl -X POST http://127.0.0.1:8787/mcp \
   -H "Authorization: Bearer dev-token-change-me" \

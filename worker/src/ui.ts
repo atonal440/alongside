@@ -4,6 +4,7 @@ import type { ValidationError } from '@shared/parse';
 import { appErrorMessage, appErrorStatus } from './domain/errors';
 import { UiRouteSpecs } from './wire/ui';
 import { parseRoute } from './wire/route';
+import { isWorkspaceBackend, type WorkspaceBackend } from './workspace/backend';
 
 // This is the server-rendered initial HTML — the Worker has no viewer zone to
 // render into (unlike the client-side dueDateLabel() in the <script> block
@@ -211,12 +212,12 @@ function validationJson(errors: ValidationError[]): Response {
   }, 400);
 }
 
-export async function handleUiRequest(request: Request, url: URL, db: DB): Promise<Response> {
+export async function handleUiRequest(request: Request, url: URL, db: DB | WorkspaceBackend): Promise<Response> {
   const path = url.pathname;
   const baseUrl = url.origin;
 
   if (path === '/ui/active') {
-    const tasks = await db.listFocusedTasks();
+    const tasks = isWorkspaceBackend(db) ? await db.getUiFocusedTasks() : await db.listFocusedTasks();
     const html = renderActiveTasksHTML(tasks, baseUrl);
     return new Response(html, {
       headers: {
@@ -228,7 +229,7 @@ export async function handleUiRequest(request: Request, url: URL, db: DB): Promi
 
   // Unauthenticated JSON endpoint for widget polling
   if (path === '/ui/tasks') {
-    const tasks = await db.listFocusedTasks();
+    const tasks = isWorkspaceBackend(db) ? await db.getUiFocusedTasks() : await db.listFocusedTasks();
     return new Response(JSON.stringify(tasks), {
       headers: {
         'Content-Type': 'application/json',
@@ -243,7 +244,9 @@ export async function handleUiRequest(request: Request, url: URL, db: DB): Promi
   if (!completeRoute.ok) return validationJson(completeRoute.error);
   if (completeRoute.value) {
     try {
-      const result = await db.completeTask(completeRoute.value.params.task_id);
+      const result = isWorkspaceBackend(db)
+        ? await db.completeUiTask(completeRoute.value.params.task_id)
+        : await db.completeTask(completeRoute.value.params.task_id);
       if (!result) {
         return json({ error: 'Not found' }, 404);
       }

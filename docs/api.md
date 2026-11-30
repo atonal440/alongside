@@ -6,7 +6,7 @@ The Alongside worker exposes a REST API used by the PWA. All endpoints require a
 
 **Auth:** `Authorization: Bearer {AUTH_TOKEN}` on every request.
 
-**CORS:** All origins allowed (`Access-Control-Allow-Origin: *`). Preflight OPTIONS requests return 204.
+**CORS:** All origins allowed (`Access-Control-Allow-Origin: *`). Preflight OPTIONS requests return 200 with allowed methods and headers.
 
 ---
 
@@ -52,7 +52,7 @@ migration or background delivery occurs through these endpoints.
 ## Client protocol and the write gate
 
 Browser clients announce themselves with `X-Alongside-Client: <name>/<protocol>` (the PWA sends
-`pwa/4`; the protocol constants live in `shared/wire/clientVersion.ts`). `GET /api/v2/capabilities`
+`pwa/6`; the protocol constants live in `shared/wire/clientVersion.ts`). `GET /api/v2/capabilities`
 reports `clientProtocol: {current, minimumWrite, minimumSyncRead}` and `features.deltaSync` / `features.reliableCommands: true`.
 
 A **write** (any non-`GET/HEAD/OPTIONS` request under `/api/`) that carries an `Origin` header but
@@ -73,8 +73,8 @@ safely write after a future contract change. CORS preflight allows the header.
 
 `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` have their own, stricter gate because a
 feed page the client cannot parse fails every pull, and stays stuck until the client is replaced. Protocol 3
-is the first to parse command-kind names in `action_log.tool_name` and protocol 4 adds `task.dates.set` and protocol 5 `task.parent.set`, so a request announcing
-`pwa/<n>` with `n` below `minimumSyncRead` (5) gets the same 426 body, **whether or not it carries
+is the first to parse command-kind names in `action_log.tool_name`, protocol 4 adds `task.dates.set`, protocol 5 adds `task.parent.set`, and protocol 6 adds `duty.*`, so a request announcing
+`pwa/<n>` with `n` below `minimumSyncRead` (6) gets the same 426 body, **whether or not it carries
 `Origin`** (browsers omit `Origin` on same-origin GETs, so an Origin check alone would let an old
 tab through if the PWA and API ever share an origin). A browser that announces nothing is treated as an
 old build only when it sends `Origin`. Scripts that announce nothing and send no `Origin`, and clients
@@ -82,189 +82,9 @@ announcing another name, are not gated. A `pwa/2` tab already treats any 426 as 
 and keeps its stored workspace and queued writes, so it recovers without data loss. This gate has to be in
 force before the worker writes the first command-kind action-log row.
 
-## Task Endpoints
+## Legacy v1 REST Endpoints (Retired)
 
-### `GET /api/tasks`
-
-Returns actionable pending tasks, excluding currently deferred tasks, ordered by `due_date` then `created_at`.
-
-**Response:** `Task[]`
-
----
-
-### `GET /api/tasks/sync`
-
-Returns all tasks regardless of status. Used by the PWA for a full sync on load.
-
-**Response:** `Task[]`
-
----
-
-### `GET /api/tasks/:id`
-
-**Response:** `Task` — 404 if not found.
-
----
-
-### `POST /api/tasks`
-
-Create a new task.
-
-**Request body:**
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `title` | `string` | yes | |
-| `notes` | `string` | no | |
-| `due_date` | `string \| null` | no | ISO 8601 date or datetime. A bare date (`2026-04-15`) is all-day, anchored to noon UTC; a full datetime is a timed target at that moment (not a hard deadline; see `task.dates.set`). |
-| `due_all_day` | `boolean` | no | Overrides the all-day/timed inference from `due_date`'s shape. Rarely needed — the PWA sends this explicitly to preserve an existing value when an edit doesn't touch the due date. |
-| `recurrence` | `string` | no | Infinite date-only RRULE |
-| `parent_id` | `string` | yes | The parent task, or null for a top-level task. Written only by `task.parent.set` |
-| `position` | `number` | yes | Sort key among siblings, ascending; null sorts last, then oldest first. Written only by `task.parent.set` |
-| `task_type` | `string` | no | `action` or `plan` |
-| `project_id` | `string \| null` | no | Existing project ID |
-| `kickoff_note` | `string \| null` | no | Forward-looking re-entry note |
-
-**Response:** `Task` — 201
-
----
-
-### `PATCH /api/tasks/:id`
-
-Partial update. Only provided fields are changed.
-
-**Request body:** any subset of `{ title, notes, due_date, due_all_day, recurrence, kickoff_note, session_log, task_type, project_id, status, defer_until, defer_kind, focused_until }`. Use `POST /api/tasks/:id/complete` to mark a task done; direct `status: "done"` updates are rejected.
-
-**Response:** `Task` — 404 if not found.
-
----
-
-### `DELETE /api/tasks/:id`
-
-Hard-deletes a task.
-
-**Response:** `{ ok: true }` — 404 if not found.
-
----
-
-### `POST /api/tasks/:id/complete`
-
-Mark a task done. If the task has `recurrence` + `due_date`, a new task is created for the next occurrence.
-
-**Response:**
-```ts
-{
-  completed: Task,
-  next?: Task   // present if recurrence was spawned
-}
-```
-404 if not found.
-
-Supported recurrence rules are infinite, date-only RRULEs: `DAILY`, `WEEKLY`, `MONTHLY`, and `YEARLY` with optional `INTERVAL`, date-level filters (`BYDAY`, `BYMONTHDAY`, `BYYEARDAY`, `BYWEEKNO`, `BYMONTH`, `BYSETPOS`, `WKST`), and no `COUNT`, `UNTIL`, time parts, recurrence sets, or exception dates. RRULE calendar semantics are used: invalid target dates are skipped rather than clipped, and the rule must produce a next occurrence after the task's current `due_date`.
-
----
-
-## Task Link Endpoints
-
-### `GET /api/tasks/links`
-
-Returns all task links.
-
-**Response:** `TaskLink[]`
-
-### `POST /api/tasks/links`
-
-Create or replace a task link.
-
-**Request body:** `{ from_task_id: string, to_task_id: string, link_type: "blocks" | "related" }`
-
-**Response:** `{ ok: true }` — 201
-
-### `DELETE /api/tasks/links`
-
-Remove a task link.
-
-**Request body:** `{ from_task_id: string, to_task_id: string, link_type: "blocks" | "related" }`
-
-**Response:** `{ ok: true }`
-
----
-
-## Project Endpoints
-
-### `GET /api/projects`
-
-Returns active projects.
-
-**Response:** `Project[]`
-
-### `GET /api/projects/sync`
-
-Returns all projects, including archived projects, for PWA sync.
-
-**Response:** `Project[]`
-
-### `GET /api/projects/:id`
-
-**Response:** `Project` — 404 if not found.
-
-### `POST /api/projects`
-
-Create a project.
-
-**Request body:** `{ title: string, notes?: string | null, kickoff_note?: string | null }`
-
-**Response:** `Project` — 201
-
-### `PATCH /api/projects/:id`
-
-Partial update for `{ title, notes, kickoff_note, status }`.
-
-**Response:** `Project` — 404 if not found.
-
-### `DELETE /api/projects/:id`
-
-Delete a project and clear that project from assigned tasks.
-
-**Response:** `{ ok: true }` — 404 if not found.
-
----
-
-## Export / Import
-
-### `GET /api/export`
-
-Returns a full export payload. Optional `include_log=true` includes action-log rows; if present, `include_log` must be `true` or `false`.
-
-**Response:** export JSON with `Content-Disposition` attachment filename.
-
-### `POST /api/import`
-
-Restore from an export payload. Optional `dry_run=true` validates and returns counts without writing; if present, `dry_run` must be `true` or `false`.
-
-Invalid import payload details keep the `payload` path prefix used by the import parser.
-
-**Response:** dry-run counts with status 200, or inserted counts with status 201.
-
----
-
-## Action Log
-
-### `GET /api/action-log`
-
-Returns recent task mutations (last 50) in reverse chronological order. Each entry is an append-only record written at the time of the operation; entries survive task/project deletion.
-
-**Response:**
-```ts
-{
-  id:         number,
-  tool_name:  string,   // e.g. "add_task", "complete_task"
-  task_id:    string | null,
-  title:      string,
-  detail:     string | null,
-  created_at: string    // ISO 8601 datetime
-}[]
-```
+All legacy v1 REST routes (`/api/tasks*`, `/api/projects*`, `/api/action-log`, `/api/export`, `/api/import`) have been retired and return HTTP `404` (`{ "error": "Not found" }`). Clients must use the `/api/v2/*` endpoints below or the MCP tool surface (`/mcp`, `/mcp/admin`).
 
 ---
 
@@ -290,6 +110,10 @@ Full field reference for the task object returned by all endpoints:
 | `defer_until` | `string` | yes | ISO 8601 timestamp; required when `defer_kind = 'until'`, otherwise null |
 | `defer_kind` | `string` | no | `none` (default), `until` (timed), or `someday` (indefinite) |
 | `focused_until` | `string` | yes | ISO 8601 timestamp; task is "focused" while now < this value. Deferred and done tasks must keep this null |
+| `duty_id` | `string` | yes | Owning duty ID (`d_*`) when materialized from a duty; paired with `occurrence_at` |
+| `occurrence_at` | `string` | yes | Scheduled occurrence timestamp (`YYYY-MM-DDTHH:MM:00Z`) for a duty instance |
+| `parent_id` | `string` | yes | Parent task ID (`t_*`) or null for top-level tasks; written by `task.parent.set` |
+| `position` | `number` | yes | Sibling sort key ascending (null sorts last, then oldest first); written by `task.parent.set` |
 | `created_at` | `string` | no | ISO 8601 datetime |
 | `updated_at` | `string` | no | ISO 8601 datetime |
 
@@ -297,16 +121,20 @@ Full field reference for the task object returned by all endpoints:
 
 ## Error Responses
 
-Legacy errors return `{ error: string }` with an appropriate HTTP status code.
+Unauthenticated/routing errors return `{ error: string }` with an appropriate HTTP status code.
 V2 errors use `{contractVersion: 2, error: {code, path, message, retryable,
 recoveryHint, ...}}`. Validation errors may also include `details`, an array of field/path issues.
 
 | Status | Meaning |
 |---|---|
+| 400 | Malformed route param, query param, or request body (`invalid_input`) |
 | 401 | Missing or invalid bearer token |
-| 403 | Invalid UI signature |
-| 404 | Resource not found |
-| 400 | Malformed route param, query param, or request body |
+| 403 | Invalid UI signature or insufficient OAuth scope |
+| 404 | Resource or retired route not found |
+| 409 | Revision conflict, structural conflict, invalid state transition, or sync reset required |
+| 413 | Atomic capacity limit exceeded (`capacity_exceeded`) |
+| 426 | Outdated browser client protocol (`upgrade_required`) |
+| 503 | Transient commit failure or `MAINTENANCE_READ_ONLY` freeze (`retryable: true`) |
 
 ---
 
@@ -332,17 +160,13 @@ Complete a task from within the iframe widget.
 
 ## Atomic capacity errors
 
-Mutation plans, including v1 replacement imports and their dry-runs, are bounded
-at 100 **generated SQL statements**, including guards, logs and wipe effects.
-An oversized plan returns HTTP 413 before any write:
+When running on the legacy D1 backend (`STORAGE_BACKEND="d1"`), mutation plans (`POST /api/v2/changes`, `POST /api/v2/changes/preview`, `POST /api/v2/restore`) are bounded at **100 generated SQL statements**, including guards, logs, and wipe effects (`limits.atomicStatements: 100`). An oversized plan returns HTTP 413 before any write:
 
 ```json
-{"error":"Atomic plan requires 101 SQL statements; the limit is 100.","code":"capacity_exceeded","requiredStatements":101,"limit":100,"retryable":false,"recoveryHint":"Reduce the atomic scope. Replacement imports cannot be split into independent wipes."}
+{"contractVersion":2,"error":{"code":"capacity_exceeded","path":["document"],"message":"Atomic restore requires 101 SQL statements; the limit is 100.","retryable":false,"requiredStatements":101,"limit":100,"recoveryHint":"Reduce the atomic scope; replacement imports cannot be split into independent wipes."}}
 ```
 
-Accepted plans execute in one transactional batch. This temporarily limits
-replacement imports to small snapshots until staged import is designed. Do not
-split a replacement into multiple imports: each import wipes existing data.
+When running on Durable Objects (`STORAGE_BACKEND="do"`), plans execute inside a single synchronous SQLite transaction without a statement-count ceiling, and `GET /api/v2/capabilities` / `POST /api/v2/restore` report `limit: null` (`limits.atomicStatements: null`). Receipt/change arrays are still capped at 10,000 change entries (`capacity_exceeded` 413 if exceeded).
 
 ## V2 planning settings and reliable commands
 
@@ -364,7 +188,8 @@ identities (including derived effects) and unique scoped refs; settings stay sta
 See [bounded mixed batches](shared/reliable-batches.md) for ordering, final-graph
 validation and atomic capacity. Supported families:
 
-- `planning.set` for workspace settings.
+- `planning.set` for workspace settings, and `preference.set` for user preferences.
+- `duty.create`, `duty.content.set`, and `duty.status.set` for recurring series (standalone).
 - `task.create`/`project.create` with stable caller IDs and structural guards;
   see [reliable creation](shared/reliable-creation.md).
 - `task.content.set`/`project.content.set` for conversational text;
@@ -431,7 +256,7 @@ the structured error includes `code`, `path`, `message`, `retryable` and a
   identity history. A changed selected project is reported as that project's
   `currentEntity`, not the proposed task. A used completion successor identity
   reports that successor with `expectedRevision: null`.
-- Creation/completion `structural_conflict includes `expectedStructuralRevision` and
+- Creation/completion `structural_conflict` includes `expectedStructuralRevision` and
   `currentEntity` with the current structural revision.
 - `command_id_conflict` reports command-ID/payload reuse; it does not provide
   current row or settings values.
@@ -448,8 +273,7 @@ values with a fresh command ID. A transient commit failure returns HTTP 503 with
 `retryable: true`; retain the command ID/payload for retry.
 
 Portable preference values restore through this same command endpoint with
-`actor: import`, a fresh ID and the destination's expected revision. V1 backup
-scope is unchanged; it excludes and preserves planning settings/receipts.
+`actor: import`, a fresh ID and the destination's expected revision.
 
 
 ## V2 entity version lookup
@@ -467,7 +291,7 @@ legacy compatibility and the transition to guarded task commands.
 
 ## V2 coherent entity read
 
-`POST /api/v2/entity` accepts a strict `{entity: "task"|"project", id}` key and
+`POST /api/v2/entity` accepts a strict `{entity: "task"|"project"|"duty", id}` key and
 rejects query parameters. Returns `{contractVersion: 2, entity, id, row,
 version, structuralRevision}` from one SQL statement. Missing/deleted rows are
 null; versions distinguish no history from tombstones. The row's ID and
@@ -482,9 +306,8 @@ for creation envelopes, project guards and conflict/replay behavior.
 consistent SQL read. Each entity has `entity`, `key`, `revision`, `deletedAt`
 and `row`; tombstones retain versions with null rows. Includes all eight current
 user-data families and provenance, excluding credentials and command receipts.
-See [workspace sync](shared/workspace-sync.md) for keys, validation, all-writer
-capture and rollout boundaries. This is bootstrap; delta pagination and offline
-queue integration follow later. Capability gates remain false during rollout.
+See [workspace sync](shared/workspace-sync.md) for keys, validation, and all-writer
+capture.
 
 ### Workspace delta pages
 
@@ -498,7 +321,6 @@ HTTP 409 `sync_reset_required` includes parsed `syncReset` diagnostics with
 reason, current cursor and retention floor. Fetch a fresh snapshot and rebase
 retained intent; a diagnostic cursor alone cannot replace lost contents.
 See [fixed-watermark delta pulls](shared/workspace-sync.md#fixed-watermark-delta-pulls).
-Broad capability gates remain false pending restore/offline integration.
 
 ### Version 2 workspace export
 
@@ -507,8 +329,7 @@ with `version:2`, `exported_at`, tasks/projects/links/duties, preference rows,
 planning values and action/command provenance. One coherent snapshot supplies
 all families. Credentials, replay receipts, sync metadata, revisions and tombstones
 are excluded. See [workspace portability](shared/workspace-portability.md) for
-strict row/reference validation and the remaining v2 restore rollout. Existing
-v1 export/import endpoints are unchanged.
+strict row/reference validation.
 
 ### Version 2 workspace restore
 
@@ -516,6 +337,23 @@ v1 export/import endpoints are unchanged.
 expectedCursor:{epoch,sequence}, document}` with a version 2 export as `document`.
 Preflight validates and reports counts without writing; apply atomically replaces all
 user data, advances the sync epoch and returns `resultingCursor`. A cursor that no
-longer matches returns 409 `restore_cursor_conflict`; a document needing more than
-100 SQL statements returns 413 `capacity_exceeded`; semantic problems return 400.
-Destructive: see [workspace portability](shared/workspace-portability.md#restoring-a-version-2-export).
+longer matches returns 409 `restore_cursor_conflict`; on D1 (`STORAGE_BACKEND="d1"`),
+a document needing more than 100 SQL statements returns 413 `capacity_exceeded` (on DO
+`STORAGE_BACKEND="do"`, `limit` is `null` and restores are uncapped); semantic problems
+return 400. Destructive: see
+[workspace portability](shared/workspace-portability.md#restoring-a-version-2-export).
+
+---
+
+## Admin Migration & Maintenance Freeze
+
+### `POST /api/admin/migrate-d1-to-do`
+
+Owner-only endpoint (`Authorization: Bearer {AUTH_TOKEN}`, bypassing `MAINTENANCE_READ_ONLY` and browser client gates; missing, invalid, or non-owner tokens are rejected at auth with `401` `{"error":"Unauthorized"}`). Accepts an optional strict JSON body `{ dryRun?: boolean, workspaceKey?: string }` (default `{ dryRun: false, workspaceKey: "owner:default" }`; any other `workspaceKey` returns `400` because requests only read the default workspace; unknown keys or malformed JSON return `400`, non-POST methods return `405`, using `{ ok: false, error: { code, message, ... } }`).
+
+- **Dry-run (`dryRun: true`):** Batches a read snapshot of all 16 workspace tables from D1, checks for mid-dump sync-cursor changes (`409` `d1_changed_during_dump`), and returns `200` with `{ ok: true, dryRun: true, workspaceKey, source: { tableCounts, snapshotChecksum, cursor: { epoch, sequence, retentionFloor } } }`.
+- **Live apply (`dryRun: false`):** Refuses with `409` unless `STORAGE_BACKEND !== "do"` (`already_on_do`) and `MAINTENANCE_READ_ONLY === "true"` (`maintenance_mode_required`), and rejects mid-dump writes with `409` `d1_changed_during_dump`. Copies raw rows, tombstones, `command_receipts`, `command_audit`, `sqlite_sequence`, and sync cursors atomically into `WorkspaceDO`, verifies 16-table row counts + `{ epoch, sequence, retentionFloor }` cursor + `sqlite_sequence` bounds + canonical SHA-256 `snapshotChecksum` (`500` `verification_mismatch` or `migration_failed` on failure), and returns `200` with `{ ok: true, dryRun: false, verified: true, workspaceKey, source, target }`.
+
+### Maintenance freeze (`MAINTENANCE_READ_ONLY="true"`)
+
+When `MAINTENANCE_READ_ONLY` is `"true"`, mutating REST/UI routes (`POST /api/v2/changes`, `POST /api/v2/restore` including `mode: "preflight"`, `POST /ui/complete/:id`) return HTTP `503` with `Retry-After: 5` and top-level `{ contractVersion: 2, error: { code: "maintenance_read_only", path: [], message, retryable: true, recoveryHint } }`. Mutating MCP tools (`apply_changes`, `restore_workspace`, `add_task`, `complete_task`, `defer_task`, `update_task`, `focus_task`) return HTTP `503` with `Retry-After: 5` and a JSON-RPC 2.0 `result: { isError: true, content: [...], structuredContent: { contractVersion: 2, error: { code: "maintenance_read_only", ... } } }` payload. Read paths (`GET /api/v2/capabilities`, `GET /api/v2/sync/snapshot`, `POST /api/v2/sync/delta`, read-only MCP tools `find`/`show_tasks`/`get_workspace_snapshot`) stay available and skip lazy duty materialization so sync cursors remain frozen during migration; cron duty materialization and DO alarms are likewise skipped while OAuth cleanup still runs.

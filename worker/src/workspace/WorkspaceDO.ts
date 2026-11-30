@@ -1,0 +1,189 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { IsoDateTime } from '@shared/parse';
+import { CommandError } from '../domain/commands';
+import type { Env } from '../index';
+import { MUTATING_MCP_TOOLS } from '../mcp';
+import type { RawWorkspaceDump } from './exportRestore';
+import { applyWorkspaceMigrations } from './migrations';
+import { captureRpcJson } from './rpc';
+import { DoSqlDriver } from './sqlDriver';
+import { WorkspaceEngine } from './WorkspaceEngine';
+
+const ALARM_BACKOFF_MS = 5 * 60 * 1000;
+
+const ALARM_REFRESH_MCP_TOOLS = new Set([
+  'apply_changes',
+  'restore_workspace',
+  'add_task',
+  'complete_task',
+  'defer_task',
+  'update_task',
+  'focus_task',
+  'find',
+  'show_tasks',
+  'get_workspace_snapshot',
+  'get_workspace_delta',
+]);
+
+function maintenanceReadOnlyCommandError(): CommandError {
+  return new CommandError(
+    {
+      code: 'maintenance_read_only',
+      path: [],
+      message: 'Workspace is temporarily read-only for storage maintenance. Retry shortly.',
+      retryable: true,
+      recoveryHint: 'Wait a few seconds and retry the request.',
+    },
+    503,
+  );
+}
+
+export class WorkspaceDO extends DurableObject<Env> {
+  private readonly driver: DoSqlDriver;
+  private readonly engine: WorkspaceEngine;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.driver = new DoSqlDriver(ctx.storage);
+    this.engine = new WorkspaceEngine(this.driver);
+    ctx.blockConcurrencyWhile(async () => {
+      applyWorkspaceMigrations(this.driver);
+      await this.scheduleNextAlarm();
+    });
+  }
+
+  private isActiveDoBackend(): boolean {
+    return this.env.STORAGE_BACKEND === 'do' && this.env.MAINTENANCE_READ_ONLY !== 'true';
+  }
+
+  private async scheduleNextAlarm(options: { backoffMs?: number } = {}): Promise<void> {
+    const existing = await this.ctx.storage.getAlarm();
+    if (!this.isActiveDoBackend()) {
+      if (existing !== null) await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const nextMs = this.engine.computeNextAlarmMs();
+    if (nextMs === null) {
+      if (existing !== null) await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const now = Date.now();
+    if (options.backoffMs === undefined && existing !== null && existing <= now) {
+      return;
+    }
+    const target =
+      options.backoffMs !== undefined && nextMs <= now
+        ? now + options.backoffMs
+        : Math.max(nextMs, now + 1000);
+    if (existing === null || Math.abs(existing - target) > 1000) {
+      await this.ctx.storage.setAlarm(target);
+    }
+  }
+
+  async rpcFoundationTool(name: string, argsJson: string, now?: string): Promise<string> {
+    return captureRpcJson(() => {
+      const { args } = JSON.parse(argsJson) as { args?: unknown };
+      return this.engine.callFoundationTool(name, args, now);
+    });
+  }
+
+  async rpcCommandTool(
+    name: string,
+    argsJson: string,
+    source: 'mcp' | 'rest' = 'rest',
+    readOnly = false,
+  ): Promise<string> {
+    return captureRpcJson(async () => {
+      const { args } = JSON.parse(argsJson) as { args?: unknown };
+      if (readOnly && (name === 'apply_changes' || name === 'restore_workspace')) {
+        throw maintenanceReadOnlyCommandError();
+      }
+      const result = await this.engine.callCommandTool(name, args, { source, readOnly });
+      if (
+        name === 'apply_changes' ||
+        (name === 'restore_workspace' && (args as { mode?: unknown } | undefined)?.mode === 'apply') ||
+        (!readOnly && (name === 'get_workspace_snapshot' || name === 'get_workspace_delta'))
+      ) {
+        await this.scheduleNextAlarm();
+      }
+      return result;
+    });
+  }
+
+  async rpcMcpTool(name: string, argsJson: string, readOnly = false): Promise<string> {
+    return captureRpcJson(async () => {
+      const { args } = JSON.parse(argsJson) as { args?: Record<string, unknown> };
+      if (readOnly && MUTATING_MCP_TOOLS.has(name)) {
+        throw maintenanceReadOnlyCommandError();
+      }
+      const result = await this.engine.callMcpTool(name, (args ?? {}) as Record<string, unknown>, { readOnly });
+      if (!readOnly && ALARM_REFRESH_MCP_TOOLS.has(name)) {
+        await this.scheduleNextAlarm();
+      }
+      return result;
+    });
+  }
+
+  async rpcUiFocusedTasks(): Promise<string> {
+    return captureRpcJson(() => this.engine.getUiFocusedTasks());
+  }
+
+  async rpcUiCompleteTask(id: string): Promise<string> {
+    return captureRpcJson(async () => {
+      const result = await this.engine.completeUiTask(id);
+      await this.scheduleNextAlarm();
+      return result;
+    });
+  }
+
+  async rpcMaterializeDueDuties(at?: string): Promise<string> {
+    return captureRpcJson(async () => {
+      const summary = await this.engine.materializeDueDuties(at as IsoDateTime | undefined);
+      await this.scheduleNextAlarm();
+      return summary;
+    });
+  }
+
+  async rpcImportRawD1Dump(dumpJson: string): Promise<string> {
+    return captureRpcJson(async () => {
+      const result = this.engine.importRawD1Dump(JSON.parse(dumpJson) as RawWorkspaceDump);
+      await this.scheduleNextAlarm();
+      return result;
+    });
+  }
+
+  async rpcGetMigrationVerification(): Promise<string> {
+    return captureRpcJson(() => this.engine.getMigrationVerification());
+  }
+
+  override async alarm(): Promise<void> {
+    if (!this.isActiveDoBackend()) {
+      await this.scheduleNextAlarm();
+      return;
+    }
+    let failed = false;
+    let madeProgress = false;
+    try {
+      const summary = await this.engine.materializeDueDuties();
+      failed = summary.failed > 0;
+      madeProgress = summary.duties > 0 || summary.instances > 0 || summary.adopted > 0;
+      if (summary.duties > 0 || summary.failed > 0) {
+        console.log(`duties: ${summary.instances} instance(s) for ${summary.duties} duty(ies), ${summary.failed} failed`);
+      }
+    } catch (cause) {
+      failed = true;
+      console.error('WorkspaceDO alarm duty materialization failed', cause);
+    } finally {
+      const nextMs = this.engine.computeNextAlarmMs();
+      if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {
+        await this.scheduleNextAlarm({ backoffMs: ALARM_BACKOFF_MS });
+      } else {
+        await this.scheduleNextAlarm();
+      }
+    }
+  }
+
+  override async fetch(): Promise<Response> {
+    return new Response('Not found', { status: 404 });
+  }
+}

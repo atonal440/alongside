@@ -8,6 +8,27 @@ import { CommandError } from './domain/commands';
 import { invalidInput } from './domain/temporalFoundation';
 import { COMMAND_ENVELOPE_PROPERTIES, COMMAND_VARIANTS } from './commands';
 import type { DB } from './db';
+
+export type ReadStore = Pick<
+  DB,
+  | 'materializeDueDuties'
+  | 'listProjects'
+  | 'listDuties'
+  | 'listReadyTasks'
+  | 'listAllTasks'
+  | 'listAllLinks'
+  | 'getPlanningSettings'
+  | 'getAllPreferences'
+  | 'getLinkSnapshot'
+  | 'getEntitySnapshot'
+  | 'getProject'
+  | 'listDutyInstances'
+  | 'getTaskLinks'
+  | 'getTask'
+  | 'listSubtasks'
+  | 'getActionLog'
+  | 'listCommandAudit'
+>;
 import { deadlineBoundary, isDeferred, isFocused, readiness, readinessScore } from '@shared/readiness';
 import type { Task } from '@shared/types';
 
@@ -145,7 +166,7 @@ function page<T>(items: T[], limit: number, cursor: unknown, keyOf: (item: T) =>
   return { items: slice, nextCursor };
 }
 
-async function find(args: Record<string, unknown>, db: DB) {
+async function find(args: Record<string, unknown>, db: ReadStore) {
   only(args, ['entity', 'preset', 'filter', 'sort', 'order', 'limit', 'cursor']);
   const limit = limitOf(args.limit);
   const filter = args.filter === undefined ? {} : object(args.filter);
@@ -233,7 +254,7 @@ async function find(args: Record<string, unknown>, db: DB) {
   return { entity: 'task', items, nextCursor };
 }
 
-async function getContext(args: Record<string, unknown>, db: DB) {
+async function getContext(args: Record<string, unknown>, db: ReadStore) {
   const depth = args.depth === undefined ? 1 : args.depth;
   if (depth !== 0 && depth !== 1) throw bad(['depth'], 'depth must be 0 or 1.');
   const { depth: _depth, ...rest } = args;
@@ -284,7 +305,7 @@ async function getContext(args: Record<string, unknown>, db: DB) {
   } };
 }
 
-async function getHistory(args: Record<string, unknown>, db: DB) {
+async function getHistory(args: Record<string, unknown>, db: ReadStore) {
   only(args, ['limit']);
   const limit = limitOf(args.limit);
   const [actions, audit] = await Promise.all([db.getActionLog(limit), db.listCommandAudit(limit)]);
@@ -327,10 +348,10 @@ function describeCommands(args: Record<string, unknown>) {
   };
 }
 
-export async function callReadTool(name: string, args: unknown, db: DB): Promise<unknown> {
+export async function callReadTool(name: string, args: unknown, db: ReadStore, options: { readOnly?: boolean } = {}): Promise<unknown> {
   const input = object(args);
   switch (name) {
-    case 'find': await db.materializeDueDuties(); return find(input, db);
+    case 'find': if (!options.readOnly) await db.materializeDueDuties(); return find(input, db);
     case 'get_context': return getContext(input, db);
     case 'get_history': return getHistory(input, db);
     case 'describe_commands': return describeCommands(input);

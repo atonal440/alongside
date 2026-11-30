@@ -212,11 +212,13 @@ See [temporal contracts](shared/temporal-foundation.md) for examples and limits.
 
 ## Atomic plan capacity
 
-The shared executor accepts at most 100 generated SQL statements per logical
-plan, counting guards/logs/side effects. Oversized work returns structured
-`capacity_exceeded` diagnostics (`requiredStatements`, `limit`, `retryable:
-false`) without applying any part of the plan. Replacement imports cannot be
-split into independent wipes; larger restore support requires staging.
+On the D1 backend (`STORAGE_BACKEND="d1"`), the executor accepts at most 100
+generated SQL statements per logical plan, counting guards/logs/side effects.
+Oversized work returns structured `capacity_exceeded` diagnostics
+(`requiredStatements`, `limit`, `retryable: false`) without applying any part of
+the plan. On Durable Objects (`STORAGE_BACKEND="do"`), plans run in one
+synchronous SQLite transaction without a statement-count limit (`limits.atomicStatements: null`;
+receipts remain bounded at 10,000 change entries).
 
 ## Reliable planning settings (initial v2 command family)
 
@@ -331,8 +333,10 @@ atomic apply and exact replay. See
 `task.delete` / `project.delete` require numeric entity and structural revisions.
 Task deletion includes incident-link tombstones; project deletion includes every
 detached member task while preserving context/state/links. Duty ownership blocks
-project deletion. Oversized atomic effects return versioned `capacity_exceeded`
-with exact `requiredStatements` and `limit: 100`; no split writes occur. See
+project deletion. On D1 (`STORAGE_BACKEND="d1"`), oversized atomic effects return versioned
+`capacity_exceeded` with exact `requiredStatements` and `limit: 100`; on
+Durable Objects (`STORAGE_BACKEND="do"`), deletes are uncapped (up to the
+10,000-entry receipt schema limit); no split writes occur. See
 [reliable deletion](shared/reliable-deletion.md) for capacity, replay and conflicts.
 
 
@@ -340,7 +344,7 @@ Mixed `preview_changes`/`apply_changes` accept 2–100 supported non-lifecycle
 commands, including completion/deletion, with an envelope `expectedStructuralRevision`. Graph commands share
 that base revision; create referenced entities earlier. Several commands may write one task or project; they compose into one net change (see the bounded-batches note). Results add `batch: true` and all scoped refs. Final dependency graphs
 are validated atomically, allowing edge replacement in either add/remove order.
-The complete generated SQL must fit 100 statements; settings remain standalone.
+On D1, the complete generated SQL must fit 100 statements (uncapped on Durable Objects); settings remain standalone.
 New mixed results include `changeGroups`, one image count per command, covering
 every successor/cascade/detachment image and enforcing each standalone contract, or `commandChanges` when commands were composed. See [bounded mixed batches](shared/reliable-batches.md).
 
@@ -379,6 +383,8 @@ Accepts `{contractVersion:2, mode, expectedCursor, document}` and replaces the
 whole workspace from a version 2 export. Always run `mode:"preflight"` first (no
 writes), then repeat identical input with `mode:"apply"`. Apply is one atomic batch
 guarded by `expectedCursor`, advances the sync epoch so clients must re-bootstrap,
-and fails with `restore_cursor_conflict` (409) or `capacity_exceeded` (413) without
-changing data. Incoming `command_audit` is validated but not restored. Destructive;
-see [workspace portability](shared/workspace-portability.md#restoring-a-version-2-export).
+and fails with `restore_cursor_conflict` (409) or `capacity_exceeded` (413, on D1
+`STORAGE_BACKEND="d1"` when exceeding 100 SQL statements; uncapped on Durable
+Objects `STORAGE_BACKEND="do"`) without changing data. Incoming `command_audit`
+is validated but not restored. Destructive; see
+[workspace portability](shared/workspace-portability.md#restoring-a-version-2-export).

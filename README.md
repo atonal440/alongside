@@ -13,8 +13,8 @@ A lightweight task manager built around conversational workflow. Tasks live in a
 - **Search / command palette** — `Cmd K` opens a global palette for search, inline actions, project navigation, and fast task creation
 - **Review view** — end-of-day close-out screen (Current Focus / Done Today / Carry Forward / Next Suggestion)
 - **Recurrence** — duties: an iCal RRULE series (`duty.create`) that the worker turns into a task for each occurrence, independent of completion
-- **Import / export** — full JSON snapshot backup and restore (with optional `dry_run`)
-- **MCP integration** — 20 tools over JSON-RPC for Claude and other MCP clients
+- **Import / export** — full v2 JSON snapshot export (`GET /api/v2/export`) and atomic restore (`POST /api/v2/restore`, with `"preflight"` validation before `"apply"`)
+- **MCP integration** — JSON-RPC tool server at `/mcp` (conversational task/planning tools) and `/mcp/admin` (export, restore, and snapshot/delta tools) for Claude and other MCP clients
 - **OAuth 2.1 / PKCE** — external MCP clients (Claude.ai, Gemini) connect through a single-owner authorization server with their own expiring, revocable tokens; no static token sharing required (see `docs/worker/oauth.md`)
 - **User preferences** — per-user settings for sort order, urgency display, kickoff nudges, and session behavior
 
@@ -145,10 +145,8 @@ docs/              Per-file and architecture docs
 With the worker running:
 
 ```sh
-curl -X POST http://127.0.0.1:8787/api/tasks \
-  -H "Authorization: Bearer dev-token-change-me" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Test task"}'
+curl http://127.0.0.1:8787/api/v2/capabilities \
+  -H "Authorization: Bearer dev-token-change-me"
 
 curl -X POST http://127.0.0.1:8787/mcp \
   -H "Authorization: Bearer dev-token-change-me" \
