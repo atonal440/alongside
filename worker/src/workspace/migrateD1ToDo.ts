@@ -128,6 +128,17 @@ export async function handleMigrateD1ToDo(request: Request, env: Env): Promise<R
     return json({ ok: false, error: { code: 'invalid_input', message: 'workspaceKey must be a non-empty string.' } }, 400);
   }
 
+  if (parsedBody.workspaceKey !== undefined && parsedBody.workspaceKey !== DEFAULT_WORKSPACE_NAME) {
+    // Normal requests always resolve the default workspace, so importing elsewhere would strand the data.
+    return json(
+      {
+        ok: false,
+        error: { code: 'invalid_input', message: `workspaceKey must be "${DEFAULT_WORKSPACE_NAME}"; requests only ever read that workspace.` },
+      },
+      400,
+    );
+  }
+
   const dryRun = parsedBody.dryRun ?? false;
   const workspaceKey = parsedBody.workspaceKey ?? DEFAULT_WORKSPACE_NAME;
 

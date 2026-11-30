@@ -271,6 +271,16 @@ describe('Option B D1 -> DO migration and maintenance read-only mode', () => {
     expect(dryJson.dryRun).toBe(true);
     expect(dryJson.source.snapshotChecksum).toMatch(/^[0-9a-f]{64}$/);
 
+    // A non-default workspaceKey would strand the data in a DO that requests never read.
+    const otherKeyRes = await worker.fetch(
+      authedRequest('https://example.com/api/admin/migrate-d1-to-do', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun: true, workspaceKey: 'owner:other' }),
+      }),
+      baseEnv,
+    );
+    expect(otherKeyRes.status).toBe(400);
+
     // Under MAINTENANCE_READ_ONLY="true": writes -> 503 Retry-After: 5; reads succeed and do not materialize
     const frozenEnv: Env = { ...baseEnv, MAINTENANCE_READ_ONLY: 'true' };
 
