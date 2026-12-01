@@ -19,8 +19,8 @@ compatibility_date = "2025-05-01"
 #   AUTH_TOKEN=dev-token-change-me
 
 [vars]
-STORAGE_BACKEND = "d1"
-MAINTENANCE_READ_ONLY = "true"
+STORAGE_BACKEND = "do"
+MAINTENANCE_READ_ONLY = "false"
 
 [[d1_databases]]
 binding = "DB"
