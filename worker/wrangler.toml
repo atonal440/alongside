@@ -20,7 +20,7 @@ compatibility_date = "2025-05-01"
 
 [vars]
 STORAGE_BACKEND = "d1"
-MAINTENANCE_READ_ONLY = "false"
+MAINTENANCE_READ_ONLY = "true"
 
 [[d1_databases]]
 binding = "DB"
