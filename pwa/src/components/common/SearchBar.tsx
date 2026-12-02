@@ -88,7 +88,7 @@ export function SearchBar({ tasks, projects, onCreateTask, onOpenTask, onOpenPro
       }
       if (event.key === 'Escape') setOpen(false);
       // Bare "/" or "c" jumps to the bar (add a task) unless the user is already typing somewhere.
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target) && (event.key === '/' || event.key === 'c')) {
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target) && !document.querySelector('[aria-modal="true"]') && (event.key === '/' || event.key === 'c')) {
         event.preventDefault();
         setOpen(true);
         inputRef.current?.focus();
