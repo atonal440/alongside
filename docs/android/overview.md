@@ -39,10 +39,14 @@ and device transfer.
 - **Task detail**: kickoff note with the next subtask, subtasks, dates, recurrence, and Mark done /
   Nap until / Wake.
 - **Projects** and **Routines**: repeating series (duties) soonest first, then older repeating tasks that are not in a series. Tapping a series opens its sheet: title, notes, kind and catch-up, Pause / Resume, End. A task made from a series has the same sheet under "Edit repeat".
-- **Widgets**: *Ready now* (resizable; a 4×2 shows the top three, taller sizes split into Today
-  and Up next with an Add button), *Focus* (2×2, one task with a check) and *Today* (2×2 progress
-  ring). Rows complete tasks in place; tapping elsewhere opens the app. Widgets follow the system
-  light/dark theme.
+- **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
+  cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
+  showing today's progress and an Add button, which stays even when nothing is ready), *Focus*
+  (resizable from 2×2: the focused task, or the next one up, with its date or project and a
+  Complete button; wider or taller sizes add the kickoff note and a steps count, and long text is
+  cut short before it can push the button out) and *Today* (2×2 wavy progress ring of what's left
+  today, closed only once a day with tasks is all done). Rows complete tasks in place; tapping
+  elsewhere opens the app. Widgets follow the system light/dark theme.
 
 To add a widget, long-press the home screen, choose Widgets, and find Alongside.
 

@@ -5,16 +5,22 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
@@ -53,7 +59,7 @@ import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider as FixedColor
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import com.atonal440.alongside.MainActivity
 import com.atonal440.alongside.R
 import com.atonal440.alongside.data.Repository
@@ -65,6 +71,9 @@ import com.atonal440.alongside.domain.dateLabel
 import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
 import java.time.temporal.ChronoUnit
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 object AlongsideWidgets {
     suspend fun updateAll(context: Context) {
@@ -76,22 +85,33 @@ object AlongsideWidgets {
     }
 }
 
-/** Day/night pairs from the canvas: the light wide widget and the dark tall one. */
+/**
+ * Day/night color tokens aligned with Alongside's Material 3 Expressive theme (`LightPalette` / `DarkPalette`).
+ * Contained cards sit on the cool lavender ground, accented with peach capture actions, violet focus
+ * surfaces, and electric lime completion indicators.
+ */
+private fun fixedColor(color: Color) = ColorProvider(day = color, night = color)
+
 private object W {
-    val bg = ColorProvider(Color(0xFFFFFFFF), Color(0xFF1F1C3A))
+    val ground = ColorProvider(Color(0xFFF4F2FB), Color(0xFF14122B))
+    val card = ColorProvider(Color(0xFFFFFFFF), Color(0xFF231F42))
+    val softBg = ColorProvider(Color(0xFFEBE6FA), Color(0xFF2A254D))
     val ink = ColorProvider(Color(0xFF1C1736), Color(0xFFF4F1FF))
-    val muted = ColorProvider(Color(0xFF56517A), Color(0xFFB5AFDB))
-    val badge = ColorProvider(Color(0xFFEAE3FF), Color(0xFF3E3572))
-    val urgentBg = ColorProvider(Color(0xFFFFDCD2), Color(0xFF5A252D))
-    val urgentFg = ColorProvider(Color(0xFF8C1D18), Color(0xFFFFD8D0))
-    val softBg = ColorProvider(Color(0xFFEBE7F8), Color(0xFF2B264D))
-    val peach = FixedColor(Color(0xFFFF7A38))
-    val onPeach = FixedColor(Color(0xFF1C1736))
-    val focusBg = ColorProvider(Color(0xFFEAE3FF), Color(0xFF2E2758))
-    val focusButton = ColorProvider(Color(0xFF1F1B3A), Color(0xFFBDEB6B))
-    val focusButtonFg = ColorProvider(Color(0xFFFFFFFF), Color(0xFF1F1B3A))
-    val lime = FixedColor(Color(0xFFC9EE8A))
-    val darkInk = FixedColor(Color(0xFF1F1B3A))
+    val muted = ColorProvider(Color(0xFF5A557D), Color(0xFFBBB4E0))
+    val focusBg = ColorProvider(Color(0xFFE7E0FF), Color(0xFF2E2758))
+    val focusAccent = ColorProvider(Color(0xFF5944C6), Color(0xFFCBBFFF))
+    val urgentBg = ColorProvider(Color(0xFFFFD8C8), Color(0xFF5E222A))
+    val urgentFg = ColorProvider(Color(0xFF8C2708), Color(0xFFFFD8D0))
+    val peach = ColorProvider(Color(0xFFFF7A38), Color(0xFFFF8C52))
+    val onPeach = fixedColor(Color(0xFF1C1736))
+    val lime = ColorProvider(Color(0xFFB8EC5C), Color(0xFFC2F06C))
+    val limeContainer = ColorProvider(Color(0xFFDDF9A5), Color(0xFF2E3D13))
+    val onLimeContainer = ColorProvider(Color(0xFF1A2900), Color(0xFFD9FA96))
+    val nav = ColorProvider(Color(0xFF1F1A3B), Color(0xFF28234A))
+    val navFg = fixedColor(Color(0xFFF5F2FF))
+    val darkInk = fixedColor(Color(0xFF1C1736))
+    val focusActionBg = ColorProvider(Color(0xFF1C1736), Color(0xFFC2F06C))
+    val focusActionFg = ColorProvider(Color(0xFFB8EC5C), Color(0xFF1C1736))
 }
 
 val TaskIdKey = ActionParameters.Key<String>("taskId")
@@ -122,27 +142,48 @@ private fun openApp(context: Context, taskId: String? = null, newTask: Boolean =
             },
     )
 
-private fun style(size: TextUnit, color: androidx.glance.unit.ColorProvider, bold: Boolean = false) =
+private fun style(size: TextUnit, color: GlanceColorProvider, bold: Boolean = false) =
     TextStyle(color = color, fontSize = size, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium)
 
 @Composable
-private fun Pebble(facts: TaskFacts, size: Dp = 24.dp) {
+private fun Pebble(facts: TaskFacts, size: Dp = 22.dp) {
     Box(
-        GlanceModifier.size(44.dp)
+        GlanceModifier.size(40.dp)
             .clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to facts.task.id)))
             .semantics { contentDescription = "Complete ${facts.task.title}" },
         contentAlignment = Alignment.Center,
     ) {
-        Image(ImageProvider(R.drawable.ic_widget_pebble), null, GlanceModifier.size(size), colorFilter = ColorFilter.tint(W.ink))
+        Image(
+            ImageProvider(R.drawable.ic_widget_pebble),
+            contentDescription = null,
+            modifier = GlanceModifier.size(size),
+            colorFilter = ColorFilter.tint(if (facts.isFocused) W.focusAccent else W.ink),
+        )
     }
 }
 
 @Composable
-private fun Tag(text: String, bg: androidx.glance.unit.ColorProvider, fg: androidx.glance.unit.ColorProvider) {
-    Text(
-        text, style = style(12.sp, fg, bold = true), maxLines = 1,
-        modifier = GlanceModifier.background(bg).cornerRadius(8.dp).padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+private fun PillTag(
+    text: String,
+    bg: androidx.glance.unit.ColorProvider,
+    fg: androidx.glance.unit.ColorProvider,
+    leadingRes: Int? = null,
+) {
+    Row(
+        GlanceModifier.background(bg).cornerRadius(12.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leadingRes != null) {
+            Image(
+                ImageProvider(leadingRes),
+                contentDescription = null,
+                modifier = GlanceModifier.size(11.dp),
+                colorFilter = ColorFilter.tint(fg),
+            )
+            Spacer(GlanceModifier.width(4.dp))
+        }
+        Text(text, style = style(11.5.sp, fg, bold = true), maxLines = 1)
+    }
 }
 
 /**
@@ -155,8 +196,19 @@ private suspend fun loadedRepo(context: Context) = Repository.get(context).also 
     it.refreshIfStale(maxAgeMillis = 15 * 60 * 1000L)
 }
 
+// Fixed heights the Ready widget lays out with, shared by the layout and its row count.
+private val CompactHeaderHeight = 60.dp
+private val TallHeaderHeight = 52.dp
+private val CompactCardHeight = 44.dp
+private val TallCardHeight = 56.dp
+private val CardGap = 4.dp
+private val CompactListBottom = 10.dp
+private val SectionHeaderHeight = 26.dp
+private val ReadyFooterHeight = 62.dp
+
 // ---------------------------------------------------------------------------------------------
-// Ready now: 4x2 shows the top three; taller sizes split into Today / This week with a footer.
+// Ready now: contained expressive cards on the cool lavender ground.
+// 4x2 shows the top ready tasks; taller sizes split into Focus / Today / Up next with a dock footer.
 
 class ReadyWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
@@ -180,32 +232,59 @@ private fun ReadyContent(board: Board) {
     val size = LocalSize.current
     val tall = size.height >= 240.dp
     val ready = board.facts.filter { it.isReady }.sortedWith(Board.comparator(Order.Soonest, false))
-    val rowHeight = if (tall) 56.dp else 44.dp
-    val footer = if (tall) 68.dp else 0.dp
-    val capacity = ((size.height - 60.dp - footer - (if (tall) 40.dp else 0.dp)) / rowHeight).toInt().coerceAtLeast(1)
+    // Every block below has a fixed height, so the row count is worked out from the same numbers the layout uses
+    // and the last card is never clipped.
+    val headerHeight = if (tall) TallHeaderHeight else CompactHeaderHeight
+    val cardHeight = if (tall) TallCardHeight else CompactCardHeight
+    val listChrome = if (tall) ReadyFooterHeight + SectionHeaderHeight * 2 else CompactListBottom
+    val capacity = ((size.height - headerHeight - listChrome + CardGap) / (cardHeight + CardGap)).toInt().coerceAtLeast(1)
 
     Column(
-        GlanceModifier.fillMaxSize().appWidgetBackground().background(W.bg).cornerRadius(28.dp),
+        GlanceModifier.fillMaxSize().appWidgetBackground().background(W.ground).cornerRadius(28.dp),
     ) {
+        // Expressive header with AlongsideMark, title, count pill, and compact peach FAB.
         Row(
-            GlanceModifier.fillMaxWidth().height(56.dp).padding(start = 18.dp, end = 8.dp, top = 8.dp)
+            GlanceModifier.fillMaxWidth()
+                .height(headerHeight)
+                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)
                 .clickable(openApp(context)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(if (tall) "Alongside" else "Ready now", style = style(20.sp, W.ink, bold = true))
+            Image(
+                ImageProvider(R.drawable.ic_widget_mark),
+                contentDescription = null,
+                modifier = GlanceModifier.size(if (tall) 28.dp else 24.dp),
+            )
+            Spacer(GlanceModifier.width(9.dp))
+            Text(
+                if (tall) "Alongside" else "Ready now",
+                style = style(if (tall) 19.sp else 17.sp, W.ink, bold = true),
+                maxLines = 1,
+            )
             Spacer(GlanceModifier.width(8.dp))
-            Text("${ready.size}", style = style(12.sp, W.ink, bold = true), modifier = GlanceModifier.background(W.badge).cornerRadius(8.dp).padding(horizontal = 8.dp, vertical = 4.dp))
+            PillTag(
+                text = "${ready.size}",
+                bg = if (ready.isEmpty()) W.limeContainer else W.focusBg,
+                fg = if (ready.isEmpty()) W.onLimeContainer else W.focusAccent,
+            )
             Spacer(GlanceModifier.defaultWeight())
             if (!tall) AddButton(context, compact = true)
         }
 
         if (ready.isEmpty()) {
-            Text(
-                "Nothing ready. Enjoy it.", style = style(14.sp, W.muted),
-                modifier = GlanceModifier.padding(horizontal = 18.dp, vertical = 12.dp),
-            )
+            ReadyEmptyCard(context, GlanceModifier.defaultWeight().fillMaxWidth())
+            // The tall size has no Add button in its header, so it keeps the footer dock even when nothing is ready.
+            if (tall) ReadyFooter(context, board, hiddenReady = 0)
         } else if (!tall) {
-            ready.take(capacity).forEach { CompactRow(it, context) }
+            Column(
+                GlanceModifier.defaultWeight().fillMaxWidth().padding(horizontal = 10.dp),
+            ) {
+                ready.take(capacity).forEachIndexed { index, facts ->
+                    if (index > 0) Spacer(GlanceModifier.height(CardGap))
+                    CompactTaskCard(facts, context)
+                }
+            }
+            Spacer(GlanceModifier.height(CompactListBottom))
         } else {
             val today = Clock.today()
             val (now, later) = ready.partition { f ->
@@ -213,94 +292,239 @@ private fun ReadyContent(board: Board) {
                     f.deadlinePoint?.let { ChronoUnit.DAYS.between(today, f.deadline!!.atZone(Clock.zone).toLocalDate()) <= 1 } == true
             }
             var room = capacity
-            Column(GlanceModifier.defaultWeight().fillMaxWidth()) {
+            Column(GlanceModifier.defaultWeight().fillMaxWidth().padding(horizontal = 10.dp)) {
                 if (now.isNotEmpty()) {
-                    Section("Today")
-                    now.take(room).forEach { TallRow(it, board, context) }
+                    val hasFocused = now.any { it.isFocused }
+                    SectionHeader(if (hasFocused) "Focus & today" else "Today", sunny = hasFocused)
+                    now.take(room).forEachIndexed { index, facts ->
+                        if (index > 0) Spacer(GlanceModifier.height(CardGap))
+                        TallTaskCard(facts, board, context)
+                    }
                     room -= now.size.coerceAtMost(room)
                 }
                 if (later.isNotEmpty() && room > 0) {
-                    Section(if (now.isEmpty()) "Ready" else "Up next")
-                    later.take(room).forEach { TallRow(it, board, context) }
+                    SectionHeader(if (now.isEmpty()) "Ready now" else "Up next", sunny = false)
+                    later.take(room).forEachIndexed { index, facts ->
+                        if (index > 0) Spacer(GlanceModifier.height(CardGap))
+                        TallTaskCard(facts, board, context)
+                    }
                 }
             }
-            val hidden = (ready.size - capacity).coerceAtLeast(0) + board.counts.napping + board.counts.waiting
-            Row(
-                GlanceModifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (hidden > 0) "$hidden more napping, waiting or later" else "That's everything",
-                    style = style(13.sp, W.muted, bold = true), modifier = GlanceModifier.defaultWeight(), maxLines = 1,
+            ReadyFooter(context, board, hiddenReady = (ready.size - capacity).coerceAtLeast(0))
+        }
+    }
+}
+
+/** Expressive bottom dock bar mirroring AlongsideApp's dark-ink dock + peach FAB, for the tall Ready widget. */
+@Composable
+private fun ReadyFooter(context: Context, board: Board, hiddenReady: Int) {
+    val (doneToday, leftToday) = board.todayProgress()
+    val totalToday = doneToday + leftToday
+    val hidden = hiddenReady + board.counts.napping + board.counts.waiting
+    val footerCopy = when {
+        totalToday > 0 -> "$doneToday/$totalToday today" + if (hidden > 0) " · +$hidden" else ""
+        hidden > 0 -> "$hidden napping or later"
+        else -> "All caught up"
+    }
+    Row(
+        GlanceModifier.fillMaxWidth().height(ReadyFooterHeight).padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            GlanceModifier.defaultWeight()
+                .height(44.dp)
+                .background(W.nav)
+                .cornerRadius(22.dp)
+                .padding(horizontal = 14.dp)
+                .clickable(openApp(context)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                GlanceModifier.size(8.dp)
+                    .background(if (totalToday > 0 && leftToday == 0) W.lime else W.peach)
+                    .cornerRadius(4.dp),
+            ) {}
+            Spacer(GlanceModifier.width(8.dp))
+            Text(footerCopy, style = style(12.5.sp, W.navFg, bold = true), maxLines = 1)
+        }
+        Spacer(GlanceModifier.width(8.dp))
+        AddButton(context, compact = false)
+    }
+}
+
+@Composable
+private fun ReadyEmptyCard(context: Context, modifier: GlanceModifier) {
+    Box(
+        modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            GlanceModifier.fillMaxWidth()
+                .background(W.card)
+                .cornerRadius(20.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+                .clickable(openApp(context)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(GlanceModifier.size(36.dp), contentAlignment = Alignment.Center) {
+                Image(
+                    ImageProvider(R.drawable.ic_widget_cookie),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(36.dp),
+                    colorFilter = ColorFilter.tint(W.lime),
                 )
-                AddButton(context, compact = false)
+                Image(
+                    ImageProvider(R.drawable.ic_widget_check),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(18.dp),
+                    colorFilter = ColorFilter.tint(W.darkInk),
+                )
+            }
+            Spacer(GlanceModifier.width(12.dp))
+            Column {
+                Text("All clear", style = style(15.sp, W.ink, bold = true), maxLines = 1)
+                Text("Nothing ready right now.", style = style(12.5.sp, W.muted), maxLines = 1)
             }
         }
     }
 }
 
 @Composable
-private fun Section(text: String) {
-    Text(
-        text.uppercase(), style = style(11.5.sp, W.muted, bold = true),
-        modifier = GlanceModifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp),
-    )
+private fun SectionHeader(text: String, sunny: Boolean) {
+    Row(
+        GlanceModifier.height(SectionHeaderHeight).padding(start = 6.dp, top = 6.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sunny) {
+            Image(
+                ImageProvider(R.drawable.ic_widget_sunny),
+                contentDescription = null,
+                modifier = GlanceModifier.size(12.dp),
+                colorFilter = ColorFilter.tint(W.focusAccent),
+            )
+            Spacer(GlanceModifier.width(5.dp))
+        }
+        Text(
+            text.uppercase(),
+            style = style(11.sp, if (sunny) W.focusAccent else W.muted, bold = true),
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
 private fun AddButton(context: Context, compact: Boolean) {
     if (compact) {
         Box(
-            GlanceModifier.size(44.dp).background(W.peach).cornerRadius(16.dp).clickable(openApp(context, newTask = true))
+            GlanceModifier.size(38.dp)
+                .background(W.peach)
+                .cornerRadius(14.dp)
+                .clickable(openApp(context, newTask = true))
                 .semantics { contentDescription = "New task" },
             contentAlignment = Alignment.Center,
-        ) { Image(ImageProvider(R.drawable.ic_widget_plus), null, GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(W.onPeach)) }
+        ) {
+            Image(
+                ImageProvider(R.drawable.ic_widget_plus),
+                contentDescription = null,
+                modifier = GlanceModifier.size(20.dp),
+                colorFilter = ColorFilter.tint(W.onPeach),
+            )
+        }
     } else {
         Row(
-            GlanceModifier.height(48.dp).background(W.peach).cornerRadius(16.dp).padding(start = 14.dp, end = 20.dp)
+            GlanceModifier.height(44.dp)
+                .background(W.peach)
+                .cornerRadius(22.dp)
+                .padding(start = 14.dp, end = 18.dp)
                 .clickable(openApp(context, newTask = true)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(ImageProvider(R.drawable.ic_widget_plus), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(W.onPeach))
-            Spacer(GlanceModifier.width(6.dp))
-            Text("Add", style = style(15.sp, W.onPeach, bold = true))
+            Image(
+                ImageProvider(R.drawable.ic_widget_plus),
+                contentDescription = null,
+                modifier = GlanceModifier.size(18.dp),
+                colorFilter = ColorFilter.tint(W.onPeach),
+            )
+            Spacer(GlanceModifier.width(5.dp))
+            Text("Add", style = style(14.sp, W.onPeach, bold = true))
         }
     }
 }
 
 @Composable
-private fun CompactRow(f: TaskFacts, context: Context) {
+private fun CompactTaskCard(f: TaskFacts, context: Context) {
+    val bg = if (f.isFocused) W.focusBg else W.card
     Row(
-        GlanceModifier.fillMaxWidth().height(44.dp).padding(start = 4.dp, end = 16.dp).clickable(openApp(context, taskId = f.task.id)),
+        GlanceModifier.fillMaxWidth()
+            .height(CompactCardHeight)
+            .background(bg)
+            .cornerRadius(16.dp)
+            .padding(start = 2.dp, end = 12.dp)
+            .clickable(openApp(context, taskId = f.task.id)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Pebble(f)
-        Text(f.task.title, style = style(15.sp, W.ink, bold = false), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+        Pebble(f, size = 20.dp)
+        Text(
+            f.task.title,
+            style = style(14.5.sp, W.ink, bold = f.isFocused),
+            maxLines = 1,
+            modifier = GlanceModifier.defaultWeight(),
+        )
         val label = f.dateLabel(short = true)
         when {
-            label != null -> Box(GlanceModifier.padding(start = 8.dp)) { if (label.urgent) Tag(label.text, W.urgentBg, W.urgentFg) else Tag(label.text, W.softBg, W.muted) }
-            recurrenceLabel(f.task) != null -> Box(GlanceModifier.padding(start = 8.dp)) { Tag(recurrenceLabel(f.task)!!, W.softBg, W.muted) }
+            label != null -> Box(GlanceModifier.padding(start = 6.dp)) {
+                if (label.urgent) {
+                    PillTag(label.text, W.urgentBg, W.urgentFg)
+                } else {
+                    PillTag(label.text, W.softBg, W.muted)
+                }
+            }
+            recurrenceLabel(f.task) != null -> Box(GlanceModifier.padding(start = 6.dp)) {
+                PillTag(recurrenceLabel(f.task)!!, W.softBg, W.muted, leadingRes = R.drawable.ic_widget_repeat)
+            }
+            f.isFocused -> Box(GlanceModifier.padding(start = 6.dp)) {
+                Image(
+                    ImageProvider(R.drawable.ic_widget_sunny),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(16.dp),
+                    colorFilter = ColorFilter.tint(W.peach),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun TallRow(f: TaskFacts, board: Board, context: Context) {
+private fun TallTaskCard(f: TaskFacts, board: Board, context: Context) {
+    val bg = if (f.isFocused) W.focusBg else W.card
     Row(
-        GlanceModifier.fillMaxWidth().height(56.dp).padding(start = 4.dp, end = 16.dp).clickable(openApp(context, taskId = f.task.id)),
+        GlanceModifier.fillMaxWidth()
+            .height(TallCardHeight)
+            .background(bg)
+            .cornerRadius(16.dp)
+            .padding(start = 2.dp, end = 12.dp)
+            .clickable(openApp(context, taskId = f.task.id)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Pebble(f)
+        Pebble(f, size = 22.dp)
         Column(GlanceModifier.defaultWeight()) {
-            Text(f.task.title, style = style(15.sp, W.ink, bold = true), maxLines = 1)
+            Text(f.task.title, style = style(14.5.sp, W.ink, bold = true), maxLines = 1)
             Row(GlanceModifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 f.dateLabel(short = true)?.let { label ->
-                    if (label.urgent) Tag(label.text, W.urgentBg, W.urgentFg) else Text(label.text, style = style(12.5.sp, W.muted))
-                    Spacer(GlanceModifier.width(8.dp))
+                    if (label.urgent) {
+                        PillTag(label.text, W.urgentBg, W.urgentFg)
+                    } else {
+                        Text(label.text, style = style(12.sp, W.muted))
+                    }
+                    Spacer(GlanceModifier.width(7.dp))
                 }
                 val project = board.ws.project(f.task.project_id)
                 if (project != null) {
-                    Box(GlanceModifier.size(8.dp).background(FixedColor(Color(projectColor(project.id)))).cornerRadius(4.dp)) {}
+                    Box(
+                        GlanceModifier.size(8.dp)
+                            .background(fixedColor(Color(projectColor(project.id))))
+                            .cornerRadius(4.dp),
+                    ) {}
                     Spacer(GlanceModifier.width(5.dp))
                 }
                 val extra = buildList {
@@ -308,17 +532,34 @@ private fun TallRow(f: TaskFacts, board: Board, context: Context) {
                     recurrenceLabel(f.task)?.let(::add)
                     if (f.subtasks.isNotEmpty()) add("${f.subtasksDone}/${f.subtasks.size}")
                 }
-                Text(extra.joinToString(" · "), style = style(12.5.sp, W.muted), maxLines = 1)
+                Text(extra.joinToString(" · "), style = style(12.sp, W.muted), maxLines = 1)
+            }
+        }
+        if (f.isFocused) {
+            Spacer(GlanceModifier.width(6.dp))
+            Box(GlanceModifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Image(
+                    ImageProvider(R.drawable.ic_widget_sunny),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(W.peach),
+                )
+                Image(
+                    ImageProvider(R.drawable.ic_widget_star),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(11.dp),
+                    colorFilter = ColorFilter.tint(W.onPeach),
+                )
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Focus: one task, big, with a check.
+// Focus: one task, bold and tactile, with a Sunny badge and scalloped Cookie complete button.
 
 class FocusWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Single
+    override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
@@ -336,35 +577,131 @@ class FocusWidgetReceiver : GlanceAppWidgetReceiver() {
 @Composable
 private fun FocusContent(board: Board) {
     val context = LocalContext.current
+    val size = LocalSize.current
+    val wide = size.width >= 220.dp
+    val tall = size.height >= 200.dp
     val f = board.headline()
+
     Column(
-        GlanceModifier.fillMaxSize().appWidgetBackground().background(W.focusBg).cornerRadius(28.dp).padding(14.dp)
+        GlanceModifier.fillMaxSize()
+            .appWidgetBackground()
+            .background(W.focusBg)
+            .cornerRadius(28.dp)
+            .padding(14.dp)
             .clickable(openApp(context, taskId = f?.task?.id)),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(ImageProvider(R.drawable.ic_widget_star), null, GlanceModifier.size(14.dp), colorFilter = ColorFilter.tint(W.ink))
-            Spacer(GlanceModifier.width(5.dp))
-            Text(if (f?.isFocused == true) "FOCUS" else "UP NEXT", style = style(12.sp, W.ink, bold = true))
+        // Eyebrow row with expressive Sunny starburst badge.
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(GlanceModifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Image(
+                    ImageProvider(R.drawable.ic_widget_sunny),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(if (f?.isFocused == true) W.peach else W.card),
+                )
+                Image(
+                    ImageProvider(R.drawable.ic_widget_star),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(11.dp),
+                    colorFilter = ColorFilter.tint(if (f?.isFocused == true) W.onPeach else W.focusAccent),
+                )
+            }
+            Spacer(GlanceModifier.width(7.dp))
+            Text(
+                if (f?.isFocused == true) "FOCUS" else "UP NEXT",
+                style = style(11.5.sp, W.focusAccent, bold = true),
+                maxLines = 1,
+            )
+            if (wide && f != null && f.subtasks.isNotEmpty()) {
+                Spacer(GlanceModifier.defaultWeight())
+                PillTag("${f.subtasksDone}/${f.subtasks.size} steps", W.card, W.ink)
+            }
+        }
+
+        Spacer(GlanceModifier.height(10.dp))
+
+        if (f == null) {
+            Text("All clear for now", style = style(18.sp, W.ink, bold = true), maxLines = 2)
+            Spacer(GlanceModifier.defaultWeight())
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Enjoy the quiet.", style = style(12.5.sp, W.muted), modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                AddButton(context, compact = true)
+            }
+            return@Column
+        }
+
+        // The text takes only the height left over, so a long title or kickoff note is cut off here instead of
+        // pushing the Complete button off the bottom of the widget.
+        Column(GlanceModifier.defaultWeight().fillMaxWidth()) {
+            Text(
+                f.task.title,
+                style = style(if (wide) 20.sp else 18.sp, W.ink, bold = true),
+                maxLines = if (tall) 4 else 3,
+            )
+
+            if ((wide || tall) && !f.task.kickoff_note.isNullOrBlank()) {
+                Spacer(GlanceModifier.height(6.dp))
+                Text(
+                    f.task.kickoff_note,
+                    style = style(12.5.sp, W.muted),
+                    maxLines = if (tall) 2 else 1,
+                )
+            }
         }
         Spacer(GlanceModifier.height(8.dp))
-        Text(f?.task?.title ?: "Nothing to focus on", style = style(19.sp, W.ink, bold = true), maxLines = 3)
-        Spacer(GlanceModifier.defaultWeight())
-        if (f != null) {
-            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(f.dateLabel()?.text ?: board.ws.project(f.task.project_id)?.title ?: "Inbox", style = style(12.sp, W.ink, bold = true), maxLines = 1, modifier = GlanceModifier.defaultWeight())
-                Box(
-                    GlanceModifier.size(44.dp).background(W.focusButton).cornerRadius(22.dp)
-                        .clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to f.task.id)))
-                        .semantics { contentDescription = "Complete ${f.task.title}" },
-                    contentAlignment = Alignment.Center,
-                ) { Image(ImageProvider(R.drawable.ic_widget_check), null, GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(W.focusButtonFg)) }
+
+        // Bottom row: context pill + scalloped Cookie complete action.
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val date = f.dateLabel(short = true)
+            val project = board.ws.project(f.task.project_id)
+            if (date != null && date.urgent) {
+                PillTag(date.text, W.urgentBg, W.urgentFg)
+            } else {
+                Row(
+                    GlanceModifier.background(W.card).cornerRadius(12.dp).padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (project != null) {
+                        Box(
+                            GlanceModifier.size(7.dp)
+                                .background(fixedColor(Color(projectColor(project.id))))
+                                .cornerRadius(4.dp),
+                        ) {}
+                        Spacer(GlanceModifier.width(5.dp))
+                    }
+                    Text(
+                        date?.text ?: project?.title ?: "Inbox",
+                        style = style(11.5.sp, W.ink, bold = true),
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Box(
+                GlanceModifier.size(46.dp)
+                    .clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to f.task.id)))
+                    .semantics { contentDescription = "Complete ${f.task.title}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    ImageProvider(R.drawable.ic_widget_cookie),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(46.dp),
+                    colorFilter = ColorFilter.tint(W.focusActionBg),
+                )
+                Image(
+                    ImageProvider(R.drawable.ic_widget_check),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(21.dp),
+                    colorFilter = ColorFilter.tint(W.focusActionFg),
+                )
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Today: a ring of what's done against what's left.
+// Today: electric-lime card with an expressive wavy progress ring and Bricolage hero numeral.
 
 class TodayWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Single
@@ -386,48 +723,177 @@ class TodayWidgetReceiver : GlanceAppWidgetReceiver() {
 private fun TodayContent(board: Board) {
     val context = LocalContext.current
     val (done, left) = board.todayProgress()
+    val total = done + left
     val description = if (left == 0) "All clear today, $done done" else "$done done, $left left today"
+    val ring = remember(done, left) { wavyRingBitmap(context, done, left) }
+
     Column(
-        GlanceModifier.fillMaxSize().appWidgetBackground().background(W.lime).cornerRadius(28.dp).padding(14.dp).clickable(openApp(context)),
+        GlanceModifier.fillMaxSize()
+            .appWidgetBackground()
+            .background(W.lime)
+            .cornerRadius(28.dp)
+            .padding(12.dp)
+            .clickable(openApp(context)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("TODAY", style = style(12.sp, W.darkInk, bold = true), modifier = GlanceModifier.fillMaxWidth())
-        Spacer(GlanceModifier.height(6.dp))
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("TODAY", style = style(11.5.sp, W.darkInk, bold = true))
+            Spacer(GlanceModifier.defaultWeight())
+            if (total > 0) {
+                Text(
+                    "$done/$total",
+                    style = style(11.sp, W.navFg, bold = true),
+                    modifier = GlanceModifier.background(W.darkInk).cornerRadius(10.dp).padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Spacer(GlanceModifier.defaultWeight())
         Image(
-            ImageProvider(ringBitmap(context, done, left)), description,
-            GlanceModifier.size(104.dp),
+            ImageProvider(ring),
+            contentDescription = description,
+            modifier = GlanceModifier.size(106.dp),
         )
+        Spacer(GlanceModifier.defaultWeight())
     }
 }
 
-/** Glance can't draw arcs, so the ring is painted once per update into a bitmap. */
-private fun ringBitmap(context: Context, done: Int, left: Int): Bitmap {
+/**
+ * The bundled fonts are variable, so a weight has to be set on their `wght` axis; asking `Typeface.create` for a
+ * weight only picks the default instance or fakes bold. That needs API 29; older phones get the nearest style.
+ */
+private fun loadDisplayTypeface(context: Context, fontRes: Int, weight: Int): Typeface {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        runCatching {
+            val font = Font.Builder(context.resources, fontRes)
+                .setFontVariationSettings("'wght' $weight")
+                .setWeight(weight)
+                .build()
+            return Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).build()
+        }
+    }
+    val base = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull() ?: Typeface.DEFAULT
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Typeface.create(base, weight, false)
+    } else {
+        Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
+    }
+}
+
+/**
+ * Renders an expressive Material 3 wavy circular progress ring into a bitmap at the screen's density, so it is as
+ * sharp as the vector icons around it. Even at density 4 that is about 424px square (~720KB), well inside what
+ * RemoteViews accepts; the bound only guards against odd density values.
+ */
+private fun wavyRingBitmap(context: Context, done: Int, left: Int): Bitmap {
     val density = context.resources.displayMetrics.density
-    val px = (104 * density).toInt()
+    val px = (106 * density).toInt().coerceIn(140, 640)
+    val scale = px / 106f
     val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val stroke = 12 * density
-    val inset = 10 * density
-    val rect = RectF(inset, inset, px - inset, px - inset)
-    val ink = 0xFF1F1B3A.toInt()
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
-    paint.color = 0x99FFFFFF.toInt()
-    canvas.drawArc(rect, 0f, 360f, false, paint)
+
+    val cx = px / 2f
+    val cy = px / 2f
+    val baseR = 41f * scale
+    val stroke = 9.5f * scale
+    val amp = 2.6f * scale
+    val waves = 12
+    val ink = 0xFF1C1736.toInt()
+    val trackColor = 0x451C1736
+    val medallionColor = 0x66FFFFFF
+
+    val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = stroke
+        strokeCap = Paint.Cap.ROUND
+        color = trackColor
+    }
+    val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = stroke
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = ink
+    }
+
     val total = done + left
-    if (total > 0 && done > 0) {
-        paint.color = ink
-        canvas.drawArc(rect, -90f, 360f * done / total, false, paint)
+    // Only a day that had something in it and got it all done earns the closed ring; an empty day shows the bare track.
+    val allClear = total > 0 && left == 0
+    val fraction = when {
+        allClear -> 1f
+        total <= 0 -> 0f
+        else -> (done.toFloat() / total).coerceIn(0f, 1f)
     }
-    val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
-    if (left == 0) {
-        text.textSize = 18 * density
-        canvas.drawText("All", px / 2f, px / 2f - 2 * density, text)
-        canvas.drawText("clear", px / 2f, px / 2f + 18 * density, text)
+
+    val rect = RectF(cx - baseR, cy - baseR, cx + baseR, cy + baseR)
+
+    if (allClear) {
+        // Celebratory full closed wavy ring with a soft luminous inner center.
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = medallionColor
+        }
+        canvas.drawCircle(cx, cy, baseR - stroke * 0.65f, fillPaint)
+        val closed = Path()
+        val steps = 180
+        for (i in 0..steps) {
+            val rad = -PI / 2.0 + 2.0 * PI * i / steps
+            val r = baseR + amp * sin(waves * rad).toFloat()
+            val x = cx + r * cos(rad).toFloat()
+            val y = cy + r * sin(rad).toFloat()
+            if (i == 0) closed.moveTo(x, y) else closed.lineTo(x, y)
+        }
+        closed.close()
+        canvas.drawPath(closed, wavePaint)
+    } else if (fraction <= 0.001f) {
+        canvas.drawArc(rect, 0f, 360f, false, trackPaint)
     } else {
-        text.textSize = 28 * density
-        canvas.drawText("$left", px / 2f, px / 2f + 6 * density, text)
-        text.textSize = 12 * density
-        canvas.drawText("left", px / 2f, px / 2f + 23 * density, text)
+        val sweepDeg = 360f * fraction
+        val gapDeg = 14f
+        val trackSweep = (360f - sweepDeg - gapDeg * 2f).coerceAtLeast(0f)
+        if (trackSweep > 4f) {
+            canvas.drawArc(rect, -90f + sweepDeg + gapDeg, trackSweep, false, trackPaint)
+        }
+
+        // Expressive wavy progress arc with tapered ends so rounded caps align smoothly.
+        val path = Path()
+        val steps = (sweepDeg / 2f).toInt().coerceAtLeast(16)
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val deg = -90.0 + sweepDeg * t
+            val rad = Math.toRadians(deg)
+            val taper = sin(PI * t).toFloat().coerceIn(0f, 1f)
+            val r = baseR + amp * taper * sin(waves * rad).toFloat()
+            val x = cx + r * cos(rad).toFloat()
+            val y = cy + r * sin(rad).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        canvas.drawPath(path, wavePaint)
     }
+
+    val heroTypeface = loadDisplayTypeface(context, R.font.bricolage_grotesque, 800)
+    val labelTypeface = loadDisplayTypeface(context, R.font.figtree, 700)
+
+    val heroPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ink
+        textAlign = Paint.Align.CENTER
+        typeface = heroTypeface
+    }
+    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ink
+        textAlign = Paint.Align.CENTER
+        typeface = labelTypeface
+    }
+
+    if (left == 0) {
+        heroPaint.textSize = 16.5f * scale
+        canvas.drawText("All", cx, cy - 2f * scale, heroPaint)
+        canvas.drawText("clear", cx, cy + 16f * scale, heroPaint)
+    } else {
+        heroPaint.textSize = 29f * scale
+        canvas.drawText("$left", cx, cy + 6f * scale, heroPaint)
+        subPaint.textSize = 11.5f * scale
+        canvas.drawText("left", cx, cy + 22f * scale, subPaint)
+    }
+
     return bitmap
 }

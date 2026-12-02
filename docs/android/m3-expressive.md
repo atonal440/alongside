@@ -61,9 +61,13 @@ Which of these are stable differs by version; confirm against the
 
 ## Widgets (Glance)
 
-Glance renders to RemoteViews. It supports color, corner radius and typography but not springs,
-shape morphing or the new components. Carry the palette, type weight and corner language into the
-widgets; don't expect motion.
+Glance renders to RemoteViews. It supports color, corner radius, vector shapes and typography, but
+not springs or live shape morphing. `widget/AlongsideWidgets.kt` carries the expressive visual
+language onto the home screen: cool lavender ground with contained task cards, vector `Sunny` and
+`Cookie` badges (`ic_widget_sunny`, `ic_widget_cookie`, `ic_widget_mark`), dark-ink footer dock
+paired with a peach capture pill on `ReadyWidget`, responsive `FocusWidget` with a scalloped
+completion button, and an electric-lime `TodayWidget` with a wavy circular progress ring rendered
+with bundled Bricolage Grotesque / Figtree typefaces.
 
 ## Experiment loop
 
