@@ -3,18 +3,21 @@ import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, projectColor } from '../../utils/design';
+import { useShortcuts } from '../../hooks/useShortcuts';
 import { StepList } from '../task/StepList';
 import { currentStep } from '../../utils/steps';
 import type { Task } from '../../types';
 
 export function DetailView() {
+  const { state } = useAppState();
+  const task = state.tasks.find(t => t.id === state.detailTaskId);
+  return task ? <DetailBody task={task} /> : null;
+}
+
+function DetailBody({ task }: { task: Task }) {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const nowIso = new Date().toISOString();
-
-  const taskOrUndef = state.tasks.find(t => t.id === state.detailTaskId);
-  if (!taskOrUndef) return null;
-  const task = taskOrUndef;
 
   const taskMap = Object.fromEntries(state.tasks.map(t => [t.id, t]));
   const projectMap = Object.fromEntries(state.projects.map(p => [p.id, p]));
@@ -81,6 +84,13 @@ export function DetailView() {
   }
 
   const projectLabel = projectName || 'No project';
+
+  // The same task keys as Today and All tasks, since this view replaces them while a task is open.
+  useShortcuts([
+    { keys: 'x', run: () => (step ? void handleStepDone(step.id) : task.status === 'pending' ? void handleDone() : undefined) },
+    { keys: 'f', run: () => { if (!focused && task.status === 'pending') void handleStart(); } },
+    { keys: 'e', run: handleEdit },
+  ]);
 
   return (
     <section className="detail-panel detail-standalone">

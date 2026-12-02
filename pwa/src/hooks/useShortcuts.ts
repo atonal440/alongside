@@ -37,6 +37,8 @@ export function useShortcuts(shortcuts: readonly Shortcut[], enabled = true): vo
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       if (isTypingTarget(event.target)) return;
+      // A modal (the help sheet) owns the keyboard: nothing underneath it may act.
+      if (document.querySelector('[aria-modal="true"]')) return;
       const key = event.key.length === 1 ? event.key : '';
       if (!key) return;
 

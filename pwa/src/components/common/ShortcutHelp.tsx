@@ -17,7 +17,7 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
       { keys: ['o'], label: 'Open task full-width' },
       { keys: ['x'], label: 'Mark done' },
       { keys: ['f'], label: 'Focus or unfocus' },
-      { keys: ['d'], label: 'Defer' },
+      { keys: ['d'], label: 'Defer (Today, All tasks)' },
       { keys: ['e'], label: 'Edit' },
     ],
   },
