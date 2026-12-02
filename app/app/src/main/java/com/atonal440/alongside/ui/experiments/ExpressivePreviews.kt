@@ -1,19 +1,16 @@
 package com.atonal440.alongside.ui.experiments
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,80 +18,273 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.SampleData
+import com.atonal440.alongside.data.ai.ModelAvailability
+import com.atonal440.alongside.data.ai.ModelOutcome
+import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
-import com.atonal440.alongside.ui.components.TaskRow
+import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.TapeDraft
+import com.atonal440.alongside.domain.TapeLine
+import com.atonal440.alongside.ui.ExpressiveBottomDock
+import com.atonal440.alongside.ui.Tab
+import com.atonal440.alongside.ui.components.AppIcons
+import com.atonal440.alongside.ui.components.PebbleCheck
+import com.atonal440.alongside.ui.components.PrimaryButton
+import com.atonal440.alongside.ui.components.TonalButton
+import com.atonal440.alongside.ui.screens.DetailScreen
+import com.atonal440.alongside.ui.screens.FiledReceipt
+import com.atonal440.alongside.ui.screens.ListScreen
+import com.atonal440.alongside.ui.screens.ProjectsScreen
+import com.atonal440.alongside.ui.screens.QuickAddCanvas
+import com.atonal440.alongside.ui.screens.RoutinesScreen
+import com.atonal440.alongside.ui.screens.Segmented
 import com.atonal440.alongside.ui.theme.AlongsideTheme
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
+import java.time.LocalTime
 
 /*
- * Design sandbox for Material 3 Expressive. Nothing here ships in a screen: open this file in
- * Android Studio and use the Split or Design view to see the previews. Edit a "Variant" and the
- * preview refreshes. Interactive previews (tap, spring motion) need the "Interactive" button on a
- * preview, or run on a device. See docs/android/m3-expressive.md.
- *
- * Written without compiling in the cloud: if Studio flags an expressive API, check the pinned
- * material3 version first (several are @ExperimentalMaterial3ExpressiveApi).
+ * Material 3 Expressive preview gallery for Alongside. Open in Android Studio Split/Design view
+ * (or render via preview tools) to compare light and dark themes and try Interactive mode.
  */
 
-private val rows by lazy {
-    val board = Board(SampleData.workspace())
-    board.facts.take(4)
-}
+private val sampleBoard by lazy { Board(SampleData.workspace()) }
 
 @Composable
-private fun TaskListSample(title: String) {
+private fun TasksShellPreviewContent() {
     val c = LocalColors.current
-    Column(Modifier.background(c.ground).padding(vertical = 12.dp)) {
-        Text(title, style = Type.section, color = c.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        rows.forEach { f -> TaskRow(f, projectTitle = null, onOpen = {}, onComplete = {}) }
+    Box(Modifier.fillMaxSize().background(c.ground)) {
+        ListScreen(
+            board = sampleBoard,
+            filters = Filters(),
+            name = "Alex",
+            sync = SyncStatus.Idle,
+            onRefresh = {},
+            onQuickView = {},
+            onSearch = {},
+            onOpenFilters = {},
+            onOpenTask = {},
+            onComplete = {},
+            onOpenSettings = {},
+        )
+        ExpressiveBottomDock(
+            tab = Tab.Tasks,
+            onSelect = {},
+            onNewTask = {},
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 14.dp),
+        )
     }
 }
 
-/** Step 1: the real task list under the current theme, as the baseline to compare against. */
-@Preview(name = "Current", widthDp = 380, showBackground = true)
+@Preview(name = "Tasks · Light", widthDp = 392, heightDp = 852, showBackground = true)
 @Composable
-private fun CurrentList() = AlongsideTheme(darkTheme = false) { TaskListSample("CURRENT") }
+fun ExpressiveTasksLight() {
+    AlongsideTheme(darkTheme = false) { TasksShellPreviewContent() }
+}
 
-/** Same list under MaterialExpressiveTheme. Differences are subtle until components adopt it. */
-@Preview(name = "Expressive theme", widthDp = 380, showBackground = true)
+@Preview(name = "Tasks · Dark", widthDp = 392, heightDp = 852, showBackground = true)
 @Composable
-private fun ExpressiveList() = AlongsideTheme(darkTheme = false, expressive = true) { TaskListSample("EXPRESSIVE THEME") }
+fun ExpressiveTasksDark() {
+    AlongsideTheme(darkTheme = true) { TasksShellPreviewContent() }
+}
 
-@Preview(name = "Expressive theme, dark", widthDp = 380, showBackground = true)
+@Preview(name = "Detail · Light", widthDp = 392, heightDp = 852, showBackground = true)
 @Composable
-private fun ExpressiveListDark() = AlongsideTheme(darkTheme = true, expressive = true) { TaskListSample("EXPRESSIVE THEME, DARK") }
+fun ExpressiveDetailLight() {
+    AlongsideTheme(darkTheme = false) {
+        DetailScreen(
+            board = sampleBoard,
+            taskId = "t_tax",
+            onBack = {},
+            onOpenTask = {},
+            onComplete = {},
+            onToggleFocus = {},
+            onNap = {},
+            onWake = {},
+            onSomeday = {},
+            onDelete = {},
+        )
+    }
+}
 
-/**
- * Step 2: shape and motion on a single control. The check morphs from a rounded blob to a
- * cookie shape and springs when tapped. Use the Interactive button on this preview to try it.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Preview(name = "Detail · Dark", widthDp = 392, heightDp = 852, showBackground = true)
 @Composable
-private fun SpringCheckDemo() {
+fun ExpressiveDetailDark() {
+    AlongsideTheme(darkTheme = true) {
+        DetailScreen(
+            board = sampleBoard,
+            taskId = "t_tax",
+            onBack = {},
+            onOpenTask = {},
+            onComplete = {},
+            onToggleFocus = {},
+            onNap = {},
+            onWake = {},
+            onSomeday = {},
+            onDelete = {},
+        )
+    }
+}
+
+@Preview(name = "Projects · Light", widthDp = 392, heightDp = 852, showBackground = true)
+@Composable
+fun ExpressiveProjectsLight() {
+    AlongsideTheme(darkTheme = false) {
+        val c = LocalColors.current
+        Box(Modifier.fillMaxSize().background(c.ground)) {
+            ProjectsScreen(board = sampleBoard, onOpenProject = {})
+            ExpressiveBottomDock(
+                tab = Tab.Projects,
+                onSelect = {},
+                onNewTask = {},
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+    }
+}
+
+@Preview(name = "Routines · Light", widthDp = 392, heightDp = 852, showBackground = true)
+@Composable
+fun ExpressiveRoutinesLight() {
+    AlongsideTheme(darkTheme = false) {
+        val c = LocalColors.current
+        Box(Modifier.fillMaxSize().background(c.ground)) {
+            RoutinesScreen(board = sampleBoard, onOpenTask = {}, onOpenSeries = {})
+            ExpressiveBottomDock(
+                tab = Tab.Routines,
+                onSelect = {},
+                onNewTask = {},
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+    }
+}
+
+@Preview(name = "Interactive controls", widthDp = 392, showBackground = true)
+@Composable
+fun ExpressiveControlsPreview() {
+    AlongsideTheme(darkTheme = false) {
     val c = LocalColors.current
     var done by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        if (done) 1.15f else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "scale",
-    )
-    val shape = if (done) MaterialShapes.Cookie9Sided.toShape() else MaterialShapes.Pill.toShape()
-    Row(Modifier.background(c.ground).padding(24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(56.dp).scale(scale).clip(shape)
-                .background(if (done) c.lime else c.peach)
-                .clickable { done = !done },
-        )
-        Text(if (done) "Done" else "Tap me", style = Type.rowTitle, color = c.ink)
+    var order by remember { mutableStateOf(0) }
+    Column(
+        Modifier.fillMaxWidth().background(c.ground).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PebbleCheck("Try morphing check", done = done, onComplete = { done = !done })
+            Text(if (done) "Morphed into lime cookie!" else "Tap pebble to morph", style = Type.rowTitle, color = c.ink)
+        }
+        Segmented(listOf("Soonest", "Newest", "A to Z"), order) { order = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PrimaryButton("Mark done", icon = AppIcons.Check, onClick = {}, modifier = Modifier.weight(1f))
+            TonalButton("Nap", icon = AppIcons.Moon, onClick = {})
+        }
+        Spacer(Modifier.height(4.dp))
+    }
     }
 }
 
-@Preview(name = "Spring check", widthDp = 380, showBackground = true)
+private val previewQuickAddDraft by lazy {
+    TapeDraft(
+        title = "Mail the Q3 estimated tax payment",
+        projectId = sampleBoard.ws.projects.firstOrNull { it.title == "Taxes" }?.id,
+        date = Clock.today().plusDays(2),
+        time = LocalTime.of(17, 0),
+        kickoff = "Vouchers are in the blue folder. Pay from savings, not checking.",
+        printed = listOf(TapeLine.What, TapeLine.When, TapeLine.Kickoff),
+    )
+}
+
+@Preview(name = "QuickAdd · What Light", widthDp = 392, heightDp = 852, showBackground = true)
 @Composable
-private fun SpringCheckPreview() = AlongsideTheme(darkTheme = false, expressive = true) { SpringCheckDemo() }
+fun ExpressiveQuickAddWhatLight() {
+    val draft = TapeDraft(
+        title = "Mail the Q3 estimated tax payment",
+        projectId = sampleBoard.ws.projects.firstOrNull { it.title == "Taxes" }?.id,
+        printed = listOf(TapeLine.What),
+    )
+    AlongsideTheme(darkTheme = false) {
+        QuickAddCanvas(
+            board = sampleBoard,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onDismiss = {},
+            initialDraft = draft,
+            initialExpanded = TapeLine.What,
+            autoFocus = false,
+        )
+    }
+}
+
+@Preview(name = "QuickAdd · Connected Stack Light", widthDp = 392, heightDp = 852, showBackground = true)
+@Composable
+fun ExpressiveQuickAddStackLight() {
+    AlongsideTheme(darkTheme = false) {
+        QuickAddCanvas(
+            board = sampleBoard,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onDismiss = {},
+            initialDraft = previewQuickAddDraft,
+            initialExpanded = TapeLine.When,
+            autoFocus = false,
+        )
+    }
+}
+
+@Preview(name = "QuickAdd · Connected Stack Dark", widthDp = 392, heightDp = 852, showBackground = true)
+@Composable
+fun ExpressiveQuickAddStackDark() {
+    AlongsideTheme(darkTheme = true) {
+        QuickAddCanvas(
+            board = sampleBoard,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onDismiss = {},
+            initialDraft = previewQuickAddDraft,
+            initialExpanded = TapeLine.When,
+            autoFocus = false,
+        )
+    }
+}
+
+@Preview(name = "QuickAdd · Filed Light", widthDp = 392, heightDp = 852, showBackground = true)
+@Composable
+fun ExpressiveQuickAddFiledLight() {
+    AlongsideTheme(darkTheme = false) {
+        QuickAddCanvas(
+            board = sampleBoard,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onDismiss = {},
+            initialDraft = TapeDraft(),
+            initialFiled = FiledReceipt(previewQuickAddDraft, "t_preview", "Filed under Taxes"),
+            autoFocus = false,
+        )
+    }
+}

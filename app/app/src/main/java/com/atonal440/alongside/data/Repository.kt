@@ -166,13 +166,13 @@ class Repository private constructor(private val context: Context) {
         availableFrom: LocalDate? = null,
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
-    ) {
+    ): String? {
         if (repeat != null) {
             // A repeat is a series (`duty.create`), starting at the first occurrence; the worker makes each task when it is due.
             // With no date the series starts today (or at the next matching day, which the rule decides).
             val s = dutySchedule(repeat, due ?: Clock.today(), dueTime, Clock.zone)
             write(Intent.CreateDuty(mintId("d"), title, notes, if (plan) "plan" else "action", projectId, "next", s.rrule, s.dtstart, s.timezone, kickoffNote))
-            return
+            return null
         }
         val id = mintId("t")
         // Project and due date are their own commands, each guarded by the revision the create gives the task.
@@ -189,6 +189,7 @@ class Repository private constructor(private val context: Context) {
                 *waitingOn.distinct().map { Intent.Block(id, it) }.toTypedArray(),
             ).toTypedArray(),
         )
+        return id
     }
 
     /** Rewrites a series' title, notes, kind and catch-up for the occurrences still to come (`duty.content.set`). */

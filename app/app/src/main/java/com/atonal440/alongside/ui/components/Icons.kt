@@ -48,4 +48,6 @@ object AppIcons {
     val Sync = icon("sync", "M20 11a8 8 0 00-14.5-4.5M4 4v3h3M4 13a8 8 0 0014.5 4.5M20 20v-3h-3")
     val Sun = icon("sun", circle(12f, 12f, 4f), "M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4")
     val Trash = icon("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
+    val ArrowUp = icon("arrow_up", "M12 19V5M6 11l6-6 6 6", stroke = 2.2f)
+    val ArrowDown = icon("arrow_down", "M12 5v14M6 13l6 6 6-6", stroke = 2.2f)
 }

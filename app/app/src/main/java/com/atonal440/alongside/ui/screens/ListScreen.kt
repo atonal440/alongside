@@ -1,5 +1,13 @@
 package com.atonal440.alongside.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,21 +19,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,11 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
@@ -51,6 +72,7 @@ import com.atonal440.alongside.domain.summary
 import com.atonal440.alongside.domain.weekdayLong
 import com.atonal440.alongside.ui.components.AlongsideMark
 import com.atonal440.alongside.ui.components.AppIcons
+import com.atonal440.alongside.ui.components.ExpressiveBadge
 import com.atonal440.alongside.ui.components.FilterChip
 import com.atonal440.alongside.ui.components.FoldRow
 import com.atonal440.alongside.ui.components.IconBtn
@@ -59,7 +81,7 @@ import com.atonal440.alongside.ui.components.TaskRow
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ListScreen(
     board: Board,
@@ -78,45 +100,123 @@ fun ListScreen(
     val c = LocalColors.current
     val visible = remember(board, filters) { board.filtered(filters) }
     val projectTitle = { id: String? -> board.ws.project(id)?.title }
+    val pullState = rememberPullToRefreshState()
 
-    PullToRefreshBox(isRefreshing = sync == SyncStatus.Syncing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 112.dp)) {
-            item { Header(board, name, sync, onOpenSettings, onRefresh) }
-            item { SearchBar(filters, board.counts.pending, onSearch, onOpenFilters) }
-            item { QuickChips(board, filters, onQuickView) }
+    PullToRefreshBox(
+        isRefreshing = sync == SyncStatus.Syncing,
+        onRefresh = onRefresh,
+        state = pullState,
+        modifier = modifier.fillMaxSize(),
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = pullState,
+                isRefreshing = sync == SyncStatus.Syncing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = c.lavender,
+                color = c.ink,
+            )
+        },
+    ) {
+        LazyColumn(
+            Modifier.fillMaxSize().navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 128.dp),
+        ) {
+            item(key = "header") { Header(board, name, sync, onOpenSettings, onRefresh) }
+            item(key = "search") { SearchBar(filters, board.counts.pending, onSearch, onOpenFilters) }
+            item(key = "chips") { QuickChips(board, filters, onQuickView) }
 
             if (filters.isPlainReady) {
                 val focus = visible.filter { it.isFocused }
                 val rest = visible.filterNot { it.isFocused }
+
                 if (focus.isNotEmpty()) {
-                    item { SectionLabel("Focus", icon = AppIcons.Star) }
-                    items(focus, key = { it.task.id }) { TaskItem(it, projectTitle, onOpenTask, onComplete) }
+                    item(key = "focus_header") {
+                        SectionLabel("Focus", icon = AppIcons.StarFilled, count = focus.size, accent = true)
+                    }
+                    itemsIndexed(focus, key = { _, it -> "focus:${it.task.id}" }) { index, facts ->
+                        Column(Modifier.animateItem()) {
+                            TaskRow(
+                                facts = facts,
+                                projectTitle = projectTitle(facts.task.project_id),
+                                onOpen = { onOpenTask(facts.task.id) },
+                                onComplete = { onComplete(facts.task.id) },
+                                index = index,
+                                count = focus.size,
+                                emphasized = true,
+                            )
+                            if (index < focus.lastIndex) Spacer(Modifier.height(3.dp))
+                        }
+                    }
                 }
-                item { SectionLabel("Ready now") }
-                if (rest.isEmpty()) item { EmptyNote(if (focus.isEmpty()) "Nothing's ready. Enjoy it." else "Just the focus for now.") }
-                items(rest, key = { it.task.id }) { TaskItem(it, projectTitle, onOpenTask, onComplete) }
+
+                item(key = "ready_header") { SectionLabel("Ready now", count = rest.size) }
+                if (rest.isEmpty()) {
+                    item(key = "ready_empty") {
+                        EmptyCard(if (focus.isEmpty()) "Nothing's ready. Enjoy the quiet." else "Just your focus for now.")
+                    }
+                }
+                itemsIndexed(rest, key = { _, it -> it.task.id }) { index, facts ->
+                    Column(Modifier.animateItem()) {
+                        TaskRow(
+                            facts = facts,
+                            projectTitle = projectTitle(facts.task.project_id),
+                            onOpen = { onOpenTask(facts.task.id) },
+                            onComplete = { onComplete(facts.task.id) },
+                            index = index,
+                            count = rest.size,
+                        )
+                        if (index < rest.lastIndex) Spacer(Modifier.height(3.dp))
+                    }
+                }
 
                 val napping = board.facts.filter { it.isNapping }
-                if (napping.isNotEmpty()) item {
-                    Spacer(Modifier.height(6.dp))
-                    FoldRow(AppIcons.Moon, nappingLabel(napping), napping.size, onClick = { onQuickView(Show.Napping) })
+                val folds = buildList {
+                    if (napping.isNotEmpty()) add(Triple(AppIcons.Moon, nappingLabel(napping), Show.Napping to napping.size))
+                    if (board.counts.waiting > 0) add(Triple(AppIcons.Lock, "Waiting on something", Show.Waiting to board.counts.waiting))
                 }
-                if (board.counts.waiting > 0) item {
-                    Spacer(Modifier.height(8.dp))
-                    FoldRow(AppIcons.Lock, "Waiting on something", board.counts.waiting, onClick = { onQuickView(Show.Waiting) })
+                if (folds.isNotEmpty()) {
+                    item(key = "folds_header") { SectionLabel("On the side") }
+                    itemsIndexed(folds, key = { _, f -> "fold:${f.third.first}" }) { index, (icon, label, pair) ->
+                        Column {
+                            FoldRow(
+                                icon = icon,
+                                text = label,
+                                count = pair.second,
+                                onClick = { onQuickView(pair.first) },
+                                index = index,
+                                total = folds.size,
+                            )
+                            if (index < folds.lastIndex) Spacer(Modifier.height(3.dp))
+                        }
+                    }
                 }
             } else {
-                item { SectionLabel(filters.show.sortedBy { it.ordinal }.joinToString(" · ") { if (it == Show.Ready) "Ready now" else it.label }) }
-                if (visible.isEmpty()) item { EmptyNote("Nothing matches. Try loosening the filters.") }
-                items(visible, key = { it.task.id }) { TaskItem(it, projectTitle, onOpenTask, onComplete) }
+                val sectionTitle = filters.show
+                    .sortedBy { it.ordinal }
+                    .joinToString(" · ") { if (it == Show.Ready) "Ready now" else it.label }
+                item(key = "filtered_header") { SectionLabel(sectionTitle, count = visible.size) }
+                if (visible.isEmpty()) {
+                    item(key = "filtered_empty") {
+                        EmptyCard("Nothing matches. Try loosening the filters.")
+                    }
+                }
+                itemsIndexed(visible, key = { _, it -> it.task.id }) { index, facts ->
+                    Column(Modifier.animateItem()) {
+                        TaskRow(
+                            facts = facts,
+                            projectTitle = projectTitle(facts.task.project_id),
+                            onOpen = { onOpenTask(facts.task.id) },
+                            onComplete = { onComplete(facts.task.id) },
+                            index = index,
+                            count = visible.size,
+                            emphasized = facts.isFocused,
+                        )
+                        if (index < visible.lastIndex) Spacer(Modifier.height(3.dp))
+                    }
+                }
             }
         }
     }
-}
-
-@Composable
-private fun TaskItem(facts: TaskFacts, projectTitle: (String?) -> String?, onOpen: (String) -> Unit, onComplete: (String) -> Unit) {
-    TaskRow(facts, projectTitle(facts.task.project_id), onOpen = { onOpen(facts.task.id) }, onComplete = { onComplete(facts.task.id) })
 }
 
 private fun nappingLabel(napping: List<TaskFacts>): String {
@@ -126,72 +226,195 @@ private fun nappingLabel(napping: List<TaskFacts>): String {
     return if (days.size == 1) "Napping until $day" else "Napping, first back $day"
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Header(board: Board, name: String, sync: SyncStatus, onOpenSettings: () -> Unit, onRefresh: () -> Unit) {
+private fun Header(
+    board: Board,
+    name: String,
+    sync: SyncStatus,
+    onOpenSettings: () -> Unit,
+    onRefresh: () -> Unit,
+) {
     val c = LocalColors.current
     var menu by remember { mutableStateOf(false) }
-    Column {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    val (doneToday, leftToday) = remember(board) { board.todayProgress() }
+    val totalToday = doneToday + leftToday
+    val progress by animateFloatAsState(
+        targetValue = if (totalToday > 0) doneToday.toFloat() / totalToday else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "todayProgress",
+    )
+
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+        Row(
+            Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             AlongsideMark(Modifier.size(48.dp).semantics { contentDescription = "Alongside" })
-            Spacer(Modifier.size(12.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(longDate(Clock.today()), style = Type.label.copy(fontSize = Type.meta.fontSize * 13 / 12.5), color = c.muted)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        longDate(Clock.today()).uppercase(),
+                        style = Type.section,
+                        color = c.muted,
+                    )
+                    if (sync == SyncStatus.Syncing) {
+                        LoadingIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = c.focusAccent,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(greeting(name), style = Type.display, color = c.ink)
             }
             Box {
-                IconBtn(AppIcons.More, "More", onClick = { menu = true })
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Sync now") }, leadingIcon = { Icon(AppIcons.Sync, null, Modifier.size(18.dp)) }, onClick = { menu = false; onRefresh() })
-                    DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(AppIcons.Filters, null, Modifier.size(18.dp)) }, onClick = { menu = false; onOpenSettings() })
+                IconBtn(AppIcons.More, "More", onClick = { menu = true }, tonal = true)
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = c.surface,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Sync now", style = Type.label) },
+                        leadingIcon = { Icon(AppIcons.Sync, null, Modifier.size(18.dp)) },
+                        onClick = { menu = false; onRefresh() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Settings", style = Type.label) },
+                        leadingIcon = { Icon(AppIcons.Filters, null, Modifier.size(18.dp)) },
+                        onClick = { menu = false; onOpenSettings() },
+                    )
                 }
             }
         }
-        val status = when (sync) {
-            is SyncStatus.Failed -> sync.message
-            else -> board.counts.summary()
+
+        Spacer(Modifier.height(12.dp))
+
+        // Dynamic status & today's rhythm strip.
+        val isFailed = sync is SyncStatus.Failed
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = if (isFailed) c.urgentBg else c.surface,
+            border = if (!isFailed) BorderStroke(1.dp, c.divider) else null,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = if (sync is SyncStatus.Failed) sync.message else board.counts.summary(),
+                        style = Type.body.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                        color = if (isFailed) c.urgentFg else c.muted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (totalToday > 0 && !isFailed) {
+                        Text(
+                            "$doneToday/$totalToday today",
+                            style = Type.tag,
+                            color = if (doneToday == totalToday) c.onLimeContainer else c.ink,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (doneToday == totalToday) c.limeContainer else c.soft)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = totalToday > 0 && !isFailed,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    LinearWavyProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .fillMaxWidth(),
+                        color = if (doneToday == totalToday) c.lime else c.focusAccent,
+                        trackColor = c.segOff,
+                    )
+                }
+            }
         }
-        Text(
-            status, style = Type.body.copy(fontSize = Type.label.fontSize, lineHeight = Type.meta.lineHeight * 1.2f),
-            color = if (sync is SyncStatus.Failed) c.urgentFg else c.muted,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
-        )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SearchBar(filters: Filters, total: Int, onSearch: (String) -> Unit, onOpenFilters: () -> Unit) {
     val c = LocalColors.current
-    Row(
-        Modifier
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp)
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) c.focusAccent else Color.Transparent,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "searchBorder",
+    )
+
+    Surface(
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp)
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.soft)
-            .padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .height(54.dp),
+        shape = CircleShape,
+        color = c.soft,
+        border = if (borderColor != Color.Transparent) BorderStroke(1.5.dp, borderColor) else null,
     ) {
-        Icon(AppIcons.Search, null, Modifier.size(18.dp), tint = c.ink)
-        Box(Modifier.weight(1f)) {
-            if (filters.query.isEmpty()) Text("Search $total tasks", style = Type.body, color = c.muted)
-            BasicTextField(
-                value = filters.query, onValueChange = onSearch, singleLine = true,
-                textStyle = Type.body.copy(color = c.ink), cursorBrush = SolidColor(c.ink),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search tasks" },
-            )
-        }
-        if (filters.query.isNotEmpty()) IconBtn(AppIcons.Close, "Clear search", onClick = { onSearch("") }, size = 18.dp)
-        val active = filters.refinementCount
-        Box {
-            IconBtn(AppIcons.Filters, if (active > 0) "Filters, $active active" else "Filters", onClick = onOpenFilters, size = 22.dp)
-            if (active > 0) {
-                Text(
-                    "$active", style = Type.tag.copy(fontSize = Type.tag.fontSize * 11 / 12), color = c.onPeach, textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.TopEnd).offset((-2).dp, 6.dp).sizeIn(minWidth = 18.dp)
-                        .clip(RoundedCornerShape(9.dp)).background(c.peach).padding(horizontal = 4.dp, vertical = 2.dp),
+        Row(
+            Modifier.padding(start = 18.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(AppIcons.Search, null, Modifier.size(18.dp), tint = if (focused) c.focusAccent else c.muted)
+            Box(Modifier.weight(1f)) {
+                if (filters.query.isEmpty()) Text("Search $total tasks", style = Type.body, color = c.muted)
+                BasicTextField(
+                    value = filters.query,
+                    onValueChange = onSearch,
+                    singleLine = true,
+                    textStyle = Type.body.copy(color = c.ink),
+                    cursorBrush = SolidColor(c.focusAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused }
+                        .semantics { contentDescription = "Search tasks" },
                 )
+            }
+            if (filters.query.isNotEmpty()) {
+                IconBtn(AppIcons.Close, "Clear search", onClick = { onSearch("") }, size = 18.dp)
+            }
+            val active = filters.refinementCount
+            Box {
+                IconBtn(
+                    icon = AppIcons.Filters,
+                    label = if (active > 0) "Filters, $active active" else "Filters",
+                    onClick = onOpenFilters,
+                    size = 20.dp,
+                    containerColor = if (active > 0) c.lavender else c.card,
+                    tint = c.ink,
+                )
+                if (active > 0) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(2.dp, (-2).dp)
+                            .size(20.dp)
+                            .clip(MaterialShapes.SoftBurst.toShape())
+                            .background(c.peach),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "$active",
+                            style = Type.tag.copy(fontSize = 10.sp),
+                            color = c.onPeach,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
     }
@@ -200,16 +423,46 @@ private fun SearchBar(filters: Filters, total: Int, onSearch: (String) -> Unit, 
 @Composable
 private fun QuickChips(board: Board, filters: Filters, onQuickView: (Show) -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Show.entries.filter { it.chip }.forEach { show ->
-            FilterChip(show.label, selected = filters.show == setOf(show), onClick = { onQuickView(show) }, count = board.counts.of(show))
+            FilterChip(
+                text = show.label,
+                selected = filters.show == setOf(show),
+                onClick = { onQuickView(show) },
+                count = board.counts.of(show),
+                height = 38.dp,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun EmptyCard(text: String, modifier: Modifier = Modifier) {
+    val c = LocalColors.current
+    Surface(
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = c.surface,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ExpressiveBadge(MaterialShapes.Flower, c.limeContainer, size = 34.dp) {
+                Icon(AppIcons.Sun, null, Modifier.size(17.dp), tint = c.onLimeContainer)
+            }
+            Text(text, style = Type.body, color = c.muted)
         }
     }
 }
 
 @Composable
 fun EmptyNote(text: String) {
-    Text(text, style = Type.body, color = LocalColors.current.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
+    EmptyCard(text)
 }

@@ -1,30 +1,44 @@
 package com.atonal440.alongside.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toPath
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,12 +47,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -47,6 +63,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,10 +74,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.TaskFacts
-import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.dateLabel
+import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
 import com.atonal440.alongside.ui.theme.LocalColors
@@ -90,48 +110,145 @@ object PebbleShape : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = Outline.Generic(pebblePath(size))
 }
 
+/** A Compose [Shape] driven by a live [Morph] between two normalized [MaterialShapes] polygons. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+class MorphShape(private val morph: Morph, private val progress: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val path = morph.toPath(progress.coerceIn(0f, 1f))
+        val scaleMatrix = Matrix().apply { scale(x = size.width, y = size.height) }
+        path.transform(scaleMatrix)
+        path.translate(size.center - path.getBounds().center)
+        return Outline.Generic(path)
+    }
+}
+
 /**
- * The completion button. Tapping fills it lime with a check, waits a beat so the change is
- * visible, then calls [onComplete].
+ * Deterministic expressive polygon for each project so projects are instantly recognizable by
+ * shape as well as color.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+fun projectPolygon(projectId: String?): RoundedPolygon {
+    if (projectId == null) return MaterialShapes.Clover4Leaf
+    val palette = listOf(
+        MaterialShapes.Cookie4Sided,
+        MaterialShapes.Clover4Leaf,
+        MaterialShapes.Flower,
+        MaterialShapes.Gem,
+        MaterialShapes.PuffyDiamond,
+        MaterialShapes.Sunny,
+        MaterialShapes.Cookie6Sided,
+        MaterialShapes.Arch,
+    )
+    var hash = 0
+    for (ch in projectId) hash = hash * 31 + ch.code
+    return palette[(hash and Int.MAX_VALUE) % palette.size]
+}
+
+/**
+ * The completion control. Unchecked it sits as a tactile pebble outline; tapping triggers haptic
+ * feedback and spring-morphs it into an electric-lime 9-sided cookie burst with a checkmark.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PebbleCheck(
     label: String,
     done: Boolean,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 26.dp,
+    size: Dp = 28.dp,
     color: Color = LocalColors.current.ink,
 ) {
     val c = LocalColors.current
-    var pressed by remember { mutableStateOf(false) }
-    val filled = done || pressed
-    val fill by animateColorAsState(if (filled) c.lime else Color.Transparent, label = "pebble")
-    val pop by animateFloatAsState(if (pressed) 1.12f else 1f, label = "pop")
-    LaunchedEffect(pressed) {
-        if (pressed) {
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val isHeld by interaction.collectIsPressedAsState()
+    var triggered by remember { mutableStateOf(false) }
+    val filled = done || triggered
+
+    val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
+    val morphProgress by animateFloatAsState(
+        targetValue = if (filled) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pebbleMorph",
+    )
+    val fill by animateColorAsState(
+        targetValue = if (filled) c.lime else Color.Transparent,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pebbleFill",
+    )
+    val strokeColor by animateColorAsState(
+        targetValue = if (filled) Color(0xFF1C1736) else color.copy(alpha = 0.72f),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pebbleStroke",
+    )
+    val scale by animateFloatAsState(
+        targetValue = when {
+            triggered -> 1.18f
+            isHeld && !done -> 0.88f
+            else -> 1f
+        },
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pebbleScale",
+    )
+    val rotation by animateFloatAsState(
+        targetValue = if (filled) 20f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "pebbleSpin",
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (filled) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "checkScale",
+    )
+
+    LaunchedEffect(triggered) {
+        if (triggered) {
             delay(420)
             onComplete()
-            pressed = false
+            triggered = false
         }
     }
+
+    val shape = remember(morph, morphProgress) {
+        if (morphProgress <= 0.01f) PebbleShape else MorphShape(morph, morphProgress)
+    }
+
     Box(
         modifier
             .size(44.dp)
             .clip(CircleShape)
-            .clickable(enabled = !done, role = Role.Checkbox) { pressed = true }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = !done,
+                role = Role.Checkbox,
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                triggered = true
+            }
             .semantics { contentDescription = if (done) "Done: $label" else "Complete $label" },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .scale(pop)
+                .scale(scale)
                 .size(size)
-                .background(fill, PebbleShape)
-                .border(2.5.dp, color, PebbleShape),
+                .rotate(rotation)
+                .background(fill, shape)
+                .border(if (filled) 2.dp else 2.25.dp, strokeColor, shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (filled) Icon(AppIcons.Check, null, Modifier.size(size * 0.62f), tint = Color(0xFF1F1B3A))
+            if (checkScale > 0.05f) {
+                Icon(
+                    AppIcons.Check,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .rotate(-rotation)
+                        .scale(checkScale)
+                        .size(size * 0.56f),
+                    tint = Color(0xFF1C1736),
+                )
+            }
         }
     }
 }
@@ -142,18 +259,16 @@ fun PebbleCheck(
  */
 @Composable
 fun AlongsideMark(modifier: Modifier = Modifier) {
-    val tile = Color(0xFFCFC5F5)
-    Canvas(modifier.clip(RoundedCornerShape(30)).background(tile)) {
-        // Launchers show the middle 72 of the icon's 108 units, so the tile does the same.
+    val tile = Color(0xFFD6CCFF)
+    Canvas(modifier.clip(RoundedCornerShape(32)).background(tile)) {
         val s = size.minDimension / 72f
-        // Same transform as the launcher foreground: scale 0.84 about (54, 56), lift by 2.
         fun p(x: Float, y: Float) = Offset((54f + (x - 54f) * 0.84f - 18f) * s, (56f + (y - 56f) * 0.84f - 2f - 18f) * s)
         fun d(v: Float) = v * 0.84f * s
 
         val bigOrigin = p(26f, 34f)
         val bigSize = Size(d(44f), d(38f))
         rotate(-8f, pivot = bigOrigin + Offset(bigSize.width / 2, bigSize.height / 2)) {
-            drawPath(pebblePath(bigSize, bigOrigin), Color(0xFF1F1B3A))
+            drawPath(pebblePath(bigSize, bigOrigin), Color(0xFF1C1736))
             val check = Path().apply {
                 p(38f, 53f).let { moveTo(it.x, it.y) }
                 p(44.5f, 59.5f).let { lineTo(it.x, it.y) }
@@ -166,35 +281,95 @@ fun AlongsideMark(modifier: Modifier = Modifier) {
         rotate(14f, pivot = smallOrigin + Offset(smallSize.width / 2, smallSize.height / 2)) {
             val small = pebblePath(smallSize, smallOrigin)
             drawPath(small, tile, style = Stroke(width = d(6f)))
-            drawPath(small, Color(0xFFFF8A4C))
+            drawPath(small, Color(0xFFFF7A38))
         }
     }
 }
 
+/** An expressive MaterialShapes badge wrapping an icon. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+fun ExpressiveBadge(
+    polygon: RoundedPolygon,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier.size(size).clip(polygon.toShape()).background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    count: Int? = null,
+    accent: Boolean = false,
+) {
     val c = LocalColors.current
     Row(
-        modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+        modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(14.dp), tint = c.muted)
-        Text(text.uppercase(), style = Type.section, color = c.muted)
+        if (icon != null) {
+            if (accent) {
+                ExpressiveBadge(MaterialShapes.Sunny, c.peachContainer, size = 24.dp) {
+                    Icon(icon, null, Modifier.size(13.dp), tint = c.onPeachContainer)
+                }
+            } else {
+                Icon(icon, null, Modifier.size(15.dp), tint = c.muted)
+            }
+        }
+        Text(
+            text.uppercase(),
+            style = Type.section,
+            color = if (accent) c.ink else c.muted,
+        )
+        if (count != null) {
+            Text(
+                "$count",
+                style = Type.tag,
+                color = if (accent) c.onPeachContainer else c.muted,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (accent) c.peachContainer else c.soft)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
     }
 }
 
 @Composable
 fun Tag(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier) {
     Text(
-        text, style = Type.tag, color = fg, maxLines = 1,
-        modifier = modifier.clip(RoundedCornerShape(8.dp)).background(bg).padding(horizontal = 8.dp, vertical = 3.dp),
+        text,
+        style = Type.tag,
+        color = fg,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .padding(horizontal = 9.dp, vertical = 3.5.dp),
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ProjectDot(projectId: String?, size: Dp = 8.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Color(projectColor(projectId))))
+fun ProjectDot(projectId: String?, size: Dp = 10.dp) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(projectPolygon(projectId).toShape())
+            .background(Color(projectColor(projectId))),
+    )
 }
 
 @Composable
@@ -203,12 +378,22 @@ fun SubtaskSegments(done: Int, total: Int) {
     if (total in 1..6) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             repeat(total) { i ->
-                Box(Modifier.size(12.dp, 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < done) c.ink else c.segOff))
+                Box(
+                    Modifier
+                        .size(14.dp, 6.dp)
+                        .clip(CircleShape)
+                        .background(if (i < done) c.focusAccent else c.segOff),
+                )
             }
         }
     }
 }
 
+/**
+ * Expressive morphing filter chip: full pill when unselected, spring-morphs to a crisp rounded
+ * squircle when selected (or pressed) with smooth tonal color transitions.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FilterChip(
     text: String,
@@ -216,105 +401,276 @@ fun FilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     count: Int? = null,
-    height: Dp = 36.dp,
+    height: Dp = 40.dp,
     leading: @Composable (() -> Unit)? = null,
     sheetStyle: Boolean = false,
     showCheck: Boolean = true,
 ) {
     val c = LocalColors.current
-    val bg = when {
-        !selected -> Color.Transparent
-        sheetStyle -> c.lavender
-        else -> c.chipOnBg
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val targetCorner = when {
+        pressed -> 10.dp
+        selected -> 13.dp
+        else -> height / 2
     }
-    val fg = if (selected && !sheetStyle) c.chipOnFg else c.ink
-    val border = when {
-        !selected -> c.line
-        sheetStyle -> c.ink
-        else -> c.chipOnBg
-    }
-    Row(
-        modifier
-            .height(height)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.5.dp, border, RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val corner by animateDpAsState(
+        targetValue = targetCorner,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "chipCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            !selected && sheetStyle -> c.soft
+            !selected -> c.card
+            sheetStyle -> c.lavender
+            else -> c.chipOnBg
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected && !sheetStyle) c.chipOnFg else c.ink,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "chipFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            selected && sheetStyle -> c.focusAccent
+            selected -> Color.Transparent
+            else -> c.line.copy(alpha = 0.65f)
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "chipBorder",
+    )
+    val shape = RoundedCornerShape(corner)
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(height),
+        shape = shape,
+        color = bg,
+        contentColor = fg,
+        border = if (borderColor != Color.Transparent) BorderStroke(1.25.dp, borderColor) else null,
+        interactionSource = interaction,
     ) {
-        if (selected && sheetStyle && showCheck) Icon(AppIcons.Check, null, Modifier.size(18.dp), tint = fg)
-        leading?.invoke()
-        Text(text, style = Type.label, color = fg, maxLines = 1)
-        if (count != null) Text("$count", style = Type.tag, color = fg.copy(alpha = if (sheetStyle) 0.75f else 0.7f))
-    }
-}
-
-@Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val c = LocalColors.current
-    Box(
-        modifier
-            .height(56.dp)
-            .alpha(if (enabled) 1f else 0.5f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.peach)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = Type.button, color = c.onPeach) }
-}
-
-@Composable
-fun OutlineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalColors.current
-    Box(
-        modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .border(BorderStroke(1.5.dp, c.line), RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = Type.button.copy(fontSize = Type.label.fontSize * 15 / 14), color = c.ink) }
-}
-
-@Composable
-fun IconBtn(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = LocalColors.current.ink, size: Dp = 20.dp) {
-    Box(
-        modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, Modifier.size(size), tint = tint) }
-}
-
-/** A folded group at the bottom of the list ("Napping until Thursday · 2"). */
-@Composable
-fun FoldRow(icon: ImageVector, text: String, count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalColors.current
-    Row(
-        modifier
-            .padding(horizontal = 16.dp)
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(c.soft)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(icon, null, Modifier.size(18.dp), tint = c.ink)
-        Row(Modifier.weight(1f)) {
-            Text(text, style = Type.label, color = c.ink)
-            Text(" · $count", style = Type.label, color = c.muted)
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (selected && sheetStyle && showCheck) {
+                Icon(AppIcons.Check, null, Modifier.size(16.dp), tint = fg)
+            }
+            leading?.invoke()
+            Text(text, style = Type.label, color = fg, maxLines = 1)
+            if (count != null) {
+                val badgeBg = if (selected && !sheetStyle) fg.copy(alpha = 0.16f) else c.soft
+                Text(
+                    "$count",
+                    style = Type.tag,
+                    color = fg.copy(alpha = if (selected) 0.92f else 0.72f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (sheetStyle && !selected) c.card else badgeBg)
+                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                )
+            }
         }
-        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = c.ink)
     }
 }
 
-/** One task in the list: pebble, title, and a wrapping line of facts. */
-@OptIn(ExperimentalLayoutApi::class)
+/** High-emphasis expressive pill button that morphs to a squircle on press. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+) {
+    val c = LocalColors.current
+    Button(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(
+            shape = CircleShape,
+            pressedShape = RoundedCornerShape(16.dp),
+        ),
+        modifier = modifier.height(56.dp),
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = c.peach,
+            contentColor = c.onPeach,
+            disabledContainerColor = c.peach.copy(alpha = 0.42f),
+            disabledContentColor = c.onPeach.copy(alpha = 0.5f),
+        ),
+        contentPadding = PaddingValues(horizontal = 22.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = Type.button, maxLines = 1)
+    }
+}
+
+/** Medium-emphasis expressive tonal pill button that morphs to a squircle on press. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun TonalButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+) {
+    val c = LocalColors.current
+    FilledTonalButton(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(
+            shape = CircleShape,
+            pressedShape = RoundedCornerShape(16.dp),
+        ),
+        modifier = modifier.height(56.dp),
+        enabled = enabled,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = c.lavender,
+            contentColor = c.ink,
+        ),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(19.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = Type.button, maxLines = 1)
+    }
+}
+
+/** Outlined expressive pill button that morphs to a squircle on press. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun OutlineButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    destructive: Boolean = false,
+) {
+    val c = LocalColors.current
+    OutlinedButton(
+        onClick = onClick,
+        shapes = ButtonDefaults.shapes(
+            shape = CircleShape,
+            pressedShape = RoundedCornerShape(16.dp),
+        ),
+        modifier = modifier.height(56.dp),
+        border = BorderStroke(1.5.dp, if (destructive) c.urgentFg.copy(alpha = 0.55f) else c.line),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = if (destructive) c.urgentFg else c.ink,
+        ),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(19.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = Type.button, maxLines = 1)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun IconBtn(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalColors.current.ink,
+    size: Dp = 20.dp,
+    tonal: Boolean = false,
+    containerColor: Color? = null,
+) {
+    val c = LocalColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 14.dp else 24.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "iconBtnCorner",
+    )
+    val bg = containerColor ?: if (tonal) c.soft else Color.Transparent
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(44.dp).semantics { contentDescription = label },
+        shape = RoundedCornerShape(corner),
+        color = bg,
+        contentColor = tint,
+        interactionSource = interaction,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(size), tint = tint)
+        }
+    }
+}
+
+/** A folded group at the bottom of the list ("Napping until Thursday · 2"), styled as an expressive segmented item. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun FoldRow(
+    icon: ImageVector,
+    text: String,
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    index: Int = 0,
+    total: Int = 1,
+) {
+    val c = LocalColors.current
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = total),
+        modifier = modifier.padding(horizontal = 16.dp),
+        colors = ListItemDefaults.segmentedColors(
+            containerColor = c.soft,
+            contentColor = c.ink,
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        leadingContent = {
+            ExpressiveBadge(
+                polygon = if (icon == AppIcons.Moon) MaterialShapes.Oval else MaterialShapes.Clover4Leaf,
+                containerColor = c.surfaceHigh,
+                size = 34.dp,
+            ) {
+                Icon(icon, null, Modifier.size(16.dp), tint = c.ink)
+            }
+        },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "$count",
+                    style = Type.tag,
+                    color = c.ink,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.card)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                )
+                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = c.muted)
+            }
+        },
+    ) {
+        Text(text, style = Type.label, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * One task in a segmented expressive card group: morphing pebble check, crisp bold title,
+ * wrapping metadata pills, and spring-animated press corners.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TaskRow(
     facts: TaskFacts,
@@ -322,35 +678,75 @@ fun TaskRow(
     onOpen: () -> Unit,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
+    index: Int = 0,
+    count: Int = 1,
+    emphasized: Boolean = false,
 ) {
     val c = LocalColors.current
     val task = facts.task
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clickable(onClick = onOpen)
-            .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    val container = when {
+        facts.isDone -> c.soft.copy(alpha = 0.72f)
+        emphasized -> c.focusBg
+        else -> c.card
+    }
+
+    SegmentedListItem(
+        onClick = onOpen,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        modifier = modifier.padding(horizontal = 16.dp),
+        colors = ListItemDefaults.segmentedColors(
+            containerColor = container,
+            contentColor = c.ink,
+        ),
+        verticalAlignment = Alignment.Top,
+        contentPadding = PaddingValues(start = 6.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+        leadingContent = {
+            PebbleCheck(
+                label = task.title,
+                done = facts.isDone,
+                onComplete = onComplete,
+                color = if (emphasized) c.focusAccent else c.ink,
+            )
+        },
+        trailingContent = if (emphasized) {
+            {
+                Box(Modifier.padding(top = 8.dp)) {
+                    ExpressiveBadge(MaterialShapes.Sunny, c.peach.copy(alpha = 0.22f), size = 28.dp) {
+                        Icon(AppIcons.StarFilled, null, Modifier.size(14.dp), tint = c.peach)
+                    }
+                }
+            }
+        } else {
+            null
+        },
     ) {
-        PebbleCheck(task.title, done = facts.isDone, onComplete = onComplete)
-        Column(Modifier.weight(1f).padding(top = 9.dp)) {
+        Column(Modifier.padding(top = 8.dp)) {
             Text(
-                task.title, style = Type.rowTitle,
+                task.title,
+                style = if (emphasized) Type.rowTitle.copy(fontSize = Type.rowTitle.fontSize * 1.04f) else Type.rowTitle,
                 color = if (facts.isDone) c.muted else c.ink,
                 textDecoration = if (facts.isDone) TextDecoration.LineThrough else null,
-                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(7.dp))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 facts.dateLabel()?.let { label ->
-                    if (label.urgent) Tag(label.text, c.urgentBg, c.urgentFg) else MetaText(label.text)
+                    if (label.urgent) {
+                        Tag(label.text, c.urgentBg, c.urgentFg)
+                    } else {
+                        MetaText(label.text)
+                    }
                 }
-                if (facts.isNapping) facts.deferUntil?.let { MetaWithIcon(AppIcons.Moon, "Back ${friendlyDay(it.atZone(Clock.zone).toLocalDate())}") }
+                if (facts.isNapping) {
+                    facts.deferUntil?.let {
+                        MetaWithIcon(AppIcons.Moon, "Back ${friendlyDay(it.atZone(Clock.zone).toLocalDate())}")
+                    }
+                }
                 if (facts.isBlocked) MetaWithIcon(AppIcons.Lock, "Blocked")
                 if (task.isPlan) Tag("Plan", c.planBg, c.planFg)
                 if (facts.subtasks.isNotEmpty()) {
@@ -374,15 +770,15 @@ private fun MetaText(text: String) {
 @Composable
 private fun MetaWithIcon(icon: ImageVector, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null, Modifier.size(14.dp), tint = LocalColors.current.muted)
+        Icon(icon, null, Modifier.size(13.5.dp), tint = LocalColors.current.muted)
         MetaText(text)
     }
 }
 
 @Composable
 fun ProjectMeta(projectId: String?, title: String?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (title != null) ProjectDot(projectId)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (title != null) ProjectDot(projectId, size = 9.dp)
         MetaText(title ?: "Inbox")
     }
 }

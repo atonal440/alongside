@@ -2,32 +2,47 @@ package com.atonal440.alongside.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,14 +54,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.ui.components.AppIcons
@@ -54,8 +73,8 @@ import com.atonal440.alongside.ui.screens.DetailScreen
 import com.atonal440.alongside.ui.screens.FiltersSheet
 import com.atonal440.alongside.ui.screens.ListScreen
 import com.atonal440.alongside.ui.screens.NapSheet
-import com.atonal440.alongside.ui.screens.QuickAddSheet
 import com.atonal440.alongside.ui.screens.ProjectsScreen
+import com.atonal440.alongside.ui.screens.QuickAddSheet
 import com.atonal440.alongside.ui.screens.RoutinesScreen
 import com.atonal440.alongside.ui.screens.SeriesSheet
 import com.atonal440.alongside.ui.screens.SettingsScreen
@@ -63,6 +82,7 @@ import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AlongsideApp(vm: AppViewModel) {
     val c = LocalColors.current
@@ -106,10 +126,25 @@ fun AlongsideApp(vm: AppViewModel) {
         return
     }
 
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+    val scaleInSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val scaleOutSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val fastEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
     Box(Modifier.fillMaxSize().background(c.ground)) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).statusBarsPadding()) {
-                when (tab) {
+        // Content fills edge-to-edge underneath the floating navigation dock.
+        Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                    (slideInHorizontally(spatialSpec) { dir * it / 10 } + fadeIn(fastEffectsSpec)) togetherWith
+                        (slideOutHorizontally(spatialSpec) { -dir * it / 10 } + fadeOut(fastEffectsSpec))
+                },
+                label = "tab",
+            ) { currentTab ->
+                when (currentTab) {
                     Tab.Tasks -> ListScreen(
                         board = board, filters = filters, name = settings.name, sync = sync,
                         onRefresh = { vm.refresh() }, onQuickView = vm::quickView, onSearch = vm::search,
@@ -119,15 +154,25 @@ fun AlongsideApp(vm: AppViewModel) {
                     Tab.Projects -> ProjectsScreen(board, onOpenProject = vm::showProject)
                     Tab.Routines -> RoutinesScreen(board, onOpenTask = vm::open, onOpenSeries = { seriesFor = it })
                 }
-                if (tab == Tab.Tasks) NewTaskButton(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) { newTaskOpen = true }
             }
-            BottomNav(tab, vm::selectTab)
         }
+
+        // Expressive floating navigation dock + vibrant morphing New Task FAB.
+        ExpressiveBottomDock(
+            tab = tab,
+            onSelect = vm::selectTab,
+            onNewTask = { newTaskOpen = true },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        )
 
         AnimatedContent(
             targetState = detail.lastOrNull(),
             transitionSpec = {
-                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                (slideInHorizontally(spatialSpec) { it / 3 } + scaleIn(scaleInSpec, initialScale = 0.96f) + fadeIn(effectsSpec)) togetherWith
+                    (slideOutHorizontally(spatialSpec) { it / 3 } + scaleOut(scaleOutSpec, targetScale = 0.96f) + fadeOut(fastEffectsSpec))
             },
             label = "detail",
         ) { taskId ->
@@ -146,27 +191,81 @@ fun AlongsideApp(vm: AppViewModel) {
             }
         }
 
-        if (showSettings) {
-            SettingsScreen(
-                settings, board.ws.syncedAtMillis, firstRun = false, onSave = vm::saveSettings, onClose = { vm.openSettings(false) },
-                needsAttention = needsAttention, onRetryNeedsAttention = { vm.retryNeedsAttention() }, onDiscardNeedsAttention = { vm.discardNeedsAttention(needsAttention) },
+        AnimatedContent(
+            targetState = showSettings,
+            transitionSpec = {
+                (slideInHorizontally(spatialSpec) { it / 3 } + fadeIn(effectsSpec)) togetherWith
+                    (slideOutHorizontally(spatialSpec) { it / 3 } + fadeOut(fastEffectsSpec))
+            },
+            label = "settings",
+        ) { visible ->
+            if (visible) {
+                SettingsScreen(
+                    settings, board.ws.syncedAtMillis, firstRun = false, onSave = vm::saveSettings, onClose = { vm.openSettings(false) },
+                    needsAttention = needsAttention, onRetryNeedsAttention = { vm.retryNeedsAttention() }, onDiscardNeedsAttention = { vm.discardNeedsAttention(needsAttention) },
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = newTaskOpen,
+            enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
+            exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(fastEffectsSpec),
+        ) {
+            QuickAddSheet(
+                board = board,
+                // Only the Tasks list shows its project filter, so only there does it preset the new task's project.
+                initialProject = if (tab == Tab.Tasks) filters.projects.singleOrNull() else null,
+                quickAdd = vm.quickAdd,
+                onCreate = { d, onCreated ->
+                    vm.create(
+                        d.title,
+                        d.notes,
+                        d.projectId,
+                        d.plan,
+                        d.date,
+                        d.time.takeIf { d.date != null || d.recurrence != null },
+                        d.kickoff,
+                        d.availableFrom,
+                        d.waitingOn,
+                        d.recurrence,
+                        onCreated = onCreated,
+                    )
+                },
+                onUndoCreate = { vm.delete(it) },
+                onDismiss = { newTaskOpen = false },
             )
         }
 
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp)) { data ->
-            Snackbar(data, containerColor = c.chipOnBg, contentColor = c.chipOnFg, actionColor = if (c.isDark) c.ink else c.peach, shape = RoundedCornerShape(16.dp))
+        // Above the dock normally; while New task is open its composer owns the bottom (and moves with the keyboard),
+        // so messages show just under its top bar instead of covering the input.
+        SnackbarHost(
+            snackbar,
+            if (newTaskOpen) {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 64.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 96.dp)
+            },
+        ) { data ->
+            Snackbar(
+                data,
+                containerColor = c.noteBg,
+                contentColor = c.noteFg,
+                actionColor = c.lime,
+                shape = RoundedCornerShape(20.dp),
+            )
         }
     }
 
     if (filtersOpen) FiltersSheet(board, filters, onApply = { vm.setFilters(it); filtersOpen = false }, onDismiss = { filtersOpen = false })
-    if (newTaskOpen) QuickAddSheet(
-        board, initialProject = filters.projects.singleOrNull(),
-        quickAdd = vm.quickAdd,
-        onCreate = { d ->
-            vm.create(d.title, d.notes, d.projectId, d.plan, d.date, d.time.takeIf { d.date != null || d.recurrence != null }, d.kickoff, d.availableFrom, d.waitingOn, d.recurrence)
-        },
-        onDismiss = { newTaskOpen = false },
-    )
     board.ws.duty(seriesFor)?.let { duty ->
         SeriesSheet(
             duty,
@@ -180,50 +279,147 @@ fun AlongsideApp(vm: AppViewModel) {
     }
 }
 
+/**
+ * M3 Expressive floating navigation dock: a vibrant dark-ink [HorizontalFloatingToolbar] holding
+ * the three top-level tabs right beside a spring-morphing peach FAB for quick task capture.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun NewTaskButton(modifier: Modifier, onClick: () -> Unit) {
+fun ExpressiveBottomDock(
+    tab: Tab,
+    onSelect: (Tab) -> Unit,
+    onNewTask: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val c = LocalColors.current
     Row(
-        modifier
-            .shadow(12.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x381F1B3A), spotColor = Color(0x381F1B3A))
-            .height(56.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.peach)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 16.dp, end = 20.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(AppIcons.Plus, null, Modifier.size(22.dp), tint = c.onPeach)
-        Text("New task", style = Type.button, color = c.onPeach)
+        HorizontalFloatingToolbar(
+            expanded = true,
+            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(
+                toolbarContainerColor = c.nav,
+                toolbarContentColor = c.noteFg,
+            ),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+            expandedShadowElevation = 10.dp,
+            collapsedShadowElevation = 6.dp,
+            shape = CircleShape,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DockTabItem(AppIcons.Tasks, "Tasks", tab == Tab.Tasks) { onSelect(Tab.Tasks) }
+                DockTabItem(AppIcons.Folder, "Projects", tab == Tab.Projects) { onSelect(Tab.Projects) }
+                DockTabItem(AppIcons.Repeat, "Routines", tab == Tab.Routines) { onSelect(Tab.Routines) }
+            }
+        }
+        ExpressiveNewTaskFab(onClick = onNewTask)
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BottomNav(tab: Tab, onSelect: (Tab) -> Unit) {
+private fun DockTabItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalColors.current
-    Row(
-        Modifier.fillMaxWidth().background(c.nav).navigationBarsPadding().height(80.dp).padding(top = 12.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "tabScale",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) c.navPill else Color.Transparent,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "tabBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) c.lime else c.noteMuted,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "tabFg",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 14.dp else 26.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "tabCorner",
+    )
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .scale(scale)
+            .width(78.dp)
+            .height(52.dp)
+            .semantics {
+                this.selected = selected
+                role = Role.Tab
+            },
+        shape = RoundedCornerShape(corner),
+        color = bg,
+        contentColor = fg,
+        interactionSource = interaction,
     ) {
-        NavItem(AppIcons.Tasks, "Tasks", tab == Tab.Tasks) { onSelect(Tab.Tasks) }
-        NavItem(AppIcons.Folder, "Projects", tab == Tab.Projects) { onSelect(Tab.Projects) }
-        NavItem(AppIcons.Repeat, "Routines", tab == Tab.Routines) { onSelect(Tab.Routines) }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(icon, null, Modifier.size(20.dp), tint = fg)
+            Text(
+                label,
+                style = Type.tag.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = if (selected) Type.tag.fontWeight else Type.label.fontWeight,
+                ),
+                color = if (selected) c.noteFg else c.noteMuted,
+                maxLines = 1,
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun NavItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ExpressiveNewTaskFab(onClick: () -> Unit) {
     val c = LocalColors.current
-    Column(
-        Modifier.width(96.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 14.dp else 22.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "fabCorner",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "fabScale",
+    )
+
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onClick()
+        },
+        modifier = Modifier
+            .scale(scale)
+            .size(64.dp)
+            .semantics {
+                contentDescription = "New task"
+                role = Role.Button
+            },
+        shape = RoundedCornerShape(corner),
+        color = c.peach,
+        contentColor = c.onPeach,
+        shadowElevation = 10.dp,
+        interactionSource = interaction,
     ) {
-        Box(
-            Modifier.size(64.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) c.navPill else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, Modifier.size(22.dp), tint = if (selected) c.ink else c.muted) }
-        Text(label, style = Type.tag.copy(fontWeight = if (selected) Type.tag.fontWeight else Type.label.fontWeight), color = if (selected) c.ink else c.muted)
+        Box(contentAlignment = Alignment.Center) {
+            Icon(AppIcons.Plus, null, Modifier.size(28.dp), tint = c.onPeach)
+        }
     }
 }

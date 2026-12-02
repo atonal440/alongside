@@ -49,10 +49,15 @@ Which of these are stable differs by version; confirm against the
 - `ui/theme/Theme.kt` maps the Alongside palette (ink, lavender, peach, lime) into a Material
   color scheme but most components read `LocalColors` directly, so a Material theme change alone
   barely shows. Components have to adopt shapes and motion one at a time.
-- `AlongsideTheme(expressive = true)` wraps `MaterialExpressiveTheme` with
-  `MotionScheme.expressive()`. The app leaves it off. It exists for previews.
-- The pebble shape and the lime check are already expressive in spirit. Expect the best wins from
-  motion (spring on complete, press feedback) and shape morphing, not from re-skinning.
+- `AlongsideTheme` wraps `MaterialExpressiveTheme` with `MotionScheme.expressive()` by default
+  (`expressive = true`), and the app runs that way. `expressive = false` falls back to plain
+  `MaterialTheme` with the same colors, type and shapes, for comparing against standard motion.
+- The app has adopted it screen by screen: a floating navigation dock (`HorizontalFloatingToolbar`)
+  with a press-morphing New task button, segmented list items for task rows, subtasks, details and
+  routines, `MaterialShapes` badges, the pebble check morphing into a cookie on complete, wavy
+  progress for today and subtasks, `ToggleButton` groups for segmented choices, and motion-scheme
+  springs for screen transitions. New task is a full-screen capture canvas (see
+  [overview](overview.md#quick-add-with-the-on-device-model-experiment)).
 
 ## Widgets (Glance)
 
@@ -62,9 +67,9 @@ widgets; don't expect motion.
 
 ## Experiment loop
 
-1. Open `ui/experiments/ExpressivePreviews.kt` in Android Studio (Split view). "Current" and
-   "Expressive theme" show the real `TaskRow` list side by side, and "Spring check" is a single
-   control with shape morph and a spring.
+1. Open `ui/experiments/ExpressivePreviews.kt` in Android Studio (Split view). It has light and
+   dark previews of the real Tasks, Detail, Projects and Routines screens, the New task canvas in
+   its main states, and "Interactive controls" for feeling press and morph springs.
 2. Change one variant at a time. Use the preview's Interactive mode to feel motion.
 3. When a variant wins, move it into the real component and keep the preview as the record.
 4. Screenshots for review can come from Studio's preview or a device; the cloud sandbox can't

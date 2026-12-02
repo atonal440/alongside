@@ -118,11 +118,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         availableFrom: LocalDate? = null,
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
+        onCreated: (String?) -> Unit = {},
     ) = viewModelScope.launch {
-        repo.create(
+        val id = repo.create(
             title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
             kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat,
         )
+        onCreated(id)
     }
 
     fun editSeries(id: String, title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) = viewModelScope.launch {
