@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import { ACTION_KEYS } from '../../utils/actionKeys';
 import type { TaskFlow, TaskFlowAction, TaskFlowActionId } from '../../utils/taskFlow';
 
 interface Props {
@@ -5,9 +7,15 @@ interface Props {
   onAction: (action: TaskFlowActionId) => void;
   /** Extra style for session view stacking */
   style?: React.CSSProperties;
+  /** Steps of a multi-step task, shown between the note and the actions. */
+  steps?: ReactNode;
+  /** When set, replaces the complete action: the task can't be done until its steps are. */
+  stepAction?: { label: string; onClick: () => void } | undefined;
 }
 
-export function TaskCard({ flow, onAction, style }: Props) {
+export function TaskCard({ flow, onAction, style, steps, stepAction }: Props) {
+  const hasSteps = Boolean(stepAction);
+  const visible = (action: TaskFlowAction) => !(hasSteps && action.id === 'complete');
   return (
     <article className={`task-card ${flow.mode} ${flow.emphasis}`} style={style}>
       <div className="focus-card-top">
@@ -34,13 +42,19 @@ export function TaskCard({ flow, onAction, style }: Props) {
       {flow.secondaryActions.some(action => action.id === 'edit') && (
         <button className="card-edit-link" onClick={() => onAction('edit')}>Edit &gt;</button>
       )}
+      {steps}
       <div className="card-actions">
         {flow.secondaryActions
-          .filter(action => action.id !== 'edit')
+          .filter(action => action.id !== 'edit' && visible(action))
           .map(action => (
             <ActionButton key={action.id} action={action} onAction={onAction} />
           ))}
-        {flow.primaryAction && <ActionButton action={flow.primaryAction} onAction={onAction} />}
+        {stepAction && (
+          <button className="btn-act" onClick={stepAction.onClick}>
+            {stepAction.label}<span className="kbd" aria-hidden="true">x</span>
+          </button>
+        )}
+        {flow.primaryAction && visible(flow.primaryAction) && <ActionButton action={flow.primaryAction} onAction={onAction} />}
       </div>
     </article>
   );
@@ -59,6 +73,7 @@ function ActionButton({ action, onAction }: {
   return (
     <button className={className} onClick={() => onAction(action.id)}>
       {action.label}
+      {ACTION_KEYS[action.id] && <span className="kbd" aria-hidden="true">{ACTION_KEYS[action.id]}</span>}
     </button>
   );
 }

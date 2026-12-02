@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { isTypingTarget } from '../../hooks/useShortcuts';
 import type { Project, Task } from '../../types';
 import { projectColor, projectTitle } from '../../utils/design';
 import type { TaskFlowActionId } from '../../utils/taskFlow';
@@ -18,6 +19,8 @@ type CommandResult =
   | { id: string; kind: 'project'; group: string; project: Project; title: string; meta: string }
   | { id: string; kind: 'create'; group: string; title: string; meta: string }
   | { id: string; kind: 'action'; group: string; task: Task; action: TaskFlowActionId; title: string; meta: string };
+
+const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
 export function SearchBar({ tasks, projects, onCreateTask, onOpenTask, onOpenProject, onTaskAction }: Props) {
   const [open, setOpen] = useState(false);
@@ -84,6 +87,12 @@ export function SearchBar({ tasks, projects, onCreateTask, onOpenTask, onOpenPro
         inputRef.current?.focus();
       }
       if (event.key === 'Escape') setOpen(false);
+      // Bare "/" or "c" jumps to the bar (add a task) unless the user is already typing somewhere.
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target) && (event.key === '/' || event.key === 'c')) {
+        event.preventDefault();
+        setOpen(true);
+        inputRef.current?.focus();
+      }
     }
 
     window.addEventListener('keydown', handleKey);
@@ -187,7 +196,7 @@ export function SearchBar({ tasks, projects, onCreateTask, onOpenTask, onOpenPro
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
         />
-        <span className="search-hint"><span className="kbd">Cmd</span><span className="kbd">K</span><span className="kbd">Enter</span></span>
+        <span className="search-hint"><span className="kbd">{MOD_KEY}</span><span className="kbd">K</span></span>
       </div>
 
       {open && (
@@ -224,8 +233,8 @@ function CommandResultRow({ result, active, showGroup, onHover, onActivate }: {
     : result.kind === 'project'
       ? projectColor(result.project.id)
       : result.kind === 'action'
-        ? 'var(--accent)'
-        : 'var(--ink-4)';
+        ? 'var(--peach)'
+        : 'var(--line)';
 
   return (
     <>

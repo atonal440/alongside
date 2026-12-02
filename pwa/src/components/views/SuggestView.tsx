@@ -9,6 +9,9 @@ import type { DeferInput } from '../../domain/taskMutations';
 import { parseQuickAddTitle } from '../../domain/taskForm';
 import { createTaskAction, completeTaskAction, deferTaskAction, focusTaskAction, unfocusTaskAction, reopenTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
+import { StepList } from '../task/StepList';
+import { useShortcuts } from '../../hooks/useShortcuts';
+import { currentStep, stepsOf } from '../../utils/steps';
 import { deriveTaskFlow, type TaskFlowActionId } from '../../utils/taskFlow';
 import { localDateOf } from '../../utils/design';
 import type { Project, Task, TaskLink } from '../../types';
@@ -31,6 +34,27 @@ export function SuggestView() {
     selected: true,
   }) : null;
   const focused = flow?.mode === 'focused';
+
+  const steps = task ? stepsOf(task, state.tasks) : [];
+  const step = currentStep(steps);
+  const stepAction = step ? { label: `Step ${steps.indexOf(step) + 1} done`, onClick: () => { void handleDone(step.id); } } : undefined;
+
+  function moveSelection(delta: number) {
+    if (queue.length === 0) return;
+    const index = Math.max(0, queue.findIndex(t => t.id === task?.id));
+    const next = queue[Math.min(queue.length - 1, Math.max(0, index + delta))];
+    if (next) setSelectedTaskId(next.id);
+  }
+
+  useShortcuts(task ? [
+    { keys: 'j', run: () => moveSelection(1) },
+    { keys: 'k', run: () => moveSelection(-1) },
+    { keys: 'x', run: () => (step ? void handleDone(step.id) : handleTaskAction(flow?.mode === 'done' ? 'reopen' : 'complete')) },
+    { keys: 'f', run: () => handleTaskAction(focused ? 'unfocus' : 'focus') },
+    { keys: 'd', run: () => handleTaskAction('defer') },
+    { keys: 'e', run: () => handleTaskAction('edit') },
+    { keys: 'o', run: () => handleOpenTask(task.id) },
+  ] : [], !deferOpenForTaskId);
 
   useEffect(() => {
     if (selectedTaskId && !queue.some(t => t.id === selectedTaskId)) {
@@ -200,6 +224,8 @@ export function SuggestView() {
                     <TaskCard
                       flow={flow}
                       onAction={handleTaskAction}
+                      steps={<StepList steps={steps} onComplete={id => { void handleDone(id); }} onOpen={handleOpenTask} />}
+                      stepAction={stepAction}
                     />
                     {deferOpenForTaskId === task.id && (
                       <DeferMenu

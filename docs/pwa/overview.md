@@ -6,6 +6,8 @@ tags: [overview, pwa]
 
 The alongside PWA is a React + TypeScript single-page application built with Vite. It is **offline-first**: the local IndexedDB is the primary data store and the source of truth for the UI. The Cloudflare Worker is authoritative over the long term but the app functions fully without a network connection and catches up when one is available.
 
+See [design.md](design.md) for the visual design, layout and keyboard shortcuts.
+
 ## Data model
 
 All data lives in IndexedDB. Four object stores mirror the worker's D1 schema and drive the UI today; two more hold a derived [canonical copy of server state](sync/canonical-workspace.md) that is not yet wired into the UI:

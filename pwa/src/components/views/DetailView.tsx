@@ -3,6 +3,8 @@ import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, projectColor } from '../../utils/design';
+import { StepList } from '../task/StepList';
+import { currentStep } from '../../utils/steps';
 import type { Task } from '../../types';
 
 export function DetailView() {
@@ -36,7 +38,7 @@ export function DetailView() {
   const parent = task.parent_id ? taskMap[task.parent_id] : undefined;
   const subtasks = state.tasks.filter(t => t.parent_id === task.id)
     .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  const subtasksDone = subtasks.filter(t => t.status === 'done').length;
+  const step = currentStep(subtasks);
 
   const projectName = task.project_id ? (projectMap[task.project_id]?.title ?? '') : '';
 
@@ -56,6 +58,11 @@ export function DetailView() {
     const msg = await completeTaskAction(task.id, config, dispatch);
     if (msg) dispatch({ type: 'SET_TOAST', message: msg });
     dispatch({ type: 'SET_DETAIL', id: null });
+  }
+
+  async function handleStepDone(id: string) {
+    const msg = await completeTaskAction(id, config, dispatch);
+    if (msg) dispatch({ type: 'SET_TOAST', message: msg });
   }
 
   async function handleStart() {
@@ -127,9 +134,7 @@ export function DetailView() {
           )}
         </div>
 
-        {subtasks.length > 0 && (
-          <DependencySection label={`Subtasks · ${subtasksDone} of ${subtasks.length} done`} tasks={subtasks} onDetailLink={handleDetailLink} />
-        )}
+        <StepList steps={subtasks} onComplete={handleStepDone} onOpen={handleDetailLink} />
 
         {blocking.length > 0 && (
           <DependencySection label="Unlocks" tasks={blocking} onDetailLink={handleDetailLink} />
@@ -141,13 +146,14 @@ export function DetailView() {
       </div>
 
       <div className="detail-action-bar">
+        {step && <button className="btn-act" onClick={() => handleStepDone(step.id)}>Step {subtasks.indexOf(step) + 1} done</button>}
         {!focused && task.status === 'pending' && (
           <>
-            <button className="btn-act" onClick={handleStart}>Focus</button>
-            <button className="btn-skip" onClick={handleDone}>Mark done</button>
+            <button className={step ? 'btn-skip' : 'btn-act'} onClick={handleStart}>Focus</button>
+            {!step && <button className="btn-skip" onClick={handleDone}>Mark done</button>}
           </>
         )}
-        {focused && <button className="btn-act" onClick={handleDone}>Mark done</button>}
+        {focused && !step && <button className="btn-act" onClick={handleDone}>Mark done</button>}
         <button className="btn-skip" onClick={handleEdit}>Edit notes</button>
       </div>
     </section>

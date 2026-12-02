@@ -26,8 +26,8 @@ export default defineConfig({
         short_name: 'Alongside',
         start_url: '/',
         display: 'standalone',
-        background_color: '#1a1a1a',
-        theme_color: '#1a1a1a',
+        background_color: '#14122B',
+        theme_color: '#1F1A3B',
         description: 'A lightweight task manager built around conversational workflow',
         icons: [
           {
@@ -36,6 +36,10 @@ export default defineConfig({
             type: 'image/svg+xml',
           },
         ],
+      },
+      injectManifest: {
+        // Fonts are part of the design, so they must work offline.
+        globPatterns: ['**/*.{js,css,html,ttf}'],
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
