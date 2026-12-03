@@ -114,3 +114,24 @@ jobs:
         with:
           name: e2e-logs
           path: ${{ runner.temp }}/e2e-logs
+
+  quickadd:
+    name: Quick-add parser (Kotlin, JVM + JS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Spec on the JVM
+        run: ./gradlew --no-daemon jvmTest
+        working-directory: quickadd
+      - name: Compile to JavaScript and run the spec under Node
+        run: |
+          ./gradlew --no-daemon jsNodeProductionLibraryDistribution
+          node scripts/spec.mjs
+        working-directory: quickadd
