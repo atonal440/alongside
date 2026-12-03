@@ -341,5 +341,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close();
-  for (const t of await serverTasks()) await deleteTask(t.id).catch(() => {});
+  // Steps before the tasks that own them: a parent with subtasks can't be deleted.
+  const leftovers = await serverTasks();
+  for (const t of [...leftovers.filter(t => t.parent_id), ...leftovers.filter(t => !t.parent_id)]) await deleteTask(t.id).catch(() => {});
 }
