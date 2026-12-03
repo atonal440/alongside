@@ -32,7 +32,7 @@ function clearCredentials() {
   localStorage.setItem('alongside_logged_out', 'true');
 }
 
-export function Sidebar() {
+export function Sidebar({ onShowHelp }: { onShowHelp?: () => void } = {}) {
   const { state, dispatch } = useAppState();
   const now = new Date().toISOString();
   const readyTasks = state.tasks.filter(t => isReady(t, state.links, state.tasks, now));
@@ -91,7 +91,7 @@ export function Sidebar() {
             className={`sidebar-item${state.currentView === view.id && !state.selectedProjectId ? ' active' : ''}`}
             onClick={() => navigate(view.id)}
           >
-            <span className="sidebar-dot" style={{ background: view.id === 'suggest' ? 'var(--accent)' : 'var(--ink-3)' }} />
+            <span className="sidebar-dot" style={{ background: view.id === 'suggest' ? 'var(--peach)' : 'var(--on-nav-muted)' }} />
             <span>{view.label}</span>
             {view.id === 'suggest' && <span className="sidebar-count">{readyCount}</span>}
           </button>
@@ -118,6 +118,13 @@ export function Sidebar() {
       </div>
 
       <RetainedOps />
+
+      {onShowHelp && (
+        <button className="sidebar-item sidebar-shortcuts-button" onClick={onShowHelp}>
+          <span>Keyboard shortcuts</span>
+          <span className="kbd" aria-hidden="true">?</span>
+        </button>
+      )}
 
       <div className={`sidebar-footer ${isConfigured ? state.syncStatus : 'logged-out'}`}>
         <div className="sidebar-footer-status">
@@ -168,7 +175,7 @@ export function CompactNavigation() {
             className={`compact-nav-item${state.currentView === view.id && !state.selectedProjectId ? ' active' : ''}`}
             onClick={() => navigate(view.id)}
           >
-            <span className="sidebar-dot" style={{ background: view.id === 'suggest' ? 'var(--accent)' : 'var(--ink-3)' }} />
+            <span className="sidebar-dot" style={{ background: view.id === 'suggest' ? 'var(--peach)' : 'var(--on-nav-muted)' }} />
             <span>{view.label}</span>
             {view.id === 'suggest' && <span className="sidebar-count">{readyCount}</span>}
           </button>

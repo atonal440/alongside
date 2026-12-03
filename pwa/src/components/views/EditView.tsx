@@ -149,7 +149,7 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
 
       <label htmlFor="edit-kickoff">
         Kickoff note{' '}
-        <span style={{ fontWeight: 'normal', color: 'var(--text-dim)' }}>(what do you need to start?)</span>
+        <span style={{ fontWeight: 'normal', color: 'var(--muted)' }}>(what do you need to start?)</span>
       </label>
       <textarea
         id="edit-kickoff"
@@ -227,7 +227,7 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
       <label>Relationships</label>
       <div id="link-list">
         {taskLinks.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>None</div>
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>None</div>
         ) : (
           taskLinks.map(l => {
             const otherId = l.from_task_id === task.id ? l.to_task_id : l.from_task_id;

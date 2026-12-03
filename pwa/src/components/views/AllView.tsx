@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasDoneAncestor, isAvailable } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { buildBlocksMap, buildBlockedByMap } from '../../utils/linkMaps';
@@ -20,6 +20,10 @@ import {
   projectTitle,
   taskSort,
 } from '../../utils/design';
+import { StepList } from '../task/StepList';
+import { useShortcuts } from '../../hooks/useShortcuts';
+import { ACTION_KEYS } from '../../utils/actionKeys';
+import { currentStep, stepsOf } from '../../utils/steps';
 import { DeferMenu } from '../task/DeferMenu';
 import type { DeferInput } from '../../domain/taskMutations';
 import { parseQuickAddTitle } from '../../domain/taskForm';
@@ -141,6 +145,11 @@ export function AllView() {
     setDeferTargetId(null);
   }
 
+  async function handleToggle(task: Task) {
+    if (task.status === 'done') await handleReopen(task.id);
+    else await handleComplete(task.id);
+  }
+
   async function handleReopen(id: string) {
     await reopenTaskAction(id, config, dispatch);
   }
@@ -155,6 +164,40 @@ export function AllView() {
     pushNav({ view: state.currentView, detailId: null, editId: null });
   }
 
+  const listRef = useRef<HTMLDivElement>(null);
+  const navigable = useMemo(() => [...readyTasks, ...blockedTasks], [readyTasks, blockedTasks]);
+
+  function moveSelection(delta: number) {
+    if (navigable.length === 0) return;
+    const index = Math.max(0, navigable.findIndex(t => t.id === selectedTask?.id));
+    const next = navigable[Math.min(navigable.length - 1, Math.max(0, index + delta))];
+    // Plain dispatch: stepping through the list shouldn't push a history entry per task.
+    if (next) dispatch({ type: 'SET_DETAIL', id: next.id });
+  }
+
+  const selectedSteps = selectedTask ? stepsOf(selectedTask, state.tasks) : [];
+  const selectedStep = currentStep(selectedSteps);
+
+  useShortcuts(selectedTask ? [
+    { keys: 'j', run: () => moveSelection(1) },
+    { keys: 'k', run: () => moveSelection(-1) },
+    { keys: 'x', run: () => (selectedStep ? void handleComplete(selectedStep.id) : selectedTask.status === 'done' ? void handleReopen(selectedTask.id) : void handleComplete(selectedTask.id)) },
+    { keys: 'f', run: () => (selectedTask.focused_until && selectedTask.focused_until > new Date().toISOString() ? void handleUnfocus(selectedTask.id) : void handleFocus(selectedTask.id)) },
+    { keys: 'd', run: () => setDeferTargetId(selectedTask.id) },
+    { keys: 'e', run: () => handleEdit(selectedTask.id) },
+  ] : [], !deferTargetId);
+
+  useShortcuts([
+    { keys: '/', run: () => document.querySelector<HTMLInputElement>('.list-search-input')?.focus() },
+    { keys: 'c', run: () => document.querySelector<HTMLInputElement>('.list-search-input')?.focus() },
+  ]);
+
+  const selectedTaskId = selectedTask?.id;
+  useEffect(() => {
+    if (!selectedTaskId) return;
+    listRef.current?.querySelector(`[data-task-id="${selectedTaskId}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [selectedTaskId]);
+
   return (
     <div className={`all-view${state.detailTaskId ? ' has-detail' : ''}`}>
       <aside className="task-list-col">
@@ -164,7 +207,8 @@ export function AllView() {
             <span>/</span>
             <input
               className="list-search-input"
-              placeholder="Filter tasks..."
+              placeholder="Filter tasks, or Enter to add..."
+              onKeyUp={event => { if (event.key === 'Escape') event.currentTarget.blur(); }}
               value={query}
               onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
@@ -199,7 +243,7 @@ export function AllView() {
           </div>
         </div>
 
-        <div className="list-scroll">
+        <div className="list-scroll" ref={listRef}>
           {state.statusFilter === 'ready' ? (
             <>
               <TaskGroup
@@ -211,6 +255,7 @@ export function AllView() {
                 allTasks={state.tasks}
                 blocksMap={blocksMap}
                 onSelect={handleSelect}
+                onToggle={handleToggle}
               />
               <TaskGroup
                 label="Blocked"
@@ -221,6 +266,7 @@ export function AllView() {
                 allTasks={state.tasks}
                 blocksMap={blocksMap}
                 onSelect={handleSelect}
+                onToggle={handleToggle}
               />
             </>
           ) : (
@@ -233,6 +279,7 @@ export function AllView() {
               allTasks={state.tasks}
               blocksMap={blocksMap}
               onSelect={handleSelect}
+              onToggle={handleToggle}
             />
           )}
         </div>
@@ -270,7 +317,7 @@ const STATUS_FILTER_LABELS: Record<StatusFilter, string> = {
   done: 'Done',
 };
 
-function TaskGroup({ label, tasks, selectedId, projects, links, allTasks, blocksMap, onSelect }: {
+function TaskGroup({ label, tasks, selectedId, projects, links, allTasks, blocksMap, onSelect, onToggle }: {
   label: string;
   tasks: Task[];
   selectedId?: string | undefined;
@@ -279,6 +326,7 @@ function TaskGroup({ label, tasks, selectedId, projects, links, allTasks, blocks
   allTasks: Task[];
   blocksMap: Record<string, Set<string>>;
   onSelect: (id: string) => void;
+  onToggle: (task: Task) => void;
 }) {
   if (tasks.length === 0) return null;
 
@@ -295,30 +343,40 @@ function TaskGroup({ label, tasks, selectedId, projects, links, allTasks, blocks
         });
         const blocks = blocksMap[task.id]?.size ?? 0;
         const blocked = isBlocked(task, links, allTasks);
+        const hasSteps = allTasks.some(t => t.parent_id === task.id && t.status !== 'done');
         return (
-          <button
+          <div
             key={task.id}
-            className={`list-item${selectedId === task.id ? ' selected' : ''}${blocked ? ' blocked-item' : ''}`}
-            onClick={() => onSelect(task.id)}
+            data-task-id={task.id}
+            className={`list-row${selectedId === task.id ? ' selected' : ''}${blocked ? ' blocked-item' : ''}`}
           >
-            <span className="list-item-eyebrow">
-              <span className="list-item-dot" style={{ background: flow.projectColor }} />
-              <span className="list-item-project">{flow.projectLabel}</span>
-              <span className="list-item-due">{flow.dueLabel}</span>
-            </span>
-            <span className="list-item-title">{flow.title}</span>
-            <span className="list-item-meta">
-              {blocks > 0 && <span className="dep-badge blocks">Blocks {blocks}</span>}
-              {flow.metaLabel ? (
-                <span className="dep-badge blocked-by">{flow.metaLabel}</span>
-              ) : (
-                <>
-                  <span className="score-track"><span className="score-fill" style={{ width: `${flow.readiness}%` }} /></span>
-                  <span className="score-num">{flow.readiness}</span>
-                </>
-              )}
-            </span>
-          </button>
+            {/* A task with open steps can't be checked: its current step owns the check. */}
+            <button
+              className={`check${task.status === 'done' ? ' done' : ''}${hasSteps ? ' step-lock' : ''}`}
+              disabled={hasSteps}
+              aria-label={task.status === 'done' ? `Reopen ${flow.title}` : `Mark ${flow.title} done`}
+              onClick={() => onToggle(task)}
+            />
+            <button className="list-item" onClick={() => onSelect(task.id)}>
+              <span className="list-item-eyebrow">
+                <span className="list-item-dot" style={{ background: flow.projectColor }} />
+                <span className="list-item-project">{flow.projectLabel}</span>
+                <span className="list-item-due">{flow.dueLabel}</span>
+              </span>
+              <span className="list-item-title">{flow.title}</span>
+              <span className="list-item-meta">
+                {blocks > 0 && <span className="dep-badge blocks">Blocks {blocks}</span>}
+                {flow.metaLabel ? (
+                  <span className="dep-badge blocked-by">{flow.metaLabel}</span>
+                ) : (
+                  <>
+                    <span className="score-track"><span className="score-fill" style={{ width: `${flow.readiness}%` }} /></span>
+                    <span className="score-num">{flow.readiness}</span>
+                  </>
+                )}
+              </span>
+            </button>
+          </div>
         );
       })}
     </>
@@ -362,6 +420,9 @@ function DetailPanel({ task, projects, links, allTasks, taskMap, blocksMap, bloc
     .filter((blocker): blocker is Task => !!blocker && blocker.status !== 'done');
   const blocking = [...(blocksMap[currentTask.id] ?? [])].map(id => taskMap[id]).filter((t): t is Task => t !== undefined);
   const flow = deriveTaskFlow(currentTask, { projects, links, tasks: allTasks, surface: 'detail', selected: true });
+  const steps = stepsOf(currentTask, allTasks);
+  const step = currentStep(steps);
+  const showAction = (action: TaskFlowAction) => !(step && action.id === 'complete');
 
   function handleAction(action: TaskFlowActionId) {
     switch (action) {
@@ -426,14 +487,17 @@ function DetailPanel({ task, projects, links, allTasks, taskMap, blocksMap, bloc
           )}
         </div>
 
+        <StepList steps={steps} onComplete={onComplete} onOpen={onSelect} />
+
         {blocking.length > 0 && (
           <DependencySection label="Unlocks" tasks={blocking} onSelect={onSelect} />
         )}
       </div>
 
       <div className="detail-action-bar">
-        {flow.primaryAction && <FlowActionButton action={flow.primaryAction} onAction={handleAction} />}
-        {flow.secondaryActions.map(action => (
+        {step && <button className="btn-act" onClick={() => onComplete(step.id)}>Step {steps.indexOf(step) + 1} done<span className="kbd" aria-hidden="true">x</span></button>}
+        {flow.primaryAction && showAction(flow.primaryAction) && <FlowActionButton action={flow.primaryAction} onAction={handleAction} />}
+        {flow.secondaryActions.filter(showAction).map(action => (
           <FlowActionButton key={action.id} action={action} onAction={handleAction} />
         ))}
       </div>
@@ -460,6 +524,7 @@ function FlowActionButton({ action, onAction }: {
   return (
     <button className={className} onClick={() => onAction(action.id)}>
       {action.label}
+      {ACTION_KEYS[action.id] && <span className="kbd" aria-hidden="true">{ACTION_KEYS[action.id]}</span>}
     </button>
   );
 }

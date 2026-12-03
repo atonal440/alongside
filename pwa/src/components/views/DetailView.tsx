@@ -3,16 +3,21 @@ import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, projectColor } from '../../utils/design';
+import { useShortcuts } from '../../hooks/useShortcuts';
+import { StepList } from '../task/StepList';
+import { currentStep } from '../../utils/steps';
 import type { Task } from '../../types';
 
 export function DetailView() {
+  const { state } = useAppState();
+  const task = state.tasks.find(t => t.id === state.detailTaskId);
+  return task ? <DetailBody task={task} /> : null;
+}
+
+function DetailBody({ task }: { task: Task }) {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const nowIso = new Date().toISOString();
-
-  const taskOrUndef = state.tasks.find(t => t.id === state.detailTaskId);
-  if (!taskOrUndef) return null;
-  const task = taskOrUndef;
 
   const taskMap = Object.fromEntries(state.tasks.map(t => [t.id, t]));
   const projectMap = Object.fromEntries(state.projects.map(p => [p.id, p]));
@@ -36,7 +41,7 @@ export function DetailView() {
   const parent = task.parent_id ? taskMap[task.parent_id] : undefined;
   const subtasks = state.tasks.filter(t => t.parent_id === task.id)
     .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  const subtasksDone = subtasks.filter(t => t.status === 'done').length;
+  const step = currentStep(subtasks);
 
   const projectName = task.project_id ? (projectMap[task.project_id]?.title ?? '') : '';
 
@@ -58,6 +63,11 @@ export function DetailView() {
     dispatch({ type: 'SET_DETAIL', id: null });
   }
 
+  async function handleStepDone(id: string) {
+    const msg = await completeTaskAction(id, config, dispatch);
+    if (msg) dispatch({ type: 'SET_TOAST', message: msg });
+  }
+
   async function handleStart() {
     await focusTaskAction(task.id, config, dispatch);
     dispatch({ type: 'SET_DETAIL', id: null });
@@ -74,6 +84,13 @@ export function DetailView() {
   }
 
   const projectLabel = projectName || 'No project';
+
+  // The same task keys as Today and All tasks, since this view replaces them while a task is open.
+  useShortcuts([
+    { keys: 'x', run: () => (step ? void handleStepDone(step.id) : task.status === 'pending' ? void handleDone() : undefined) },
+    { keys: 'f', run: () => { if (!focused && task.status === 'pending') void handleStart(); } },
+    { keys: 'e', run: handleEdit },
+  ]);
 
   return (
     <section className="detail-panel detail-standalone">
@@ -127,9 +144,7 @@ export function DetailView() {
           )}
         </div>
 
-        {subtasks.length > 0 && (
-          <DependencySection label={`Subtasks · ${subtasksDone} of ${subtasks.length} done`} tasks={subtasks} onDetailLink={handleDetailLink} />
-        )}
+        <StepList steps={subtasks} onComplete={handleStepDone} onOpen={handleDetailLink} />
 
         {blocking.length > 0 && (
           <DependencySection label="Unlocks" tasks={blocking} onDetailLink={handleDetailLink} />
@@ -141,13 +156,14 @@ export function DetailView() {
       </div>
 
       <div className="detail-action-bar">
+        {step && <button className="btn-act" onClick={() => handleStepDone(step.id)}>Step {subtasks.indexOf(step) + 1} done</button>}
         {!focused && task.status === 'pending' && (
           <>
-            <button className="btn-act" onClick={handleStart}>Focus</button>
-            <button className="btn-skip" onClick={handleDone}>Mark done</button>
+            <button className={step ? 'btn-skip' : 'btn-act'} onClick={handleStart}>Focus</button>
+            {!step && <button className="btn-skip" onClick={handleDone}>Mark done</button>}
           </>
         )}
-        {focused && <button className="btn-act" onClick={handleDone}>Mark done</button>}
+        {focused && !step && <button className="btn-act" onClick={handleDone}>Mark done</button>}
         <button className="btn-skip" onClick={handleEdit}>Edit notes</button>
       </div>
     </section>
