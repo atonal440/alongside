@@ -80,12 +80,16 @@ const proc = workersAi ? null : spawn(server, ['-m', model, '--port', String(por
 const stop = () => proc?.kill();
 process.on('exit', stop);
 
+// Gemma 4 thinks by default, and the thinking uses up max_tokens before any reply text, so every answer comes back empty.
+// A web quick-add calling it from the Worker needs the same switch.
+const workersAiParams = modelName.includes('gemma-4') ? { chat_template_kwargs: { enable_thinking: false } } : {};
+
 // Cloudflare's REST endpoint. Text models answer {result: {response, usage}}; the OpenAI-shaped ones {result: {choices}}.
 async function chatWorkersAi(messages, extra) {
   if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
   const res = await fetch(`${process.env.CLOUDFLARE_API_BASE ?? 'https://api.cloudflare.com/client/v4'}/accounts/${accountId}/ai/run/${modelName}`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiToken}` },
-    body: JSON.stringify({ temperature: 0, max_tokens: 160, messages, ...extra }),
+    body: JSON.stringify({ temperature: 0, max_tokens: 160, messages, ...workersAiParams, ...extra }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.success === false) { usage.errors++; throw new Error(`Workers AI ${res.status}: ${JSON.stringify(body.errors ?? body).slice(0, 200)}`); }
@@ -103,8 +107,11 @@ const chat = async (messages, extra = {}) => workersAi ? chatWorkersAi(messages,
 const clean = (s) => s.trim().replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
 const noneish = (s) => s == null || /^(none|null|n\/a|no|)\.?$/i.test(String(s).trim());
 
+// Some Workers AI models (Gemma 4) copy the example's "Entry: ..." line in front of the JSON; drop it before parsing.
+const dropEcho = (s) => (workersAi ? s.replace(/^Entry:[^{]*(?=\{)/, '') : s);
+
 function parseJson(text) {
-  let o; try { o = JSON.parse(clean(text)); } catch { return null; }
+  let o; try { o = JSON.parse(dropEcho(clean(text))); } catch { return null; }
   if (!o || typeof o.title !== 'string' || !o.title || !['action', 'plan'].includes(o.task_type)) return null;
   return { title: o.title, recurrence: noneish(o.recurrence) ? null : o.recurrence, notes: noneish(o.notes) ? null : o.notes, task_type: o.task_type };
 }
