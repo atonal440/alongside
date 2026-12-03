@@ -61,6 +61,24 @@ const renameTask = async (id, title) => {
     }],
   });
 };
+const setParent = async (id, parentId, position) => {
+  const snap = await snapshot();
+  const child = await v2('POST', '/api/v2/entity', { entity: 'task', id });
+  const parent = await v2('POST', '/api/v2/entity', { entity: 'task', id: parentId });
+  await v2('POST', '/api/v2/changes', {
+    contractVersion: 2,
+    commandId: uid('c'),
+    actor: 'user',
+    commands: [{
+      kind: 'task.parent.set',
+      id,
+      expectedRevision: child.version.revision,
+      expectedStructuralRevision: snap.structuralRevision,
+      parent: { id: parentId, expectedRevision: parent.version.revision },
+      position,
+    }],
+  });
+};
 const deleteTask = async id => {
   const ent = await v2('POST', '/api/v2/entity', { entity: 'task', id });
   if (!ent.row || !ent.version) return;
@@ -243,6 +261,67 @@ try {
   await waitFor('deleted task gone', async () => !(await seen(remote.title)));
   step('server-side delete propagates');
 
+
+  // 6. Keyboard shortcuts: bare keys act on the selected task, a modal owns the keyboard, typing is safe.
+  const keyed = await createTask(name('keyed'));
+  const stepsParent = await createTask(name('steps parent'));
+  const stepOne = await createTask(name('first step'));
+  const stepTwo = await createTask(name('second step'));
+  await setParent(stepOne.id, stepsParent.id, 1);
+  await setParent(stepTwo.id, stepsParent.id, 2);
+  await open();
+  await page.keyboard.press('g');
+  await page.keyboard.press('t');
+  await waitFor('g t opens Today', async () => (await seen('ready queue')) || (await seen('up next')));
+  await page.keyboard.press('g');
+  await page.keyboard.press('a');
+  await page.getByPlaceholder('Filter tasks, or Enter to add...').waitFor();
+  step('g t / g a navigate between Today and All tasks');
+
+  await page.getByText(name('keyed')).first().click();
+  await page.keyboard.press('?');
+  const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await help.waitFor();
+  await page.keyboard.press('x'); // must not complete the task underneath the sheet
+  await page.keyboard.press('c'); // nor jump to a search box behind it
+  await page.waitForTimeout(700);
+  assert.equal((await getTask(keyed.id)).status, 'pending');
+  await page.keyboard.press('Escape');
+  await help.waitFor({ state: 'detached' });
+  step('the help sheet owns the keyboard while open');
+
+  await page.keyboard.press('/');
+  assert.equal(await page.evaluate(() => document.activeElement?.className ?? ''), 'list-search-input');
+  await page.keyboard.type('qqx'); // typing never fires shortcuts
+  await page.waitForTimeout(500);
+  assert.equal((await getTask(keyed.id)).status, 'pending');
+  await page.locator('.list-search-input').fill('');
+  await page.keyboard.press('Escape');
+  step('/ focuses the filter; typing in it fires no shortcuts');
+
+  await page.getByText(name('keyed')).first().click();
+  await page.keyboard.press('f');
+  await waitFor('f focuses the selected task', async () => (await getTask(keyed.id)).focused_until !== null);
+  await page.keyboard.press('e');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByText(name('keyed')).first().click();
+  await page.keyboard.press('x');
+  await waitFor('x completes the selected task', async () => (await getTask(keyed.id)).status === 'done');
+  step('f focuses, e opens the editor, x completes the selected task');
+
+  // The current step owns the check: x completes steps in order, then the task itself.
+  await page.getByText(name('steps parent')).first().click();
+  await page.keyboard.press('x');
+  await waitFor('first step done', async () => (await getTask(stepOne.id)).status === 'done');
+  assert.equal((await getTask(stepsParent.id)).status, 'pending');
+  assert.equal((await getTask(stepTwo.id)).status, 'pending');
+  await page.keyboard.press('x');
+  await waitFor('second step done', async () => (await getTask(stepTwo.id)).status === 'done');
+  assert.equal((await getTask(stepsParent.id)).status, 'pending');
+  await page.keyboard.press('x');
+  await waitFor('task done once its steps are', async () => (await getTask(stepsParent.id)).status === 'done');
+  step('x completes the current step, then the task once every step is done');
+
   const noisy = warnings.filter(w => /diverge|canonical|Sync error|could not apply/i.test(w));
   assert.deepEqual(noisy, [], `unexpected sync warnings: ${noisy.join(' | ')}`);
   step('no sync warnings');
@@ -262,5 +341,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close();
-  for (const t of await serverTasks()) await deleteTask(t.id).catch(() => {});
+  // Steps before the tasks that own them: a parent with subtasks can't be deleted.
+  const leftovers = await serverTasks();
+  for (const t of [...leftovers.filter(t => t.parent_id), ...leftovers.filter(t => !t.parent_id)]) await deleteTask(t.id).catch(() => {});
 }
