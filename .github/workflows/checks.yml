@@ -98,6 +98,8 @@ jobs:
       - name: Run sync e2e (D1)
         run: npm run e2e:stack
         env:
+          # wrangler.toml now defaults to the Durable Object backend, so ask for D1 explicitly.
+          STORAGE_BACKEND: d1
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
           E2E_SHOT: ${{ runner.temp }}/e2e-logs/failure.png
       - name: Run sync e2e (Durable Object)
