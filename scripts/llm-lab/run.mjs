@@ -109,6 +109,19 @@ function parseJson(text) {
   return { title: o.title, recurrence: noneish(o.recurrence) ? null : o.recurrence, notes: noneish(o.notes) ? null : o.notes, task_type: o.task_type };
 }
 
+// Mirrors ModelReply.parse in OnDeviceQuickAdd.kt, so the app mode scores replies the way the app reads them: outermost
+// braces (prose or a code fence around the JSON is fine), a missing task_type means action, "none"/"null" notes mean none.
+function parseAppReply(text) {
+  const start = text.indexOf('{'), end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  let o; try { o = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+  const str = (k) => (typeof o?.[k] === 'string' ? o[k].trim() : null);
+  const title = str('title');
+  if (!title) return null;
+  const notes = str('notes');
+  return { title, recurrence: null, notes: notes && !/^(none|null)$/i.test(notes) ? notes : null, task_type: /^plan$/i.test(str('task_type') ?? '') ? 'plan' : 'action' };
+}
+
 const strategies = {
   async json(input) {
     const text = await chat([{ role: 'system', content: `${header}${fieldHelp}\nReply with JSON only.` }, { role: 'user', content: input }],
@@ -116,7 +129,7 @@ const strategies = {
     return { value: parseJson(text), calls: 1, raw: text };
   },
   // The exact prompt the Android app sends (QuickAddPrompt.build in OnDeviceQuickAdd.kt), as one user turn, retried once
-  // like the app. It has no recurrence field: the parser owns that, so scoring ignores recurrence for this mode.
+  // like the app, and reads the reply with the app's lenient parser (parseAppReply). It has no recurrence field: the parser owns that, so scoring ignores recurrence for this mode.
   async app(input) {
     const prompt = `You turn one line of casual speech into a task for a task manager.
 Dates, times and repeats are handled elsewhere, so ignore them.
@@ -131,8 +144,8 @@ Entry: return Sam's drill
 {"title":"Return Sam's drill","notes":null,"task_type":"action"}
 
 Entry: ${input}`;
-    let text = await chat([{ role: 'user', content: prompt }]), v = parseJson(text), calls = 1;
-    if (!v) { text = await chat([{ role: 'user', content: prompt }], { temperature: 0.3 }); v = parseJson(text); calls++; }
+    let text = await chat([{ role: 'user', content: prompt }]), v = parseAppReply(text), calls = 1;
+    if (!v) { text = await chat([{ role: 'user', content: prompt }], { temperature: 0.3 }); v = parseAppReply(text); calls++; }
     return { value: v, calls, raw: text };
   },
   async free(input) {
