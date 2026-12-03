@@ -165,7 +165,7 @@ function score(v, c, mode) {
   const tw = words(v.title);
   return {
     title: c.title.every((w) => tw.includes(w)) && tw.length <= c.title.length + 2 ? 1 : 0,
-    recurrence: mode === 'app' || canonRule(v.recurrence) === canonRule(c.recurrence) ? 1 : 0,
+    recurrence: mode === 'app' /* not scored: the parser owns recurrence */ || canonRule(v.recurrence) === canonRule(c.recurrence) ? 1 : 0,
     task_type: v.task_type === c.task_type ? 1 : 0,
     notes: (v.notes != null) === c.notes ? 1 : 0,
   };
@@ -195,7 +195,7 @@ try {
       if (bad.length) console.log(`  ${c.in}\n    wrong: ${bad.join(',')}  got ${r.value ? JSON.stringify(r.value) : 'UNPARSEABLE ' + r.raw.replace(/\s+/g, ' ').slice(0, 120)}`);
     }
     const n = cases.length;
-    summary.push({ mode, ...Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, `${v}/${n}`])), unparsed, 'ms/entry': Math.round(ms / n), 'calls/entry': +(calls / n).toFixed(1) });
+    summary.push({ mode, ...Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, mode === 'app' && k === 'recurrence' ? 'n/a' : `${v}/${n}`])), unparsed, 'ms/entry': Math.round(ms / n), 'calls/entry': +(calls / n).toFixed(1) });
     console.log();
   }
   console.table(summary);
