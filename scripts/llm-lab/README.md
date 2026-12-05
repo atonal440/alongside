@@ -28,6 +28,17 @@ export CLOUDFLARE_API_TOKEN=...    # a token with the "Workers AI" read/run perm
 LLM_BACKEND=workers-ai LLM_PREPASS=1 node scripts/llm-lab/run.mjs @cf/google/gemma-4-26b-a4b-it scripts/llm-lab/cases-hard.json
 ```
 
+In PowerShell, quote the model name, because a bare `@` means something else there:
+
+```powershell
+$env:CLOUDFLARE_ACCOUNT_ID = '...'
+$env:CLOUDFLARE_API_TOKEN = Read-Host 'API token' -MaskInput   # PowerShell 7.1+; keeps the token out of history
+$env:LLM_BACKEND = 'workers-ai'; $env:LLM_PREPASS = '1'
+node scripts/llm-lab/run.mjs '@cf/google/gemma-4-26b-a4b-it' scripts/llm-lab/cases-hard.json
+```
+
+Gemma 4 is called with thinking turned off (`chat_template_kwargs: { enable_thinking: false }`). With it on, the thinking uses up the 160-token reply limit and every reply is empty, so anything else calling the model with a small limit needs the same setting. It also tends to repeat the example's `Entry:` line before its JSON in `free` mode; the script drops that before parsing.
+
 Modes default to `app,free`. `app` sends the exact prompt the Android app sends (`QuickAddPrompt`), with the same single retry, and ignores recurrence (the parser owns it); `free` is the lab's own prompt. `LLM_PREPASS=1` feeds the model the parser's leftover text, as the app does. After the table it prints tokens used and an estimate of neurons for the run (the free allowance is 10,000 a day; a run of 30 cases is a few hundred at most). Candidates to compare:
 
 ```sh
