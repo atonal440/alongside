@@ -8,8 +8,12 @@ export const TASK_COLUMNS = ['id', 'title', 'notes', 'status', 'due_date', 'due_
 export const DUTY_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'rrule', 'dtstart', 'timezone', 'status', 'catch_up',
   'last_spawned_at', 'next_occurrence_at', 'created_at', 'updated_at'];
 
+export const REMINDER_COLUMNS = ['id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
+  'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at'];
+
 /** One SQLite snapshot covers content, its ledger revision and the aggregate. */
 export async function readEntitySnapshot(d1: D1Database, key: EntityReadKey): Promise<EntitySnapshot> {
+  if (key.entity === 'reminder') throw new Error('Reminders are stored only on the Durable Object backend.');
   const table = key.entity === 'task' ? 'tasks' : key.entity === 'duty' ? 'duties' : 'projects';
   const columns = key.entity === 'task' ? TASK_COLUMNS : key.entity === 'duty' ? DUTY_COLUMNS : PROJECT_COLUMNS;
   const json = columns.map(column => `'${column}', ${column}`).join(',');

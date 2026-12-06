@@ -59,6 +59,7 @@ export function planWorkspaceRestore(
       ...doc.duties.map(row => ({ kind: 'duty.restore' as const, row })),
       ...doc.tasks.map(row => ({ kind: 'task.restore' as const, row })),
       ...doc.links.map(row => ({ kind: 'link.insert' as const, row })),
+      ...(doc.reminders ?? []).map(row => ({ kind: 'reminder.restore' as const, row })),
       ...doc.preferences.map(row => ({ kind: 'pref.restore' as const, key: row.key, value: row.value })),
       ...(settings === null ? [] : [{ kind: 'planning.replace' as const, now, settings: {
         timezone: settings.timezone, bufferMinutes: settings.bufferMinutes, workingHours: settings.workingHours,

@@ -1,4 +1,4 @@
-import type { ActionLog, Duty, Project, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
 import type { LinkType, ProjectId, TaskId } from '../parse';
 import type { PreferenceEntry } from './preference';
 import type { CommandId, EventInstant, IsoDateTime, Revision } from '@shared/parse';
@@ -14,6 +14,8 @@ export type ActionLogRow = ActionLog;
 export type TaskRowPatch = Partial<Omit<TaskRow, 'id' | 'created_at'>>;
 export type DutyRow = Duty;
 export type DutyRowPatch = Partial<Omit<DutyRow, 'id' | 'created_at'>>;
+export type ReminderRow = Reminder;
+export type ReminderRowPatch = Partial<Omit<ReminderRow, 'id' | 'created_at'>>;
 export type ProjectRowPatch = Partial<Omit<ProjectRow, 'id' | 'created_at'>>;
 
 export type PreCheck =
@@ -46,6 +48,8 @@ export type Op =
   | { kind: 'duty.adopt_task'; duty: DutyRow; taskId: TaskId; dueDate: string; recurrence: string; occurrenceAt: IsoDateTime | null; updatedAt: IsoDateTime }
   /** `ifStatus` makes the update a no-op unless the duty is still in that status. */
   | { kind: 'duty.update'; id: Duty['id']; patch: DutyRowPatch; ifStatus?: Duty['status'] }
+  | { kind: 'reminder.insert'; row: ReminderRow }
+  | { kind: 'reminder.update'; id: Reminder['id']; patch: ReminderRowPatch }
   | { kind: 'duty.update_cursor'; id: Duty['id']; lastSpawnedAt: IsoDateTime; nextOccurrenceAt: IsoDateTime | null; updatedAt: IsoDateTime }
   | { kind: 'project.insert'; row: ProjectRow }
   | { kind: 'project.update'; id: ProjectId; patch: ProjectRowPatch }
@@ -68,6 +72,7 @@ export type Op =
   | { kind: 'sync.epoch_advance' }
   | { kind: 'workspace.wipe' }
   | { kind: 'duty.restore'; row: Duty }
+  | { kind: 'reminder.restore'; row: ReminderRow }
   | { kind: 'task.restore'; row: TaskRow }
   | { kind: 'pref.restore'; key: string; value: string }
   | { kind: 'log.restore'; entry: ActionLogRow };

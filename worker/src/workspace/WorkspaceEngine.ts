@@ -1,6 +1,6 @@
 import { nanoid } from 'nanoid';
 import { parseIsoDateTime, parseSchema, type IsoDateTime } from '@shared/parse';
-import type { ActionLog, Duty, Project, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
 import { CommandEnvelopeSchema, PlanningSettingsExportSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import type { Capabilities, LegacyDatesPreview, PlanningSettings, TimeResolution } from '@shared/wire/planning';
 import type { WorkspaceDelta, WorkspaceDeltaInput, WorkspaceSnapshot } from '@shared/wire/sync';
@@ -22,7 +22,7 @@ import { applyChangesExec, executeToolVerbSync, pinIntentSync, previewChangesExe
 import { computeNextAlarmMs, materializeDueDutiesSync } from './dutyScheduler';
 import { exportWorkspaceSync, getMigrationVerificationSync, importRawD1DumpSync, restoreWorkspaceSync, type MigrationVerification, type RawWorkspaceDump } from './exportRestore';
 import { applyPlanSync } from './planExecutor';
-import { getActionLogSync, getAllPreferencesSync, getProjectSync, getTaskLinksSync, getTaskSync, listAllLinksSync, listAllTasksSync, listCommandAuditSync, listDutiesSync, listDutyInstancesSync, listFocusedTasksSync, listLegacyDueDatesSync, listProjectsSync, listReadyTasksSync, listSubtasksSync, listTasksSync } from './queryService';
+import { getActionLogSync, getAllPreferencesSync, getProjectSync, getTaskLinksSync, getTaskSync, listAllLinksSync, listAllTasksSync, listCommandAuditSync, listDutiesSync, listDutyInstancesSync, listRemindersSync, listFocusedTasksSync, listLegacyDueDatesSync, listProjectsSync, listReadyTasksSync, listSubtasksSync, listTasksSync } from './queryService';
 import { readChildrenSync, readEntitySnapshotSync, readEntityVersionSync, readLinkContextSync, readPlanningSettingsSync } from './readers';
 import type { SqlDriver } from './sqlDriver';
 import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
@@ -80,6 +80,10 @@ export class WorkspaceEngine {
 
   async listDuties(): Promise<Duty[]> {
     return listDutiesSync(this.driver);
+  }
+
+  async listReminders(taskId?: string): Promise<Reminder[]> {
+    return listRemindersSync(this.driver, taskId);
   }
 
   async listDutyInstances(dutyId: string, limit: number): Promise<Task[]> {

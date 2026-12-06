@@ -31,7 +31,7 @@ import {
   userPreferences as prefsTable,
   actionLog as actionLogTable,
 } from '@shared/schema';
-import type { Task, Project, TaskLink, ActionLog, Duty, TaskCreate, TaskUpdate, ProjectCreate, ProjectUpdate } from '@shared/types';
+import type { Task, Project, TaskLink, ActionLog, Duty, Reminder, TaskCreate, TaskUpdate, ProjectCreate, ProjectUpdate } from '@shared/types';
 import { isReady, readinessScore } from '@shared/readiness';
 import { unsafeBrand } from '@shared/brand';
 import type { ActiveDeferState, Plan, PendingTaskDomain, TaskDomain } from './domain';
@@ -60,6 +60,14 @@ import {
 } from './domain';
 import { applyPlan } from './storage';
 import { isDutyCommand, planDutyCommand } from './domain/dutyCommands';
+import { isReminderCommand } from './domain/reminderCommands';
+
+/** Reminders live only in the Durable Object workspace (docs/worker/reminders.md). */
+function reminderUnsupported(): CommandError {
+  return new CommandError({ code: 'unsupported', path: ['commands', '0', 'kind'], retryable: false,
+    message: 'Reminders are stored only on the Durable Object backend; this workspace runs on D1.',
+    recoveryHint: 'Switch STORAGE_BACKEND to do to use reminders.' }, 400);
+}
 import { materializeDueDuties, type MaterializeSummary } from './duties';
 import { parseImport } from './wire/importPayload';
 
@@ -587,6 +595,11 @@ export class DB {
     return result[0] ?? null;
   }
 
+  /** Reminders are Durable Object only; a D1 workspace has none. */
+  async listReminders(_taskId?: string): Promise<Reminder[]> {
+    return [];
+  }
+
   async listDuties(): Promise<Duty[]> {
     const { results } = await this.d1.prepare('SELECT * FROM duties ORDER BY created_at DESC, id DESC').all<Duty>();
     return results;
@@ -689,7 +702,7 @@ export class DB {
       FROM sync_metadata m WHERE m.id=1`).first<Record<string, number>>();
     if (!row) throw new Error('Sync metadata is missing.');
     return { cursor: { epoch: row.epoch!, sequence: row.watermark! }, planningRevision: row.planning_revision!,
-      counts: { tasks: row.tasks!, projects: row.projects!, links: row.links!, duties: row.duties!, preferences: row.preferences!,
+      counts: { tasks: row.tasks!, projects: row.projects!, links: row.links!, duties: row.duties!, reminders: 0, preferences: row.preferences!,
         planning_settings: row.planning_settings! as 0 | 1, action_log: row.action_log! } };
   }
 
@@ -702,6 +715,8 @@ export class DB {
     if (baseline.cursor.epoch !== input.expectedCursor.epoch || baseline.cursor.sequence !== input.expectedCursor.sequence) throw this.restoreCursorConflict(baseline.cursor);
     const clock = parseEventInstant(new Date().toISOString());
     if (!clock.ok) throw new Error('Invalid server clock.');
+    if ((input.document.reminders ?? []).length > 0) throw new CommandError(invalidInput([{ path: ['document', 'reminders'], code: 'unsupported',
+      message: 'Reminders are stored only on the Durable Object backend; this workspace runs on D1.' }]), 400);
     const plan = planWorkspaceRestore(input, baseline.planningRevision, clock.value);
     const tooLarge = (error: AppError): CommandError | null => error.kind !== 'capacity_exceeded' ? null
       : new CommandError({ code: 'capacity_exceeded', path: ['document'], message: `Atomic restore requires ${error.requiredStatements} SQL statements; the limit is 100.`,
@@ -765,6 +780,7 @@ export class DB {
   private async planCommand(input: CommandEnvelope, hash: string, clock: EventInstant, reader:CommandReader={entity:key=>this.getEntitySnapshot(key),link:key=>readLinkContext(this.d1,key),deletion:key=>readDeleteContext(this.d1,key),children:id=>this.readChildren(id)}): Promise<{ plan: Plan; result: ChangesResult }> {
     if(input.commands.length>1)return planBatchCommand(input,reader,(atom,virtual)=>this.planCommand(atom,hash,clock,virtual),(changes,expected)=>this.validateBatchGraph(changes,expected),hash,clock);
     const command = input.commands[0]!;
+    if (isReminderCommand(command)) throw reminderUnsupported();
     if (isDutyCommand(command)) {
       const current = await reader.entity({ entity: 'duty', id: command.id });
       const selected = command.kind === 'duty.status.set' ? null : command.values.project;

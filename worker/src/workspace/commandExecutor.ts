@@ -26,6 +26,7 @@ import {
 } from '../domain/commands';
 import { planDeleteCommand } from '../domain/deleteCommands';
 import { isDutyCommand, planDutyCommand } from '../domain/dutyCommands';
+import { isReminderCommand, planReminderCommand } from '../domain/reminderCommands';
 import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
 import type { Op, Plan } from '../domain/Op';
 import { invalidInput } from '../domain/temporalFoundation';
@@ -40,6 +41,7 @@ import {
   readPlanningSettingsSync,
   readPreferenceStateSync,
   readReceiptSync,
+  readReminderContextSync,
   validateBatchGraphSync,
 } from './readers';
 import type { SqlDriver } from './sqlDriver';
@@ -107,6 +109,12 @@ export function planCommandSync(
     const selected = command.kind === 'duty.status.set' ? null : command.values.project;
     const project = selected === null ? null : reader.entity({ entity: 'project', id: selected.id });
     return planDutyCommand(input, current, project, hash, clock);
+  }
+  if (isReminderCommand(command)) {
+    const current = reader.entity({ entity: 'reminder', id: command.id });
+    const taskId = command.kind === 'reminder.create' ? command.values.taskId : current.entity === 'reminder' ? current.row?.task_id ?? null : null;
+    const task = command.kind === 'reminder.create' && taskId !== null ? reader.entity({ entity: 'task', id: taskId as never }) : null;
+    return planReminderCommand(input, current, task, readReminderContextSync(driver, taskId), hash, clock);
   }
   if (command.kind === 'task.delete' || command.kind === 'project.delete') {
     return planDeleteCommand(
@@ -201,7 +209,7 @@ function withActionLogSync(
   result: ChangesResult,
   at: EventInstant,
 ): Plan {
-  const missing = linkEndpoints(input).filter(id => !titlesFrom(result).task.has(id));
+  const missing = linkEndpoints(input, result).filter(id => !titlesFrom(result).task.has(id));
   const extra = new Map<string, string>();
   for (const id of new Set(missing)) {
     const task = getTaskSync(driver, id);
@@ -284,11 +292,11 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
     const structural = readEntityVersionSync(driver, probe.value).structuralRevision;
 
     const snapshots = new Map<string, EntitySnapshot>();
-    const refs = new Map<string, { id: string; entity: 'task' | 'project' | 'duty' }>();
+    const refs = new Map<string, { id: string; entity: 'task' | 'project' | 'duty' | 'reminder' }>();
     const predicted = new Map<string, { revision: number }>();
     const written = (entity: string, id: string, revision: number) => predicted.set(`${entity}:${id}`, { revision });
 
-    const read = (entity: 'task' | 'project' | 'duty', id: string, path: string[]) => {
+    const read = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string, path: string[]) => {
       const key = `${entity}:${id}`;
       let snapshot = snapshots.get(key);
       if (!snapshot) {
@@ -299,7 +307,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       }
       return snapshot;
     };
-    const resolve = (value: unknown, entity: 'task' | 'project' | 'duty', path: string[]): { id: string; created: boolean } => {
+    const resolve = (value: unknown, entity: 'task' | 'project' | 'duty' | 'reminder', path: string[]): { id: string; created: boolean } => {
       if (typeof value !== 'string') throw fail(path, `Expected a ${entity} ID or @clientRef.`);
       if (!value.startsWith('@')) return { id: value, created: false };
       const ref = refs.get(value.slice(1));
@@ -307,7 +315,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       if (ref.entity !== entity) throw fail(path, `"${value}" refers to a ${ref.entity}, not a ${entity}.`);
       return { id: ref.id, created: true };
     };
-    const revisionOf = (entity: 'task' | 'project' | 'duty', id: string, path: string[]): number => {
+    const revisionOf = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string, path: string[]): number => {
       const local = predicted.get(`${entity}:${id}`);
       if (local) return local.revision;
       const snapshot = read(entity, id, path);
@@ -315,7 +323,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       return snapshot.version.revision;
     };
     const overlay = new Map<string, Json>();
-    const liveRow = (entity: 'task' | 'project' | 'duty', id: string, path: string[]) => {
+    const liveRow = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string, path: string[]) => {
       const key = `${entity}:${id}`;
       const pending = overlay.get(key);
       if (predicted.get(key)?.revision === 1 && pending && !snapshots.has(key)) return pending;
@@ -323,7 +331,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       if (snapshot.row === null) throw fail(path, `${entity} ${id} does not exist.`);
       return { ...(snapshot.row as Json), ...(pending ?? {}) };
     };
-    const remember = (entity: 'task' | 'project' | 'duty', id: string, fields: Json) =>
+    const remember = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string, fields: Json) =>
       overlay.set(`${entity}:${id}`, { ...(overlay.get(`${entity}:${id}`) ?? {}), ...fields });
     const project = (value: unknown, path: string[]) => {
       if (value === null) return null;
@@ -341,7 +349,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           if (key !== 'kind' && !allowedKeys.includes(key)) throw fail([...at, key], `Unknown key "${key}" for ${String(command.kind)}.`);
         }
       };
-      const idOf = (entity: 'task' | 'project' | 'duty') => resolve(command.id, entity, [...at, 'id']).id;
+      const idOf = (entity: 'task' | 'project' | 'duty' | 'reminder') => resolve(command.id, entity, [...at, 'id']).id;
       const clientRef = () => {
         if (command.clientRef === undefined) return {};
         if (typeof command.clientRef !== 'string' || !REF.test(command.clientRef)) {
@@ -355,20 +363,20 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
         }
         return command.values as Json;
       };
-      const register = (entity: 'task' | 'project' | 'duty', id: string) => {
+      const register = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string) => {
         if (typeof command.clientRef === 'string') {
           if (refs.has(command.clientRef)) throw fail([...at, 'clientRef'], `clientRef "${command.clientRef}" is used twice.`);
           refs.set(command.clientRef, { id, entity });
         }
         written(entity, id, 1);
       };
-      const edit = (entity: 'task' | 'project' | 'duty', id: string) => {
+      const edit = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string) => {
         const revision = revisionOf(entity, id, [...at, 'id']);
         if (!predicted.has(`${entity}:${id}`)) written(entity, id, revision + 1);
         return revision;
       };
       const standalone = () => {
-        if ((args.commands as unknown[]).length > 1) throw fail(at, 'Duty commands are standalone; send one command per call.');
+        if ((args.commands as unknown[]).length > 1) throw fail(at, `${String(command.kind).split('.')[0] === 'reminder' ? 'Reminder' : 'Duty'} commands are standalone; send one command per call.`);
       };
       const only = (input: Json, allowedKeys: string[], path: string[]) => {
         for (const key of Object.keys(input)) if (!allowedKeys.includes(key)) throw fail([...path, key], `Unknown key "${key}".`);
@@ -681,6 +689,56 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             expectedRevision: readPlanningSettingsSync(driver)?.revision ?? null,
             values: command.values,
           });
+          break;
+        }
+        case 'reminder.create': {
+          keys('clientRef', 'values');
+          standalone();
+          const input = values();
+          only(input, ['title', 'notes', 'taskId', 'trigger', 'pastDue', 'expiresAfterMinutes'], [...at, 'values']);
+          const taskId = input.taskId === undefined || input.taskId === null ? null : resolve(input.taskId, 'task', [...at, 'values', 'taskId']).id;
+          const id = `r_${nanoid(8)}`;
+          commands.push({
+            kind: 'reminder.create', id, ...clientRef(), expectedRevision: null, expectedStructuralRevision: structural,
+            values: { title: input.title ?? null, notes: input.notes ?? null, taskId, trigger: input.trigger, pastDue: input.pastDue,
+              ...(input.expiresAfterMinutes === undefined ? {} : { expiresAfterMinutes: input.expiresAfterMinutes }) },
+          });
+          register('reminder', id);
+          break;
+        }
+        case 'reminder.content.set':
+        case 'reminder.trigger.set': {
+          keys('id', 'values');
+          standalone();
+          const id = idOf('reminder');
+          const input = values();
+          const row = liveRow('reminder', id, [...at, 'id']);
+          const current: Json = command.kind === 'reminder.content.set'
+            ? { title: row.title, notes: row.notes }
+            : { trigger: JSON.parse(String(row.trigger_json)) as Json, pastDue: row.past_due, expiresAfterMinutes: row.expires_after_minutes };
+          only(input, Object.keys(current), [...at, 'values']);
+          commands.push({ kind: command.kind, id, expectedRevision: edit('reminder', id), values: { ...current, ...input } });
+          break;
+        }
+        case 'reminder.status.set': {
+          keys('id', 'status');
+          standalone();
+          const id = idOf('reminder');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('reminder', id), status: command.status });
+          break;
+        }
+        case 'reminder.snooze': {
+          keys('id', 'until');
+          standalone();
+          const id = idOf('reminder');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('reminder', id), until: command.until });
+          break;
+        }
+        case 'reminder.acknowledge': {
+          keys('id');
+          standalone();
+          const id = idOf('reminder');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('reminder', id) });
           break;
         }
         default:

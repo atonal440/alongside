@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 import { EventInstantSchema, parseSchema } from '../parse';
-import { ProjectRowSchema, TaskLinkRowSchema, taskRowEntries } from './rows';
+import { ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, taskRowEntries } from './rows';
 import { DutyRowSchema, PreferenceRowSchema, SyncActionLogRowSchema, SyncAuditRowSchema } from './sync';
 import { PlanningValuesSchema } from './commands';
 
@@ -15,6 +15,8 @@ export const WorkspaceExportSchema = v.pipe(v.strictObject({
   links: v.array(PortableLinkRowSchema), duties: v.array(DutyRowSchema),
   preferences: v.array(PreferenceRowSchema), planning_settings: v.nullable(PlanningValuesSchema),
   action_log: v.array(SyncActionLogRowSchema), command_audit: v.array(SyncAuditRowSchema),
+  // Absent in exports made before reminders existed.
+  reminders: v.optional(v.array(ReminderRowSchema), []),
 }), v.check(value => {
   const tasks = new Set(value.tasks.map(row => row.id));
   const projects = new Set(value.projects.map(row => row.id));
@@ -23,7 +25,8 @@ export const WorkspaceExportSchema = v.pipe(v.strictObject({
     || new Set(value.links.map(row => JSON.stringify([row.from_task_id, row.to_task_id, row.link_type]))).size !== value.links.length
     || new Set(value.preferences.map(row => row.key)).size !== value.preferences.length
     || new Set(value.action_log.map(row => row.id)).size !== value.action_log.length
-    || new Set(value.command_audit.map(row => row.command_id)).size !== value.command_audit.length) return false;
+    || new Set(value.command_audit.map(row => row.command_id)).size !== value.command_audit.length
+    || new Set(value.reminders.map(row => row.id)).size !== value.reminders.length) return false;
   return value.tasks.every(row => (row.project_id === null || projects.has(row.project_id)) && (row.duty_id === null || duties.has(row.duty_id)))
     && value.duties.every(row => row.project_id === null || projects.has(row.project_id))
     && value.links.every(row => tasks.has(row.from_task_id) && tasks.has(row.to_task_id));

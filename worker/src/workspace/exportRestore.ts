@@ -37,6 +37,10 @@ export const WORKSPACE_TABLE_COLUMNS: Record<WorkspaceTableName, readonly string
     'duty_id', 'occurrence_at', 'available_from', 'deadline', 'parent_id', 'position',
   ],
   task_links: ['from_task_id', 'to_task_id', 'link_type'],
+  reminders: [
+    'id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
+    'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
+  ],
   user_preferences: ['key', 'value'],
   action_log: ['id', 'tool_name', 'task_id', 'duty_id', 'title', 'detail', 'created_at'],
   planning_settings: ['id', 'timezone', 'buffer_minutes', 'revision', 'created_at', 'updated_at'],
@@ -74,7 +78,7 @@ function readRestoreBaselineSync(driver: SqlDriver): {
   const row = driver.first<Record<string, number>>(
     `SELECT m.epoch, m.watermark, (SELECT COALESCE(MAX(revision),0) FROM planning_settings) AS planning_revision,
      (SELECT COUNT(*) FROM tasks) AS tasks, (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM task_links) AS links,
-     (SELECT COUNT(*) FROM duties) AS duties, (SELECT COUNT(*) FROM user_preferences) AS preferences,
+     (SELECT COUNT(*) FROM duties) AS duties, (SELECT COUNT(*) FROM reminders) AS reminders, (SELECT COUNT(*) FROM user_preferences) AS preferences,
      (SELECT COUNT(*) FROM planning_settings) AS planning_settings, (SELECT COUNT(*) FROM action_log) AS action_log
      FROM sync_metadata m WHERE m.id=1`,
   );
@@ -87,6 +91,7 @@ function readRestoreBaselineSync(driver: SqlDriver): {
       projects: row.projects!,
       links: row.links!,
       duties: row.duties!,
+      reminders: row.reminders!,
       preferences: row.preferences!,
       planning_settings: row.planning_settings! as 0 | 1,
       action_log: row.action_log!,

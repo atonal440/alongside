@@ -1,4 +1,4 @@
-import type { ActionLog, Duty, Project, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
 import { isReady, readinessScore } from '@shared/readiness';
 import { parseIsoDateTime, type IsoDateTime } from '@shared/parse';
 import type { LegacyDueRow } from '../domain/temporalFoundation';
@@ -134,6 +134,13 @@ export function listProjectsSync(driver: SqlDriver, status?: Project['status']):
 
 export function listDutiesSync(driver: SqlDriver): Duty[] {
   return driver.exec<Duty>('SELECT * FROM duties ORDER BY created_at DESC, id DESC');
+}
+
+/** Reminders, newest first; with a task id, only that task's. */
+export function listRemindersSync(driver: SqlDriver, taskId?: string): Reminder[] {
+  return taskId === undefined
+    ? driver.exec<Reminder>('SELECT * FROM reminders ORDER BY created_at DESC, id DESC')
+    : driver.exec<Reminder>('SELECT * FROM reminders WHERE task_id = ? ORDER BY created_at DESC, id DESC', taskId);
 }
 
 export function listDutyInstancesSync(driver: SqlDriver, dutyId: string, limit: number): Task[] {
