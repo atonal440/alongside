@@ -190,9 +190,24 @@ function retainedReason(result: ApiResult<unknown>): RetainedReason {
 // Overlapping flushes (StrictMode's doubled effects, a service-worker nudge landing mid-cycle)
 // would each send the same queued op and duplicate creates, so concurrent callers share one run.
 let inFlight: Promise<FlushSummary> | null = null;
+// A caller that arrives mid-flush may have just queued something the running pass has already read past (quick-add
+// queues a create and, a moment later, the edit that carries the date and title). It asks for one more pass.
+let rerunRequested = false;
 
 export function flushPendingOps(config: ApiConfig): Promise<FlushSummary> {
-  if (!inFlight) inFlight = flushQueue(config).finally(() => { inFlight = null; });
+  if (inFlight) {
+    rerunRequested = true;
+    return inFlight;
+  }
+  inFlight = (async () => {
+    let total = await flushQueue(config);
+    while (rerunRequested && !total.halted) {
+      rerunRequested = false;
+      const next = await flushQueue(config);
+      total = { flushed: total.flushed + next.flushed, rejected: [...total.rejected, ...next.rejected], halted: next.halted, unrecorded: next.unrecorded };
+    }
+    return total;
+  })().finally(() => { inFlight = null; rerunRequested = false; });
   return inFlight;
 }
 

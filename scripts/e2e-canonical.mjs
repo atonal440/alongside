@@ -323,7 +323,23 @@ try {
   await waitFor('task done once its steps are', async () => (await getTask(stepsParent.id)).status === 'done');
   step('x completes the current step, then the task once every step is done');
 
-  // 7. Routines: start one from the PWA, pause it, then change its schedule (ends it and starts a new one).
+  // 7. Quick-add reads the date and time out of what is typed (the shared Kotlin parser, built with `npm run build:quickadd`).
+  //    The local worker has no AI binding, so the parser's reading is the whole result. A repeat is not created yet and stays in the title.
+  await open();
+  await add(`${name('capture')} tomorrow at 5pm`);
+  await waitFor('captured task with its due time on the server', async () => (await serverTasks()).some(t => t.title === name('capture') && t.due_date));
+  const captured = (await serverTasks()).find(t => t.title === name('capture'));
+  const tomorrowFivePm = new Date(); tomorrowFivePm.setDate(tomorrowFivePm.getDate() + 1); tomorrowFivePm.setHours(17, 0, 0, 0);
+  assert.equal(captured.due_all_day, false);
+  assert.equal(new Date(captured.due_date).getTime(), tomorrowFivePm.getTime());
+  await add(`${name('repeater')} every sunday`);
+  await waitFor('repeat kept in the title', async () => (await serverTasks()).some(t => t.title === `${name('repeater')} every sunday`));
+  assert.equal((await serverTasks()).find(t => t.title === `${name('repeater')} every sunday`).due_date, null);
+  step('quick-add lifts the date and time out of the title; a repeat stays in it');
+
+  // 8. Routines: start one from the PWA, pause it, then change its schedule (ends it and starts a new one).
+  //    Reload first: the capture box keeps focus after step 7, and typing in it fires no shortcuts.
+  await open();
   await page.keyboard.press('Escape');
   await page.keyboard.press('g');
   await page.keyboard.press('o');
@@ -352,6 +368,7 @@ try {
   console.error('FAIL', error);
   console.error('server tasks:', (await serverTasks().catch(() => [])).map(t => t.title));
   console.error('browser warnings:', warnings.slice(-10));
+  console.error('page:', JSON.stringify(await page.evaluate(() => ({ url: location.href, active: document.activeElement?.tagName, text: document.body.innerText.slice(0, 600) })).catch(() => null)));
   console.error('queues:', JSON.stringify(await page.evaluate(async () => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('alongside'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const all = name => new Promise(res => { const q = db.transaction(name).objectStore(name).getAll(); q.onsuccess = () => res(q.result); });

@@ -67,15 +67,31 @@ async function findTask(id: string, config: ApiConfig): Promise<Task | undefined
 
 // Run a pure mutation against the current task, then queue the commands for what it changed. A
 // refused mutation (for example focusing a completed task) is reported and queues nothing.
-async function mutate(
+// Mutations run one at a time: each reads the task, builds its edit and queues it before the next reads, so a
+// follow-up edit (quick-add's refinement) always sees, and never overwrites, an edit the user saved meanwhile.
+let mutationChain: Promise<unknown> = Promise.resolve();
+
+function mutate(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-  apply: (task: Task) => Result<TaskWrite, LocalMutationError>,
+  apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
+): Promise<boolean> {
+  const run = mutationChain.then(() => mutateNow(id, config, dispatch, apply));
+  mutationChain = run.catch(() => undefined);
+  return run;
+}
+
+async function mutateNow(
+  id: string,
+  config: ApiConfig,
+  dispatch: Dispatch<AppAction>,
+  apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
 ): Promise<boolean> {
   const task = await findTask(id, config);
   if (!task) return false;
   const mutation = apply(task);
+  if (mutation === null) return false; // nothing to do for this task as it is now
   if (!mutation.ok) {
     dispatch({ type: 'SET_TOAST', message: mutation.error.message });
     return false;
@@ -84,12 +100,31 @@ async function mutate(
   return true;
 }
 
+/** The new task's id, so quick-add can refine it once the date parser and model have read the text. */
 export async function createTaskAction(
   title: NonEmptyString<200>,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-): Promise<void> {
-  await commit([{ kind: 'task.create', id: genId('t'), title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
+): Promise<string> {
+  const id = genId('t');
+  await commit([{ kind: 'task.create', id, title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
+  return id;
+}
+
+/**
+ * Quick-add's follow-up edit. `patchFor` sees the task exactly as it is when the edit is applied (the same read the
+ * write is built from), so it can leave alone anything the user changed meanwhile. Null means nothing to apply.
+ */
+export async function refineTaskAction(
+  id: string,
+  config: ApiConfig,
+  dispatch: Dispatch<AppAction>,
+  patchFor: (task: Task) => TaskUpdatePatch | null,
+): Promise<boolean> {
+  return mutate(id, config, dispatch, task => {
+    const patch = patchFor(task);
+    return patch === null ? null : applyUpdate(task, patch, nowIso());
+  });
 }
 
 export async function updateTaskAction(

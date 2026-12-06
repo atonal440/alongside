@@ -3,7 +3,6 @@ import { hasDoneAncestor, isAvailable } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { buildBlocksMap, buildBlockedByMap } from '../../utils/linkMaps';
 import {
-  createTaskAction,
   completeTaskAction,
   deferTaskAction,
   deleteTaskAction,
@@ -26,7 +25,7 @@ import { ACTION_KEYS } from '../../utils/actionKeys';
 import { currentStep, stepsOf } from '../../utils/steps';
 import { DeferMenu } from '../task/DeferMenu';
 import type { DeferInput } from '../../domain/taskMutations';
-import { parseQuickAddTitle } from '../../domain/taskForm';
+import { captureTask } from '../../quickadd/capture';
 import { deriveTaskFlow, type TaskFlowAction, type TaskFlowActionId } from '../../utils/taskFlow';
 import type { StatusFilter } from '../../context/reducer';
 import type { Project, Task, TaskLink } from '../../types';
@@ -101,17 +100,9 @@ export function AllView() {
     : [];
   const selectedTask = state.detailTaskId ? taskMap[state.detailTaskId] : (readyTasks[0] ?? blockedTasks[0]);
 
-  function handleAdd(title: string): boolean {
-    const result = parseQuickAddTitle(title);
-    if (!result.ok) {
-      dispatch({ type: 'SET_TOAST', message: result.error });
-      return false;
-    }
-    // Fire-and-forget: optimistic write happens inside createTaskAction before
-    // any network call, so the input clears immediately without waiting for the
-    // API round-trip (matches AddBar's behaviour).
-    void createTaskAction(result.value, config, dispatch);
-    return true;
+  function handleAdd(text: string): boolean {
+    // The task is queued as typed before this returns, so the box clears at once; the date, time and model's title follow.
+    return captureTask(text, config, dispatch).accepted;
   }
 
   async function handleComplete(id: string) {

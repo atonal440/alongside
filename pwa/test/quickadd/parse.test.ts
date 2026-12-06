@@ -30,6 +30,18 @@ describe.skipIf(!built)('quick-add parser (Kotlin, compiled to JS)', () => {
     expect(p).toMatchObject({ date: '2026-12-06', time: '17:00', rest: 'call mom' });
   });
 
+  it('feeds capture end to end: the real parser lifts out the time, the model is only asked about the rest', async () => {
+    const { planCapture } = await import('../../src/quickadd/capture');
+    const asked: string[] = [];
+    const plan = await planCapture('call mom tomorrow at 5pm', {
+      parse: parseQuickAdd,
+      interpret: async rest => { asked.push(rest); return { title: 'Call Mom', notes: null, task_type: 'action' }; },
+    }, new Date(2026, 11, 5, 21, 46));
+    expect(asked).toEqual(['call mom']);
+    expect(plan.ok && plan.value).toMatchObject({ title: 'Call Mom', dueAllDay: false });
+    expect(plan.ok && new Date(plan.value.dueDate!).getTime()).toBe(new Date(2026, 11, 6, 17, 0).getTime());
+  });
+
   it('formats the browser clock as a local wall-clock string', () => {
     expect(localClock(new Date(2026, 11, 5, 9, 4))).toBe('2026-12-05T09:04');
   });

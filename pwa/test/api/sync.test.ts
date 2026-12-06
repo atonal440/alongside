@@ -317,6 +317,30 @@ describe('flushPendingOps — single flight', () => {
   });
 });
 
+describe('flushPendingOps — queued while a flush is running', () => {
+  test('an op queued mid-flush is sent by the same run, not left for the next interval', async () => {
+    await idbQueueOp({ op: 'task.create', localId: 't_local01', body: { title: 'First' } });
+    const stub = installFetchStub();
+    stub.respondWith({ method: 'POST', path: '/api/tasks' }, { type: 'json', status: 201, body: makeTask({ id: 't_srv0001', title: 'First' }) });
+    stub.respondWith({ method: 'POST', path: '/api/tasks' }, { type: 'json', status: 201, body: makeTask({ id: 't_srv0002', title: 'Second' }) });
+    const stubbedFetch = globalThis.fetch;
+    let injected: Promise<unknown> | null = null;
+    globalThis.fetch = async (input, init) => {
+      if (!injected) {
+        // While the first op is on the wire, something queues another and asks for a sync.
+        injected = (async () => { await idbQueueOp({ op: 'task.create', localId: 't_local02', body: { title: 'Second' } }); return flushPendingOps(config); })();
+      }
+      return stubbedFetch(input, init);
+    };
+    const summary = await flushPendingOps(config);
+    await injected;
+    stub.restore();
+    expect(stub.calls.filter(c => c.method === 'POST' && c.path.endsWith('/api/tasks'))).toHaveLength(2);
+    expect(summary.flushed).toBe(2);
+    expect(await idbGetPendingOps()).toHaveLength(0);
+  });
+});
+
 describe('flushPendingOps — upgrade required', () => {
   test('a 426 keeps the op queued, halts the flush and is not retained as a rejection', async () => {
     await idbQueueOp({ op: 'task.update', taskId: 't_abc001', body: { title: 'Mine' } });
