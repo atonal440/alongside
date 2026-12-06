@@ -1,9 +1,9 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { NonEmptyString } from '@shared/parse';
+import type { BoundedString, NonEmptyString } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
-import { registerSyncCallback, updateTaskAction } from '../../src/context/actions';
+import { deleteTaskAction, registerSyncCallback, updateTaskAction } from '../../src/context/actions';
 import type { AppAction } from '../../src/context/reducer';
 import { idbGetPendingOps } from '../../src/idb/pendingOps';
 import { closeDb } from '../../src/idb/db';
@@ -64,21 +64,39 @@ describe('captureTask', () => {
     expect(toasts(actions)).toEqual([]);
   });
 
-  test('a task edited while it was being read is left as the user made it', async () => {
+  test('fields the user changed while the text was being read are left as they made them', async () => {
     let release!: () => void;
     const gate = new Promise<void>(r => { release = r; });
     const { actions, dispatch } = makeDispatch();
+    const handle = captureTask('call mom tomorrow', config, dispatch, {
+      parse: async () => { await gate; return parsed({ date: '2026-12-06', rest: 'call mom' }); },
+      interpret: async () => ({ title: 'Call Mom', notes: 'about the trip', task_type: 'plan' }),
+    }, NOW);
+    await vi.waitFor(async () => expect(await intents()).toHaveLength(1));
+    const id = (await idbGetPendingOps()).map(o => (o as { intent: { id: string } }).intent.id)[0]!;
+    await updateTaskAction(id, { title: 'Phone Mom' as NonEmptyString<200>, notes: 'mine' as BoundedString<10000> }, config, dispatch);
+    release();
+    await handle.refined;
+    // The title and notes stay the user's; the type and due date, which they left alone, are filled in.
+    expect(lastData(actions)?.tasks[0]).toMatchObject({ title: 'Phone Mom', notes: 'mine', task_type: 'plan', due_all_day: true });
+    expect(lastData(actions)?.tasks[0]?.due_date).not.toBeNull();
+    expect(toasts(actions)).toEqual([]);
+  });
+
+  test('a task deleted while it was being read is not touched', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const { dispatch } = makeDispatch();
     const handle = captureTask('call mom tomorrow', config, dispatch, {
       parse: async () => { await gate; return parsed({ date: '2026-12-06', rest: 'call mom' }); },
       interpret: async () => null,
     }, NOW);
     await vi.waitFor(async () => expect(await intents()).toHaveLength(1));
     const id = (await idbGetPendingOps()).map(o => (o as { intent: { id: string } }).intent.id)[0]!;
-    await updateTaskAction(id, { title: 'Phone Mom' as NonEmptyString<200> }, config, dispatch);
+    await deleteTaskAction(id, config, dispatch);
     release();
     await handle.refined;
-    expect((await intents()).map(i => i.kind)).toEqual(['task.create', 'task.content']);
-    expect(lastData(actions)?.tasks[0]?.title).toBe('Phone Mom');
+    expect((await intents()).map(i => i.kind)).toEqual(['task.create', 'task.delete']);
   });
 
   test('a repeat stays in the title and the user is told why', async () => {

@@ -149,15 +149,18 @@ export function captureTask(
     }
     if (!p.interpreted) return;
     const current = (await loadView(config.apiBase)).tasks.find(t => t.id === id);
-    if (!current || current.title !== typed.value) return; // edited or deleted while it was being read: leave it alone
+    if (!current) return; // deleted while it was being read
+    // Each field is filled in only if the user has not touched it since the task was created as typed.
+    const titleFree = current.title === typed.value;
     const patch: TaskUpdatePatch = {
-      title: p.title,
-      ...(p.notes !== null ? { notes: p.notes as BoundedString<10000> } : {}),
-      ...(p.taskType !== 'action' ? { task_type: p.taskType } : {}),
-      ...(p.dueDate ? { due_date: p.dueDate, due_all_day: p.dueAllDay } : {}),
+      ...(titleFree ? { title: p.title } : {}),
+      ...(p.notes !== null && !current.notes ? { notes: p.notes as BoundedString<10000> } : {}),
+      ...(p.taskType !== 'action' && current.task_type === 'action' ? { task_type: p.taskType } : {}),
+      ...(p.dueDate && !current.due_date ? { due_date: p.dueDate, due_all_day: p.dueAllDay } : {}),
     };
+    if (Object.keys(patch).length === 0) return;
     await updateTaskAction(id, patch, config, dispatch);
-    dispatch({ type: 'SET_TOAST', message: describeCapture(p) });
+    if (titleFree) dispatch({ type: 'SET_TOAST', message: describeCapture(p) });
   })().catch(e => { console.warn('[quick-add] refinement failed', e); });
   return { accepted: true, refined };
 }

@@ -209,8 +209,8 @@ Typing in the search bar (Today) or the filter box (All tasks) and pressing Ente
    loads on first use as its own 46 KB (gzip) chunk, resolved at the `quickadd-kotlin` alias (`pwa/quickadd-alias.ts`).
 3. What the parser left over goes to `POST /api/v2/quick-add/interpret` ([worker doc](worker/quick-add.md); Gemma 4 on
    Workers AI), which returns a title, notes and task type. It has a 3 second budget; any failure keeps the parser's reading.
-4. The result is applied to the new task as an ordinary edit (title, notes, type, due date), unless the task was edited or
-   deleted meanwhile. A toast says what was understood, and flags vague times ("morning", "at 5") as guesses.
+4. The result is applied to the new task as an ordinary edit (title, notes, type, due date), except for any field you changed meanwhile (those stay yours) or
+   if the task was deleted. A toast says what was understood, and flags vague times ("morning", "at 5") as guesses.
 
 Text with "every ..." is not turned into a repeat yet (that needs the Routines screen, `docs/plans/pwa-duties-screen.md`);
 the task keeps its full text and a toast says so. With the parser unavailable or the model off, the typed text stays the title.
