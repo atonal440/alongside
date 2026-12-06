@@ -120,6 +120,8 @@ subtasks, 3c effective dates and readiness explanations.
 
 ### Slice 5 — reminders and real background delivery
 
+Plan: [reminders.md](reminders.md) (stages on DO alarms; supersedes the cron/lease parts of §6).
+
 - [ ] Reminder owner/trigger/offset unions, generation/snooze/expiry state.
 - [ ] Create/pause/resume/rearm/snooze/acknowledge planners with atomic effects.
 - [ ] Persist notification intent with commands; terminal cleanup.
@@ -140,7 +142,7 @@ Landed: R1 series engine (`dutyFromRow`, `materializeDutyPlan`,
 `duty.content.set`, `duty.status.set` plus reads, R3 `duty.adopt_task`.
 
 - [ ] **Duties PWA surface** (list/pause/end, "from duty" badge, remove the
-  recurrence field from task creation). Replaces old duties Stages 7–8.
+  recurrence field from task creation; plan: [pwa-duties-screen.md](pwa-duties-screen.md)). Replaces old duties Stages 7–8.
 - [ ] `series_occurrences` ledger, skip/override/exceptions.
 - [ ] Date-profile and after-completion recurrence; completion successors keyed
   by predecessor with explicit cancel/reopen.
