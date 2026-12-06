@@ -65,10 +65,10 @@ async function findTask(id: string, config: ApiConfig): Promise<Task | undefined
   return (await loadView(config.apiBase)).tasks.find(t => t.id === id);
 }
 
-// Run a pure mutation against the current task, then queue the commands for what it changed. A
-// refused mutation (for example focusing a completed task) is reported and queues nothing.
-// Mutations run one at a time: each reads the task, builds its edit and queues it before the next reads, so a
-// follow-up edit (quick-add's refinement) always sees, and never overwrites, an edit the user saved meanwhile.
+// Task writes that read the task and then queue commands run one at a time: each reads, builds its edit and queues it
+// before the next reads, so a follow-up edit (quick-add's refinement) always sees, and never overwrites, an edit or
+// delete the user made meanwhile. Any new read-then-write on a task must go through `serialized`, and its work must
+// always settle, or later writes wait behind it.
 let mutationChain: Promise<unknown> = Promise.resolve();
 
 function serialized<T>(work: () => Promise<T>): Promise<T> {
@@ -77,6 +77,8 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// Run a pure mutation against the current task, then queue the commands for what it changed. A
+// refused mutation (for example focusing a completed task) is reported and queues nothing.
 function mutate(
   id: string,
   config: ApiConfig,
