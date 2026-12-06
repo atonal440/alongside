@@ -368,6 +368,7 @@ try {
   console.error('FAIL', error);
   console.error('server tasks:', (await serverTasks().catch(() => [])).map(t => t.title));
   console.error('browser warnings:', warnings.slice(-10));
+  console.error('page:', JSON.stringify(await page.evaluate(() => ({ url: location.href, active: document.activeElement?.tagName, text: document.body.innerText.slice(0, 600) })).catch(() => null)));
   console.error('queues:', JSON.stringify(await page.evaluate(async () => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('alongside'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const all = name => new Promise(res => { const q = db.transaction(name).objectStore(name).getAll(); q.onsuccess = () => res(q.result); });
