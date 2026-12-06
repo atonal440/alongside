@@ -4,6 +4,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [
     cloudflareTest({
+      // The AI binding in wrangler.toml is remote-only; tests inject a fake instead of logging in to Cloudflare.
+      remoteBindings: false,
       wrangler: { configPath: './wrangler.toml' },
       miniflare: {
         bindings: {

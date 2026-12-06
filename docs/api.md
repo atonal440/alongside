@@ -21,6 +21,7 @@ feature gates, and legacy compatibility.
 | --- | --- | --- |
 | `GET /api/v2/capabilities` | Optional `timezone` query | Server time, interpreted zone/source, setup requirement, implemented features/limits and delivery configuration |
 | `POST /api/v2/resolve-time` | Tagged structured input below | UTC minute `at`, interpreted zone/source, server time, inclusive/exclusive comparison |
+| `POST /api/v2/quick-add/interpret` | `{ "rest": "..." }`: quick-add text with dates, times and repeats already cut out (max 500 chars) | `{ title, notes, task_type, model, millis }`; see [quick-add interpretation](worker/quick-add.md) |
 | `POST /api/v2/legacy-dates/preview` | Optional `timezone`, `after` task ID, `limit` (1–500, default 100) | Dry-run target candidates preserving originals/provenance, unresolved rows and next cursor |
 
 Resolve examples:
