@@ -1,7 +1,7 @@
 import type { Timezone } from '@shared/parse';
 import { resolveReminder, type ReminderResolution } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
-import { listAllTasksSync } from './queryService';
+import { listTasksWithAncestorsSync } from './queryService';
 import { readPlanningSettingsSync } from './readers';
 import type { SqlDriver } from './sqlDriver';
 
@@ -25,22 +25,26 @@ interface Pending { reminder: Reminder; resolution: Scheduled; task: Task | null
 
 /**
  * Active reminders whose current firing has no inbox row yet, resolved against the current
- * task dates. Tasks are read only when some reminder belongs to one.
+ * task dates. Reads only the reminders' own tasks and their ancestors, and checks each firing
+ * by its key, so the cost follows the number of active reminders, not the workspace's history.
  */
 function pendingFirings(driver: SqlDriver): Pending[] {
   const reminders = driver.exec<Reminder>(
     `SELECT r.* FROM reminders r WHERE r.status = 'active' ORDER BY r.id`,
   );
   if (reminders.length === 0) return [];
-  const tasks: Task[] = reminders.some(reminder => reminder.task_id !== null) ? listAllTasksSync(driver, ['pending', 'done']) : [];
+  const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
+  const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
   const byId = new Map(tasks.map(task => [task.id, task]));
-  const fired = new Set(driver.exec<{ reminder_id: string; due_at: string }>('SELECT reminder_id, due_at FROM reminder_firings')
-    .map(row => `${row.reminder_id}\u0000${row.due_at}`));
   const pending: Pending[] = [];
   for (const reminder of reminders) {
     const resolution = resolveReminder(reminder, tasks, zone);
-    if (resolution.state !== 'scheduled' || fired.has(`${reminder.id}\u0000${resolution.dueAt}`)) continue;
+    if (resolution.state !== 'scheduled') continue;
+    const handled = driver.first<{ found: number }>(
+      'SELECT 1 AS found FROM reminder_firings WHERE reminder_id = ? AND due_at = ? LIMIT 1', reminder.id, resolution.dueAt,
+    );
+    if (handled) continue;
     const task = reminder.task_id === null ? null : byId.get(reminder.task_id) ?? null;
     const source = resolution.sourceTaskId === null ? null : byId.get(resolution.sourceTaskId) ?? null;
     pending.push({ reminder, resolution, task, source });
@@ -60,15 +64,19 @@ export function nextReminderDueMs(driver: SqlDriver): number | null {
 
 /**
  * What happens to a firing that is due now. Past its expiry it is missed. It was "armed late"
- * when the write that produced this due time (the reminder's own last change, or a change to
- * the task whose date anchors it) came after the time itself; then the reminder's past_due
- * policy decides. Otherwise it notifies.
+ * when the write that produced this due time (the reminder's own last change, a change to its
+ * task such as reopening it, or a change to the task whose date anchors it) came after the time
+ * itself; then the reminder's past_due policy decides. Otherwise it notifies.
  */
 export function firingOutcome(pending: Pending, now: number): FiringOutcome {
-  const { reminder, resolution, source } = pending;
+  const { reminder, resolution, task, source } = pending;
   const due = Date.parse(resolution.dueAt);
   if (now >= Date.parse(resolution.expiresAt)) return 'missed';
-  const armedAt = Math.max(Date.parse(reminder.updated_at), source === null ? 0 : Date.parse(source.updated_at));
+  const armedAt = Math.max(
+    Date.parse(reminder.updated_at),
+    task === null ? 0 : Date.parse(task.updated_at),
+    source === null ? 0 : Date.parse(source.updated_at),
+  );
   if (armedAt <= due) return 'notify';
   return reminder.past_due === 'send_now' ? 'notify' : reminder.past_due === 'inbox_only' ? 'inbox_only' : 'skipped';
 }

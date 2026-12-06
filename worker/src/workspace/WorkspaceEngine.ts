@@ -45,9 +45,13 @@ export class WorkspaceEngine {
 
   /** The earlier of the next duty occurrence and the next unhandled reminder firing. */
   computeNextAlarmMs(): number | null {
-    const duty = computeNextAlarmMs(this.driver);
-    const reminder = nextReminderDueMs(this.driver);
+    const { duty, reminder } = this.nextAlarmParts();
     return duty === null ? reminder : reminder === null ? duty : Math.min(duty, reminder);
+  }
+
+  /** The next duty occurrence and the next unhandled reminder firing, separately. */
+  nextAlarmParts(): { duty: number | null; reminder: number | null } {
+    return { duty: computeNextAlarmMs(this.driver), reminder: nextReminderDueMs(this.driver) };
   }
 
   dispatchDueReminders(now?: Date): ReminderDispatchSummary {

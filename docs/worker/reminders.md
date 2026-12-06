@@ -109,15 +109,21 @@ trigger's `fire_at`, the `due_at` and an outcome:
 
 - `missed`: the dispatcher got to it after `expiresAt` (an outage, or a reminder set with a
   time far enough in the past). It stays in the inbox; nothing is sent later.
-- When the firing was **armed late** (the write that produced its due time, the reminder's own
-  last change or a change to the task whose date anchors it, came after that time), its
+- When the firing was **armed late** (the write that produced its due time came after that
+  time: the reminder's own last change, a change to its task such as reopening it, or a change
+  to the task whose date anchors it), its
   `past_due` policy decides: `send_now` gives `notify`, `inbox_only` gives `inbox_only`, `skip`
   gives `skipped`.
 - Otherwise `notify`.
 
 Stage 3 sends a Web Push for each `notify` row; `inbox_only`, `skipped` and `missed` rows are
 never pushed. The inbox is local to the workspace: not synced and not exported. A restore
-clears it with the reminders.
+keeps it, so restored reminders whose firing was already handled do not fire again.
+
+The dispatcher reads only the active reminders, their tasks and those tasks' ancestors, and
+checks each firing by its key, so the work per write follows the number of active reminders,
+not the workspace's size or inbox history. When the alarm backs off after a failure (5
+minutes), a reminder due sooner still sets the alarm.
 
 Read it with `find({ entity: 'inbox', filter?: { outcome?, reminder_id? }, limit?, cursor? })`,
 newest due first, or as `recent_firings` (the last 5) in a reminder's `get_context`.

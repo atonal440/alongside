@@ -412,7 +412,8 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       driver.run('UPDATE sync_metadata SET epoch=epoch+1 WHERE id=1');
       return;
     case 'workspace.wipe':
-      for (const table of ['task_links', 'action_log', 'reminder_firings', 'reminders', 'tasks', 'duties', 'projects', 'user_preferences', 'planning_settings']) {
+      // reminder_firings survives: it records what already fired, so restored reminders do not fire again.
+      for (const table of ['task_links', 'action_log', 'reminders', 'tasks', 'duties', 'projects', 'user_preferences', 'planning_settings']) {
         driver.run(`DELETE FROM ${table}`);
       }
       return;
@@ -465,7 +466,7 @@ function opStatementCount(op: Op): number {
     case 'project.delete':
       return 3;
     case 'workspace.wipe':
-      return 9;
+      return 8;
     case 'reminder.update':
       return REMINDER_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined) ? 2 : 0;
     case 'wipe':

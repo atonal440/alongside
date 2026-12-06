@@ -64,6 +64,24 @@ export function listAllTasksSync(driver: SqlDriver, statuses: Task['status'][] =
     .map(normalizeTaskRow);
 }
 
+/**
+ * The given tasks and all their ancestors (pending or done), read by id a level at a time, so
+ * the cost follows the tasks asked for rather than the size of the workspace.
+ */
+export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly string[]): Task[] {
+  const found = new Map<string, Task>();
+  let wanted = [...new Set(ids)];
+  while (wanted.length > 0) {
+    const placeholders = wanted.map(() => '?').join(',');
+    const rows = driver
+      .exec(`SELECT ${TASK_SELECT} FROM tasks WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...wanted)
+      .map(normalizeTaskRow);
+    for (const task of rows) found.set(task.id, task);
+    wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
+  }
+  return [...found.values()];
+}
+
 export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
   const rows = driver.exec(`SELECT ${TASK_SELECT} FROM tasks WHERE parent_id = ?`, parentId).map(normalizeTaskRow);
   return rows.sort(

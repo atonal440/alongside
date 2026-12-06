@@ -6,6 +6,7 @@ import { MUTATING_MCP_TOOLS } from '../mcp';
 import type { RawWorkspaceDump } from './exportRestore';
 import { applyWorkspaceMigrations } from './migrations';
 import { captureRpcJson } from './rpc';
+import type { ReminderDispatchSummary } from './reminderDispatcher';
 import { DoSqlDriver } from './sqlDriver';
 import { WorkspaceEngine } from './WorkspaceEngine';
 
@@ -38,6 +39,15 @@ function maintenanceReadOnlyCommandError(): CommandError {
   );
 }
 
+/** Log a reminder dispatch that recorded anything, and return how many firings it recorded. */
+function logReminderDispatch(fired: ReminderDispatchSummary): number {
+  const total = fired.notify + fired.inbox_only + fired.skipped + fired.missed;
+  if (total > 0) {
+    console.log(`reminders: ${fired.notify} notify, ${fired.inbox_only} inbox only, ${fired.skipped} skipped, ${fired.missed} missed`);
+  }
+  return total;
+}
+
 export class WorkspaceDO extends DurableObject<Env> {
   private readonly driver: DoSqlDriver;
   private readonly engine: WorkspaceEngine;
@@ -62,7 +72,8 @@ export class WorkspaceDO extends DurableObject<Env> {
       if (existing !== null) await this.ctx.storage.deleteAlarm();
       return;
     }
-    const nextMs = this.engine.computeNextAlarmMs();
+    const parts = this.engine.nextAlarmParts();
+    const nextMs = parts.duty === null ? parts.reminder : parts.reminder === null ? parts.duty : Math.min(parts.duty, parts.reminder);
     if (nextMs === null) {
       if (existing !== null) await this.ctx.storage.deleteAlarm();
       return;
@@ -71,10 +82,12 @@ export class WorkspaceDO extends DurableObject<Env> {
     if (options.backoffMs === undefined && existing !== null && existing <= now) {
       return;
     }
-    const target =
-      options.backoffMs !== undefined && nextMs <= now
-        ? now + options.backoffMs
-        : Math.max(nextMs, now + 1000);
+    let target = Math.max(nextMs, now + 1000);
+    if (options.backoffMs !== undefined && nextMs <= now) {
+      target = now + options.backoffMs;
+      // A backoff for stuck work must not hold back a reminder that is due sooner.
+      if (parts.reminder !== null && parts.reminder > now) target = Math.min(target, Math.max(parts.reminder, now + 1000));
+    }
     if (existing === null || Math.abs(existing - target) > 1000) {
       await this.ctx.storage.setAlarm(target);
     }
@@ -139,8 +152,15 @@ export class WorkspaceDO extends DurableObject<Env> {
   async rpcMaterializeDueDuties(at?: string): Promise<string> {
     return captureRpcJson(async () => {
       const summary = await this.engine.materializeDueDuties(at as IsoDateTime | undefined);
-      // The cron backstop runs through here too, so it also catches reminder firings an alarm missed.
-      if (this.isActiveDoBackend()) this.engine.dispatchDueReminders();
+      // The cron backstop runs through here too, so it also catches reminder firings an alarm
+      // missed. A dispatch failure is logged on its own and does not fail the duty run.
+      if (this.isActiveDoBackend()) {
+        try {
+          logReminderDispatch(this.engine.dispatchDueReminders(at === undefined ? undefined : new Date(at)));
+        } catch (cause) {
+          console.error('WorkspaceDO cron reminder dispatch failed', cause);
+        }
+      }
       await this.scheduleNextAlarm();
       return summary;
     });
@@ -177,12 +197,7 @@ export class WorkspaceDO extends DurableObject<Env> {
       console.error('WorkspaceDO alarm duty materialization failed', cause);
     }
     try {
-      const fired = this.engine.dispatchDueReminders();
-      const total = fired.notify + fired.inbox_only + fired.skipped + fired.missed;
-      if (total > 0) {
-        madeProgress = true;
-        console.log(`reminders: ${fired.notify} notify, ${fired.inbox_only} inbox only, ${fired.skipped} skipped, ${fired.missed} missed`);
-      }
+      if (logReminderDispatch(this.engine.dispatchDueReminders()) > 0) madeProgress = true;
     } catch (cause) {
       failed = true;
       console.error('WorkspaceDO alarm reminder dispatch failed', cause);
