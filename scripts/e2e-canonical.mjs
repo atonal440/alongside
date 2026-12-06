@@ -30,6 +30,7 @@ const snapshot = () => v2('GET', '/api/v2/sync/snapshot');
 const serverTasks = async () => (await snapshot()).entities
   .filter(e => e.entity === 'task' && e.row !== null && e.row.title.startsWith(`e2e-${run}`))
   .map(e => e.row);
+const serverDuties = async () => (await snapshot()).entities.filter(e => e.entity === 'duty' && e.row).map(e => e.row);
 const getTask = async id => (await v2('POST', '/api/v2/entity', { entity: 'task', id })).row;
 const createTask = async title => {
   const snap = await snapshot();
@@ -322,6 +323,26 @@ try {
   await waitFor('task done once its steps are', async () => (await getTask(stepsParent.id)).status === 'done');
   step('x completes the current step, then the task once every step is done');
 
+  // 7. Routines: start one from the PWA, pause it, then change its schedule (ends it and starts a new one).
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('g');
+  await page.keyboard.press('o');
+  await page.getByRole('button', { name: 'New routine' }).click();
+  await page.getByLabel('What repeats').fill(name('routine'));
+  await page.getByLabel('Repeats', { exact: true }).selectOption('weekdays');
+  await page.getByRole('button', { name: 'Start routine' }).click();
+  await waitFor('routine on server', async () => (await serverDuties()).some(d => d.title === name('routine') && d.rrule === 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' && d.timezone === null));
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await waitFor('routine paused', async () => (await serverDuties()).some(d => d.title === name('routine') && d.status === 'paused'));
+  await page.getByRole('button', { name: 'Change schedule' }).click();
+  await page.getByLabel('Repeats', { exact: true }).selectOption('daily');
+  await page.getByRole('button', { name: 'End this and start the new schedule' }).click();
+  await waitFor('old routine ended, new one daily', async () => {
+    const mine = (await serverDuties()).filter(d => d.title === name('routine'));
+    return mine.length === 2 && mine.some(d => d.status === 'ended') && mine.some(d => d.status === 'active' && d.rrule === 'FREQ=DAILY');
+  });
+  step('g o opens Routines; start, pause and change a routine schedule');
+
   const noisy = warnings.filter(w => /diverge|canonical|Sync error|could not apply/i.test(w));
   assert.deepEqual(noisy, [], `unexpected sync warnings: ${noisy.join(' | ')}`);
   step('no sync warnings');
@@ -342,6 +363,11 @@ try {
 } finally {
   await browser.close();
   // Steps before the tasks that own them: a parent with subtasks can't be deleted.
+  for (const d of await serverDuties().catch(() => [])) {
+    if (!d.title.startsWith(`e2e-${run}`) || d.status === 'ended') continue;
+    const ent = await v2('POST', '/api/v2/entity', { entity: 'duty', id: d.id }).catch(() => null);
+    if (ent) await v2('POST', '/api/v2/changes', { contractVersion: 2, commandId: uid('c'), actor: 'user', commands: [{ kind: 'duty.status.set', id: d.id, expectedRevision: ent.version.revision, status: 'ended' }] }).catch(() => {});
+  }
   const leftovers = await serverTasks();
   for (const t of [...leftovers.filter(t => t.parent_id), ...leftovers.filter(t => !t.parent_id)]) await deleteTask(t.id).catch(() => {});
 }

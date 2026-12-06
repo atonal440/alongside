@@ -1,4 +1,4 @@
-import type { Task } from '../types';
+import type { Duty, Task } from '../types';
 import type { Result } from '@shared/result';
 import { err } from '@shared/result';
 import type { ValidationError } from '@shared/parse';
@@ -12,8 +12,10 @@ export interface BuildContext {
   /** Current server row of the task the intent writes (null when it does not exist, e.g. a create). */
   row: Task | null;
   structuralRevision: number;
-  /** Current revision of the project a task is being moved into, when relevant. */
+  /** Current revision of the project a task is being moved into, or a routine's template names, when relevant. */
   projectRevision: number | null;
+  /** Current server row of the routine a duty intent writes (null when it does not exist, e.g. a create). */
+  duty?: Duty | null;
 }
 
 const missingBase = (): Result<CommandEnvelope, ValidationError[]> => err([{ path: ['base'], code: 'missing_base', message: 'This command has no base revision to guard against.' }]);
@@ -34,6 +36,12 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     return wrap({ kind: 'task.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
       values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, project: null } });
   }
+  const project = (id: string | null) => (id === null ? null : { id, expectedRevision: ctx.projectRevision ?? 0 });
+  if (intent.kind === 'duty.create') {
+    return wrap({ kind: 'duty.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
+      values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, project: project(intent.projectId),
+        catchUp: intent.catchUp, schedule: { rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone } } });
+  }
   if (intent.kind === 'link.add') {
     // A link identity never seen before has no revision to guard (null); a tombstone has one.
     const [from, to] = intent.linkType === 'related' && intent.from > intent.to ? [intent.to, intent.from] : [intent.from, intent.to];
@@ -42,6 +50,13 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
   if (base === null) return missingBase();
   if (intent.kind === 'link.remove') {
     return wrap({ kind: 'link.remove', from: intent.from, to: intent.to, linkType: intent.linkType, expectedRevision: base, expectedStructuralRevision: S });
+  }
+  if (intent.kind === 'duty.status') return wrap({ kind: 'duty.status.set', id: intent.id, expectedRevision: base, status: intent.status });
+  if (intent.kind === 'duty.content') {
+    const duty = ctx.duty ?? null;
+    if (duty === null) return err([{ path: ['intent', 'id'], code: 'duty_missing', message: `Routine ${intent.id} does not exist on the server.` }]);
+    return wrap({ kind: 'duty.content.set', id: intent.id, expectedRevision: base, values: { title: intent.title, notes: intent.notes,
+      kickoffNote: duty.kickoff_note, taskType: intent.taskType, project: project(duty.project_id), catchUp: intent.catchUp } });
   }
   const row = ctx.row;
   if (row === null) return missingRow(intent.id);

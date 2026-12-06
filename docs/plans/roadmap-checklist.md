@@ -141,7 +141,7 @@ Landed: R1 series engine (`dutyFromRow`, `materializeDutyPlan`,
 `materializeDueDuties`, 15-minute cron, lazy reads), R2 `duty.create`,
 `duty.content.set`, `duty.status.set` plus reads, R3 `duty.adopt_task`.
 
-- [ ] **Duties PWA surface** (list/pause/end, "from duty" badge, remove the
+- [x] **Duties PWA surface** (list/pause/end, "from duty" badge, remove the
   recurrence field from task creation; plan: [pwa-duties-screen.md](pwa-duties-screen.md)). Replaces old duties Stages 7–8.
 - [ ] `series_occurrences` ledger, skip/override/exceptions.
 - [ ] Date-profile and after-completion recurrence; completion successors keyed

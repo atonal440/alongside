@@ -71,3 +71,28 @@ describe('buildEnvelope', () => {
     expect(r.value.expectedStructuralRevision).toBeUndefined();
   });
 });
+
+describe('buildEnvelope for routines', () => {
+  const dutyRowParsed = { id: 'd_abc001', title: 'Water plants', notes: 'n', kickoff_note: 'start here', task_type: 'action', project_id: 'p_proj01',
+    rrule: 'FREQ=DAILY', dtstart: '2026-10-01T12:00:00Z', timezone: null, status: 'active', catch_up: 'next', last_spawned_at: null,
+    next_occurrence_at: '2026-10-02T12:00:00Z', created_at: '2026-10-01T00:00:00.000Z', updated_at: '2026-10-01T00:00:00.000Z' };
+  const dctx = (over: Partial<BuildContext> = {}): BuildContext => ({ row: null, duty: dutyRowParsed as never, structuralRevision: 12, projectRevision: 5, ...over });
+
+  it('creates a routine with its schedule, project revision and the aggregate guard', () => {
+    expect(command({ kind: 'duty.create', id: 'd_new001', title: 'Stretch', notes: null, kickoffNote: null, taskType: 'action', projectId: 'p_proj01', catchUp: 'next',
+      rrule: 'FREQ=DAILY', dtstart: '2026-12-08T17:30:00Z', timezone: 'America/Los_Angeles' }, null, dctx({ duty: null })))
+      .toMatchObject({ kind: 'duty.create', id: 'd_new001', expectedRevision: null, expectedStructuralRevision: 12,
+        values: { title: 'Stretch', project: { id: 'p_proj01', expectedRevision: 5 }, catchUp: 'next', schedule: { rrule: 'FREQ=DAILY', dtstart: '2026-12-08T17:30:00Z', timezone: 'America/Los_Angeles' } } });
+  });
+
+  it('a template edit keeps the server kickoff note and project', () => {
+    expect(command({ kind: 'duty.content', id: 'd_abc001', title: 'Water the plants', notes: null, taskType: 'plan', catchUp: 'all' }, 4, dctx()))
+      .toMatchObject({ kind: 'duty.content.set', expectedRevision: 4, values: { title: 'Water the plants', notes: null, kickoffNote: 'start here', taskType: 'plan',
+        project: { id: 'p_proj01', expectedRevision: 5 }, catchUp: 'all' } });
+  });
+
+  it('maps status changes and refuses a template edit for a routine the server does not have', () => {
+    expect(command({ kind: 'duty.status', id: 'd_abc001', status: 'paused' }, 4, dctx())).toMatchObject({ kind: 'duty.status.set', expectedRevision: 4, status: 'paused' });
+    expect(build({ kind: 'duty.content', id: 'd_abc001', title: 'x', notes: null, taskType: 'action', catchUp: 'next' }, 4, dctx({ duty: null })).ok).toBe(false);
+  });
+});
