@@ -1,6 +1,6 @@
 # Reminders (Slice 5)
 
-Status: proposed plan (2026-12-06). Nothing here is implemented yet. This
+Status: planned (2026-12-06); decisions settled with Vee. Nothing here is implemented yet. This
 narrows and sequences [power-user-todo.md §6](power-user-todo.md) and the Slice
 5 boxes in [the implementation checklist](power-user-todo-implementation-todo.md).
 Where this plan differs from §6, this plan wins and §6 should be edited to match
@@ -34,7 +34,7 @@ already schedules duty materialization with `ctx.storage.setAlarm`
 
 ## Model (first cut)
 
-Kept from §6: owner union (standalone or task; block owners wait for Slice 4),
+Kept from §6: owner union (standalone or task, both in the first cut; block owners wait for Slice 4),
 trigger union (`absolute`, `task_date` with an offset), state
 (`active|paused|acknowledged|cancelled`), revision, generation, resolved
 `fire_at`, `snoozed_until`, expiry (default 24 h after `fire_at`), explicit
@@ -71,7 +71,7 @@ changes a contributing date recomputes `fire_at` in the same plan.
   an inbox list, notification permission + subscription enrollment in settings
   with a "Send test" button, and a service-worker `push` handler whose actions
   are Done (acknowledge), Snooze 10 min and Open.
-- **Android**: see question 1.
+- **Android**: native local alarms from synced rows (decision 1).
 
 ## Delivery
 
@@ -98,11 +98,13 @@ changes a contributing date recomputes `fire_at` in the same plan.
    PWA enrollment, service-worker handler and notification actions. Acceptance:
    PWA installed on the Pixel, app closed, reminder arrives; recorded in the
    checklist.
-4. **Android** (depends on question 1).
+4. **Android local alarms.** Schedule from synced rows, rebuild after sync and
+   on boot, notification actions as queued commands, exact-alarm permission
+   flow. Acceptance: phone receives a reminder with the app closed and offline.
 5. **Later, only if wanted:** quiet hours, bounded nag repeats, reminders on
    duty occurrences (Slice 6 templates), block reminders (Slice 4).
 
-Rough size: stages 1–3 are about three medium PRs; stage 4 depends on the path.
+Rough size: stages 1–3 are about three medium PRs; stage 4 is one more medium Android PR.
 
 ## Rules this follows
 
@@ -112,21 +114,22 @@ Rough size: stages 1–3 are about three medium PRs; stage 4 depends on the path
 - Honest status: `sent` means the push service accepted it, not that Vee saw
   it; acknowledgement is tracked separately.
 
-## Open questions for Vee
+## Decisions (Vee, 2026-12-06)
 
-1. **Android notifications.** (a) Use the installed PWA's Web Push on the phone
-   and don't touch the native app yet; (b) the native app schedules local
-   alarms from synced reminder rows with `AlarmManager` (works offline, exact,
-   no server push, needs the exact-alarm permission, and must not double up
-   with Web Push); or (c) Firebase Cloud Messaging (needs a Firebase project and
-   `google-services.json`). Recommendation: (b) as stage 4, since reminder rows
-   sync anyway and it keeps Google services out.
-2. **Where should a reminder fire if several devices are enrolled?** All of
-   them (simplest), or per-reminder channel choice?
-3. **Standalone reminders.** Needed in the first cut ("remind me at 6 to call
-   Mom" with no task), or task-anchored only at first?
-4. **Repeating reminders.** "Every weekday at 9" as a reminder rather than a
-   task: first cut, or wait for duty templates (stage 5)?
-5. **Quiet hours.** Skip for now (default off anyway), or include in stage 2?
-6. **Snooze choices.** Fixed (10 min, 1 h, tomorrow morning) or configurable
-   as a stored preference?
+1. **Android: native local alarms (stage 4).** The app schedules exact alarms
+   from synced reminder rows with `AlarmManager` (`setExactAndAllowWhileIdle`,
+   with the exact-alarm permission requested when the first reminder is set)
+   and posts the notification itself, with Done / Snooze actions sent as
+   ordinary queued commands. No Firebase. To avoid doubling up on the phone, a
+   device that runs the native app does not also enroll the PWA for Web Push;
+   the enrollment screen on Android Chrome says so. Alarms are rebuilt after
+   each sync and on boot.
+2. **Every enrolled device fires.** No per-reminder channel choice in the first
+   cut. The notification `tag` is the reminder id plus generation, so
+   acknowledging on one device lets the others drop theirs on next sync.
+3. **Standalone reminders are in the first cut**, alongside task-anchored ones.
+4. **Repeating reminders wait** for duty templates (stage 5, with Slice 6).
+5. **Quiet hours wait** (stage 5).
+6. **Fixed snooze choices:** 10 minutes, 1 hour, and tomorrow at 09:00 in the
+   workspace planning zone. `reminder.snooze` itself takes any future instant,
+   so MCP clients and a later preference can offer other values.

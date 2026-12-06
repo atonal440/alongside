@@ -1,6 +1,6 @@
 # PWA duties screen
 
-Status: proposed plan (2026-12-06). Nothing here is implemented yet. Owns the
+Status: planned (2026-12-06); decisions settled with Vee. Nothing here is implemented yet. Owns the
 roadmap-checklist item "Duties PWA surface" under Slice 6.
 
 ## Why now
@@ -33,8 +33,8 @@ worker, schema or protocol change is planned.
    optimistically in the overlay (a created duty shows at once with the
    `next_occurrence_at` computed client-side, or "pending" until the server
    answers), and gets retained-op review text in `RetainedOps`.
-3. **Repeating view.** A third primary view next to Today and All, with a
-   keyboard shortcut. Each row: title, rule label ("Every weekday", "Monthly on
+3. **Routines view.** A primary view next to Today and All, with the
+   `g o` shortcut. Each row: title, rule label ("Every weekday", "Monthly on
    the 3rd"), next occurrence or "Paused", project. Opening a row shows the
    template editor: title, notes, kind (action/plan), catch-up ("Only the
    latest" / "Every one"), Pause/Resume, End with a confirm step. Copy explains
@@ -45,10 +45,13 @@ worker, schema or protocol change is planned.
    on this date, yearly), an optional time, and a start date. Without a time the
    series is all-day (no zone, `dtstart` at 12:00Z); with a time it uses the
    browser's `Intl` zone, skipping a spring-forward gap the way
-   `dutySchedule` in `app/.../domain/Schedule.kt` does.
-5. **Badges.** Tasks with `duty_id` show a small "Repeats" chip that opens the
+   `dutySchedule` in `app/.../domain/Schedule.kt` does. An "Advanced" field
+   takes a raw RRULE instead of a preset (decision 2). The edit form for an
+   existing task gets no Repeats control (decision 3).
+5. **Change schedule.** See decision 4 below.
+6. **Badges.** Tasks with `duty_id` show a small "Repeats" chip that opens the
    series. Detail view shows the occurrence date.
-6. **Tests.** Unit tests for the rule-label and next-occurrence helpers, the
+7. **Tests.** Unit tests for the rule-label and next-occurrence helpers, the
    envelope mapping and overlay replay, and refusal retention; one e2e flow
    (create series, see it listed, pause, resume, end).
 
@@ -65,21 +68,23 @@ quick-add (comes with the shared parser, [`shared-quickadd-parser.md`](shared-qu
   duplicate Android's for now; if the Kotlin Multiplatform module grows past the
   parser, they are good candidates to move there.
 
-## Open questions for Vee
+## Decisions (Vee, 2026-12-06)
 
-1. **Name.** "Repeating", "Routines" (Android's tab name) or "Series"? Same word
-   on both apps is the default.
-2. **Custom rules.** Presets only, or also a raw RRULE text box for anything the
-   presets can't say (e.g. "every 2nd Tuesday")? The worker validates either.
-3. **Make an existing task repeat.** Should a task's edit form offer "Repeats"?
-   Today the only path would be a new series starting at the next occurrence,
-   with the existing task left as a one-off (no command attaches an existing
-   task as the first occurrence; `duty.adopt_task` is internal to legacy
-   adoption). Options: offer it with that behavior, add a worker command later,
-   or leave it out.
-4. **Changing a schedule.** The schedule is fixed per series. Offer a "Change
-   schedule" action that ends this series and starts a new one with the same
-   template (two commands, clearly labelled), or make the user do it by hand?
+1. **Name: "Routines"**, the same word as the Android tab, in the nav, the
+   view title and the shortcut help (`g o`, since `g r` is Review).
+2. **Presets plus a raw rule box.** The presets cover the common cases; an
+   "Advanced" field accepts an RRULE string for anything else (e.g. every 2nd
+   Tuesday). The client only checks it is non-empty; the worker's series parser
+   is the validator, and its `invalid_input` message is shown inline.
+3. **No "make this task repeat" for now.** The task edit form does not get a
+   Repeats control; only the add form does. Revisit if a worker command to
+   attach an existing task as the first occurrence is added.
+4. **"Change schedule" action, clearly labelled.** In the series editor it
+   opens the schedule picker prefilled from the current rule and, on confirm,
+   sends `duty.status.set` (`ended`) and `duty.create` with the same template
+   and the new schedule as two queued commands. Copy says the old series ends
+   and a new one starts, and tasks already made stay. If the create is refused,
+   the end still stands and the retained-op review says so.
 
 ## Size
 
