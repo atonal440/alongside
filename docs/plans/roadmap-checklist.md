@@ -126,8 +126,9 @@ Plan: [reminders.md](reminders.md) (stages on DO alarms; supersedes the cron/lea
   no stored generation: see `docs/worker/reminders.md`).
 - [x] Create/pause/resume/rearm/snooze/acknowledge planners with atomic effects (stage 1).
 - [ ] Persist notification intent with commands; terminal cleanup.
-- [ ] Bounded due-work scanning, leases/fencing, capped retries.
-- [ ] Scheduled handler and one-minute cron behind a readiness gate.
+- [x] Bounded due-work scanning (stage 2: the DO alarm aims at the next unhandled firing;
+  no leases needed in the single-threaded DO). Capped push retries come with stage 3.
+- [x] Scheduled handler (stage 2: DO alarm, with the 15-minute cron as backstop; no one-minute cron).
 - [ ] Inbox plus a Worker-compatible Web Push adapter (keep VAPID secrets out of
   export).
 - [ ] Reminder/inbox/delivery REST/MCP queries with honest status.
