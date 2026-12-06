@@ -8,6 +8,9 @@ export interface Shortcut {
 
 const SEQUENCE_TIMEOUT_MS = 900;
 
+/** First key of a sequence some hook is waiting on. Other hooks must not treat the second key as a bare shortcut ("g o" is not "o"). */
+let sequenceInProgress = false;
+
 /** True when the event target is somewhere the user is typing, so bare keys must not fire. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -30,6 +33,7 @@ export function useShortcuts(shortcuts: readonly Shortcut[], enabled = true): vo
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     function clear() {
+      if (pending) sequenceInProgress = false;
       pending = null;
       if (timer) clearTimeout(timer);
     }
@@ -55,10 +59,12 @@ export function useShortcuts(shortcuts: readonly Shortcut[], enabled = true): vo
       }
       if (list.some(s => s.keys.startsWith(`${key} `))) {
         pending = key;
+        sequenceInProgress = true;
         timer = setTimeout(clear, SEQUENCE_TIMEOUT_MS);
         event.preventDefault();
         return;
       }
+      if (sequenceInProgress) return;
       const match = list.find(s => s.keys === key);
       if (match) {
         event.preventDefault();
