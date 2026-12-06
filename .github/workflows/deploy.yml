@@ -49,7 +49,15 @@ jobs:
       - name: Install Worker dependencies for shared type resolution
         run: npm ci --prefix ../worker
       - run: npm ci
+      # The PWA reads quick-add text with the Kotlin parser compiled to JavaScript (quickadd/).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm run build:quickadd
       - run: npm run build
+        env:
+          REQUIRE_QUICKADD: '1'
       - name: Deploy to Cloudflare Pages
         run: npx wrangler pages deploy dist --project-name=alongside-pwa --branch=main
         env:

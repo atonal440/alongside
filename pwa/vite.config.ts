@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
+import { quickAddAlias } from './quickadd-alias';
 
 export default defineConfig({
   resolve: {
@@ -12,8 +13,7 @@ export default defineConfig({
       // valibot lives in pwa/node_modules; Rollup resolves bare imports from the
       // importing file's directory, so shared/ code can't find it without this alias.
       valibot: path.resolve(__dirname, 'node_modules/valibot'),
-      // The shared Kotlin quick-add parser, compiled by `npm run build:quickadd`.
-      'quickadd-kotlin': path.resolve(__dirname, '../quickadd/build/dist/js/productionLibrary/quickadd.mjs'),
+      'quickadd-kotlin': quickAddAlias(),
     },
   },
   plugins: [

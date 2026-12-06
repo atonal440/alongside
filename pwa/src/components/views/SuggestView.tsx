@@ -6,8 +6,8 @@ import { SearchBar } from '../common/SearchBar';
 import { TaskCard } from '../task/TaskCard';
 import { DeferMenu } from '../task/DeferMenu';
 import type { DeferInput } from '../../domain/taskMutations';
-import { parseQuickAddTitle } from '../../domain/taskForm';
-import { createTaskAction, completeTaskAction, deferTaskAction, focusTaskAction, unfocusTaskAction, reopenTaskAction } from '../../context/actions';
+import { captureTask } from '../../quickadd/capture';
+import { completeTaskAction, deferTaskAction, focusTaskAction, unfocusTaskAction, reopenTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { StepList } from '../task/StepList';
 import { useShortcuts } from '../../hooks/useShortcuts';
@@ -62,14 +62,9 @@ export function SuggestView() {
     }
   }, [queue, selectedTaskId]);
 
-  function handleAdd(title: string): boolean {
-    const result = parseQuickAddTitle(title);
-    if (!result.ok) {
-      dispatch({ type: 'SET_TOAST', message: result.error });
-      return false;
-    }
-    void createTaskAction(result.value, config, dispatch);
-    return true;
+  function handleAdd(text: string): boolean {
+    // Queued as typed before this returns; the date, time and the model's title follow as an edit.
+    return captureTask(text, config, dispatch).accepted;
   }
 
   async function handleDone(id: string) {

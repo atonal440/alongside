@@ -198,10 +198,23 @@ The PWA enforces a **parse at boundary, brand thereafter** discipline. Values fr
 
 **Service worker via Workbox `injectManifest`.** The [[sw|pwa/src/sw.ts]] strategy keeps full control of SW logic (cache strategy, background sync message) while using Workbox for precaching and asset versioning.
 
-## Quick-add parsing
+## Quick-add capture
 
-`pwa/src/quickadd/parse.ts` reads dates, times and recurrence out of free text with the Android app's parser, written once
-in Kotlin (`quickadd/`, plan in `docs/plans/shared-quickadd-parser.md`) and compiled to JavaScript. `npm run build:quickadd`
-(JDK 17+) produces the module; the `quickadd-kotlin` alias in `vite.config.ts` and `vitest.config.ts` points at it, and
-`parseQuickAdd(text)` loads it on first use. Nothing in the app imports it yet, so the PWA build and deploy do not need it
-until the capture box lands. Its test (`pwa/test/quickadd`) runs the shared spec through the wrapper and needs the build first.
+Typing in the search bar (Today) or the filter box (All tasks) and pressing Enter goes through `captureTask`
+(`pwa/src/quickadd/capture.ts`):
+
+1. The task is queued **as typed**, at once, exactly like before, so capture is instant and survives a reload or going offline.
+2. `parseQuickAdd` (`pwa/src/quickadd/parse.ts`) reads the date and time out of the text with the Android app's parser,
+   written once in Kotlin (`quickadd/`, plan in `docs/plans/shared-quickadd-parser.md`) and compiled to JavaScript. It
+   loads on first use as its own 46 KB (gzip) chunk, resolved at the `quickadd-kotlin` alias (`pwa/quickadd-alias.ts`).
+3. What the parser left over goes to `POST /api/v2/quick-add/interpret` ([worker doc](worker/quick-add.md); Gemma 4 on
+   Workers AI), which returns a title, notes and task type. It has a 3 second budget; any failure keeps the parser's reading.
+4. The result is applied to the new task as an ordinary edit (title, notes, type, due date), unless the task was edited or
+   deleted meanwhile. A toast says what was understood, and flags vague times ("morning", "at 5") as guesses.
+
+Text with "every ..." is not turned into a repeat yet (that needs the Routines screen, `docs/plans/pwa-duties-screen.md`);
+the task keeps its full text and a toast says so. With the parser unavailable or the model off, the typed text stays the title.
+
+Build and tests: `npm run build:quickadd` (JDK 17+) compiles the parser. Without it the PWA still runs (the alias points at a
+stub, capture keeps typed text) and the parser tests skip; CI, `npm run verify` and the deploy set `REQUIRE_QUICKADD=1` so a
+missing build fails instead of shipping the stub. The deploy workflow installs a JDK for this.

@@ -16,6 +16,11 @@ implementation, with the PWA running it too? Spike code: `quickadd/`.
 Almost all of the size is Kotlin's standard library and `kotlinx-datetime`, not the parser. A hand-rolled date type in
 place of `kotlinx-datetime` would cut it; the spike kept the library to stay close to `java.time`.
 
+## Status
+
+- Module and CI: merged (#108). PWA wrapper and build wiring: #111. Worker endpoint: #112. PWA capture box: this stage;
+  see `docs/pwa/overview.md`. Android still ships its own copy of the parser.
+
 ## What a cut-over takes
 
 1. Android: `include` the module (or `includeBuild`) and depend on it. `Parsed.date` and `time` become

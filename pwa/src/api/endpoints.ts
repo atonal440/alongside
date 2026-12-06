@@ -89,6 +89,13 @@ function parseFoundationError(raw: unknown): Result<ApiErrorBody, ValidationErro
   } };
 }
 
+const QuickAddInterpretationSchema = v.object({
+  title: v.string(),
+  notes: v.nullable(v.string()),
+  task_type: v.picklist(['action', 'plan']),
+});
+export type QuickAddInterpretation = v.InferOutput<typeof QuickAddInterpretationSchema>;
+
 export const api = {
   exportWorkspace(config: ApiConfig): Promise<ApiResult<WorkspaceExport>> {
     return apiRequest('/api/v2/export', {}, config, parseWorkspaceExport, parseFoundationError);
@@ -152,6 +159,11 @@ export const api = {
 
   previewLegacyDates(body: LegacyDatesPreviewInput, config: ApiConfig): Promise<ApiResult<LegacyDatesPreview>> {
     return apiRequest('/api/v2/legacy-dates/preview', jsonBody(body), config, parseLegacyDatesPreview, parseFoundationError);
+  },
+
+  /** Title, notes and task type for the text the quick-add parser left over (Workers AI). Any non-ok result means: keep the parser's own reading. */
+  interpretQuickAdd(rest: string, config: ApiConfig, signal?: AbortSignal): Promise<ApiResult<QuickAddInterpretation>> {
+    return apiRequest('/api/v2/quick-add/interpret', { ...jsonBody({ rest }), ...(signal ? { signal } : {}) }, config, raw => parseSchema(QuickAddInterpretationSchema, raw));
   },
 
   createTask(body: TaskCreateBody, config: ApiConfig): Promise<ApiResult<Task>> {

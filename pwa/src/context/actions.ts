@@ -83,12 +83,15 @@ async function mutate(
   return true;
 }
 
+/** The new task's id, so quick-add can refine it once the date parser and model have read the text. */
 export async function createTaskAction(
   title: NonEmptyString<200>,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-): Promise<void> {
-  await commit([{ kind: 'task.create', id: genId('t'), title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
+): Promise<string> {
+  const id = genId('t');
+  await commit([{ kind: 'task.create', id, title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
+  return id;
 }
 
 export async function updateTaskAction(
