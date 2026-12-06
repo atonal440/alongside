@@ -203,4 +203,17 @@ describe('mutations are serialized', () => {
     const notes = (await idbGetPendingOps()).flatMap(o => (o as { intent?: { kind: string; notes?: string } }).intent ?? []).filter(i => i.kind === 'task.content').map(i => i.notes);
     expect(notes).toEqual(['typed by the user']);
   });
+
+  test('a refinement started right after a delete queues nothing for the deleted task', async () => {
+    const stub = await seed([]);
+    const { dispatch } = makeDispatch();
+    const id = await createTaskAction('call mom' as NonEmptyString<200>, config, dispatch);
+    const { refineTaskAction } = await import('../../src/context/actions');
+    const del = deleteTaskAction(id, config, dispatch);
+    const refine = refineTaskAction(id, config, dispatch, () => ({ notes: 'from the model' as BoundedString<10000> }));
+    await Promise.all([del, refine]);
+    stub.restore();
+    const kinds = (await idbGetPendingOps()).flatMap(o => (o as { intent?: { kind: string } }).intent?.kind ?? []);
+    expect(kinds).toEqual(['task.create', 'task.delete']);
+  });
 });

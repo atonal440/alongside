@@ -71,15 +71,19 @@ async function findTask(id: string, config: ApiConfig): Promise<Task | undefined
 // follow-up edit (quick-add's refinement) always sees, and never overwrites, an edit the user saved meanwhile.
 let mutationChain: Promise<unknown> = Promise.resolve();
 
+function serialized<T>(work: () => Promise<T>): Promise<T> {
+  const run = mutationChain.then(work);
+  mutationChain = run.catch(() => undefined);
+  return run;
+}
+
 function mutate(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
   apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
 ): Promise<boolean> {
-  const run = mutationChain.then(() => mutateNow(id, config, dispatch, apply));
-  mutationChain = run.catch(() => undefined);
-  return run;
+  return serialized(() => mutateNow(id, config, dispatch, apply));
 }
 
 async function mutateNow(
@@ -136,7 +140,11 @@ export async function updateTaskAction(
   await mutate(id, config, dispatch, task => applyUpdate(task, updates, nowIso()));
 }
 
-export async function deleteTaskAction(
+export function deleteTaskAction(id: string, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(() => deleteTaskNow(id, config, dispatch));
+}
+
+async function deleteTaskNow(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
@@ -149,7 +157,11 @@ export async function deleteTaskAction(
   await commit([{ kind: 'task.delete', id }], config, dispatch);
 }
 
-export async function completeTaskAction(
+export function completeTaskAction(id: string, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string | null> {
+  return serialized(() => completeTaskNow(id, config, dispatch));
+}
+
+async function completeTaskNow(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
