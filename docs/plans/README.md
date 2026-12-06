@@ -17,6 +17,10 @@ do, across the plans below, the Android docs and the ideas file.
   design and phased cutover plan for moving workspace storage from D1 to a
   SQLite-backed Durable Object (`WorkspaceDO`), with exact-time Alarms and
   Hibernatable WebSockets.
+- [PWA duties screen](pwa-duties-screen.md): list, create, edit, pause and end
+  repeating series in the PWA (Slice 6 client work).
+- [Reminders](reminders.md): Slice 5 sequenced on Durable Object alarms, with
+  inbox and Web Push first.
 
 These are plans, not descriptions of implemented features. UI redesign is
 deferred. Existing API/reference docs describe shipped contracts.
