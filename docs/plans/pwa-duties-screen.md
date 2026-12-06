@@ -39,7 +39,7 @@ worker, schema or protocol change is planned.
    template editor: title, notes, kind (action/plan), catch-up ("Only the
    latest" / "Every one"), Pause/Resume, End with a confirm step. Copy explains
    that edits reach future occurrences only and that the schedule is fixed.
-4. **Create.** A "Repeats" control in the add/edit form. Choosing a repeat
+4. **Create.** A "Repeats" control in the add form. Choosing a repeat
    turns the submit into `duty.create` instead of `task.create`, exactly as
    Android does: rule presets (daily, weekdays, weekly on chosen days, monthly
    on this date, yearly), an optional time, and a start date. Without a time the
