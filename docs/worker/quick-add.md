@@ -17,3 +17,6 @@ the model never sees them.
   about a tenth of Workers AI's free 10,000 neurons per day, which reset at the same UTC midnight.
 - Bindings: `[ai]` as `AI`, the `QUICK_ADD_QUOTA` Durable Object (migration `v2`). The AI binding is remote-only, so the
   Workers-pool tests set `remoteBindings: false` and inject a fake instead of logging in.
+- Local dev: the AI binding is remote-only, and plain `wrangler dev` tries to log in to Cloudflare for it. `npm run dev` and
+  the e2e stack use `wrangler dev --local`, where the binding is unavailable and the endpoint answers `503`
+  (`quick_add_unavailable`), which is the fallback path clients already handle.
