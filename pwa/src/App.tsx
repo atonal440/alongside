@@ -6,6 +6,7 @@ import { CompactNavigation, Sidebar } from './components/layout/Sidebar';
 import { SuggestView } from './components/views/SuggestView';
 import { AllView } from './components/views/AllView';
 import { ReviewView } from './components/views/ReviewView';
+import { RoutinesView } from './components/views/RoutinesView';
 import { DetailView } from './components/views/DetailView';
 import { EditView } from './components/views/EditView';
 import { useAppState } from './hooks/useAppState';
@@ -37,6 +38,7 @@ function AppShell() {
     { keys: 'g t', run: () => goTo('suggest') },
     { keys: 'g a', run: () => goTo('all') },
     { keys: 'g r', run: () => goTo('review') },
+    { keys: 'g o', run: () => goTo('routines') },
     { keys: '?', run: () => setHelpOpen(true) },
   ], !helpOpen && !editingTaskId);
 
@@ -90,6 +92,7 @@ function AppShell() {
       case 'suggest': return <SuggestView />;
       case 'all': return <AllView />;
       case 'review': return <ReviewView />;
+      case 'routines': return <RoutinesView />;
     }
   }
 

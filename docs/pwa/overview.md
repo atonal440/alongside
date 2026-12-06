@@ -31,7 +31,7 @@ Global state lives in a single `useReducer` with no external library. The shape 
 ```
 AppState {
   tasks, projects, links   — full IDB data in memory
-  currentView              — which view is active ('suggest' | 'all' | 'review' | 'detail' | 'edit')
+  currentView              — which view is active ('suggest' | 'all' | 'review' | 'routines'; detail and edit overlay it)
   selectedTaskId           — detail/edit target
   selectedProjectId        — project filter for AllView
   statusFilter             — ready | deferred | someday | done (AllView chips)
@@ -88,6 +88,7 @@ Components are organized into four groups:
 | [[SuggestView]] | Default "Today" view — single focused task card + ready queue sidebar |
 | [[AllView]] | Task browser — filter chips, sort, search, detail panel |
 | [[ReviewView]] | End-of-day close-out — four panels (Current Focus, Done Today, Carry Forward, Next Suggestion) |
+| [[RoutinesView]] | Routines (duties): list, create, edit, pause, end and reschedule repeating series |
 | [[DetailView]] | Read-only task detail with dependency visualization |
 | [[EditView]] | Task edit form |
 

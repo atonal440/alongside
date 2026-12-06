@@ -7,6 +7,7 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
       { keys: ['g', 't'], label: 'Today' },
       { keys: ['g', 'a'], label: 'All tasks' },
       { keys: ['g', 'r'], label: 'Review' },
+      { keys: ['g', 'o'], label: 'Routines' },
     ],
   },
   {

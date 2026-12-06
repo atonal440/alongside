@@ -1,17 +1,18 @@
 import { parseTaskRow } from '@shared/wire/rows';
+import type { Duty, Task } from '../types';
 import type { ApiConfig } from './client';
 import type { ApiResult } from './result';
 import { toRequest, rebindTaskId } from './pendingOps';
 import { api } from './endpoints';
 import { buildEnvelope, type CommandOp } from '../sync/envelope';
 import { parseCommandEnvelope, type CommandEnvelope } from '@shared/wire/commands';
-import { parseProjectId, parseTaskId } from '@shared/parse';
+import { parseDutyId, parseProjectId, parseTaskId } from '@shared/parse';
 import type { ChangesResult } from '@shared/wire/commands';
 import type { RetainedReason } from './retainedOps';
 import type { PendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
 import { messageFromResult, referencesTaskId, ATTEMPTS_CAP } from './syncPolicy';
-import { intentTaskId, intentWrites } from '../sync/intent';
+import { intentHeldBy, intentTaskId, intentWrites, isDutyIntent } from '../sync/intent';
 import { idbRetainOp } from '../idb/retainedOps';
 import { idbLandOp } from '../idb/landedOps';
 import {
@@ -76,7 +77,7 @@ async function holdSameIdentityOps(refused: CommandOp, skipped: Set<number>): Pr
   const pending = await idbGetPendingOps();
   for (const op of pending) {
     if (op.op !== 'command' || op.id === undefined || op.id === refused.id || skipped.has(op.id)) continue;
-    if (op.id < (refused.id ?? 0) || !intentWrites(op.intent).some(identity => written.has(identity))) continue;
+    if (op.id < (refused.id ?? 0) || !intentHeldBy(op.intent).some(identity => written.has(identity))) continue;
     await idbRetainOp(op, { kind: 'dependency', dependsOn, message: 'Not sent because an earlier change to the same task was refused.' });
     await idbDeletePendingOp(op.id);
     skipped.add(op.id);
@@ -128,20 +129,36 @@ async function sendCommand(initial: CommandOp, config: ApiConfig): Promise<{ res
     if (stored?.ok) {
       envelope = stored.value;
     } else {
-      const taskId = parseTaskId(lookupTaskId(op));
-      if (!taskId.ok) return { result: synthetic(422, 'The change refers to an invalid task ID.'), op };
-      const target = await api.entity({ entity: 'task', id: taskId.value }, config);
-      if (target.kind !== 'ok') return { result: target, op };
+      let row: Task | null = null;
+      let duty: Duty | null = null;
+      let structuralRevision: number;
+      if (isDutyIntent(op.intent)) {
+        const dutyId = parseDutyId(op.intent.id);
+        if (!dutyId.ok) return { result: synthetic(422, 'The change refers to an invalid routine ID.'), op };
+        const target = await api.entity({ entity: 'duty', id: dutyId.value }, config);
+        if (target.kind !== 'ok') return { result: target, op };
+        duty = target.value.entity === 'duty' ? target.value.row as Duty | null : null;
+        structuralRevision = target.value.structuralRevision;
+      } else {
+        const taskId = parseTaskId(lookupTaskId(op));
+        if (!taskId.ok) return { result: synthetic(422, 'The change refers to an invalid task ID.'), op };
+        const target = await api.entity({ entity: 'task', id: taskId.value }, config);
+        if (target.kind !== 'ok') return { result: target, op };
+        row = target.value.entity === 'task' ? target.value.row : null;
+        structuralRevision = target.value.structuralRevision;
+      }
+      // The project whose revision the command must name: a task's new project, or a routine's template project.
+      const projectRef = op.intent.kind === 'task.project' || op.intent.kind === 'duty.create' ? op.intent.projectId
+        : op.intent.kind === 'duty.content' ? duty?.project_id ?? null : null;
       let projectRevision: number | null = null;
-      if (op.intent.kind === 'task.project' && op.intent.projectId) {
-        const projectId = parseProjectId(op.intent.projectId);
+      if (projectRef) {
+        const projectId = parseProjectId(projectRef);
         if (!projectId.ok) return { result: synthetic(422, 'The change refers to an invalid project ID.'), op };
         const project = await api.entity({ entity: 'project', id: projectId.value }, config);
         if (project.kind !== 'ok') return { result: project, op };
         projectRevision = project.value.version?.revision ?? null;
       }
-      const row = target.value.entity === 'task' ? target.value.row : null;
-      const built = buildEnvelope(op, { row, structuralRevision: target.value.structuralRevision, projectRevision });
+      const built = buildEnvelope(op, { row, duty, structuralRevision, projectRevision });
       if (!built.ok) return { result: synthetic(422, built.error[0]?.message ?? 'The change could not be expressed as a command.'), op };
       envelope = built.value;
       op = { ...op, sent: envelope };

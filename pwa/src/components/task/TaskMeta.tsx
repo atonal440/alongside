@@ -42,7 +42,8 @@ export function taskMetaString(task: Task, nowIso: string, tasks: readonly Task[
   const openingSource = opening ? (opening.sourceId === task.id ? task : tasks.find(candidate => candidate.id === opening.sourceId)) : undefined;
   const opens = openingSource?.available_from ? datePointLabel(openingSource.available_from) : '';
   if (opens && opening && Date.parse(opening.at) > Date.parse(nowIso)) parts.push(openingSource === task ? `Starts ${opens}` : `Starts ${opens} (from "${openingSource!.title}")`);
-  if (task.recurrence) parts.push('Recurring');
+  if (task.duty_id) parts.push('Routine');
+  else if (task.recurrence) parts.push('Recurring');
   return parts.join(' · ');
 }
 

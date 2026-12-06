@@ -1,4 +1,4 @@
-import type { Project, Task, TaskLink } from '../types';
+import type { Duty, Project, Task, TaskLink } from '../types';
 import type { ApiConfig } from '../api/client';
 import { idbClearLandedOps, idbGetLandedOps } from '../idb/landedOps';
 import { isAbsorbed, opsAhead } from './ledger';
@@ -12,6 +12,7 @@ export interface RefreshResult {
   tasks?: Task[];
   projects?: Project[];
   links?: TaskLink[];
+  duties?: Duty[];
 }
 
 /**
@@ -30,7 +31,7 @@ export async function refreshFromCanonical(config: ApiConfig): Promise<RefreshRe
   try {
     await idbClearLandedOps(tidy);
     const view = overlayPendingOps(outcome.workspace, await opsAhead(outcome.workspace));
-    return { online: true, tasks: view.tasks, projects: view.projects, links: view.links };
+    return { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties };
   } catch (error) {
     console.warn('[sync] could not build the canonical view', error);
     return { online: false };

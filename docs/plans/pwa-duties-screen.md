@@ -1,6 +1,6 @@
 # PWA duties screen
 
-Status: planned (2026-12-06); decisions settled with Vee. Nothing here is implemented yet. Owns the
+Status: built (2026-12-06). See [`docs/pwa/components/views/RoutinesView.md`](../pwa/components/views/RoutinesView.md). Nothing here is implemented yet. Owns the
 roadmap-checklist item "Duties PWA surface" under Slice 6.
 
 ## Why now
@@ -39,11 +39,14 @@ worker, schema or protocol change is planned.
    template editor: title, notes, kind (action/plan), catch-up ("Only the
    latest" / "Every one"), Pause/Resume, End with a confirm step. Copy explains
    that edits reach future occurrences only and that the schedule is fixed.
-4. **Create.** A "Repeats" control in the add form. Choosing a repeat
+4. **Create.** (Built as a "New routine" form in the Routines view: the PWA's add
+   bar is a single title field, so the full form lives with the list.) A "Repeats" control in the add form. Choosing a repeat
    turns the submit into `duty.create` instead of `task.create`, exactly as
    Android does: rule presets (daily, weekdays, weekly on chosen days, monthly
    on this date, yearly), an optional time, and a start date. Without a time the
-   series is all-day (no zone, `dtstart` at 12:00Z); with a time it uses the
+   series is all-day (no zone, `dtstart` at 12:00Z, the convention
+   [`docs/worker/duties.md`](../worker/duties.md) documents for an all-day
+   series through `duty.create`, and what Android sends); with a time it uses the
    browser's `Intl` zone, skipping a spring-forward gap the way
    `dutySchedule` in `app/.../domain/Schedule.kt` does. An "Advanced" field
    takes a raw RRULE instead of a preset (decision 2). The edit form for an

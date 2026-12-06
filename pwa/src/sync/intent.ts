@@ -20,7 +20,13 @@ export type Intent =
   | { kind: 'task.complete'; id: string; successorId: string | null }
   | { kind: 'task.delete'; id: string }
   | { kind: 'link.add'; from: string; to: string; linkType: TaskLink['link_type'] }
-  | { kind: 'link.remove'; from: string; to: string; linkType: TaskLink['link_type'] };
+  | { kind: 'link.remove'; from: string; to: string; linkType: TaskLink['link_type'] }
+  /** Start a routine (`duty.create`). `replaces` names the routine a "Change schedule" ended just before, so a refused end holds this create back instead of leaving two running. */
+  | { kind: 'duty.create'; id: string; title: string; notes: string | null; kickoffNote: string | null; taskType: string; projectId: string | null;
+      catchUp: 'next' | 'all'; rrule: string; dtstart: string; timezone: string | null; replaces?: string }
+  /** Rewrite a routine's template for occurrences still to come (`duty.content.set`); its kickoff note and project are kept as the server has them. */
+  | { kind: 'duty.content'; id: string; title: string; notes: string | null; taskType: string; catchUp: 'next' | 'all' }
+  | { kind: 'duty.status'; id: string; status: 'active' | 'paused' | 'ended' };
 
 const str = v.string();
 const nstr = v.nullable(v.string());
@@ -38,9 +44,18 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('task.delete'), id: str }),
   v.object({ kind: v.literal('link.add'), from: str, to: str, linkType }),
   v.object({ kind: v.literal('link.remove'), from: str, to: str, linkType }),
+  v.object({ kind: v.literal('duty.create'), id: str, title: str, notes: nstr, kickoffNote: nstr, taskType: str, projectId: nstr,
+    catchUp: v.picklist(['next', 'all']), rrule: str, dtstart: str, timezone: nstr, replaces: v.optional(str) }),
+  v.object({ kind: v.literal('duty.content'), id: str, title: str, notes: nstr, taskType: str, catchUp: v.picklist(['next', 'all']) }),
+  v.object({ kind: v.literal('duty.status'), id: str, status: v.picklist(['active', 'paused', 'ended']) }),
 ]);
 
-/** The task a task-scoped intent writes, or null for link intents. */
+export type DutyIntent = Extract<Intent, { kind: 'duty.create' | 'duty.content' | 'duty.status' }>;
+export const isDutyIntent = (intent: Intent): intent is DutyIntent => intent.kind.startsWith('duty.');
+/** A create has no revision to guard against: its identity has never existed. */
+export const isCreateIntent = (intent: Intent): boolean => intent.kind === 'task.create' || intent.kind === 'duty.create';
+
+/** The task (or routine) an entity-scoped intent writes, or null for link intents. */
 export function intentTaskId(intent: Intent): string | null {
   return intent.kind === 'link.add' || intent.kind === 'link.remove' ? null : intent.id;
 }
@@ -48,7 +63,16 @@ export function intentTaskId(intent: Intent): string | null {
 /** Identity keys (`task:<id>`, `link:<json>`) this intent writes; used to predict revisions. */
 export function intentWrites(intent: Intent): string[] {
   if (intent.kind === 'link.add' || intent.kind === 'link.remove') return [linkIdentity(intent.from, intent.to, intent.linkType)];
+  if (isDutyIntent(intent)) return [`duty:${intent.id}`];
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : [])];
+}
+
+/**
+ * Identities whose refusal must hold this intent back: what it writes, plus a routine it replaces. Kept apart from
+ * `intentWrites` because a replacing create does not advance the old routine's revision.
+ */
+export function intentHeldBy(intent: Intent): string[] {
+  return intent.kind === 'duty.create' && intent.replaces ? [...intentWrites(intent), `duty:${intent.replaces}`] : intentWrites(intent);
 }
 
 export const linkIdentity = (from: string, to: string, type: string): string => `link:${JSON.stringify([from, to, type])}`;
@@ -129,7 +153,7 @@ export function describeIntent(intent: Intent): string {
     case 'task.content': return `Edit task ${['title', 'notes', 'kickoffNote', 'sessionLog'].filter(f => f in intent).join(', ')}`;
     case 'task.type': return 'Change task type';
     case 'task.project': return 'Move task to a project';
-    case 'task.schedule': return 'Change due date or repeat';
+    case 'task.schedule': return 'Change due date';
     case 'task.defer': return 'Defer a task';
     case 'task.focus': return 'Focus a task';
     case 'task.reopen': return 'Reopen a task';
@@ -137,5 +161,8 @@ export function describeIntent(intent: Intent): string {
     case 'task.delete': return 'Delete a task';
     case 'link.add': return `Link tasks (${intent.linkType})`;
     case 'link.remove': return `Unlink tasks (${intent.linkType})`;
+    case 'duty.create': return intent.replaces ? `Restart routine “${intent.title}” on a new schedule` : `Start routine “${intent.title}”`;
+    case 'duty.content': return `Edit routine “${intent.title}”`;
+    case 'duty.status': return intent.status === 'ended' ? 'End a routine' : intent.status === 'paused' ? 'Pause a routine' : 'Resume a routine';
   }
 }
