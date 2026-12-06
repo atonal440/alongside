@@ -338,6 +338,8 @@ try {
   step('quick-add lifts the date and time out of the title; a repeat stays in it');
 
   // 8. Routines: start one from the PWA, pause it, then change its schedule (ends it and starts a new one).
+  //    The capture box still has focus after step 7, and typing in it fires no shortcuts, so leave it first.
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   await page.keyboard.press('Escape');
   await page.keyboard.press('g');
   await page.keyboard.press('o');
