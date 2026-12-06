@@ -56,7 +56,7 @@ async function ready(url, label, ms = 90_000) {
   throw new Error(`${label} did not become ready at ${url} within ${ms / 1000}s (see ${logDir}/e2e-*.log)`);
 }
 
-const workerArgs = ['wrangler', 'dev', '--ip', '127.0.0.1', '--port', '8787'];
+const workerArgs = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', '8787'];
 let persistDir = null;
 if (process.env.STORAGE_BACKEND) {
   workerArgs.push('--var', `STORAGE_BACKEND:${process.env.STORAGE_BACKEND}`);

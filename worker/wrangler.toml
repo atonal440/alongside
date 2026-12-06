@@ -21,6 +21,7 @@ compatibility_date = "2025-05-01"
 [vars]
 STORAGE_BACKEND = "do"
 MAINTENANCE_READ_ONLY = "false"
+QUICK_ADD_DAILY_LIMIT = "300"
 
 [[d1_databases]]
 binding = "DB"
@@ -31,9 +32,22 @@ database_id = "10a76313-bd36-41ff-ad76-52f591e002c4"
 name = "WORKSPACES"
 class_name = "WorkspaceDO"
 
+# Counts quick-add interpretations per day (src/quickAdd.ts).
+[[durable_objects.bindings]]
+name = "QUICK_ADD_QUOTA"
+class_name = "QuickAddQuotaDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["WorkspaceDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["QuickAddQuotaDO"]
+
+# Workers AI: quick-add turns the text the parser left over into a title, notes and task type.
+[ai]
+binding = "AI"
 
 [triggers]
 crons = ["*/15 * * * *"]

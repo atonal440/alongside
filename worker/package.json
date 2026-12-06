@@ -4,7 +4,7 @@
   "description": "",
   "main": "src/index.ts",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local",
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute alongside-db --local --file=schema.sql && node scripts/seed-migrations.mjs --local",
     "db:seed-migrations:remote": "node scripts/seed-migrations.mjs --remote",

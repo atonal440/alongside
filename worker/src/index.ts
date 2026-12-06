@@ -13,8 +13,9 @@ import { D1WorkspaceBackend } from './workspace/d1Backend';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
 import { handleMigrateD1ToDo } from './workspace/migrateD1ToDo';
 import { WorkspaceDO } from './workspace/WorkspaceDO';
+import { handleQuickAddInterpret, QuickAddQuotaDO, type QuickAddAi } from './quickAdd';
 
-export { WorkspaceDO };
+export { WorkspaceDO, QuickAddQuotaDO };
 
 export interface Env {
   DB: D1Database;
@@ -24,6 +25,11 @@ export interface Env {
   AUTH_TOKEN: string;
   /** JSON list of pre-registered OAuth clients (see docs/worker/oauth.md). Optional. */
   OAUTH_CLIENTS?: string;
+  /** Workers AI, for quick-add interpretation (src/quickAdd.ts). */
+  AI?: QuickAddAi;
+  QUICK_ADD_QUOTA?: DurableObjectNamespace<QuickAddQuotaDO>;
+  /** Interpretations per UTC day; defaults to 300. */
+  QUICK_ADD_DAILY_LIMIT?: string;
 }
 
 function maintenanceReadOnlyResponse(): Response {
@@ -129,6 +135,8 @@ export default {
       } else {
         response = await handleMigrateD1ToDo(request, env);
       }
+    } else if (url.pathname === '/api/v2/quick-add/interpret') {
+      response = await handleQuickAddInterpret(request, env);
     } else {
       const storageBackend = resolveStorageBackend(env);
       const backend: WorkspaceBackend =
