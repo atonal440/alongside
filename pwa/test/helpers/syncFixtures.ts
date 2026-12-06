@@ -6,6 +6,10 @@ export const taskRow = (id: string, extra: Record<string, unknown> = {}) => ({ i
   due_all_day: null, recurrence: null, defer_kind: 'none', defer_until: null, focused_until: null, session_log: null, duty_id: null, occurrence_at: null,available_from: null,deadline: null, parent_id: null, position: null, created_at: now, updated_at: now, ...extra });
 export const taskImage = (id: string, revision: number, extra: Record<string, unknown> = {}) => ({ entity: 'task', key: id, revision, deletedAt: null, row: taskRow(id, extra) });
 export const projectImage = (id: string, revision: number) => ({ entity: 'project', key: id, revision, deletedAt: null, row: { id, title: id, notes: null, kickoff_note: null, status: 'active', created_at: now, updated_at: now } });
+export const dutyRow = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: id, notes: null, kickoff_note: null, task_type: 'action', project_id: null,
+  rrule: 'FREQ=DAILY', dtstart: '2026-10-01T12:00:00Z', timezone: null, status: 'active', catch_up: 'next', last_spawned_at: null,
+  next_occurrence_at: '2026-10-02T12:00:00Z', created_at: now, updated_at: now, ...extra });
+export const dutyImage = (id: string, revision: number, extra: Record<string, unknown> = {}) => ({ entity: 'duty', key: id, revision, deletedAt: null, row: dutyRow(id, extra) });
 export const tombstone = (entity: string, key: string, revision: number) => ({ entity, key, revision, deletedAt: '2026-10-01T11:00:00.123Z', row: null });
 
 export function snapshot(cursor: { epoch: number; sequence: number }, entities: unknown[], structuralRevision = 1) {

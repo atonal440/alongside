@@ -1,4 +1,4 @@
-import type { Task, Project, TaskLink } from '../types';
+import type { Task, Project, TaskLink, Duty } from '../types';
 
 export type StatusFilter = 'ready' | 'deferred' | 'someday' | 'done';
 
@@ -6,10 +6,13 @@ export interface AppState {
   tasks: Task[];
   projects: Project[];
   links: TaskLink[];
-  currentView: 'suggest' | 'all' | 'review';
+  duties: Duty[];
+  currentView: 'suggest' | 'all' | 'review' | 'routines';
   selectedProjectId: string | null;
   editingTaskId: string | null;
   detailTaskId: string | null;
+  /** The routine open in the Routines view. */
+  selectedRoutineId: string | null;
   statusFilter: StatusFilter;
   showDone: boolean;
   syncStatus: 'idle' | 'syncing' | 'online' | 'offline';
@@ -19,11 +22,12 @@ export interface AppState {
 }
 
 export type AppAction =
-  | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[] }
+  | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[]; duties: Duty[] }
   | { type: 'SET_VIEW'; view: AppState['currentView'] | 'session' }
   | { type: 'SET_PROJECT_FILTER'; id: string | null }
   | { type: 'SET_EDITING'; id: string | null }
   | { type: 'SET_DETAIL'; id: string | null }
+  | { type: 'SET_ROUTINE'; id: string | null }
   | { type: 'SET_STATUS_FILTER'; filter: StatusFilter }
   | { type: 'SET_SHOW_DONE'; value: boolean }
   | { type: 'SET_SYNC_STATUS'; status: AppState['syncStatus'] }
@@ -48,10 +52,12 @@ export function getInitialState(): AppState {
     tasks: [],
     projects: [],
     links: [],
+    duties: [],
     currentView: 'suggest',
     selectedProjectId: null,
     editingTaskId: null,
     detailTaskId: null,
+    selectedRoutineId: null,
     statusFilter: 'ready',
     showDone: false,
     syncStatus: 'idle',
@@ -64,7 +70,7 @@ export function getInitialState(): AppState {
 export function reducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'SET_DATA':
-      return { ...state, tasks: action.tasks, projects: action.projects, links: action.links };
+      return { ...state, tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties };
 
     case 'SET_VIEW':
       return { ...state, currentView: action.view === 'session' ? 'review' : action.view, editingTaskId: null, detailTaskId: null };
@@ -77,6 +83,9 @@ export function reducer(state: AppState, action: AppAction): AppState {
 
     case 'SET_DETAIL':
       return { ...state, detailTaskId: action.id };
+
+    case 'SET_ROUTINE':
+      return { ...state, selectedRoutineId: action.id };
 
     case 'SET_STATUS_FILTER':
       return { ...state, statusFilter: action.filter };
@@ -99,10 +108,12 @@ export function reducer(state: AppState, action: AppAction): AppState {
         tasks: [],
         projects: [],
         links: [],
+        duties: [],
         currentView: 'suggest',
         selectedProjectId: null,
         editingTaskId: null,
         detailTaskId: null,
+        selectedRoutineId: null,
         statusFilter: 'ready',
         showDone: false,
         syncStatus: 'idle',

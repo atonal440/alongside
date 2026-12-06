@@ -1,9 +1,10 @@
-import type { Task, TaskLink, Project } from '../types';
+import type { Task, TaskLink, Project, Duty } from '../types';
 import type { IsoDateTime, NonEmptyString } from '@shared/parse';
 import type { PendingOp } from '../api/pendingOps';
 import { applyComplete, applyUpdate, newLocalTask, subtasksOf, type TaskUpdatePatch } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
-import { applyIntentToTask } from './intent';
+import { applyIntentToTask, isDutyIntent, type DutyIntent } from './intent';
+import { firstOccurrence, type Schedule } from '../domain/routines';
 
 /**
  * What the user sees: the canonical workspace with the ordered pending-op queue
@@ -12,12 +13,14 @@ import { applyIntentToTask } from './intent';
  */
 export type OverlayOutcome =
   | { kind: 'applied' }
-  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
+  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'duty_missing' | 'duty_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
 
 export interface OverlayView {
   tasks: Task[];
   projects: Project[];
   links: TaskLink[];
+  /** Routines (duties), ended ones included. */
+  duties: Duty[];
   /** One entry per input op, in queue order. */
   outcomes: OverlayOutcome[];
 }
@@ -29,11 +32,13 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
   const tasks = new Map<string, Task>();
   const links = new Map<string, TaskLink>();
   const projects: Project[] = [];
+  const duties = new Map<string, Duty>();
   for (const image of base.entities.values()) {
     if (image.row === null) continue;
     if (image.entity === 'task') tasks.set(image.key, image.row);
     else if (image.entity === 'link') links.set(linkKey(image.row), image.row);
     else if (image.entity === 'project') projects.push(image.row);
+    else if (image.entity === 'duty') duties.set(image.key, image.row as Duty);
   }
 
   const outcomes = ops.map((op): OverlayOutcome => {
@@ -88,6 +93,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
         return links.delete(linkKey(op.body)) ? { kind: 'applied' } : skipped('link_missing', 'The link is not in the workspace.');
       case 'command': {
         const intent = op.intent;
+        if (isDutyIntent(intent)) return applyDutyIntent(duties, intent, at);
         if (intent.kind === 'link.add') {
           if (!tasks.has(intent.from) || !tasks.has(intent.to)) return skipped('endpoint_missing', 'A linked task is not in the workspace.');
           const link: TaskLink = { from_task_id: intent.from, to_task_id: intent.to, link_type: intent.linkType };
@@ -118,5 +124,32 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     }
   });
 
-  return { tasks: [...tasks.values()], projects, links: [...links.values()], outcomes };
+  return { tasks: [...tasks.values()], projects, links: [...links.values()], duties: [...duties.values()], outcomes };
+}
+
+/**
+ * Replay a routine command as the worker would. A new routine's next occurrence is computed with the same
+ * series engine the worker uses, so it lists in the right place before the server has answered.
+ */
+function applyDutyIntent(duties: Map<string, Duty>, intent: DutyIntent, at: IsoDateTime): OverlayOutcome {
+  if (intent.kind === 'duty.create') {
+    if (duties.has(intent.id)) return skipped('duty_exists', `Routine ${intent.id} already exists.`);
+    const schedule = { rrule: intent.rrule, dtstart: intent.dtstart as IsoDateTime, timezone: intent.timezone as Schedule['timezone'] };
+    duties.set(intent.id, {
+      id: intent.id, title: intent.title, notes: intent.notes, kickoff_note: intent.kickoffNote, task_type: intent.taskType,
+      project_id: intent.projectId, rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone, status: 'active',
+      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at,
+    } as Duty);
+    return { kind: 'applied' };
+  }
+  const duty = duties.get(intent.id);
+  if (!duty) return skipped('duty_missing', `Routine ${intent.id} is not in the workspace.`);
+  if (duty.status === 'ended') return skipped('invalid', 'That routine has ended.');
+  if (intent.kind === 'duty.content') {
+    duties.set(intent.id, { ...duty, title: intent.title, notes: intent.notes, task_type: intent.taskType, catch_up: intent.catchUp, updated_at: at } as Duty);
+    return { kind: 'applied' };
+  }
+  if (intent.status === duty.status) return skipped('invalid', `That routine is already ${duty.status}.`);
+  duties.set(intent.id, { ...duty, status: intent.status, ...(intent.status === 'ended' ? { next_occurrence_at: null } : {}), updated_at: at } as Duty);
+  return { kind: 'applied' };
 }

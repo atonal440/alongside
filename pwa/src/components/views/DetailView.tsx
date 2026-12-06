@@ -3,6 +3,7 @@ import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, projectColor } from '../../utils/design';
+import { ruleLabel } from '../../domain/routines';
 import { useShortcuts } from '../../hooks/useShortcuts';
 import { StepList } from '../task/StepList';
 import { currentStep } from '../../utils/steps';
@@ -20,6 +21,13 @@ function DetailBody({ task }: { task: Task }) {
   const nowIso = new Date().toISOString();
 
   const taskMap = Object.fromEntries(state.tasks.map(t => [t.id, t]));
+  const routine = task.duty_id ? state.duties.find(d => d.id === task.duty_id) : undefined;
+  function openRoutine() {
+    dispatch({ type: 'SET_ROUTINE', id: task.duty_id });
+    dispatch({ type: 'SET_PROJECT_FILTER', id: null });
+    dispatch({ type: 'SET_VIEW', view: 'routines' });
+    pushNav({ view: 'routines', detailId: null, editId: null });
+  }
   const projectMap = Object.fromEntries(state.projects.map(p => [p.id, p]));
 
   const blockedBy = state.links
@@ -115,7 +123,12 @@ function DetailBody({ task }: { task: Task }) {
             {projectLabel}
             {statusLabel && <span>- {statusLabel}</span>}
             {task.due_date && <span>- Due {dueDateLabel(task)}</span>}
-            {task.recurrence && <span>- Recurring</span>}
+            {task.recurrence && !task.duty_id && <span>- Recurring</span>}
+            {task.duty_id && (
+              <button className="routine-chip routine-link" onClick={openRoutine} title="Open the routine that made this task">
+                {routine ? `Routine · ${ruleLabel(routine.rrule)}` : 'Routine'}
+              </button>
+            )}
           </div>
           <h1 className="detail-title">{task.title}</h1>
         </div>

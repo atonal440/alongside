@@ -1,5 +1,5 @@
 import type { Task } from '../types';
-import { describeIntent, intentWrites, type Intent } from './intent';
+import { describeIntent, intentWrites, isCreateIntent, isDutyIntent, type Intent } from './intent';
 import { currentWorkspace } from './pull';
 import { predictBase } from './base';
 import { genId } from '../utils/genId';
@@ -29,7 +29,7 @@ const payloadOf = (op: PendingOp): PendingOpPayload => {
 };
 
 const createdId = (op: PendingOp): string | null =>
-  op.op === 'task.create' ? op.localId : op.op === 'command' && op.intent.kind === 'task.create' ? op.intent.id : null;
+  op.op === 'task.create' ? op.localId : op.op === 'command' && isCreateIntent(op.intent) ? (op.intent as { id: string }).id : null;
 
 /**
  * The retained ops to re-queue together when the user retries `target`: the op itself and,
@@ -49,7 +49,7 @@ async function requeue(op: PendingOp, apiBase: string): Promise<void> {
   if (op.op !== 'command') { await idbQueueOp(payloadOf(op)); return; }
   const workspace = (await currentWorkspace(apiBase)) ?? { entities: new Map() };
   const identity = intentWrites(op.intent)[0]!;
-  const base = op.intent.kind === 'task.create' ? null : predictBase(workspace, await opsAhead(workspace), identity);
+  const base = isCreateIntent(op.intent) ? null : predictBase(workspace, await opsAhead(workspace), identity);
   await idbQueueOp({ op: 'command', commandId: genId('c'), intent: op.intent, base });
 }
 
@@ -128,7 +128,7 @@ export function rebaseView(retained: RetainedOp, tasks: readonly Task[]): Rebase
   const op = retained.op;
   if (op.op === 'command') {
     const intent = op.intent;
-    if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove') return { kind: 'plain' };
+    if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent)) return { kind: 'plain' };
     const task = tasks.find(t => t.id === intent.id);
     if (!task) return { kind: 'missing', message: 'That task no longer exists.' };
     const fields = intentFields(intent);

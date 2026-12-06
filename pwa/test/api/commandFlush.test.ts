@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
 import { closeDb } from '../../src/idb/db';
 import { installFetchStub, type FetchStub } from '../helpers/fetchStub';
-import { config, taskRow } from '../helpers/syncFixtures';
+import { config, dutyRow, taskRow } from '../helpers/syncFixtures';
 import { flushPendingOps, _resetStuckNotice } from '../../src/api/sync';
 import { idbGetPendingOps, idbQueueOp } from '../../src/idb/pendingOps';
 import { idbGetRetainedOps } from '../../src/idb/retainedOps';
@@ -143,5 +143,44 @@ describe('flushing reliable commands', () => {
     const caughtUp = { entities: new Map([['task:t_abc001', { revision: 2 } as never]]) };
     expect(predictBase(caughtUp, await opsAhead(caughtUp), 'task:t_abc001')).toBe(3);
     expect((await idbGetLandedOps())[0]).toMatchObject({ revisions: { 'task:t_abc001': 2 } });
+  });
+});
+
+describe('flushing routine commands', () => {
+  const dutyBody = (id: string, revision: number | null, extra: Record<string, unknown> = {}) => ({
+    contractVersion: 2, entity: 'duty', id, structuralRevision: 7,
+    row: revision === null ? null : dutyRow(id, extra), version: revision === null ? null : { revision, deletedAt: null },
+  });
+  const projectBody = (id: string, revision: number) => ({ contractVersion: 2, entity: 'project', id, structuralRevision: 7,
+    row: { id, title: id, notes: null, kickoff_note: null, status: 'active', created_at: '2026-10-01T00:00:00.000Z', updated_at: '2026-10-01T00:00:00.000Z' }, version: { revision, deletedAt: null } });
+  const dutyApplied = (commandId: string, id: string, before: number | null, extra: Record<string, unknown> = {}) => ({
+    contractVersion: 2, commandId, payloadHash: 'a'.repeat(64), serverNow: '2026-10-02T10:00:00.123Z', applied: true, warnings: [], refs: {},
+    changes: [{ entity: 'duty', id, before: before === null ? null : { revision: before, row: dutyRow(id) }, after: { revision: (before ?? 0) + 1, row: dutyRow(id, extra) } }],
+  });
+
+  it('reads the routine and its project before a template edit', async () => {
+    await queue({ kind: 'duty.content', id: 'd_abc001', title: 'Water plants', notes: null, taskType: 'action', catchUp: 'all' }, 2);
+    entity(dutyBody('d_abc001', 2, { project_id: 'p_proj01', kickoff_note: 'keep' }));
+    entity(projectBody('p_proj01', 4));
+    changes(200, dutyApplied('c_cmd0001', 'd_abc001', 2, { title: 'Water plants', catch_up: 'all' }));
+    expect(await flushPendingOps(config)).toMatchObject({ flushed: 1, rejected: [] });
+    expect(bodies('/api/v2/entity').map(b => b.entity)).toEqual(['duty', 'project']);
+    expect(bodies('/api/v2/changes')[0]).toMatchObject({ commands: [{ kind: 'duty.content.set', id: 'd_abc001', expectedRevision: 2,
+      values: { title: 'Water plants', kickoffNote: 'keep', project: { id: 'p_proj01', expectedRevision: 4 }, catchUp: 'all' } }] });
+  });
+
+  it('a refused end holds back the routine that replaces it', async () => {
+    await queue({ kind: 'duty.status', id: 'd_old001', status: 'ended' }, 2, 'c_cmd0001');
+    await queue({ kind: 'duty.create', id: 'd_new001', title: 'x', notes: null, kickoffNote: null, taskType: 'action', projectId: null, catchUp: 'next',
+      rrule: 'FREQ=DAILY', dtstart: '2026-12-08T12:00:00Z', timezone: null, replaces: 'd_old001' }, null, 'c_cmd0002');
+    entity(dutyBody('d_old001', 3));
+    changes(409, error('revision_conflict'));
+    const summary = await flushPendingOps(config);
+    expect(summary.rejected).toHaveLength(1);
+    expect(await idbGetPendingOps()).toEqual([]);
+    const retained = await idbGetRetainedOps();
+    expect(retained.map(r => (r.op as { intent: Intent }).intent.kind)).toEqual(['duty.status', 'duty.create']);
+    expect(retained[1]?.reason).toMatchObject({ kind: 'dependency', dependsOn: 'd_old001' });
+    expect(bodies('/api/v2/changes')).toHaveLength(1);
   });
 });

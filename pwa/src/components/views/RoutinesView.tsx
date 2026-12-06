@@ -1,0 +1,218 @@
+import { useEffect, useState } from 'react';
+import { useAppState } from '../../hooks/useAppState';
+import {
+  changeRoutineScheduleAction, createRoutineAction, setRoutineStatusAction, updateRoutineAction, type RoutineTemplate,
+} from '../../context/actions';
+import { endedRoutines, liveRoutines, nextLabel, ruleLabel, type Schedule } from '../../domain/routines';
+import { projectColor } from '../../utils/design';
+import { SchedulePicker } from '../routines/SchedulePicker';
+import type { Duty, Project } from '../../types';
+import type { Result } from '@shared/result';
+import { TASK_NOTES_MAX, TASK_TITLE_MAX } from '@shared/wire/rows';
+
+/**
+ * Routines: repeating series (duties). The worker makes a task from a routine each time an occurrence comes due;
+ * this view lists them and edits the template, status and schedule. Nothing here is created unless asked for.
+ */
+export function RoutinesView() {
+  const { state, dispatch } = useAppState();
+  const [creating, setCreating] = useState(false);
+  const [showEnded, setShowEnded] = useState(false);
+  const live = liveRoutines(state.duties);
+  const ended = endedRoutines(state.duties);
+  const selected = state.duties.find(d => d.id === state.selectedRoutineId) ?? null;
+
+  function open(id: string | null) {
+    setCreating(false);
+    dispatch({ type: 'SET_ROUTINE', id });
+  }
+
+  return (
+    <section className="routines-view">
+      <div className="review-header routines-header">
+        <div className="review-kicker">Routines</div>
+        <p>Things that repeat. Each one becomes a task when it comes due.</p>
+        <div>
+          <button className="btn-act" onClick={() => { dispatch({ type: 'SET_ROUTINE', id: null }); setCreating(true); }}>New routine</button>
+        </div>
+      </div>
+
+      <div className="routines-layout">
+        <div className="routines-list" aria-label="Routines">
+          {live.length === 0 && <div className="review-empty">No routines yet.</div>}
+          {live.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
+          {ended.length > 0 && (
+            <button className="btn-cancel routines-ended-toggle" onClick={() => setShowEnded(v => !v)} aria-expanded={showEnded}>
+              {showEnded ? 'Hide ended' : `Show ended (${ended.length})`}
+            </button>
+          )}
+          {showEnded && ended.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
+        </div>
+
+        {creating && <RoutineEditor key="new" duty={null} onDone={id => { setCreating(false); dispatch({ type: 'SET_ROUTINE', id }); }} onCancel={() => setCreating(false)} />}
+        {!creating && selected && <RoutineEditor key={selected.id} duty={selected} onDone={id => dispatch({ type: 'SET_ROUTINE', id })} onCancel={() => open(null)} />}
+      </div>
+    </section>
+  );
+}
+
+function RoutineRow({ duty, projects, active, onOpen }: { duty: Duty; projects: Project[]; active: boolean; onOpen: () => void }) {
+  const project = duty.project_id ? projects.find(p => p.id === duty.project_id) : undefined;
+  const next = nextLabel(duty);
+  return (
+    <button className={`routine-row${active ? ' active' : ''}${duty.status !== 'active' ? ' quiet' : ''}`} onClick={onOpen} aria-current={active || undefined}>
+      <span className="routine-title">{duty.title}</span>
+      <span className="routine-meta">
+        <span className="routine-chip">{ruleLabel(duty.rrule)}</span>
+        {duty.status === 'paused' && <span className="routine-chip paused">Paused</span>}
+        {duty.status === 'ended' && <span className="routine-chip ended">Ended</span>}
+        {duty.status === 'active' && next && <span>Next {next}</span>}
+        {project && <span className="routine-project"><span className="sidebar-dot" style={{ background: projectColor(project.id) }} />{project.title}</span>}
+      </span>
+    </button>
+  );
+}
+
+function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: (id: string | null) => void; onCancel: () => void }) {
+  const { state, dispatch } = useAppState();
+  const config = { apiBase: state.apiBase, authToken: state.authToken };
+  const [title, setTitle] = useState(duty?.title ?? '');
+  const [notes, setNotes] = useState(duty?.notes ?? '');
+  const [taskType, setTaskType] = useState<RoutineTemplate['taskType']>(duty?.task_type === 'plan' ? 'plan' : 'action');
+  const [catchUp, setCatchUp] = useState<RoutineTemplate['catchUp']>(duty?.catch_up === 'all' ? 'all' : 'next');
+  const [projectId, setProjectId] = useState<string>(duty?.project_id ?? state.selectedProjectId ?? '');
+  const [schedule, setSchedule] = useState<Result<Schedule, string>>({ ok: false, error: '' });
+  const [changingSchedule, setChangingSchedule] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setConfirmEnd(false); }, [changingSchedule]);
+
+  const ended = duty?.status === 'ended';
+  const trimmedTitle = title.trim();
+  const titleError = trimmedTitle.length > TASK_TITLE_MAX ? `Titles can be up to ${TASK_TITLE_MAX} characters.` : null;
+  const notesError = notes.trim().length > TASK_NOTES_MAX ? `Notes can be up to ${TASK_NOTES_MAX} characters.` : null;
+  const template: RoutineTemplate = { title: trimmedTitle, notes: notes.trim() || null, taskType, catchUp };
+  const templateValid = trimmedTitle !== '' && !titleError && !notesError;
+  const templateChanged = duty !== null && (template.title !== duty.title || template.notes !== (duty.notes ?? null)
+    || template.taskType !== duty.task_type || template.catchUp !== duty.catch_up);
+
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    try { await work(); } finally { setBusy(false); }
+  }
+
+  const create = () => run(async () => {
+    if (!schedule.ok || !templateValid) return;
+    const id = await createRoutineAction({ ...template, projectId: projectId || null }, schedule.value, config, dispatch);
+    dispatch({ type: 'SET_TOAST', message: 'Routine started' });
+    onDone(id);
+  });
+  const save = () => run(async () => {
+    if (!duty || !templateValid) return;
+    await updateRoutineAction(duty.id, template, config, dispatch);
+    dispatch({ type: 'SET_TOAST', message: 'Saved. Changes apply to the ones still to come.' });
+  });
+  const setStatus = (status: 'active' | 'paused' | 'ended') => run(async () => {
+    if (!duty) return;
+    await setRoutineStatusAction(duty.id, status, config, dispatch);
+    dispatch({ type: 'SET_TOAST', message: status === 'ended' ? 'Routine ended' : status === 'paused' ? 'Routine paused' : 'Routine resumed' });
+    setConfirmEnd(false);
+  });
+  const reschedule = () => run(async () => {
+    if (!duty || !schedule.ok) return;
+    // Save any template edits first, so the new routine starts from what is on screen.
+    if (templateChanged && templateValid) await updateRoutineAction(duty.id, template, config, dispatch);
+    const id = await changeRoutineScheduleAction({ ...duty, title: template.title, notes: template.notes, task_type: template.taskType, catch_up: template.catchUp } as Duty, schedule.value, config, dispatch);
+    dispatch({ type: 'SET_TOAST', message: 'Old routine ended; new schedule started' });
+    setChangingSchedule(false);
+    onDone(id);
+  });
+
+  return (
+    <div className="edit-form routine-editor" aria-label={duty ? `Routine ${duty.title}` : 'New routine'}>
+      <h2 className="routine-editor-title">{duty ? (ended ? 'Ended routine' : 'Routine') : 'New routine'}</h2>
+      {duty && (
+        <p className="routine-editor-sub">
+          <span className="routine-chip">{ruleLabel(duty.rrule)}</span>{' '}
+          {duty.status === 'active' && nextLabel(duty) && <>Next {nextLabel(duty)}</>}
+          {duty.status === 'paused' && 'Paused'}
+        </p>
+      )}
+
+      <label htmlFor="routine-title">What repeats</label>
+      <input id="routine-title" type="text" value={title} disabled={ended} onChange={e => setTitle(e.target.value)} />
+      {titleError && <span className="field-error" role="alert">{titleError}</span>}
+
+      <label htmlFor="routine-notes">Notes</label>
+      <textarea id="routine-notes" value={notes} disabled={ended} onChange={e => setNotes(e.target.value)} />
+      {notesError && <span className="field-error" role="alert">{notesError}</span>}
+
+      {duty === null && <SchedulePicker onChange={setSchedule} idPrefix="routine-new" />}
+
+      <label htmlFor="routine-kind">Kind</label>
+      <select id="routine-kind" value={taskType} disabled={ended} onChange={e => setTaskType(e.target.value as RoutineTemplate['taskType'])}>
+        <option value="action">Action</option>
+        <option value="plan">Plan</option>
+      </select>
+
+      <label htmlFor="routine-catchup">If some get missed</label>
+      <select id="routine-catchup" value={catchUp} disabled={ended} onChange={e => setCatchUp(e.target.value as RoutineTemplate['catchUp'])}>
+        <option value="next">Only make the latest</option>
+        <option value="all">Make every one</option>
+      </select>
+
+      {duty === null && state.projects.length > 0 && (
+        <>
+          <label htmlFor="routine-project">Project</label>
+          <select id="routine-project" value={projectId} onChange={e => setProjectId(e.target.value)}>
+            <option value="">No project</option>
+            {state.projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+          </select>
+        </>
+      )}
+
+      {duty && !ended && changingSchedule && (
+        <div className="routine-reschedule">
+          <SchedulePicker initialRrule={duty.rrule} onChange={setSchedule} idPrefix="routine-change" />
+          <p className="field-hint">This ends the current routine and starts a new one with the same details. Tasks it already made stay.</p>
+        </div>
+      )}
+
+      {duty && !ended && <p className="field-hint">Changes apply to the ones still to come.</p>}
+      {ended && <p className="field-hint">An ended routine makes no more tasks. Tasks it already made stay.</p>}
+
+      <div className="edit-actions">
+        {duty === null && (
+          <>
+            <button className="btn-save" disabled={busy || !templateValid || !schedule.ok} onClick={create}>Start routine</button>
+            <button className="btn-cancel" onClick={onCancel}>Cancel</button>
+          </>
+        )}
+        {duty && !ended && !changingSchedule && (
+          <>
+            {!confirmEnd && <button className="btn-delete" disabled={busy} onClick={() => setConfirmEnd(true)}>End routine</button>}
+            {confirmEnd && (
+              <span className="routine-confirm">
+                <span>Ending can't be undone.</span>
+                <button className="btn-delete" disabled={busy} onClick={() => setStatus('ended')}>End it</button>
+                <button className="btn-cancel" onClick={() => setConfirmEnd(false)}>Keep</button>
+              </span>
+            )}
+            <button className="btn-cancel" disabled={busy} onClick={() => setChangingSchedule(true)}>Change schedule</button>
+            <button className="btn-cancel" disabled={busy} onClick={() => setStatus(duty.status === 'paused' ? 'active' : 'paused')}>
+              {duty.status === 'paused' ? 'Resume' : 'Pause'}
+            </button>
+            <button className="btn-save" disabled={busy || !templateValid || !templateChanged} onClick={save}>Save changes</button>
+          </>
+        )}
+        {duty && !ended && changingSchedule && (
+          <>
+            <button className="btn-cancel" onClick={() => setChangingSchedule(false)}>Cancel</button>
+            <button className="btn-save" disabled={busy || !schedule.ok || !templateValid} onClick={reschedule}>End this and start the new schedule</button>
+          </>
+        )}
+        {ended && <button className="btn-cancel" onClick={onCancel}>Close</button>}
+      </div>
+    </div>
+  );
+}

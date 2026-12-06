@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+import 'fake-indexeddb/auto';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderWithState } from '../helpers/renderWithState';
+import { RoutinesView } from '../../src/components/views/RoutinesView';
+import { dutyRow } from '../helpers/syncFixtures';
+import type { Duty } from '../../src/types';
+
+vi.mock('../../src/context/actions', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/context/actions')>();
+  return {
+    ...original,
+    createRoutineAction: vi.fn(async () => 'd_new001'),
+    updateRoutineAction: vi.fn(),
+    setRoutineStatusAction: vi.fn(),
+    changeRoutineScheduleAction: vi.fn(async () => 'd_new002'),
+  };
+});
+
+import { changeRoutineScheduleAction, createRoutineAction, setRoutineStatusAction, updateRoutineAction } from '../../src/context/actions';
+
+const duty = (id: string, extra: Record<string, unknown> = {}) => dutyRow(id, extra) as unknown as Duty;
+const WATER = duty('d_water1', { title: 'Water plants', rrule: 'FREQ=WEEKLY;BYDAY=MO,TH', next_occurrence_at: '2030-01-03T12:00:00Z' });
+
+beforeEach(() => { vi.clearAllMocks(); });
+
+describe('RoutinesView', () => {
+  test('lists live routines with their rule and hides ended ones until asked', () => {
+    renderWithState(<RoutinesView />, { duties: [WATER, duty('d_old001', { title: 'Old habit', status: 'ended', next_occurrence_at: null })] });
+    expect(screen.getByText('Water plants')).toBeTruthy();
+    expect(screen.getByText('Weekly on Mon, Thu')).toBeTruthy();
+    expect(screen.queryByText('Old habit')).toBeNull();
+    fireEvent.click(screen.getByText('Show ended (1)'));
+    expect(screen.getByText('Old habit')).toBeTruthy();
+  });
+
+  test('starts a routine from the form', async () => {
+    renderWithState(<RoutinesView />, { duties: [] });
+    fireEvent.click(screen.getByText('New routine'));
+    fireEvent.change(screen.getByLabelText('What repeats'), { target: { value: 'Stretch' } });
+    fireEvent.change(screen.getByLabelText('Repeats'), { target: { value: 'weekdays' } });
+    fireEvent.change(screen.getByLabelText('Starting'), { target: { value: '2030-01-07' } });
+    await waitFor(() => expect((screen.getByText('Start routine') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByText('Start routine'));
+    await waitFor(() => expect(createRoutineAction).toHaveBeenCalledOnce());
+    expect(vi.mocked(createRoutineAction).mock.calls[0]?.[0]).toMatchObject({ title: 'Stretch', taskType: 'action', catchUp: 'next', projectId: null });
+    expect(vi.mocked(createRoutineAction).mock.calls[0]?.[1]).toEqual({ rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', dtstart: '2030-01-07T12:00:00Z', timezone: null });
+  });
+
+  test('accepts a raw rule and refuses one the engine does not support', async () => {
+    renderWithState(<RoutinesView />, { duties: [] });
+    fireEvent.click(screen.getByText('New routine'));
+    fireEvent.change(screen.getByLabelText('What repeats'), { target: { value: 'Book club' } });
+    fireEvent.change(screen.getByLabelText('Repeats'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Repeat rule (RRULE)'), { target: { value: 'FREQ=SECONDLY' } });
+    expect(await screen.findByText('That repeat rule is not one Alongside supports.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Repeat rule (RRULE)'), { target: { value: 'FREQ=MONTHLY;BYDAY=2TU' } });
+    await waitFor(() => expect((screen.getByText('Start routine') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  test('edits, pauses and ends an existing routine, ending only after confirming', async () => {
+    renderWithState(<RoutinesView />, { duties: [WATER], selectedRoutineId: 'd_water1' });
+    fireEvent.change(screen.getByLabelText('What repeats'), { target: { value: 'Water the plants' } });
+    fireEvent.click(screen.getByText('Save changes'));
+    await waitFor(() => expect(updateRoutineAction).toHaveBeenCalledWith('d_water1', expect.objectContaining({ title: 'Water the plants' }), expect.anything(), expect.anything()));
+    fireEvent.click(screen.getByText('Pause'));
+    await waitFor(() => expect(setRoutineStatusAction).toHaveBeenCalledWith('d_water1', 'paused', expect.anything(), expect.anything()));
+    fireEvent.click(screen.getByText('End routine'));
+    expect(setRoutineStatusAction).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('End it'));
+    await waitFor(() => expect(setRoutineStatusAction).toHaveBeenCalledWith('d_water1', 'ended', expect.anything(), expect.anything()));
+  });
+
+  test('changes a schedule by ending and restarting, starting from the current rule', async () => {
+    renderWithState(<RoutinesView />, { duties: [WATER], selectedRoutineId: 'd_water1' });
+    fireEvent.click(screen.getByText('Change schedule'));
+    expect((screen.getByLabelText('Repeats') as HTMLSelectElement).value).toBe('weekly');
+    fireEvent.change(screen.getByLabelText('Repeats'), { target: { value: 'daily' } });
+    fireEvent.change(screen.getByLabelText('Starting'), { target: { value: '2030-01-07' } });
+    const go = screen.getByText('End this and start the new schedule');
+    await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(go);
+    await waitFor(() => expect(changeRoutineScheduleAction).toHaveBeenCalledOnce());
+    expect(vi.mocked(changeRoutineScheduleAction).mock.calls[0]?.[1]).toEqual({ rrule: 'FREQ=DAILY', dtstart: '2030-01-07T12:00:00Z', timezone: null });
+  });
+});

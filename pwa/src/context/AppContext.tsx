@@ -15,13 +15,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Show the stored canonical workspace plus queued commands immediately, before any network.
   useEffect(() => {
     if (!state.apiBase || !state.authToken) {
-      dispatch({ type: 'SET_DATA', tasks: [], projects: [], links: [] });
+      dispatch({ type: 'SET_DATA', tasks: [], projects: [], links: [], duties: [] });
       return;
     }
 
     let cancelled = false;
     loadView(state.apiBase)
-      .then(view => { if (!cancelled) dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links }); })
+      .then(view => { if (!cancelled) dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties }); })
       .catch(err => console.warn('Initial local load failed:', err));
     return () => { cancelled = true; };
   }, [state.apiBase, state.authToken]);

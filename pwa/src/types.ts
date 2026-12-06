@@ -1,1 +1,1 @@
-export type { Task, Project, TaskLink } from '@shared/types';
+export type { Task, Project, TaskLink, Duty } from '@shared/types';

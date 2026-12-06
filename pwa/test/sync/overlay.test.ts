@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { canonicalFromSnapshot } from '../../src/sync/canonical';
 import { overlayPendingOps } from '../../src/sync/overlay';
 import type { PendingOp } from '../../src/api/pendingOps';
-import { projectImage, snapshot, taskImage } from '../helpers/syncFixtures';
+import { dutyImage, projectImage, snapshot, taskImage } from '../helpers/syncFixtures';
 
 const at = '2026-10-02T09:00:00.000Z';
 const op = (payload: Record<string, unknown>) => ({ created_at: at, attempts: 0, ...payload }) as PendingOp;
@@ -99,5 +99,31 @@ describe('overlayPendingOps — reliable commands', () => {
       cmd({ kind: 'task.type', id: 't_aaaaa1', taskType: 'plan' }),
     ]);
     expect(view.outcomes.map(o => (o.kind === 'skipped' ? o.reason : 'applied'))).toEqual(['task_missing', 'task_exists', 'applied']);
+  });
+});
+
+describe('overlayPendingOps for routines', () => {
+  const withDuty = () => canonicalFromSnapshot(snapshot({ epoch: 1, sequence: 5 }, [dutyImage('d_water1', 2)]));
+  it('lists routines and replays create, edit, pause and end', () => {
+    const view = overlayPendingOps(withDuty(), [
+      op({ op: 'command', intent: { kind: 'duty.create', id: 'd_new001', title: 'Stretch', notes: null, kickoffNote: null, taskType: 'action', projectId: null, catchUp: 'next',
+        rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart: '2026-12-08T12:00:00Z', timezone: null } }),
+      op({ op: 'command', intent: { kind: 'duty.content', id: 'd_water1', title: 'Water plants', notes: 'n', taskType: 'plan', catchUp: 'all' } }),
+      op({ op: 'command', intent: { kind: 'duty.status', id: 'd_water1', status: 'paused' } }),
+      op({ op: 'command', intent: { kind: 'duty.status', id: 'd_water1', status: 'ended' } }),
+    ]);
+    expect(view.outcomes.every(o => o.kind === 'applied')).toBe(true);
+    expect(view.duties.find(d => d.id === 'd_new001')).toMatchObject({ status: 'active', next_occurrence_at: '2026-12-14T12:00:00Z' });
+    expect(view.duties.find(d => d.id === 'd_water1')).toMatchObject({ title: 'Water plants', task_type: 'plan', catch_up: 'all', status: 'ended', next_occurrence_at: null });
+  });
+
+  it('skips edits to a missing or ended routine and a no-op status change', () => {
+    const view = overlayPendingOps(withDuty(), [
+      op({ op: 'command', intent: { kind: 'duty.status', id: 'd_gone01', status: 'paused' } }),
+      op({ op: 'command', intent: { kind: 'duty.status', id: 'd_water1', status: 'active' } }),
+      op({ op: 'command', intent: { kind: 'duty.status', id: 'd_water1', status: 'ended' } }),
+      op({ op: 'command', intent: { kind: 'duty.content', id: 'd_water1', title: 'x', notes: null, taskType: 'action', catchUp: 'next' } }),
+    ]);
+    expect(view.outcomes.map(o => o.kind === 'skipped' ? o.reason : o.kind)).toEqual(['duty_missing', 'invalid', 'applied', 'invalid']);
   });
 });

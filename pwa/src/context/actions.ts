@@ -1,5 +1,6 @@
 import type { Dispatch } from 'react';
-import type { Task, TaskLink } from '../types';
+import type { Duty, Task, TaskLink } from '../types';
+import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
 import type { IsoDateTime, NonEmptyString } from '@shared/parse';
@@ -8,7 +9,7 @@ import { opsAhead } from '../sync/ledger';
 import { loadView } from '../sync/view';
 import { currentWorkspace } from '../sync/pull';
 import { predictBase } from '../sync/base';
-import { intentsFromPatch, intentWrites, type Intent } from '../sync/intent';
+import { intentsFromPatch, intentWrites, isCreateIntent, type Intent } from '../sync/intent';
 import { genId } from '../utils/genId';
 import {
   applyUpdate,
@@ -51,12 +52,12 @@ async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<A
   if (intents.length > 0) {
     const workspace = (await currentWorkspace(config.apiBase)) ?? { entities: new Map() };
     for (const intent of intents) {
-      const base = intent.kind === 'task.create' ? null : predictBase(workspace, await opsAhead(workspace), intentWrites(intent)[0]!);
+      const base = isCreateIntent(intent) ? null : predictBase(workspace, await opsAhead(workspace), intentWrites(intent)[0]!);
       await idbQueueOp({ op: 'command', commandId: genId('c'), intent, base });
     }
   }
   const view = await loadView(config.apiBase);
-  dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links });
+  dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties });
   if (intents.length > 0) requestSync();
 }
 
@@ -199,4 +200,48 @@ export async function deleteLinkAction(
   const stored = view.links.find(l => l.link_type === linkType && ((l.from_task_id === fromId && l.to_task_id === toId) || (linkType === 'related' && l.from_task_id === toId && l.to_task_id === fromId)));
   if (!stored) return;
   await commit([{ kind: 'link.remove', from: stored.from_task_id, to: stored.to_task_id, linkType }], config, dispatch);
+}
+
+// ---------- Routines (duties) ----------
+
+export interface RoutineTemplate {
+  title: string;
+  notes: string | null;
+  taskType: 'action' | 'plan';
+  catchUp: 'next' | 'all';
+}
+
+/** Start a routine. The worker makes each task when its occurrence comes due. */
+export async function createRoutineAction(
+  template: RoutineTemplate & { projectId: string | null },
+  schedule: Schedule,
+  config: ApiConfig,
+  dispatch: Dispatch<AppAction>,
+): Promise<string> {
+  const id = genId('d');
+  await commit([{ kind: 'duty.create', id, ...template, kickoffNote: null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
+  return id;
+}
+
+/** Rewrite a routine's template; tasks it already made are not touched. */
+export async function updateRoutineAction(id: string, template: RoutineTemplate, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  await commit([{ kind: 'duty.content', id, ...template }], config, dispatch);
+}
+
+export async function setRoutineStatusAction(id: string, status: 'active' | 'paused' | 'ended', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  await commit([{ kind: 'duty.status', id, status }], config, dispatch);
+}
+
+/**
+ * A routine's schedule is fixed once it exists, so changing it ends this routine and starts a new one with the same
+ * template. Two commands, queued in that order; the new one names the old so a refused end holds it back.
+ */
+export async function changeRoutineScheduleAction(duty: Duty, schedule: Schedule, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string> {
+  const id = genId('d');
+  await commit([
+    { kind: 'duty.status', id: duty.id, status: 'ended' },
+    { kind: 'duty.create', id, title: duty.title, notes: duty.notes, kickoffNote: duty.kickoff_note, taskType: duty.task_type, projectId: duty.project_id,
+      catchUp: duty.catch_up as RoutineTemplate['catchUp'], rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id },
+  ], config, dispatch);
+  return id;
 }
