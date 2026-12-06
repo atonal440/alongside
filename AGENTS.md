@@ -136,6 +136,7 @@ wrangler deploy --dry-run
 # PWA
 cd pwa
 npm run typecheck
+npm run build:quickadd   # JDK 17+; the quick-add parser tests are skipped without it
 npm run test
 npm run build
 ```
