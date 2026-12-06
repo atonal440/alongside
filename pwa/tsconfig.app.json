@@ -26,7 +26,8 @@
       "rrule": ["./node_modules/rrule"],
       "rrule/*": ["./node_modules/rrule/*"],
       "rrule-internals/*": ["./node_modules/rrule/dist/esm/*"],
-      "valibot": ["./node_modules/valibot"]
+      "valibot": ["./node_modules/valibot"],
+      "quickadd-kotlin": ["./src/quickadd/quickadd-kotlin.d.ts"]
     }
   },
   "include": ["src"],

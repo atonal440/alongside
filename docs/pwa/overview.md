@@ -197,3 +197,11 @@ The PWA enforces a **parse at boundary, brand thereafter** discipline. Values fr
 **Optimistic updates with temp IDs.** Task creation assigns a client-generated nanoid immediately. The pending op queue preserves references to the temp ID; when the server response arrives with a real ID, the action creator remaps both IDB records and any queued ops before they flush.
 
 **Service worker via Workbox `injectManifest`.** The [[sw|pwa/src/sw.ts]] strategy keeps full control of SW logic (cache strategy, background sync message) while using Workbox for precaching and asset versioning.
+
+## Quick-add parsing
+
+`pwa/src/quickadd/parse.ts` reads dates, times and recurrence out of free text with the Android app's parser, written once
+in Kotlin (`quickadd/`, plan in `docs/plans/shared-quickadd-parser.md`) and compiled to JavaScript. `npm run build:quickadd`
+(JDK 17+) produces the module; the `quickadd-kotlin` alias in `vite.config.ts` and `vitest.config.ts` points at it, and
+`parseQuickAdd(text)` loads it on first use. Nothing in the app imports it yet, so the PWA build and deploy do not need it
+until the capture box lands. Its test (`pwa/test/quickadd`) runs the shared spec through the wrapper and needs the build first.
