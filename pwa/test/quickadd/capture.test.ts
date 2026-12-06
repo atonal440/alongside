@@ -38,6 +38,12 @@ describe('planCapture', () => {
     expect(d.parseSpy).toHaveBeenCalledWith('buy milk', '2026-12-05T21:46');
   });
 
+  it('drops model notes longer than the task notes limit', async () => {
+    const d = deps({ parse: parsed({ rest: 'call mom' }), interpret: async () => ({ title: 'Call Mom', notes: 'x'.repeat(10001), task_type: 'action' }) });
+    const r = await planCapture('call mom', d, NOW);
+    expect(r.ok && r.value).toMatchObject({ title: 'Call Mom', notes: null });
+  });
+
   it('combines the parser (when) with the model (what)', async () => {
     const d = deps({
       parse: parsed({ date: '2026-12-06', time: '17:00', rest: 'call mom' }),

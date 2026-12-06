@@ -77,7 +77,9 @@ export async function planCapture(text: string, deps: CaptureDeps, now: Date = n
     const modelTitle = parseQuickAddTitle(model.title);
     if (modelTitle.ok) {
       title = modelTitle;
-      notes = model.notes?.trim() || null;
+      const modelNotes = model.notes?.trim() || null;
+      // The task's notes limit is 10,000 characters; longer model output is dropped rather than failing the edit.
+      notes = modelNotes !== null && modelNotes.length <= 10000 ? modelNotes : null;
       taskType = model.task_type;
     }
   }
