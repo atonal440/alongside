@@ -139,6 +139,8 @@ export class WorkspaceDO extends DurableObject<Env> {
   async rpcMaterializeDueDuties(at?: string): Promise<string> {
     return captureRpcJson(async () => {
       const summary = await this.engine.materializeDueDuties(at as IsoDateTime | undefined);
+      // The cron backstop runs through here too, so it also catches reminder firings an alarm missed.
+      if (this.isActiveDoBackend()) this.engine.dispatchDueReminders();
       await this.scheduleNextAlarm();
       return summary;
     });
@@ -173,6 +175,17 @@ export class WorkspaceDO extends DurableObject<Env> {
     } catch (cause) {
       failed = true;
       console.error('WorkspaceDO alarm duty materialization failed', cause);
+    }
+    try {
+      const fired = this.engine.dispatchDueReminders();
+      const total = fired.notify + fired.inbox_only + fired.skipped + fired.missed;
+      if (total > 0) {
+        madeProgress = true;
+        console.log(`reminders: ${fired.notify} notify, ${fired.inbox_only} inbox only, ${fired.skipped} skipped, ${fired.missed} missed`);
+      }
+    } catch (cause) {
+      failed = true;
+      console.error('WorkspaceDO alarm reminder dispatch failed', cause);
     } finally {
       const nextMs = this.engine.computeNextAlarmMs();
       if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {

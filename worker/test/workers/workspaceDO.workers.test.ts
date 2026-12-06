@@ -302,6 +302,31 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     expect(clearedAlarm).toBeNull();
   });
 
+  it('sets the alarm for a reminder and records its firing in the inbox', async () => {
+    const stub = resolveWorkspaceStub(makeEnv(), 'test:do-reminder');
+    const backend = new DoWorkspaceBackend(stub);
+    const minuteIso = (ms: number) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
+    const future = Math.ceil(Date.now() / 60_000) * 60_000 + 3_600_000;
+    const create = (id: string, at: string, commandId: string, structural: number) => backend.callCommandTool('apply_changes', {
+      contractVersion: 2, commandId, actor: 'user',
+      commands: [{ kind: 'reminder.create', id, expectedRevision: null, expectedStructuralRevision: structural,
+        values: { title: `Reminder ${id}`, notes: null, taskId: null, trigger: { kind: 'at', at }, pastDue: 'send_now' } }],
+    });
+
+    await create('r_future01', minuteIso(future), 'c_doRemind1', 0);
+    expect(await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())).toBe(future);
+
+    await create('r_past0001', minuteIso(Date.now() - 300_000), 'c_doRemind2', 1);
+    const soon = await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm());
+    expect(soon).not.toBeNull();
+    expect(soon!).toBeLessThan(future);
+
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    const inbox = (await backend.callMcpTool('find', { entity: 'inbox' }, { readOnly: true })) as { items: Array<{ reminder_id: string; outcome: string }> };
+    expect(inbox.items).toEqual([expect.objectContaining({ reminder_id: 'r_past0001', outcome: 'notify' })]);
+    expect(await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())).toBe(future);
+  });
+
   it('migrates populated D1 -> DO via /api/admin/migrate-d1-to-do and serves subsequent traffic on DO', async () => {
     const d1 = (env as unknown as Env).DB;
     await initD1Schema(d1);

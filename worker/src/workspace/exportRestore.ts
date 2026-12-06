@@ -41,6 +41,7 @@ export const WORKSPACE_TABLE_COLUMNS: Record<WorkspaceTableName, readonly string
     'id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
     'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
   ],
+  reminder_firings: ['id', 'reminder_id', 'task_id', 'title', 'fire_at', 'due_at', 'outcome', 'created_at'],
   user_preferences: ['key', 'value'],
   action_log: ['id', 'tool_name', 'task_id', 'duty_id', 'title', 'detail', 'created_at'],
   planning_settings: ['id', 'timezone', 'buffer_minutes', 'revision', 'created_at', 'updated_at'],
