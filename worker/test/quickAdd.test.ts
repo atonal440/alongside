@@ -80,7 +80,7 @@ describe('POST /api/v2/quick-add/interpret', () => {
     expect(await res.json()).toMatchObject({ title: 'Call mom', notes: null, task_type: 'action', model: QUICK_ADD_MODEL });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.model).toBe(QUICK_ADD_MODEL);
-    expect(seen[0]!.input).toMatchObject({ temperature: 0, messages: [{ role: 'user', content: buildPrompt('call mom') }] });
+    expect(seen[0]!.input).toMatchObject({ temperature: 0, max_tokens: 160, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'user', content: buildPrompt('call mom') }] });
   });
 
   it('reads the OpenAI-shaped reply some Workers AI models give', async () => {

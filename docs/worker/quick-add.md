@@ -6,7 +6,7 @@ the model never sees them.
 
 - Request: `{ "rest": "..." }`, non-empty, at most 500 characters. Owner token required, like the rest of `/api/`.
 - Response `200`: `{ "title", "notes" (string or null), "task_type" ("action" or "plan"), "model", "millis" }`.
-- Model: `@cf/google/gemma-4-26b-a4b-it` (chosen from the scoring in `scripts/llm-lab`; Gemma 4 led on title, task type
+- Model: `@cf/google/gemma-4-26b-a4b-it`, called with thinking off (`chat_template_kwargs.enable_thinking: false`; with it on, thinking uses up the 160-token limit and no reply comes back) (chosen from the scoring in `scripts/llm-lab`; Gemma 4 led on title, task type
   and notes). The prompt is the Android app's `QuickAddPrompt`, and `parseReply` mirrors its lenient `ModelReply.parse`,
   so one entry reads the same on both clients. A reply that is not usable JSON is retried once at temperature 0.3.
 - Failures are meant to fall back to the parser's own result, never to block capture: `503` (`quick_add_unavailable`

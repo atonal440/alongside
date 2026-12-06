@@ -139,6 +139,8 @@ export async function handleQuickAddInterpret(
         messages: [{ role: 'user', content: prompt }],
         temperature,
         max_tokens: 160,
+        // Gemma 4 thinks by default, and the thinking uses up max_tokens before any reply text (see scripts/llm-lab).
+        chat_template_kwargs: { enable_thinking: false },
       });
       const fields = parseReply(replyText(result));
       if (fields) return json(200, { ...fields, model: QUICK_ADD_MODEL, millis: Date.now() - started });
