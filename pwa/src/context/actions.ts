@@ -70,11 +70,12 @@ async function mutate(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-  apply: (task: Task) => Result<TaskWrite, LocalMutationError>,
+  apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
 ): Promise<boolean> {
   const task = await findTask(id, config);
   if (!task) return false;
   const mutation = apply(task);
+  if (mutation === null) return false; // nothing to do for this task as it is now
   if (!mutation.ok) {
     dispatch({ type: 'SET_TOAST', message: mutation.error.message });
     return false;
@@ -92,6 +93,22 @@ export async function createTaskAction(
   const id = genId('t');
   await commit([{ kind: 'task.create', id, title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
   return id;
+}
+
+/**
+ * Quick-add's follow-up edit. `patchFor` sees the task exactly as it is when the edit is applied (the same read the
+ * write is built from), so it can leave alone anything the user changed meanwhile. Null means nothing to apply.
+ */
+export async function refineTaskAction(
+  id: string,
+  config: ApiConfig,
+  dispatch: Dispatch<AppAction>,
+  patchFor: (task: Task) => TaskUpdatePatch | null,
+): Promise<boolean> {
+  return mutate(id, config, dispatch, task => {
+    const patch = patchFor(task);
+    return patch === null ? null : applyUpdate(task, patch, nowIso());
+  });
 }
 
 export async function updateTaskAction(
