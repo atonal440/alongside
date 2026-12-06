@@ -88,6 +88,10 @@ describe('reminders on the Durable Object workspace', () => {
     await apply({ kind: 'reminder.create', id: 'r_flow001', expectedRevision: null, expectedStructuralRevision: await structural(),
       values: { title: 'Stretch', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now', expiresAfterMinutes: 30 } });
     const later = new Date(Date.parse(future) + 10 * 60_000).toISOString();
+    // A snooze only delays: a time before the reminder is due would make it fire sooner.
+    const sooner = new Date(Date.parse(future) - 10 * 60_000).toISOString();
+    await expect(apply({ kind: 'reminder.snooze', id: 'r_flow001', expectedRevision: await revision('r_flow001'), until: sooner }))
+      .rejects.toMatchObject({ detail: { code: 'invalid_input' } });
     const snoozed = await apply({ kind: 'reminder.snooze', id: 'r_flow001', expectedRevision: await revision('r_flow001'), until: later });
     expect(snoozed.changes[0].after.row).toMatchObject({ snoozed_until: later.slice(0, 16) + ':00Z', snoozed_fire_at: future });
     await expect(apply({ kind: 'reminder.snooze', id: 'r_flow001', expectedRevision: await revision('r_flow001'), until: '2020-01-01T00:00:00Z' }))

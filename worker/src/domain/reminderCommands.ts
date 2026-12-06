@@ -106,6 +106,8 @@ export function planReminderCommand(
       const resolution = resolveReminder(before, context.tasks, context.planningZone);
       if (resolution.state !== 'scheduled') return reject(`The reminder has no firing to snooze (${resolution.state === 'waiting' ? resolution.reason : resolution.state}).`);
       if (Date.parse(command.until) <= Date.parse(now)) throw invalid(['commands', '0', 'until'], 'not_future', 'Snooze until a time in the future.');
+      // A snooze only delays: a time at or before the current due time would make the reminder fire sooner.
+      if (Date.parse(command.until) <= Date.parse(resolution.dueAt)) throw invalid(['commands', '0', 'until'], 'not_later', `Snooze until a time after the reminder is due (${resolution.dueAt}).`);
       patch = { snoozed_until: command.until, snoozed_fire_at: resolution.fireAt, updated_at: now };
       break;
     }

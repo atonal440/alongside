@@ -75,7 +75,7 @@ row and, through MCP, an action-log entry with the task's id and title.
 | `reminder.content.set` | Replaces title and notes. |
 | `reminder.trigger.set` | Replaces trigger, `pastDue` and expiry. Clears any snooze; an acknowledged reminder becomes active again. |
 | `reminder.status.set` | `active`, `paused` or `cancelled`. Clears any snooze. Same-status and anything after `cancelled` are `invalid_transition`. |
-| `reminder.snooze` | `until` (a future instant). Only for an active reminder with a scheduled firing. |
+| `reminder.snooze` | `until`, a future instant later than the current due time (a snooze only delays). Only for an active reminder with a scheduled firing. |
 | `reminder.acknowledge` | Active to acknowledged; clears any snooze. |
 
 Loose-intent `preview_changes` fills in revisions and IDs for all six, merging partial

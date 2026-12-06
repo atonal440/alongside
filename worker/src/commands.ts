@@ -176,7 +176,7 @@ const reminderSchemas = [
     status: { enum: ['active', 'paused', 'cancelled'], description: 'paused holds it, active resumes it (also re-arms an acknowledged one), cancelled is final.' } },
     required: ['kind', 'id', 'expectedRevision', 'status'] },
   { type: 'object', additionalProperties: false, description: 'Delays the current firing of an active reminder. If its date moves, the snooze no longer applies.', properties: { kind: { const: 'reminder.snooze' }, id: reminderId, expectedRevision: revisionSchema,
-    until: { type: 'string', format: 'date-time', description: 'Future instant; normalized to minute UTC.' } },
+    until: { type: 'string', format: 'date-time', description: 'Instant after the reminder is currently due (a snooze only delays); normalized to minute UTC.' } },
     required: ['kind', 'id', 'expectedRevision', 'until'] },
   { type: 'object', additionalProperties: false, description: 'Marks an active reminder as seen and done; it will not fire again unless its trigger changes or it is set active.', properties: { kind: { const: 'reminder.acknowledge' }, id: reminderId, expectedRevision: revisionSchema },
     required: ['kind', 'id', 'expectedRevision'] },
