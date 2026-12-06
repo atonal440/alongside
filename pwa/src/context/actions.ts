@@ -67,7 +67,22 @@ async function findTask(id: string, config: ApiConfig): Promise<Task | undefined
 
 // Run a pure mutation against the current task, then queue the commands for what it changed. A
 // refused mutation (for example focusing a completed task) is reported and queues nothing.
-async function mutate(
+// Mutations run one at a time: each reads the task, builds its edit and queues it before the next reads, so a
+// follow-up edit (quick-add's refinement) always sees, and never overwrites, an edit the user saved meanwhile.
+let mutationChain: Promise<unknown> = Promise.resolve();
+
+function mutate(
+  id: string,
+  config: ApiConfig,
+  dispatch: Dispatch<AppAction>,
+  apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
+): Promise<boolean> {
+  const run = mutationChain.then(() => mutateNow(id, config, dispatch, apply));
+  mutationChain = run.catch(() => undefined);
+  return run;
+}
+
+async function mutateNow(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,

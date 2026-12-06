@@ -188,3 +188,19 @@ describe('actions queue commands and show canonical + queue', () => {
     ]);
   });
 });
+
+describe('mutations are serialized', () => {
+  test('a refinement started right after a user edit sees that edit and leaves the edited field alone', async () => {
+    const stub = await seed([]);
+    const { dispatch } = makeDispatch();
+    const id = await createTaskAction('call mom' as NonEmptyString<200>, config, dispatch);
+    const { refineTaskAction } = await import('../../src/context/actions');
+    // Both start at once; the refinement only fills notes when they are still empty.
+    const edit = updateTaskAction(id, { notes: 'typed by the user' as BoundedString<10000> }, config, dispatch);
+    const refine = refineTaskAction(id, config, dispatch, t => (t.notes ? null : { notes: 'from the model' as BoundedString<10000> }));
+    await Promise.all([edit, refine]);
+    stub.restore();
+    const notes = (await idbGetPendingOps()).flatMap(o => (o as { intent?: { kind: string; notes?: string } }).intent ?? []).filter(i => i.kind === 'task.content').map(i => i.notes);
+    expect(notes).toEqual(['typed by the user']);
+  });
+});
