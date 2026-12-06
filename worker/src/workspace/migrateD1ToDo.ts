@@ -8,7 +8,7 @@ import {
   type RawWorkspaceDump,
   type WorkspaceSequenceTable,
 } from './exportRestore';
-import { WORKSPACE_TABLES, type WorkspaceTableName } from './migrations';
+import { D1_WORKSPACE_TABLES, WORKSPACE_TABLES, type WorkspaceTableName } from './migrations';
 
 export interface D1WorkspaceDumpResult {
   dump: RawWorkspaceDump;
@@ -41,7 +41,7 @@ function parseCursorRow(row: Record<string, unknown> | undefined): {
 export async function dumpD1Workspace(d1: D1Database): Promise<D1WorkspaceDumpResult> {
   const batchStatements = [
     d1.prepare('SELECT epoch, watermark, retention_floor FROM sync_metadata WHERE id = 1'),
-    ...WORKSPACE_TABLES.map(table => d1.prepare(`SELECT ${WORKSPACE_TABLE_COLUMNS[table].join(', ')} FROM ${table}`)),
+    ...D1_WORKSPACE_TABLES.map(table => d1.prepare(`SELECT ${WORKSPACE_TABLE_COLUMNS[table].join(', ')} FROM ${table}`)),
     d1.prepare('SELECT epoch, watermark, retention_floor FROM sync_metadata WHERE id = 1'),
   ];
   const batchResults = await d1.batch<Record<string, unknown>>(batchStatements);
@@ -49,13 +49,14 @@ export async function dumpD1Workspace(d1: D1Database): Promise<D1WorkspaceDumpRe
 
   const tables = {} as Record<WorkspaceTableName, Record<string, unknown>[]>;
   const tableCounts = {} as Record<WorkspaceTableName, number>;
-  WORKSPACE_TABLES.forEach((table, index) => {
+  for (const table of WORKSPACE_TABLES) { tables[table] = []; tableCounts[table] = 0; }
+  D1_WORKSPACE_TABLES.forEach((table, index) => {
     const rows = batchResults[1 + index]?.results ?? [];
     tables[table] = rows;
     tableCounts[table] = rows.length;
   });
 
-  const afterCursor = parseCursorRow(batchResults[1 + WORKSPACE_TABLES.length]?.results?.[0]);
+  const afterCursor = parseCursorRow(batchResults[1 + D1_WORKSPACE_TABLES.length]?.results?.[0]);
 
   const sequences: Partial<Record<WorkspaceSequenceTable, number>> = {};
   try {

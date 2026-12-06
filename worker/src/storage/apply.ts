@@ -534,6 +534,10 @@ function opStatements(d1: D1Database, op: Op): PlannedStatement[] {
         .map(table => guardedStatement(d1.prepare(`DELETE FROM ${table}`)));
     case 'duty.restore':
       return [guardedStatement(bindInsert(d1, 'duties', DUTY_RESTORE_COLUMNS, op.row))];
+    case 'reminder.insert':
+    case 'reminder.update':
+    case 'reminder.restore':
+      throw new Error('Reminders are stored only on the Durable Object backend.');
     case 'task.restore':
       assertTaskDutyIdentity(op.row);
       return [guardedStatement(bindInsert(d1, 'tasks', TASK_RESTORE_COLUMNS, op.row))];

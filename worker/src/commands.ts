@@ -140,6 +140,47 @@ const dutySchemas = [
     status: { enum: ['active', 'paused', 'ended'], description: 'paused stops generation and active resumes it under the catch-up policy; ended is final (no next occurrence). Generated tasks are kept.' } },
     required: ['kind', 'id', 'expectedRevision', 'status'] },
 ];
+const reminderId = { type: 'string', pattern: '^r_[0-9A-Za-z_-]{5,}$' };
+const reminderContentProperties = {
+  title: { type: ['string', 'null'], maxLength: 200, description: 'What the notification says. Null shows the task title; a standalone reminder needs one.' },
+  notes: { type: ['string', 'null'], maxLength: 2000 },
+};
+const reminderTimingProperties = {
+  trigger: { oneOf: [
+    { type: 'object', additionalProperties: false, properties: { kind: { const: 'at' }, at: { type: 'string', format: 'date-time', description: 'Fixed instant with offset or Z; normalized to minute UTC.' } }, required: ['kind', 'at'] },
+    { type: 'object', additionalProperties: false, description: 'Relative to one of the task\'s dates; it moves when the date moves and waits while the date is unset. target is the due date; availability and deadline include inherited ones from parent tasks.', properties: {
+      kind: { const: 'task_date' }, role: { enum: ['available_from', 'target', 'deadline'] },
+      offset: { oneOf: [
+        { type: 'object', additionalProperties: false, properties: { kind: { const: 'elapsed_minutes' }, minutes: { type: 'integer', minimum: -525600, maximum: 525600, description: 'Minutes from the date boundary; negative is before. A bare date\'s boundary is the start of the day for availability and the end of the day for target and deadline.' } }, required: ['kind', 'minutes'] },
+        { type: 'object', additionalProperties: false, properties: { kind: { const: 'calendar_days' }, days: { type: 'integer', minimum: -3660, maximum: 3660 }, localTime: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'HH:MM on the shifted local date, in the date\'s zone (the planning zone for an all-day target).' } }, required: ['kind', 'days', 'localTime'] },
+      ] },
+    }, required: ['kind', 'role', 'offset'] },
+  ] },
+  pastDue: { enum: ['send_now', 'inbox_only', 'skip'], description: 'What happens if the time has already passed when the reminder is armed: notify now, only list it in the inbox, or skip that firing.' },
+  expiresAfterMinutes: { type: 'integer', minimum: 1, maximum: 10080, description: 'How long after the due time an undelivered firing may still be sent; then it is recorded as missed. Default 1440.' },
+};
+const reminderSchemas = [
+  { type: 'object', additionalProperties: false, description: 'Creates a reminder. It is never made implicitly. With taskId null it is standalone and needs a title and an "at" trigger.', properties: {
+    kind: { const: 'reminder.create' }, id: reminderId, clientRef: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$' },
+    expectedRevision: { type: 'null' }, expectedStructuralRevision: revisionSchema,
+    values: { type: 'object', additionalProperties: false, properties: { ...reminderContentProperties, ...reminderTimingProperties,
+      taskId: { type: ['string', 'null'], pattern: '^t_[0-9A-Za-z_-]{5,}$' } }, required: ['title', 'notes', 'taskId', 'trigger', 'pastDue'] },
+  }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'values'] },
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'reminder.content.set' }, id: reminderId, expectedRevision: revisionSchema,
+    values: { type: 'object', additionalProperties: false, properties: reminderContentProperties, required: ['title', 'notes'] } },
+    required: ['kind', 'id', 'expectedRevision', 'values'] },
+  { type: 'object', additionalProperties: false, description: 'Replaces when it fires. Clears any snooze; an acknowledged reminder becomes active again.', properties: { kind: { const: 'reminder.trigger.set' }, id: reminderId, expectedRevision: revisionSchema,
+    values: { type: 'object', additionalProperties: false, properties: reminderTimingProperties, required: ['trigger', 'pastDue'] } },
+    required: ['kind', 'id', 'expectedRevision', 'values'] },
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'reminder.status.set' }, id: reminderId, expectedRevision: revisionSchema,
+    status: { enum: ['active', 'paused', 'cancelled'], description: 'paused holds it, active resumes it (also re-arms an acknowledged one), cancelled is final.' } },
+    required: ['kind', 'id', 'expectedRevision', 'status'] },
+  { type: 'object', additionalProperties: false, description: 'Delays the current firing of an active reminder. If its date moves, the snooze no longer applies.', properties: { kind: { const: 'reminder.snooze' }, id: reminderId, expectedRevision: revisionSchema,
+    until: { type: 'string', format: 'date-time', description: 'Instant after the reminder is currently due (a snooze only delays); normalized to minute UTC.' } },
+    required: ['kind', 'id', 'expectedRevision', 'until'] },
+  { type: 'object', additionalProperties: false, description: 'Marks an active reminder as seen and done; it will not fire again unless its trigger changes or it is set active.', properties: { kind: { const: 'reminder.acknowledge' }, id: reminderId, expectedRevision: revisionSchema },
+    required: ['kind', 'id', 'expectedRevision'] },
+];
 const linkSchemas = ['link.add', 'link.remove'].map(kind => ({
   type: 'object', additionalProperties: false, properties: {
     kind: { const: kind }, from: { type: 'string', pattern: '^t_[0-9A-Za-z_-]{5,}$' }, to: { type: 'string', pattern: '^t_[0-9A-Za-z_-]{5,}$' },
@@ -156,7 +197,7 @@ const preferenceSchema = {
   }, required: ['kind', 'key', 'value', 'expectedRevision'],
 };
 const commandEnvelope = { ...envelope, properties: { ...envelope.properties,
-  commands: { ...envelope.properties.commands, items: { oneOf: [envelope.properties.commands.items, preferenceSchema, creationCommandSchema('task'), creationCommandSchema('project'), ...dutySchemas, contentCommandSchema('task'), contentCommandSchema('project'), ...stateSchemas, completionSchema, ...taskFieldSchemas, ...linkSchemas, ...deleteSchemas] } },
+  commands: { ...envelope.properties.commands, items: { oneOf: [envelope.properties.commands.items, preferenceSchema, creationCommandSchema('task'), creationCommandSchema('project'), ...dutySchemas, ...reminderSchemas, contentCommandSchema('task'), contentCommandSchema('project'), ...stateSchemas, completionSchema, ...taskFieldSchemas, ...linkSchemas, ...deleteSchemas] } },
 } };
 const looseIntentSchema = {
   type: 'object', additionalProperties: false,
@@ -196,7 +237,7 @@ export const COMMAND_TOOLS = [
   } },
   { name: 'get_entity_version', description: 'Read a task/project/duty/link revision and workspace structural revision in one snapshot. version=null means never recorded; deletedAt marks a retained tombstone. This is a version lookup, not a full data snapshot or delta sync.', inputSchema: {
     type: 'object', oneOf: [
-      ...['task', 'project', 'duty'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' } }, required: ['entity', 'id'] })),
+      ...['task', 'project', 'duty', 'reminder'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' } }, required: ['entity', 'id'] })),
       { type: 'object', additionalProperties: false, properties: { entity: { const: 'link' }, from: { type: 'string' }, to: { type: 'string' }, linkType: { enum: ['blocks', 'related'] } }, required: ['entity', 'from', 'to', 'linkType'] },
     ],
   } },

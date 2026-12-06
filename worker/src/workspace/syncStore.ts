@@ -15,6 +15,7 @@ const SOURCES = [
   ['project', 'projects', 'id', 'id title notes kickoff_note status created_at updated_at'],
   ['link', 'task_links', 'json_array(from_task_id,to_task_id,link_type)', 'from_task_id to_task_id link_type'],
   ['duty', 'duties', 'id', 'id title notes kickoff_note task_type project_id rrule dtstart timezone status catch_up last_spawned_at next_occurrence_at created_at updated_at'],
+  ['reminder', 'reminders', 'id', 'id title notes task_id trigger_json status past_due expires_after_minutes snoozed_until snoozed_fire_at created_at updated_at'],
   ['preference', 'user_preferences', 'key', 'key value'],
   ['action_log', 'action_log', 'CAST(id AS TEXT)', 'id tool_name task_id duty_id title detail created_at'],
   ['command_audit', 'command_audit', 'command_id', 'command_id actor reason changes_json created_at'],

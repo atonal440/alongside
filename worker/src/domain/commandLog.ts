@@ -24,9 +24,10 @@ export function titlesFrom(result: ChangesResult): Titles {
   return titles;
 }
 
-/** Task IDs named by link commands whose titles the result may not hold. */
-export function linkEndpoints(input: CommandEnvelope): string[] {
-  return input.commands.flatMap(command => command.kind === 'link.add' || command.kind === 'link.remove' ? [command.from, command.to] : []);
+/** Task IDs named by link commands, or owning a reminder, whose titles the result may not hold. */
+export function linkEndpoints(input: CommandEnvelope, result?: ChangesResult): string[] {
+  const reminderTasks = (result?.changes ?? []).flatMap(change => change.entity === 'reminder' && change.after.row.task_id !== null ? [change.after.row.task_id] : []);
+  return [...input.commands.flatMap(command => command.kind === 'link.add' || command.kind === 'link.remove' ? [command.from, command.to] : []), ...reminderTasks];
 }
 
 function draft(command: Command, result: ChangesResult, titles: Titles, extraTaskTitles: Map<string, string>): ToolLogDraft | null {
@@ -52,6 +53,13 @@ function draft(command: Command, result: ChangesResult, titles: Titles, extraTas
     case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': case 'project.delete': return project(command.id);
     case 'duty.create': case 'duty.content.set': return { tool_name: command.kind, task_id: null, title: titles.duty.get(command.id) ?? command.id, detail: null };
     case 'duty.status.set': return { tool_name: command.kind, task_id: null, title: titles.duty.get(command.id) ?? command.id, detail: command.status };
+    case 'reminder.create': case 'reminder.content.set': case 'reminder.trigger.set': case 'reminder.status.set': case 'reminder.snooze': case 'reminder.acknowledge': {
+      const change = result.changes.find(candidate => candidate.entity === 'reminder' && candidate.id === command.id);
+      const row = change?.entity === 'reminder' ? change.after.row : null;
+      const taskId = row?.task_id ?? null;
+      const detail = command.kind === 'reminder.status.set' ? command.status : command.kind === 'reminder.snooze' ? `until ${command.until}` : null;
+      return { tool_name: command.kind, task_id: taskId, title: row?.title ?? (taskId === null ? command.id : taskTitle(taskId)), detail };
+    }
     case 'link.add': case 'link.remove':
       return { tool_name: command.kind, task_id: null, title: `${taskTitle(command.from)} → ${taskTitle(command.to)}`, detail: command.linkType };
   }

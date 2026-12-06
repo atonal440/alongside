@@ -74,8 +74,8 @@ safely write after a future contract change. CORS preflight allows the header.
 
 `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` have their own, stricter gate because a
 feed page the client cannot parse fails every pull, and stays stuck until the client is replaced. Protocol 3
-is the first to parse command-kind names in `action_log.tool_name`, protocol 4 adds `task.dates.set`, protocol 5 adds `task.parent.set`, and protocol 6 adds `duty.*`, so a request announcing
-`pwa/<n>` with `n` below `minimumSyncRead` (6) gets the same 426 body, **whether or not it carries
+is the first to parse command-kind names in `action_log.tool_name`, protocol 4 adds `task.dates.set`, protocol 5 adds `task.parent.set`, protocol 6 adds `duty.*`, protocol 7 adds `task.due.set`, and protocol 8 adds reminder rows and `reminder.*`, so a request announcing
+`pwa/<n>` with `n` below `minimumSyncRead` (8) gets the same 426 body, **whether or not it carries
 `Origin`** (browsers omit `Origin` on same-origin GETs, so an Origin check alone would let an old
 tab through if the PWA and API ever share an origin). A browser that announces nothing is treated as an
 old build only when it sends `Origin`. Scripts that announce nothing and send no `Origin`, and clients
@@ -191,6 +191,9 @@ validation and atomic capacity. Supported families:
 
 - `planning.set` for workspace settings, and `preference.set` for user preferences.
 - `duty.create`, `duty.content.set`, and `duty.status.set` for recurring series (standalone).
+- `reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`,
+  `reminder.snooze` and `reminder.acknowledge` (standalone; Durable Object backend only, see
+  [reminders](worker/reminders.md)).
 - `task.create`/`project.create` with stable caller IDs and structural guards;
   see [reliable creation](shared/reliable-creation.md).
 - `task.content.set`/`project.content.set` for conversational text;
@@ -280,7 +283,7 @@ Portable preference values restore through this same command endpoint with
 
 ## V2 entity version lookup
 
-`POST /api/v2/entity-version` accepts `{entity: "task"|"project"|"duty", id}`
+`POST /api/v2/entity-version` accepts `{entity: "task"|"project"|"duty"|"reminder", id}`
 or `{entity: "link", from, to, linkType: "blocks"|"related"}`. Inputs are
 strict, IDs use their corresponding prefixes, and query parameters are rejected.
 Returns `{contractVersion: 2, key, structuralRevision, version}` from one SQL
@@ -293,7 +296,7 @@ legacy compatibility and the transition to guarded task commands.
 
 ## V2 coherent entity read
 
-`POST /api/v2/entity` accepts a strict `{entity: "task"|"project"|"duty", id}` key and
+`POST /api/v2/entity` accepts a strict `{entity: "task"|"project"|"duty"|"reminder", id}` key and
 rejects query parameters. Returns `{contractVersion: 2, entity, id, row,
 version, structuralRevision}` from one SQL statement. Missing/deleted rows are
 null; versions distinguish no history from tombstones. The row's ID and
@@ -327,7 +330,7 @@ See [fixed-watermark delta pulls](shared/workspace-sync.md#fixed-watermark-delta
 ### Version 2 workspace export
 
 `GET /api/v2/export` accepts no query parameters and returns a portable document
-with `version:2`, `exported_at`, tasks/projects/links/duties, preference rows,
+with `version:2`, `exported_at`, tasks/projects/links/duties/reminders, preference rows,
 planning values and action/command provenance. One coherent snapshot supplies
 all families. Credentials, replay receipts, sync metadata, revisions and tombstones
 are excluded. See [workspace portability](shared/workspace-portability.md) for

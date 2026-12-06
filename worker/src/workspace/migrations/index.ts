@@ -6,6 +6,7 @@ export const WORKSPACE_TABLES = [
   'duties',
   'tasks',
   'task_links',
+  'reminders',
   'user_preferences',
   'action_log',
   'planning_settings',
@@ -22,6 +23,9 @@ export const WORKSPACE_TABLES = [
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
+/** Tables that also exist in D1. Reminders are Durable Object only, so a D1 dump reads them as empty. */
+export const D1_WORKSPACE_TABLES = WORKSPACE_TABLES.filter(table => table !== 'reminders');
+
 /** Workspace tables in reverse FK dependency order for trigger-free wipes. */
 export const WORKSPACE_TABLES_REVERSE = [...WORKSPACE_TABLES].reverse() as readonly WorkspaceTableName[];
 
@@ -33,6 +37,8 @@ const LINK_ROW_JSON =
   "json_object('from_task_id',from_task_id,'to_task_id',to_task_id,'link_type',link_type)";
 const DUTY_ROW_JSON =
   "json_object('id',id,'title',title,'notes',notes,'kickoff_note',kickoff_note,'task_type',task_type,'project_id',project_id,'rrule',rrule,'dtstart',dtstart,'timezone',timezone,'status',status,'catch_up',catch_up,'last_spawned_at',last_spawned_at,'next_occurrence_at',next_occurrence_at,'created_at',created_at,'updated_at',updated_at)";
+const REMINDER_ROW_JSON =
+  "json_object('id',id,'title',title,'notes',notes,'task_id',task_id,'trigger_json',trigger_json,'status',status,'past_due',past_due,'expires_after_minutes',expires_after_minutes,'snoozed_until',snoozed_until,'snoozed_fire_at',snoozed_fire_at,'created_at',created_at,'updated_at',updated_at)";
 const PREF_ROW_JSON = "json_object('key',key,'value',value)";
 const LOG_ROW_JSON =
   "json_object('id',id,'tool_name',tool_name,'task_id',task_id,'duty_id',duty_id,'title',title,'detail',detail,'created_at',created_at)";
@@ -40,6 +46,55 @@ const AUDIT_ROW_JSON =
   "json_object('command_id',command_id,'actor',actor,'reason',reason,'changes_json',changes_json,'created_at',created_at)";
 const PLANNING_ROW_JSON =
   "json_object('id',id,'timezone',timezone,'buffer_minutes',buffer_minutes,'revision',revision,'created_at',created_at,'updated_at',updated_at,'working_hours',json((SELECT COALESCE(json_group_array(json_object('weekday',weekday,'start_time',start_time,'end_time',end_time)),'[]') FROM (SELECT weekday,start_time,end_time FROM planning_working_hours WHERE settings_id=1 ORDER BY weekday,start_time))))";
+
+/** Entities with a revision in entity_versions. Migration 002 added 'reminder'. */
+const VERSIONED_ENTITIES = "'task','project','link','duty','reminder'";
+const SYNC_ENTITIES = "'task','project','link','duty','reminder','preference','planning_settings','action_log','command_audit'";
+
+function entityVersionsTable(name: string): string {
+  return `CREATE TABLE IF NOT EXISTS ${name} (
+    entity TEXT NOT NULL CHECK (entity IN (${VERSIONED_ENTITIES})),
+    entity_key TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
+    deleted_at TEXT,
+    PRIMARY KEY (entity, entity_key)
+  )`;
+}
+
+function syncFeedTable(name: string): string {
+  return `CREATE TABLE IF NOT EXISTS ${name} (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(seq) = 'integer' AND seq BETWEEN 1 AND 9007199254740991),
+    epoch INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch BETWEEN 0 AND 9007199254740991),
+    entity TEXT NOT NULL CHECK (entity IN (${SYNC_ENTITIES})),
+    entity_key TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
+    operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
+    row_json TEXT NOT NULL CHECK (json_valid(row_json)),
+    deleted_at TEXT,
+    recorded_at TEXT NOT NULL
+  )`;
+}
+
+/**
+ * Reminders (docs/worker/reminders.md). task_id has no foreign key: a reminder outlives a
+ * deleted task and waits as task_missing. trigger_json is canonical ReminderTrigger JSON.
+ */
+const REMINDERS_TABLE = `CREATE TABLE IF NOT EXISTS reminders (
+    id                    TEXT PRIMARY KEY CHECK (id GLOB 'r_*'),
+    title                 TEXT,
+    notes                 TEXT,
+    task_id               TEXT,
+    trigger_json          TEXT NOT NULL CHECK (json_valid(trigger_json) AND json_type(trigger_json) = 'object'),
+    status                TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','acknowledged','cancelled')),
+    past_due              TEXT NOT NULL CHECK (past_due IN ('send_now','inbox_only','skip')),
+    expires_after_minutes INTEGER NOT NULL DEFAULT 1440 CHECK (typeof(expires_after_minutes) = 'integer' AND expires_after_minutes BETWEEN 1 AND 10080),
+    snoozed_until         TEXT,
+    snoozed_fire_at       TEXT,
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL,
+    CHECK ((snoozed_until IS NULL) = (snoozed_fire_at IS NULL)),
+    CHECK (task_id IS NOT NULL OR (title IS NOT NULL AND json_extract(trigger_json,'$.kind') = 'at'))
+  )`;
 
 export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS projects (
@@ -104,6 +159,8 @@ export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
     link_type    TEXT NOT NULL,
     PRIMARY KEY (from_task_id, to_task_id, link_type)
   )`,
+  REMINDERS_TABLE,
+  `CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)`,
   `CREATE TABLE IF NOT EXISTS user_preferences (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -162,13 +219,7 @@ export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
     structural_revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(structural_revision) = 'integer' AND structural_revision BETWEEN 0 AND 9007199254740991)
   )`,
   `INSERT OR IGNORE INTO workspace_versions (id, structural_revision) VALUES (1, 0)`,
-  `CREATE TABLE IF NOT EXISTS entity_versions (
-    entity TEXT NOT NULL CHECK (entity IN ('task','project','link','duty')),
-    entity_key TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
-    deleted_at TEXT,
-    PRIMARY KEY (entity, entity_key)
-  )`,
+  entityVersionsTable('entity_versions'),
   `CREATE TABLE IF NOT EXISTS sync_metadata (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     epoch INTEGER NOT NULL DEFAULT 0 CHECK (typeof(epoch) = 'integer' AND epoch BETWEEN 0 AND 9007199254740991),
@@ -183,21 +234,11 @@ export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
     deleted_at TEXT,
     PRIMARY KEY(entity,entity_key)
   )`,
-  `CREATE TABLE IF NOT EXISTS sync_feed (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(seq) = 'integer' AND seq BETWEEN 1 AND 9007199254740991),
-    epoch INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch BETWEEN 0 AND 9007199254740991),
-    entity TEXT NOT NULL CHECK (entity IN ('task','project','link','duty','preference','planning_settings','action_log','command_audit')),
-    entity_key TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
-    operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
-    row_json TEXT NOT NULL CHECK (json_valid(row_json)),
-    deleted_at TEXT,
-    recorded_at TEXT NOT NULL
-  )`,
+  syncFeedTable('sync_feed'),
   `CREATE INDEX IF NOT EXISTS sync_feed_entity ON sync_feed(entity,entity_key,seq)`,
 ];
 
-function entityVersionTriggers(table: string, entity: 'task' | 'project' | 'duty'): string[] {
+function entityVersionTriggers(table: string, entity: 'task' | 'project' | 'duty' | 'reminder'): string[] {
   return [
     `CREATE TRIGGER IF NOT EXISTS ${table}_immutable_identity BEFORE UPDATE ON ${table}
      WHEN OLD.id IS NOT NEW.id
@@ -330,6 +371,7 @@ export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
      UPDATE workspace_versions SET structural_revision=structural_revision+1 WHERE id=1;
    END`,
   ...entityVersionTriggers('duties', 'duty'),
+  ...entityVersionTriggers('reminders', 'reminder'),
   `CREATE TRIGGER IF NOT EXISTS sync_feed_capacity BEFORE INSERT ON sync_feed
    BEGIN
      SELECT RAISE(ABORT,'Sync sequence exhausted or metadata missing.')
@@ -368,6 +410,7 @@ export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
   ...syncEntityTriggers('entity_versions', 'project', 'projects', 'id', PROJECT_ROW_JSON),
   ...syncEntityTriggers('entity_versions', 'link', 'task_links', 'json_array(from_task_id,to_task_id,link_type)', LINK_ROW_JSON),
   ...syncEntityTriggers('entity_versions', 'duty', 'duties', 'id', DUTY_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'reminder', 'reminders', 'id', REMINDER_ROW_JSON),
   ...syncEntityTriggers('sync_aux_versions', 'preference', 'user_preferences', 'key', PREF_ROW_JSON),
   ...syncEntityTriggers('sync_aux_versions', 'action_log', 'action_log', 'CAST(id AS TEXT)', LOG_ROW_JSON),
   ...syncEntityTriggers('sync_aux_versions', 'command_audit', 'command_audit', 'command_id', AUDIT_ROW_JSON),
@@ -405,11 +448,37 @@ export interface WorkspaceMigration {
   statements: readonly string[];
 }
 
+/**
+ * 002 adds reminders. SQLite cannot widen a CHECK in place, so entity_versions and sync_feed
+ * are rebuilt with 'reminder' allowed, keeping every row and the feed's AUTOINCREMENT counter
+ * (the rename carries its sqlite_sequence row). Triggers are dropped first and recreated from
+ * the current set. On a database created after this change, 001 already made the new shapes
+ * and this rebuild copies them unchanged.
+ */
+const REMINDERS_MIGRATION: readonly string[] = [
+  ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  entityVersionsTable('entity_versions_002'),
+  'INSERT INTO entity_versions_002(entity,entity_key,revision,deleted_at) SELECT entity,entity_key,revision,deleted_at FROM entity_versions',
+  'DROP TABLE entity_versions',
+  'ALTER TABLE entity_versions_002 RENAME TO entity_versions',
+  syncFeedTable('sync_feed_002'),
+  'INSERT INTO sync_feed_002(seq,epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at) SELECT seq,epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at FROM sync_feed',
+  "UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='sync_feed'),0)) WHERE name='sync_feed_002'",
+  "INSERT INTO sqlite_sequence(name,seq) SELECT 'sync_feed_002',seq FROM sqlite_sequence WHERE name='sync_feed' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='sync_feed_002')",
+  'DROP TABLE sync_feed',
+  'ALTER TABLE sync_feed_002 RENAME TO sync_feed',
+  'CREATE INDEX IF NOT EXISTS sync_feed_entity ON sync_feed(entity,entity_key,seq)',
+  REMINDERS_TABLE,
+  'CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)',
+  ...WORKSPACE_TRIGGER_STATEMENTS,
+];
+
 export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   {
     id: '001_workspace_baseline',
     statements: [...WORKSPACE_TABLE_STATEMENTS, ...WORKSPACE_TRIGGER_STATEMENTS],
   },
+  { id: '002_reminders', statements: REMINDERS_MIGRATION },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

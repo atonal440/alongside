@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import type { InferOutput } from 'valibot';
-import type { Duty, Project, Task, TaskLink } from '../types';
+import type { Duty, Project, Reminder, Task, TaskLink } from '../types';
+import { REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, REMINDER_STATUSES, ReminderTriggerTextSchema } from '../reminders';
 import type { Result } from '../result';
 import { TemporalPointTextSchema } from '../temporal';
 import {
@@ -8,6 +9,7 @@ import {
   DeferKindSchema,
   DueDateTimeSchema,
   DutyIdSchema,
+  ReminderIdSchema,
   MinuteInstantSchema,
   SeriesRruleSchema,
   TimezoneSchema,
@@ -143,6 +145,23 @@ export const DutyRowSchema = v.strictObject({
   created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
 });
 export type ParsedDutyRow = InferOutput<typeof DutyRowSchema>;
+export const REMINDER_TITLE_MAX = 200;
+export const REMINDER_NOTES_MAX = 2_000;
+/**
+ * A reminder. A null title shows the task's title. task_id may name a task that no longer
+ * exists (the reminder then waits as task_missing), so sync does not treat it as a live reference.
+ */
+export const ReminderRowSchema = v.pipe(v.strictObject({
+  id: ReminderIdSchema, title: v.nullable(rowTitleSchema(REMINDER_TITLE_MAX)),
+  notes: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)), task_id: v.nullable(TaskIdSchema),
+  trigger_json: ReminderTriggerTextSchema, status: v.picklist(REMINDER_STATUSES), past_due: v.picklist(REMINDER_PAST_DUE),
+  expires_after_minutes: v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(REMINDER_MAX_EXPIRY_MINUTES)),
+  snoozed_until: v.nullable(MinuteInstantSchema), snoozed_fire_at: v.nullable(MinuteInstantSchema),
+  created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
+}), v.check(row => row.task_id !== null || (row.title !== null && JSON.parse(row.trigger_json).kind === 'at'),
+  'A standalone reminder needs a title and a fixed time.'),
+v.check(row => (row.snoozed_until === null) === (row.snoozed_fire_at === null), 'A snooze names both its time and the firing it delays.'));
+export type ParsedReminderRow = InferOutput<typeof ReminderRowSchema>;
 export type ParsedTaskRow = InferOutput<typeof TaskRowSchema>;
 export type ParsedProjectRow = InferOutput<typeof ProjectRowSchema>;
 export type ParsedTaskLinkRow = InferOutput<typeof TaskLinkRowSchema>;
@@ -153,6 +172,7 @@ type Expect<T extends true> = T;
 export type AssertTaskRowAssignable = Expect<ParsedTaskRow extends Task ? true : false>;
 export type AssertProjectRowAssignable = Expect<ParsedProjectRow extends Project ? true : false>;
 export type AssertDutyRowAssignable = Expect<ParsedDutyRow extends Duty ? true : false>;
+export type AssertReminderRowAssignable = Expect<ParsedReminderRow extends Reminder ? true : false>;
 export type AssertTaskLinkRowAssignable = Expect<ParsedTaskLinkRow extends TaskLink ? true : false>;
 
 export function parseTaskRow(input: unknown): Result<ParsedTaskRow, ValidationError[]> {

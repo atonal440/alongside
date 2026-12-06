@@ -16,7 +16,9 @@ import {
 } from '@shared/wire/versions';
 import { CommandError, type PreferenceState } from '../domain/commands';
 import type { ChildState } from '../domain/commands';
-import { DUTY_COLUMNS, PROJECT_COLUMNS, TASK_COLUMNS } from '../storage/entity';
+import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from '../storage/entity';
+import type { Task } from '@shared/types';
+import type { Timezone } from '@shared/parse';
 import type { DeleteContext } from '../storage/deletion';
 import type { LinkPlanningContext } from '../storage/link';
 import type { SqlDriver } from './sqlDriver';
@@ -40,8 +42,8 @@ export function readEntityVersionSync(driver: SqlDriver, key: EntityKey): Entity
 }
 
 export function readEntitySnapshotSync(driver: SqlDriver, key: EntityReadKey): EntitySnapshot {
-  const table = key.entity === 'task' ? 'tasks' : key.entity === 'duty' ? 'duties' : 'projects';
-  const columns = key.entity === 'task' ? TASK_COLUMNS : key.entity === 'duty' ? DUTY_COLUMNS : PROJECT_COLUMNS;
+  const table = key.entity === 'task' ? 'tasks' : key.entity === 'duty' ? 'duties' : key.entity === 'reminder' ? 'reminders' : 'projects';
+  const columns = key.entity === 'task' ? TASK_COLUMNS : key.entity === 'duty' ? DUTY_COLUMNS : key.entity === 'reminder' ? REMINDER_COLUMNS : PROJECT_COLUMNS;
   const json = columns.map(column => `'${column}', ${column}`).join(',');
   const stored = driver.first<{
     structural_revision: number;
@@ -324,4 +326,21 @@ export function validateBatchGraphSync(
     });
   }
   if (row.has_cycle !== 0) throw new Error('Invalid final graph result.');
+}
+
+/**
+ * What a reminder's firing time depends on: its task and that task's ancestors (for inherited
+ * availability and deadlines), and the planning zone (for all-day targets).
+ */
+export function readReminderContextSync(driver: SqlDriver, taskId: string | null): { tasks: Task[]; planningZone: Timezone | null } {
+  const tasks: Task[] = [];
+  const seen = new Set<string>();
+  for (let next = taskId; next !== null && !seen.has(next) && tasks.length <= 33;) {
+    seen.add(next);
+    const snapshot = readEntitySnapshotSync(driver, { entity: 'task', id: next as never });
+    if (snapshot.entity !== 'task' || snapshot.row === null) break;
+    tasks.push(snapshot.row);
+    next = snapshot.row.parent_id;
+  }
+  return { tasks, planningZone: readPlanningSettingsSync(driver)?.timezone ?? null };
 }

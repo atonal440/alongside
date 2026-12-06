@@ -1,9 +1,9 @@
 import * as v from 'valibot';
 import { hierarchyProblems } from '../hierarchy';
-import { CommandIdSchema, DutyIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
+import { CommandIdSchema, DutyIdSchema, ReminderIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
   ProjectIdSchema, RevisionSchema, TaskIdSchema, TimezoneSchema, ActionNameSchema, boundedStringSchema, parseSchema } from '../parse';
-import { DutyRowSchema, ProjectRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
-export { DutyRowSchema };
+import { DutyRowSchema, ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
+export { DutyRowSchema, ReminderRowSchema };
 import { PlanningSettingsSchema, WorkingHoursSchema } from './planning';
 import { ChangeDiffSchema } from './commands';
 import { SyncCursorSchema } from './syncCursor';
@@ -55,6 +55,7 @@ export const SyncEntitySchema = v.pipe(v.variant('entity', [
   v.strictObject({ ...version, entity: v.literal('project'), key: ProjectIdSchema, row: v.nullable(ProjectRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('link'), key: linkKey, row: v.nullable(TaskLinkRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('duty'), key: DutyIdSchema, row: v.nullable(DutyRowSchema) }),
+  v.strictObject({ ...version, entity: v.literal('reminder'), key: ReminderIdSchema, row: v.nullable(ReminderRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('preference'), key: v.picklist(['sort_by', 'urgency_visibility', 'kickoff_nudge', 'session_log', 'interruption_style', 'planning_prompt', 'last_session_at']), row: v.nullable(PreferenceRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('planning_settings'), key: v.literal('workspace'), row: v.nullable(SyncPlanningRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('action_log'), key: logKey, row: v.nullable(SyncActionLogRowSchema) }),
@@ -63,7 +64,7 @@ export const SyncEntitySchema = v.pipe(v.variant('entity', [
   if (value.row === null) return value.deletedAt !== null;
   if (value.deletedAt !== null) return false;
   switch (value.entity) {
-    case 'task': case 'project': case 'duty': return value.row.id === value.key;
+    case 'task': case 'project': case 'duty': case 'reminder': return value.row.id === value.key;
     case 'link': return JSON.stringify([value.row.from_task_id, value.row.to_task_id, value.row.link_type]) === value.key;
     case 'preference': return value.row.key === value.key;
     case 'action_log': return String(value.row.id) === value.key;
@@ -74,7 +75,8 @@ export const SyncEntitySchema = v.pipe(v.variant('entity', [
 export type SyncEntity = v.InferOutput<typeof SyncEntitySchema>;
 /**
  * First live reference that does not resolve to a live entity, or null. Historical
- * logs and audit deliberately retain references to deleted task/duty IDs.
+ * logs and audit deliberately retain references to deleted task/duty IDs, and a reminder may
+ * outlive its task (it then waits as task_missing).
  */
 export function findDanglingReference(entities: Iterable<SyncEntity>): string | null {
   const images = [...entities];

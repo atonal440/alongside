@@ -133,11 +133,35 @@ export const oauthTokens = sqliteTable('oauth_tokens', {
   check('oauth_tokens_kind', sql`${t.kind} IN ('access','refresh')`),
 ]);
 
+// A reminder: a user-made alert, either standalone or on a task. Nothing creates one
+// implicitly. trigger_json is canonical ReminderTrigger JSON (shared/reminders.ts); the
+// time it fires is resolved from it and the task's current dates when read, never stored,
+// so moving a date moves the reminder. task_id has no foreign key on purpose: a reminder
+// whose task is closed or deleted goes quiet instead of blocking the task write.
+// Durable Object storage only (docs/worker/reminders.md).
+export const reminders = sqliteTable('reminders', {
+  id:                    text('id').primaryKey(),
+  title:                 text('title'),
+  notes:                 text('notes'),
+  task_id:               text('task_id'),
+  trigger_json:          text('trigger_json').notNull(),
+  status:                text('status', { enum: ['active', 'paused', 'acknowledged', 'cancelled'] }).notNull().default('active'),
+  past_due:              text('past_due', { enum: ['send_now', 'inbox_only', 'skip'] }).notNull(),
+  expires_after_minutes: integer('expires_after_minutes').notNull().default(1440),
+  snoozed_until:         text('snoozed_until'),
+  snoozed_fire_at:       text('snoozed_fire_at'),
+  created_at:            text('created_at').notNull(),
+  updated_at:            text('updated_at').notNull(),
+}, (t) => [
+  index('reminders_task_id').on(t.task_id),
+]);
+
 export type Task      = typeof tasks.$inferSelect;
 export type Project   = typeof projects.$inferSelect;
 export type TaskLink  = typeof taskLinks.$inferSelect;
 export type ActionLog = typeof actionLog.$inferSelect;
 export type Duty      = typeof duties.$inferSelect;
+export type Reminder  = typeof reminders.$inferSelect;
 
 // Empty until explicitly configured through reliable commands. This foundation
 // has read/preview APIs only; it does not silently adopt the host's timezone.

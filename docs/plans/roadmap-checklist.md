@@ -122,8 +122,9 @@ subtasks, 3c effective dates and readiness explanations.
 
 Plan: [reminders.md](reminders.md) (stages on DO alarms; supersedes the cron/lease parts of §6).
 
-- [ ] Reminder owner/trigger/offset unions, generation/snooze/expiry state.
-- [ ] Create/pause/resume/rearm/snooze/acknowledge planners with atomic effects.
+- [x] Reminder owner/trigger/offset unions, snooze/expiry state (stage 1; resolved lazily,
+  no stored generation: see `docs/worker/reminders.md`).
+- [x] Create/pause/resume/rearm/snooze/acknowledge planners with atomic effects (stage 1).
 - [ ] Persist notification intent with commands; terminal cleanup.
 - [ ] Bounded due-work scanning, leases/fencing, capped retries.
 - [ ] Scheduled handler and one-minute cron behind a readiness gate.
@@ -131,7 +132,7 @@ Plan: [reminders.md](reminders.md) (stages on DO alarms; supersedes the cron/lea
   export).
 - [ ] Reminder/inbox/delivery REST/MCP queries with honest status.
 - [ ] Quiet hours and bounded repeating policies.
-- [ ] Export intent without credentials/subscriptions/leases.
+- [x] Export intent without credentials/subscriptions/leases (stage 1: reminders only so far).
 - [ ] Concurrency/lease/retry tests.
 - [ ] Verify one real opted-in device with the app closed; record acceptance.
 

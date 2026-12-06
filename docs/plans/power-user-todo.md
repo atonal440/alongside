@@ -330,6 +330,11 @@ autonomous rearrangement happens merely because a new task was added.
 
 ## 6. Reminders, notification delivery, and snooze
 
+> Superseded in part (2026-12-06): [reminders.md](reminders.md) owns the build plan (DO alarms
+> instead of cron and leases), and [docs/worker/reminders.md](../worker/reminders.md) describes
+> what stage 1 built, including where it differs from the sketch below (the firing time is
+> resolved on read, not stored with a generation).
+
 Add reminders independent of deadlines and blocks. Support standalone reminders
 without manufacturing dummy tasks, plus multiple reminders per task/block.
 
