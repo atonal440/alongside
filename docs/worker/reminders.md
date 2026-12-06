@@ -63,6 +63,8 @@ The result is one of:
 A snooze records the `fireAt` it delayed. If the anchor then moves, the new firing does not
 match it and the snooze is ignored, which is the plan's "moving the date clears the snooze"
 without a second write.
+If the date moves back to the snoozed time while the snooze still holds, the snooze applies
+again: it is the same firing the user delayed, held no later than the time they chose.
 
 ## Commands
 
