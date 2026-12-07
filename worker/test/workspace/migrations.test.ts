@@ -11,13 +11,13 @@ import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
 import { sqliteD1 } from '../helpers/sqliteD1';
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 18 tables, 66 triggers, and singletons', () => {
+  it('is idempotent and creates all 20 tables, 66 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
 
     const applied = driver.exec<{ id: string }>('SELECT id FROM _schema_migrations ORDER BY id');
-    expect(applied.map(r => r.id)).toEqual(['001_workspace_baseline', '002_reminders', '003_reminder_firings']);
+    expect(applied.map(r => r.id)).toEqual(['001_workspace_baseline', '002_reminders', '003_reminder_firings', '004_push']);
 
     const tables = driver
       .exec<{ name: string }>(
@@ -78,7 +78,7 @@ describe('workspace SQLite migrations', () => {
     // The baseline as it stood before 002: no reminders table, no 'reminder' in the CHECK lists.
     const old = (sql: string) => sql.replace(",'reminder'", '');
     driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
-    for (const sql of WORKSPACE_TABLE_STATEMENTS) if (!/reminders|reminder_firings/.test(sql)) driver.run(old(sql));
+    for (const sql of WORKSPACE_TABLE_STATEMENTS) if (!/reminders|reminder_firings|push_/.test(sql)) driver.run(old(sql));
     for (const sql of WORKSPACE_TRIGGER_STATEMENTS) if (!/ON reminders|'reminder'/.test(sql)) driver.run(sql);
     driver.run("INSERT INTO _schema_migrations VALUES ('001_workspace_baseline', '2026-12-01T00:00:00Z')");
     expect(() => driver.run("INSERT INTO entity_versions VALUES ('reminder','r_probe1',1,NULL)")).toThrow(/CHECK/i);

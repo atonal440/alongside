@@ -6,6 +6,7 @@ import { MUTATING_MCP_TOOLS } from '../mcp';
 import type { RawWorkspaceDump } from './exportRestore';
 import { applyWorkspaceMigrations } from './migrations';
 import { captureRpcJson } from './rpc';
+import { fetchPushSender, readPushConfig } from './pushDelivery';
 import type { ReminderDispatchSummary } from './reminderDispatcher';
 import { DoSqlDriver } from './sqlDriver';
 import { WorkspaceEngine } from './WorkspaceEngine';
@@ -73,7 +74,7 @@ export class WorkspaceDO extends DurableObject<Env> {
       return;
     }
     const parts = this.engine.nextAlarmParts();
-    const nextMs = parts.duty === null ? parts.reminder : parts.reminder === null ? parts.duty : Math.min(parts.duty, parts.reminder);
+    const nextMs = this.engine.computeNextAlarmMs();
     if (nextMs === null) {
       if (existing !== null) await this.ctx.storage.deleteAlarm();
       return;
@@ -85,8 +86,10 @@ export class WorkspaceDO extends DurableObject<Env> {
     let target = Math.max(nextMs, now + 1000);
     if (options.backoffMs !== undefined && nextMs <= now) {
       target = now + options.backoffMs;
-      // A backoff for stuck work must not hold back a reminder that is due sooner.
-      if (parts.reminder !== null && parts.reminder > now) target = Math.min(target, Math.max(parts.reminder, now + 1000));
+      // A backoff for stuck work must not hold back a reminder or a push retry that is due sooner.
+      for (const sooner of [parts.reminder, parts.push]) {
+        if (sooner !== null && sooner > now) target = Math.min(target, Math.max(sooner, now + 1000));
+      }
     }
     if (existing === null || Math.abs(existing - target) > 1000) {
       await this.ctx.storage.setAlarm(target);
@@ -160,6 +163,11 @@ export class WorkspaceDO extends DurableObject<Env> {
         } catch (cause) {
           console.error('WorkspaceDO cron reminder dispatch failed', cause);
         }
+        try {
+          await this.deliverPushes();
+        } catch (cause) {
+          console.error('WorkspaceDO cron push delivery failed', cause);
+        }
       }
       await this.scheduleNextAlarm();
       return summary;
@@ -176,6 +184,57 @@ export class WorkspaceDO extends DurableObject<Env> {
 
   async rpcGetMigrationVerification(): Promise<string> {
     return captureRpcJson(() => this.engine.getMigrationVerification());
+  }
+
+  /** Send the push deliveries that are due; returns how many it settled. */
+  private async deliverPushes(): Promise<number> {
+    const summary = await this.engine.deliverDuePushes(readPushConfig(this.env), fetchPushSender);
+    const settled = summary.sent + summary.gone + summary.failed + summary.expired + summary.skipped;
+    if (settled + summary.retrying > 0) {
+      console.log(`push: ${summary.sent} sent, ${summary.retrying} retrying, ${summary.gone} gone, ${summary.failed} failed, ${summary.expired} expired, ${summary.skipped} skipped`);
+    }
+    return settled;
+  }
+
+  async rpcPushSubscribe(inputJson: string): Promise<string> {
+    return captureRpcJson(() => {
+      const input = JSON.parse(inputJson) as Parameters<WorkspaceEngine['upsertPushSubscription']>[0];
+      const row = this.engine.upsertPushSubscription(input);
+      return { id: row.id, label: row.label, created_at: row.created_at };
+    });
+  }
+
+  async rpcPushUnsubscribe(endpoint: string): Promise<string> {
+    return captureRpcJson(() => ({ removed: this.engine.disablePushSubscription(endpoint, 'unsubscribed') }));
+  }
+
+  async rpcPushSubscriptions(): Promise<string> {
+    return captureRpcJson(() => ({
+      subscriptions: this.engine.listPushSubscriptions().map(({ endpoint, p256dh: _p, auth: _a, ...rest }) => ({ ...rest, endpoint_host: new URL(endpoint).host })),
+    }));
+  }
+
+  async rpcPushStatus(endpoint: string): Promise<string> {
+    return captureRpcJson(() => {
+      const row = this.engine.listPushSubscriptions().find(subscription => subscription.endpoint === endpoint);
+      return { enrolled: row !== undefined && row.disabled_at === null, disabled_reason: row?.disabled_reason ?? null };
+    });
+  }
+
+  async rpcPushTest(endpoint: string): Promise<string> {
+    return captureRpcJson(async () => {
+      const config = readPushConfig(this.env);
+      if (config === null) return { result: 'failed', status: null, error: 'Push is not configured on the server.' };
+      return this.engine.sendTestPush(config, fetchPushSender, endpoint);
+    });
+  }
+
+  async rpcPushAction(firingId: number, action: 'done' | 'snooze'): Promise<string> {
+    return captureRpcJson(async () => {
+      const result = await this.engine.runPushAction(firingId, action);
+      await this.scheduleNextAlarm();
+      return result;
+    });
   }
 
   override async alarm(): Promise<void> {
@@ -201,6 +260,12 @@ export class WorkspaceDO extends DurableObject<Env> {
     } catch (cause) {
       failed = true;
       console.error('WorkspaceDO alarm reminder dispatch failed', cause);
+    }
+    try {
+      if (await this.deliverPushes() > 0) madeProgress = true;
+    } catch (cause) {
+      failed = true;
+      console.error('WorkspaceDO alarm push delivery failed', cause);
     } finally {
       const nextMs = this.engine.computeNextAlarmMs();
       if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {

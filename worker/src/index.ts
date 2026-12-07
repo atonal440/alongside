@@ -13,6 +13,7 @@ import { D1WorkspaceBackend } from './workspace/d1Backend';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
 import { handleMigrateD1ToDo } from './workspace/migrateD1ToDo';
 import { WorkspaceDO } from './workspace/WorkspaceDO';
+import { handlePushActionRequest, handlePushRequest, isPushPath } from './push';
 import { handleQuickAddInterpret, QuickAddQuotaDO, type QuickAddAi } from './quickAdd';
 
 export { WorkspaceDO, QuickAddQuotaDO };
@@ -30,6 +31,10 @@ export interface Env {
   QUICK_ADD_QUOTA?: DurableObjectNamespace<QuickAddQuotaDO>;
   /** Interpretations per UTC day; defaults to 300. */
   QUICK_ADD_DAILY_LIMIT?: string;
+  /** Web Push VAPID private key, a P-256 JWK as JSON (secret; `npm run push:keys`). */
+  VAPID_PRIVATE_KEY?: string;
+  /** Web Push contact, `mailto:` or `https:` (`npm run push:keys`). */
+  VAPID_SUBJECT?: string;
 }
 
 function maintenanceReadOnlyResponse(): Response {
@@ -72,6 +77,13 @@ export default {
     // OAuth routes bypass auth (they ARE the auth flow)
     const oauthResponse = await handleOAuthRequest(request, url, env);
     if (oauthResponse) return oauthResponse;
+
+    // Notification buttons post from the service worker with a per-notification token, not a bearer token.
+    const pushAction = await handlePushActionRequest(request, url, env);
+    if (pushAction) {
+      pushAction.headers.set('Access-Control-Allow-Origin', '*');
+      return pushAction;
+    }
 
     // Dev harness for testing MCP App widget locally
     if (url.pathname === '/dev/app') {
@@ -137,6 +149,8 @@ export default {
       }
     } else if (url.pathname === '/api/v2/quick-add/interpret') {
       response = await handleQuickAddInterpret(request, env);
+    } else if (isPushPath(url.pathname)) {
+      response = (await handlePushRequest(request, url, env, isOwner))!;
     } else {
       const storageBackend = resolveStorageBackend(env);
       const backend: WorkspaceBackend =

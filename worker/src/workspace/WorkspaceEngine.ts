@@ -24,7 +24,9 @@ import { exportWorkspaceSync, getMigrationVerificationSync, importRawD1DumpSync,
 import { applyPlanSync } from './planExecutor';
 import { dispatchDueRemindersSync, listReminderFiringsSync, nextReminderDueMs, type ReminderDispatchSummary, type ReminderFiring } from './reminderDispatcher';
 import { getActionLogSync, getAllPreferencesSync, getProjectSync, getTaskLinksSync, getTaskSync, listAllLinksSync, listAllTasksSync, listCommandAuditSync, listDutiesSync, listDutyInstancesSync, listRemindersSync, listFocusedTasksSync, listLegacyDueDatesSync, listProjectsSync, listReadyTasksSync, listSubtasksSync, listTasksSync } from './queryService';
-import { readChildrenSync, readEntitySnapshotSync, readEntityVersionSync, readLinkContextSync, readPlanningSettingsSync } from './readers';
+import { readChildrenSync, readEntitySnapshotSync, readEntityVersionSync, readLinkContextSync, readPlanningSettingsSync, readReminderContextSync } from './readers';
+import { deliverDuePushes, disablePushSubscriptionSync, listDeliveriesForFiringsSync, listPushSubscriptionsSync, nextPushAttemptMs, readFiringSync, sendTestPush, snoozeUntil, upsertPushSubscriptionSync, type PushConfig, type PushDeliverySummary, type PushSender, type PushSubscriptionRow } from './pushDelivery';
+import { resolveReminder } from '@shared/reminders';
 import type { SqlDriver } from './sqlDriver';
 import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
 
@@ -45,21 +47,74 @@ export class WorkspaceEngine {
 
   /** The earlier of the next duty occurrence and the next unhandled reminder firing. */
   computeNextAlarmMs(): number | null {
-    const { duty, reminder } = this.nextAlarmParts();
-    return duty === null ? reminder : reminder === null ? duty : Math.min(duty, reminder);
+    const { duty, reminder, push } = this.nextAlarmParts();
+    const times = [duty, reminder, push].filter((ms): ms is number => ms !== null);
+    return times.length === 0 ? null : Math.min(...times);
   }
 
-  /** The next duty occurrence and the next unhandled reminder firing, separately. */
-  nextAlarmParts(): { duty: number | null; reminder: number | null } {
-    return { duty: computeNextAlarmMs(this.driver), reminder: nextReminderDueMs(this.driver) };
+  /** The next duty occurrence, unhandled reminder firing and push attempt, separately. */
+  nextAlarmParts(): { duty: number | null; reminder: number | null; push: number | null } {
+    return { duty: computeNextAlarmMs(this.driver), reminder: nextReminderDueMs(this.driver), push: nextPushAttemptMs(this.driver) };
+  }
+
+  // ── Web Push (pushDelivery.ts) ─────────────────────────────────────────────
+
+  deliverDuePushes(config: PushConfig | null, send: PushSender, now?: Date): Promise<PushDeliverySummary> {
+    return deliverDuePushes(this.driver, config, send, now);
+  }
+
+  upsertPushSubscription(input: Parameters<typeof upsertPushSubscriptionSync>[1], now = new Date().toISOString()): PushSubscriptionRow {
+    return upsertPushSubscriptionSync(this.driver, input, now);
+  }
+
+  disablePushSubscription(endpoint: string, reason: string, now = new Date().toISOString()): boolean {
+    return disablePushSubscriptionSync(this.driver, endpoint, reason, now);
+  }
+
+  listPushSubscriptions(): PushSubscriptionRow[] {
+    return listPushSubscriptionsSync(this.driver);
+  }
+
+  sendTestPush(config: PushConfig, send: PushSender, endpoint: string, now?: Date): ReturnType<typeof sendTestPush> {
+    return sendTestPush(this.driver, config, send, endpoint, now);
+  }
+
+  /**
+   * A notification button: Done acknowledges the reminder, Snooze delays it ten minutes. Both go
+   * through the planner like any other write, with a command id fixed by the firing and the
+   * action, so a repeated tap replays the first result. A reminder that changed since this
+   * firing (cancelled, acknowledged elsewhere, re-timed) is left alone.
+   */
+  async runPushAction(firingId: number, action: 'done' | 'snooze', now: Date = new Date()): Promise<{ result: 'acknowledged' | 'snoozed' | 'unchanged'; reason?: string }> {
+    const firing = readFiringSync(this.driver, firingId);
+    if (firing === null) return { result: 'unchanged', reason: 'firing_missing' };
+    const snapshot = readEntitySnapshotSync(this.driver, { entity: 'reminder', id: firing.reminder_id as never });
+    if (snapshot.entity !== 'reminder' || snapshot.row === null || snapshot.version === null) return { result: 'unchanged', reason: 'reminder_missing' };
+    const reminder = snapshot.row;
+    const commandId = `c_push${firingId}${action}`;
+    const done = action === 'done' ? 'acknowledged' as const : 'snoozed' as const;
+    // A repeated tap (or a retried request) finds the first one's receipt and changes nothing.
+    if (this.driver.first('SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId) !== null) return { result: done };
+    if (reminder.status !== 'active') return { result: 'unchanged', reason: `reminder_${reminder.status}` };
+    const { tasks, planningZone } = readReminderContextSync(this.driver, reminder.task_id);
+    const resolution = resolveReminder(reminder, tasks, planningZone);
+    if (resolution.state !== 'scheduled' || resolution.dueAt !== firing.due_at) return { result: 'unchanged', reason: 'superseded' };
+    const command = action === 'done'
+      ? { kind: 'reminder.acknowledge', id: reminder.id, expectedRevision: snapshot.version.revision }
+      : { kind: 'reminder.snooze', id: reminder.id, expectedRevision: snapshot.version.revision, until: snoozeUntil(now, firing.due_at) };
+    await this.callCommandTool('apply_changes', { contractVersion: 2, commandId, actor: 'user', commands: [command] }, { source: 'rest' });
+    return { result: done };
   }
 
   dispatchDueReminders(now?: Date): ReminderDispatchSummary {
     return dispatchDueRemindersSync(this.driver, now);
   }
 
+  /** Inbox rows, each with its push deliveries (one per enrolled browser it was sent to). */
   async listReminderFirings(options: Parameters<typeof listReminderFiringsSync>[1]): Promise<ReminderFiring[]> {
-    return listReminderFiringsSync(this.driver, options);
+    const firings = listReminderFiringsSync(this.driver, options);
+    const deliveries = listDeliveriesForFiringsSync(this.driver, firings.map(firing => firing.id));
+    return firings.map(firing => ({ ...firing, push: deliveries.get(firing.id) ?? [] }));
   }
 
   async getTask(id: string): Promise<Task | null> {

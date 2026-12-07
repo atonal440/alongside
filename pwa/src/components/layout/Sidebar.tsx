@@ -15,6 +15,7 @@ const VIEWS: { id: AppState['currentView']; label: string }[] = [
   { id: 'all', label: 'All Tasks' },
   { id: 'review', label: 'Review' },
   { id: 'routines', label: 'Routines' },
+  { id: 'settings', label: 'Settings' },
 ];
 
 async function clearLocalAppData(): Promise<void> {

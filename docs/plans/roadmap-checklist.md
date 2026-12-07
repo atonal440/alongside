@@ -127,14 +127,16 @@ Plan: [reminders.md](reminders.md) (stages on DO alarms; supersedes the cron/lea
 - [x] Create/pause/resume/rearm/snooze/acknowledge planners with atomic effects (stage 1).
 - [ ] Persist notification intent with commands; terminal cleanup.
 - [x] Bounded due-work scanning (stage 2: the DO alarm aims at the next unhandled firing;
-  no leases needed in the single-threaded DO). Capped push retries come with stage 3.
+  no leases needed in the single-threaded DO). Push retries are capped (stage 3).
 - [x] Scheduled handler (stage 2: DO alarm, with the 15-minute cron as backstop; no one-minute cron).
-- [ ] Inbox plus a Worker-compatible Web Push adapter (keep VAPID secrets out of
-  export).
-- [ ] Reminder/inbox/delivery REST/MCP queries with honest status.
+- [x] Inbox plus a Worker-compatible Web Push adapter (keep VAPID secrets out of
+  export) (stages 2 and 3: `@pushforge/builder`, keys set by `npm run push:keys`).
+- [x] Reminder/inbox/delivery REST/MCP queries with honest status (`find` inbox rows carry
+  each push delivery's status).
 - [ ] Quiet hours and bounded repeating policies.
-- [x] Export intent without credentials/subscriptions/leases (stage 1: reminders only so far).
-- [ ] Concurrency/lease/retry tests.
+- [x] Export intent without credentials/subscriptions/leases (reminders exported; push
+  subscriptions and deliveries are not).
+- [x] Concurrency/lease/retry tests (stage 3: backoff, give-up, expiry, gone, skipped).
 - [ ] Verify one real opted-in device with the app closed; record acceptance.
 
 ### Slice 6 — series, occurrences, templates (recurrence)

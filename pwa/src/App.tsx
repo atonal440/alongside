@@ -7,6 +7,7 @@ import { SuggestView } from './components/views/SuggestView';
 import { AllView } from './components/views/AllView';
 import { ReviewView } from './components/views/ReviewView';
 import { RoutinesView } from './components/views/RoutinesView';
+import { SettingsView } from './components/views/SettingsView';
 import { DetailView } from './components/views/DetailView';
 import { EditView } from './components/views/EditView';
 import { useAppState } from './hooks/useAppState';
@@ -93,6 +94,7 @@ function AppShell() {
       case 'all': return <AllView />;
       case 'review': return <ReviewView />;
       case 'routines': return <RoutinesView />;
+      case 'settings': return <SettingsView />;
     }
   }
 

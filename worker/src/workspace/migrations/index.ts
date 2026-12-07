@@ -8,6 +8,8 @@ export const WORKSPACE_TABLES = [
   'task_links',
   'reminders',
   'reminder_firings',
+  'push_subscriptions',
+  'push_deliveries',
   'user_preferences',
   'action_log',
   'planning_settings',
@@ -24,8 +26,11 @@ export const WORKSPACE_TABLES = [
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
+/** Tables that only the Durable Object backend has (reminders and their delivery). */
+const DO_ONLY_TABLES: ReadonlySet<string> = new Set(['reminders', 'reminder_firings', 'push_subscriptions', 'push_deliveries']);
+
 /** Tables that also exist in D1. Reminders are Durable Object only, so a D1 dump reads them as empty. */
-export const D1_WORKSPACE_TABLES = WORKSPACE_TABLES.filter(table => table !== 'reminders' && table !== 'reminder_firings');
+export const D1_WORKSPACE_TABLES = WORKSPACE_TABLES.filter(table => !DO_ONLY_TABLES.has(table));
 
 /** Workspace tables in reverse FK dependency order for trigger-free wipes. */
 export const WORKSPACE_TABLES_REVERSE = [...WORKSPACE_TABLES].reverse() as readonly WorkspaceTableName[];
@@ -114,6 +119,40 @@ const REMINDER_FIRINGS_TABLE = `CREATE TABLE IF NOT EXISTS reminder_firings (
     UNIQUE (reminder_id, due_at)
   )`;
 
+/**
+ * Web Push (docs/worker/reminders.md, stage 3). A subscription is one browser enrolled for
+ * notifications; a delivery is one notify firing sent to one subscription, with its retry state.
+ * Local to the workspace: not synced, not exported, kept by a restore.
+ */
+const PUSH_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id              TEXT PRIMARY KEY,
+    endpoint        TEXT NOT NULL UNIQUE,
+    p256dh          TEXT NOT NULL,
+    auth            TEXT NOT NULL,
+    label           TEXT,
+    api_base        TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    last_success_at TEXT,
+    disabled_at     TEXT,
+    disabled_reason TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_deliveries (
+    firing_id       INTEGER NOT NULL REFERENCES reminder_firings(id),
+    subscription_id TEXT NOT NULL REFERENCES push_subscriptions(id),
+    status          TEXT NOT NULL CHECK (status IN ('pending','sent','gone','failed','expired','skipped')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    expires_at      TEXT NOT NULL,
+    last_status     INTEGER,
+    last_error      TEXT,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (firing_id, subscription_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS push_deliveries_pending ON push_deliveries(status, next_attempt_at)',
+];
+
 export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS projects (
     id           TEXT PRIMARY KEY,
@@ -181,6 +220,7 @@ export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)`,
   REMINDER_FIRINGS_TABLE,
   `CREATE INDEX IF NOT EXISTS reminder_firings_due ON reminder_firings(due_at)`,
+  ...PUSH_STATEMENTS,
   `CREATE TABLE IF NOT EXISTS user_preferences (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -500,6 +540,7 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   },
   { id: '002_reminders', statements: REMINDERS_MIGRATION },
   { id: '003_reminder_firings', statements: [REMINDER_FIRINGS_TABLE, 'CREATE INDEX IF NOT EXISTS reminder_firings_due ON reminder_firings(due_at)'] },
+  { id: '004_push', statements: PUSH_STATEMENTS },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

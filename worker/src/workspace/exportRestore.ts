@@ -42,6 +42,8 @@ export const WORKSPACE_TABLE_COLUMNS: Record<WorkspaceTableName, readonly string
     'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
   ],
   reminder_firings: ['id', 'reminder_id', 'task_id', 'title', 'fire_at', 'due_at', 'outcome', 'created_at'],
+  push_subscriptions: ['id', 'endpoint', 'p256dh', 'auth', 'label', 'api_base', 'created_at', 'updated_at', 'last_success_at', 'disabled_at', 'disabled_reason'],
+  push_deliveries: ['firing_id', 'subscription_id', 'status', 'attempts', 'next_attempt_at', 'expires_at', 'last_status', 'last_error', 'updated_at'],
   user_preferences: ['key', 'value'],
   action_log: ['id', 'tool_name', 'task_id', 'duty_id', 'title', 'detail', 'created_at'],
   planning_settings: ['id', 'timezone', 'buffer_minutes', 'revision', 'created_at', 'updated_at'],

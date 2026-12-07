@@ -132,6 +132,69 @@ newest due first, or as `recent_firings` (the last 5) in a reminder's `get_conte
 came due, while the dispatcher was not running, also counts as late. The alarm normally runs
 at the due minute, before any such edit, so this matters only after an outage.
 
+## Web Push (stage 3, `worker/src/workspace/pushDelivery.ts`, `worker/src/push.ts`)
+
+**Keys.** `npm --prefix worker run push:keys -- --subject <https://worker-url | mailto:address>`
+makes a P-256 VAPID pair and sets two Worker secrets with wrangler: `VAPID_PRIVATE_KEY` (the
+private JWK as JSON; never printed) and `VAPID_SUBJECT`. `--local` writes them to
+`worker/.dev.vars` instead. The public key is derived from the private one. Making a new pair
+turns off every enrolled browser until it is enabled again. Without the secrets push is off:
+enrollment answers `unsupported` and queued deliveries fail as `push is not configured`.
+
+**Subscriptions** (`push_subscriptions`, DO migration `004_push`): one row per enrolled
+browser, keyed by endpoint, with its keys, a label (such as "Android Chrome") and the worker
+origin it enrolled through (`api_base`, used to build the action URL). Re-enrolling the same
+endpoint refreshes it and turns it back on. Turning off keeps the row, disabled.
+
+**Deliveries** (`push_deliveries`): the dispatcher queues one row per enabled subscription for
+each `notify` firing, in the same transaction as the inbox row. The alarm sends due rows right
+after dispatching (the cron backstop does too):
+
+- 2xx: `sent` (the push service accepted it; it says nothing about whether it was seen).
+- 404 or 410: `gone`, and the subscription is disabled.
+- Network error, 5xx or 429: retried after 30 s, doubling to at most 30 min, up to 8 attempts,
+  then `failed`. A retry that would land after the firing's expiry becomes `expired`; nothing is
+  sent after expiry. Other 4xx: `failed`.
+- A delivery whose reminder no longer resolves to that firing's due time when it is about to go
+  out (acknowledged, snoozed, re-timed, paused or cancelled, say from another device, or gone
+  after a restore) is `skipped`.
+
+A batch of up to 50 due deliveries is claimed in one statement (attempt counted, held for two
+minutes) before anything is sent, so an overlapping run (the alarm and the cron backstop) does
+not send the same row and a crash mid-send retries it later. Every settling write is guarded
+on `pending`, so a row turned off meanwhile stays off. The alarm also aims at the next retry. Pushes use urgency `high`, a TTL up to
+the firing's expiry (at most just under a day) and the reminder id as `Topic`, so a newer push
+for the same reminder replaces one still queued at the push service. The library,
+`@pushforge/builder`, uses WebCrypto and encrypts with the `aesgcm` content encoding, which
+Chrome and Firefox accept.
+
+The payload is JSON: `{ v: 1, kind: 'reminder' | 'test', title, body, tag, firingId,
+reminderId, taskId, dueAt, action: { url, token } }`. The title is the reminder's (or its
+task's); the body is the reminder's notes, else the task title when the reminder has its own.
+The tag is `reminderId@dueAt`.
+
+**Notification buttons.** The service worker has no bearer token, so each push carries a token
+that allows only Done and Snooze on that one firing: an HMAC-SHA-256 of the firing id, keyed
+from the VAPID private key. `POST /api/v2/push/actions { firingId, action: 'done' | 'snooze',
+token }` needs no bearer token. Done is `reminder.acknowledge`; Snooze is `reminder.snooze`
+until ten minutes from the tap (and after the firing). Both go through the planner with a
+command id fixed by the firing and action, so a repeated tap changes nothing. If the reminder
+changed since that firing (acknowledged elsewhere, cancelled, re-timed), the action answers
+`{ result: 'unchanged', reason }` and changes nothing; the service worker then says so in a
+notification instead of closing silently.
+
+**Owner routes** (bearer `AUTH_TOKEN`, Durable Object backend): `GET /api/v2/push/config`
+(`{ enabled, publicKey }`), `GET /api/v2/push/subscriptions` (without keys),
+`POST /api/v2/push/subscriptions { subscription: { endpoint, keys: { p256dh, auth } }, label? }`,
+`DELETE /api/v2/push/subscriptions { endpoint }`, `POST /api/v2/push/status { endpoint }`
+(`{ enrolled, disabled_reason }`, so the PWA can tell a browser the server turned off), and
+`POST /api/v2/push/test { endpoint }`,
+which sends a test notification now and answers `sent`, `gone` or `failed`.
+
+Inbox rows from `find({ entity: 'inbox' })` carry `push`: each delivery's `status`,
+`subscription_id` and `attempts`. Subscriptions and deliveries are not synced or exported, and a
+restore keeps them.
+
 ## Storage and sync
 
 DO migration `002_reminders` adds the `reminders` table and its version and sync triggers.
@@ -164,4 +227,7 @@ Export (`reminders` family, optional in older documents) and restore carry remin
 - **One inbox row per firing instead of a delivery row per channel.** Stage 2 has only the
   inbox, so `reminder_firings` is keyed by firing; stage 3 adds per-subscription push
   deliveries that point at a firing row.
-- **`features.reminders` in capabilities stays false** until a notification reaches a device (stage 3).
+- **`features.reminders` in capabilities stays false** until a notification has reached a
+  real device with the app closed (the stage 3 acceptance check).
+- **No `sending` state.** A delivery is claimed by moving its next attempt forward before it is
+  sent, which covers the plan's `sending` recovery without another status.
