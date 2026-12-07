@@ -358,6 +358,7 @@ Durable Object backend only; details in [reminders](worker/reminders.md#web-push
 - `GET /api/v2/push/subscriptions` → `{ subscriptions }`, without their keys.
 - `POST /api/v2/push/subscriptions` `{ subscription: { endpoint, keys: { p256dh, auth } }, label? }` enrolls a browser (HTTPS endpoint only).
 - `DELETE /api/v2/push/subscriptions` `{ endpoint }` turns one off.
+- `POST /api/v2/push/status` `{ endpoint }` → `{ enrolled, disabled_reason }`.
 - `POST /api/v2/push/test` `{ endpoint }` → `{ result: 'sent' | 'gone' | 'failed', status }`.
 - `POST /api/v2/push/actions` `{ firingId, action: 'done' | 'snooze', token }` is the notification
   buttons' route. It takes no bearer token: the per-notification `token` from the push allows

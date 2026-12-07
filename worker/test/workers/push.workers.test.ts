@@ -52,7 +52,9 @@ describe('push routes', () => {
     expect(row).not.toHaveProperty('auth');
     expect(row).not.toHaveProperty('p256dh');
     expect((await call(e, 'POST', '/api/v2/push/subscriptions', { subscription: { ...subscription, endpoint: 'http://insecure.test/x' } })).status).toBe(400);
+    expect(await (await call(e, 'POST', '/api/v2/push/status', { endpoint: subscription.endpoint })).json()).toEqual({ enrolled: true, disabled_reason: null });
     expect(await (await call(e, 'DELETE', '/api/v2/push/subscriptions', { endpoint: subscription.endpoint })).json()).toEqual({ removed: true });
+    expect(await (await call(e, 'POST', '/api/v2/push/status', { endpoint: subscription.endpoint })).json()).toEqual({ enrolled: false, disabled_reason: 'unsubscribed' });
   });
 
   it('refuses enrollment while push is not set up', async () => {

@@ -35,7 +35,7 @@ export function SettingsView() {
   async function sendTest(endpoint: string) {
     const result = await testPush(config, endpoint);
     if (result.result === 'sent') setNote('Sent. It should appear in a few seconds.');
-    else if (result.result === 'gone') { setNote('The browser no longer accepts notifications. Turn them on again.'); setPush({ kind: 'off' }); }
+    else if (result.result === 'gone' && push?.kind === 'on') { setNote('This browser stopped accepting notifications. Turn them on again.'); setPush({ kind: 'off', publicKey: push.publicKey }); }
     else setNote(`Not sent: ${result.error ?? 'the push service refused it'}.`);
   }
 
@@ -59,13 +59,14 @@ export function SettingsView() {
         {push?.kind === 'denied' && <p className="settings-help">Notifications are blocked for this site. Allow them in the browser's site settings, then come back.</p>}
         {push?.kind === 'error' && <p className="settings-error">{push.message}</p>}
         {push?.kind === 'off' && (
-          <button className="btn-act" disabled={busy} onClick={() => run(() => enablePush(config))}>Turn on notifications</button>
+          // The key was read beforehand so the permission prompt follows the tap directly (Safari needs that).
+          <button className="btn-act" disabled={busy} onClick={() => run(() => enablePush(config, push.publicKey))}>Turn on notifications</button>
         )}
         {push?.kind === 'on' && (
           <div className="settings-actions">
             <span className="settings-status">On for this device</span>
             <button className="btn-act" disabled={busy} onClick={() => run(() => sendTest(push.endpoint))}>Send test</button>
-            <button className="btn-cancel" disabled={busy} onClick={() => run(() => disablePush(config))}>Turn off</button>
+            <button className="btn-cancel" disabled={busy} onClick={() => run(() => disablePush(config, push.publicKey))}>Turn off</button>
           </div>
         )}
         {note && <p className="settings-help" role="status">{note}</p>}

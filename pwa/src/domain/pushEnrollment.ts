@@ -1,23 +1,24 @@
 import type { ApiConfig } from '../api/client';
-import { enrollPushSubscription, getPushServerConfig, removePushSubscription, sendTestPush, type PushTestResult } from '../api/push';
+import { enrollPushSubscription, getPushServerConfig, getPushStatus, removePushSubscription, sendTestPush, type PushTestResult } from '../api/push';
 
 /**
  * Whether this browser gets reminder notifications, and turning that on and off.
- * A browser is "on" when it holds a push subscription made with the server's current key.
+ * A browser is "on" when it holds a push subscription made with the server's current key and the
+ * server still has that subscription enrolled and enabled.
  */
 export type PushState =
   | { kind: 'unsupported' }
   | { kind: 'unconfigured' }
   | { kind: 'denied' }
-  | { kind: 'off' }
-  | { kind: 'on'; endpoint: string }
+  | { kind: 'off'; publicKey: string }
+  | { kind: 'on'; publicKey: string; endpoint: string }
   | { kind: 'error'; message: string };
 
 export function pushSupported(): boolean {
   return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
 
-function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
+export function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   const normal = base64url.replace(/-/g, '+').replace(/_/g, '/');
   const binary = atob(normal + '='.repeat((4 - (normal.length % 4)) % 4));
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
@@ -25,8 +26,7 @@ function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-function sameKey(subscription: PushSubscription, publicKey: string): boolean {
-  const held = subscription.options.applicationServerKey;
+export function sameKey(held: ArrayBuffer | null, publicKey: string): boolean {
   if (held === null) return false;
   const want = keyBytes(publicKey);
   const have = new Uint8Array(held);
@@ -41,11 +41,14 @@ export async function readPushState(config: ApiConfig): Promise<PushState> {
   if (!pushSupported()) return { kind: 'unsupported' };
   try {
     const server = await getPushServerConfig(config);
-    if (!server.enabled || server.publicKey === null) return { kind: 'unconfigured' };
+    if (!server.enabled) return { kind: 'unconfigured' };
+    const { publicKey } = server;
     if (Notification.permission === 'denied') return { kind: 'denied' };
     const subscription = await (await registration()).pushManager.getSubscription();
-    if (subscription === null || Notification.permission !== 'granted' || !sameKey(subscription, server.publicKey)) return { kind: 'off' };
-    return { kind: 'on', endpoint: subscription.endpoint };
+    if (subscription === null || Notification.permission !== 'granted' || !sameKey(subscription.options.applicationServerKey, publicKey)) return { kind: 'off', publicKey };
+    // The server turns a browser off when its push service says it is gone.
+    const status = await getPushStatus(config, subscription.endpoint);
+    return status.enrolled ? { kind: 'on', publicKey, endpoint: subscription.endpoint } : { kind: 'off', publicKey };
   } catch (cause) {
     return { kind: 'error', message: cause instanceof Error ? cause.message : 'Could not reach the worker.' };
   }
@@ -59,30 +62,34 @@ function deviceLabel(): string {
   return [platform, browser].filter(Boolean).join(' ');
 }
 
-export async function enablePush(config: ApiConfig): Promise<PushState> {
-  const server = await getPushServerConfig(config);
-  if (!server.enabled || server.publicKey === null) return { kind: 'unconfigured' };
+/**
+ * Turn notifications on. Call it straight from the tap, with the key read beforehand: Safari only
+ * shows the permission prompt and subscribes when nothing was awaited since the tap. The browser
+ * always gets a fresh subscription, so one the push service dropped (or made with an old key) is
+ * replaced rather than enrolled again; the old one is removed from the server afterwards.
+ */
+export async function enablePush(config: ApiConfig, publicKey: string): Promise<PushState> {
   const permission = await Notification.requestPermission();
   if (permission === 'denied') return { kind: 'denied' };
-  if (permission !== 'granted') return { kind: 'off' };
+  if (permission !== 'granted') return { kind: 'off', publicKey };
   const reg = await registration();
   const existing = await reg.pushManager.getSubscription();
-  // A subscription made with an older key cannot receive pushes signed with the new one.
-  if (existing !== null && !sameKey(existing, server.publicKey)) await existing.unsubscribe();
-  const subscription = (existing !== null && sameKey(existing, server.publicKey))
-    ? existing
-    : await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(server.publicKey) });
+  if (existing !== null) await existing.unsubscribe();
+  const subscription = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+  if (existing !== null && existing.endpoint !== subscription.endpoint) {
+    await removePushSubscription(config, existing.endpoint).catch(() => undefined);
+  }
   await enrollPushSubscription(config, subscription.toJSON(), deviceLabel());
-  return { kind: 'on', endpoint: subscription.endpoint };
+  return { kind: 'on', publicKey, endpoint: subscription.endpoint };
 }
 
-export async function disablePush(config: ApiConfig): Promise<PushState> {
+export async function disablePush(config: ApiConfig, publicKey: string): Promise<PushState> {
   const subscription = await (await registration()).pushManager.getSubscription();
   if (subscription !== null) {
     await removePushSubscription(config, subscription.endpoint);
     await subscription.unsubscribe();
   }
-  return { kind: 'off' };
+  return { kind: 'off', publicKey };
 }
 
 export function testPush(config: ApiConfig, endpoint: string): Promise<PushTestResult> {

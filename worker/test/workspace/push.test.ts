@@ -74,6 +74,8 @@ describe('Web Push delivery', () => {
     expect(vapidPublicKey(config.privateJwk)).toBe(config.publicKey);
     expect(readPushConfig({ VAPID_PRIVATE_KEY: 'not json', VAPID_SUBJECT: 'https://x.invalid' })).toBeNull();
     expect(readPushConfig({ VAPID_SUBJECT: 'https://x.invalid' })).toBeNull();
+    const { x: _x, y: _y, ...noPublic } = config.privateJwk;
+    expect(readPushConfig({ VAPID_PRIVATE_KEY: JSON.stringify(noPublic), VAPID_SUBJECT: 'https://x.invalid' })).toBeNull();
   });
 
   it('queues a notify firing for each enabled browser and sends it once', async () => {
@@ -131,6 +133,42 @@ describe('Web Push delivery', () => {
     expect(await engine.deliverDuePushes(config, send, new Date(base + 61 * minute))).toMatchObject({ expired: 1 });
     expect(send.calls).toHaveLength(1);
     expect(deliveries(driver)[0]).toMatchObject({ status: 'expired' });
+  });
+
+  it('does not send twice when two runs overlap while a send is in flight', async () => {
+    const { driver, engine, config } = await setup(2);
+    engine.dispatchDueReminders(new Date(base));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const calls: string[] = [];
+    const slow: PushSender = async ({ endpoint }) => { calls.push(endpoint); await gate; return { status: 201 }; };
+    const first = engine.deliverDuePushes(config, slow, new Date(base));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const second = await engine.deliverDuePushes(config, slow, new Date(base));
+    expect(second).toMatchObject({ sent: 0, retrying: 0 });
+    release();
+    expect(await first).toMatchObject({ sent: 2 });
+    expect(calls).toHaveLength(2);
+    expect(deliveries(driver).map(row => row.status)).toEqual(['sent', 'sent']);
+  });
+
+  it('skips a delivery whose reminder was re-timed or removed before it went out', async () => {
+    const { driver, engine, apply, revision, config } = await setup();
+    engine.dispatchDueReminders(new Date(base));
+    await apply({ kind: 'reminder.trigger.set', id: 'r_push0001', expectedRevision: await revision('r_push0001'),
+      values: { trigger: { kind: 'at', at: iso(base + 120 * minute) }, pastDue: 'send_now', expiresAfterMinutes: 60 } });
+    const send = recordingSender();
+    expect(await engine.deliverDuePushes(config, send, new Date(base))).toMatchObject({ sent: 0, skipped: 1 });
+    expect(send.calls).toHaveLength(0);
+    expect(deliveries(driver)[0]).toMatchObject({ status: 'skipped' });
+  });
+
+  it('keeps a delivery turned off mid-batch turned off', async () => {
+    const { driver, engine, endpoints, config } = await setup();
+    engine.dispatchDueReminders(new Date(base));
+    const send: PushSender = async () => { engine.disablePushSubscription(endpoints[0], 'unsubscribed'); return { status: 201 }; };
+    expect(await engine.deliverDuePushes(config, send, new Date(base))).toMatchObject({ sent: 0 });
+    expect(deliveries(driver)[0]).toMatchObject({ status: 'gone' });
   });
 
   it('fails a delivery when push is not configured', async () => {

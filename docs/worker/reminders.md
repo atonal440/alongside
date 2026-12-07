@@ -155,11 +155,14 @@ after dispatching (the cron backstop does too):
 - Network error, 5xx or 429: retried after 30 s, doubling to at most 30 min, up to 8 attempts,
   then `failed`. A retry that would land after the firing's expiry becomes `expired`; nothing is
   sent after expiry. Other 4xx: `failed`.
-- A delivery whose reminder was acknowledged, snoozed, paused or cancelled before it went out
-  (say, from another device) is `skipped`.
+- A delivery whose reminder no longer resolves to that firing's due time when it is about to go
+  out (acknowledged, snoozed, re-timed, paused or cancelled, say from another device, or gone
+  after a restore) is `skipped`.
 
-A delivery is claimed (attempt counted, next attempt set) before it is sent, so a crash mid-send
-retries it later. The alarm also aims at the next retry. Pushes use urgency `high`, a TTL up to
+A batch of up to 50 due deliveries is claimed in one statement (attempt counted, held for two
+minutes) before anything is sent, so an overlapping run (the alarm and the cron backstop) does
+not send the same row and a crash mid-send retries it later. Every settling write is guarded
+on `pending`, so a row turned off meanwhile stays off. The alarm also aims at the next retry. Pushes use urgency `high`, a TTL up to
 the firing's expiry (at most just under a day) and the reminder id as `Topic`, so a newer push
 for the same reminder replaces one still queued at the push service. The library,
 `@pushforge/builder`, uses WebCrypto and encrypts with the `aesgcm` content encoding, which
@@ -177,12 +180,15 @@ token }` needs no bearer token. Done is `reminder.acknowledge`; Snooze is `remin
 until ten minutes from the tap (and after the firing). Both go through the planner with a
 command id fixed by the firing and action, so a repeated tap changes nothing. If the reminder
 changed since that firing (acknowledged elsewhere, cancelled, re-timed), the action answers
-`{ result: 'unchanged', reason }` and changes nothing.
+`{ result: 'unchanged', reason }` and changes nothing; the service worker then says so in a
+notification instead of closing silently.
 
 **Owner routes** (bearer `AUTH_TOKEN`, Durable Object backend): `GET /api/v2/push/config`
 (`{ enabled, publicKey }`), `GET /api/v2/push/subscriptions` (without keys),
 `POST /api/v2/push/subscriptions { subscription: { endpoint, keys: { p256dh, auth } }, label? }`,
-`DELETE /api/v2/push/subscriptions { endpoint }`, and `POST /api/v2/push/test { endpoint }`,
+`DELETE /api/v2/push/subscriptions { endpoint }`, `POST /api/v2/push/status { endpoint }`
+(`{ enrolled, disabled_reason }`, so the PWA can tell a browser the server turned off), and
+`POST /api/v2/push/test { endpoint }`,
 which sends a test notification now and answers `sent`, `gone` or `failed`.
 
 Inbox rows from `find({ entity: 'inbox' })` carry `push`: each delivery's `status`,

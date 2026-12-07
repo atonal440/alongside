@@ -1,4 +1,7 @@
 import { buildPushHTTPRequest } from '@pushforge/builder';
+import { resolveReminder } from '@shared/reminders';
+import type { Reminder } from '@shared/types';
+import { readReminderContextSync } from './readers';
 import type { SqlDriver } from './sqlDriver';
 
 /**
@@ -51,6 +54,9 @@ export const fetchPushSender: PushSender = async ({ endpoint, headers, body }) =
 export const PUSH_MAX_ATTEMPTS = 8;
 const RETRY_BASE_MS = 30_000;
 const RETRY_CAP_MS = 30 * 60_000;
+/** How long a claimed delivery is held while its send is in flight; after a crash it is retried then. */
+const CLAIM_MS = 2 * 60_000;
+const BATCH = 50;
 const SNOOZE_MINUTES = 10;
 /** Push services hold a message at most a day; the library refuses a TTL of 24 hours or more. */
 const MAX_TTL_SECONDS = 24 * 60 * 60 - 60;
@@ -90,7 +96,7 @@ export function readPushConfig(env: PushEnv): PushConfig | null {
     console.error('VAPID_PRIVATE_KEY is not a JSON Web Key; push is off.');
     return null;
   }
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d) {
+  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d || !jwk.x || !jwk.y) {
     console.error('VAPID_PRIVATE_KEY is not a P-256 private key; push is off.');
     return null;
   }
@@ -144,7 +150,9 @@ export function upsertPushSubscriptionSync(
        api_base = excluded.api_base, updated_at = excluded.updated_at, disabled_at = NULL, disabled_reason = NULL`,
     newSubscriptionId(), input.endpoint, input.p256dh, input.auth, input.label, input.apiBase, now, now,
   );
-  return driver.first<PushSubscriptionRow>('SELECT * FROM push_subscriptions WHERE endpoint = ?', input.endpoint)!;
+  const row = driver.first<PushSubscriptionRow>('SELECT * FROM push_subscriptions WHERE endpoint = ?', input.endpoint);
+  if (row === null) throw new Error('Push subscription was not stored.');
+  return row;
 }
 
 /** Turn a subscription off. Its row stays so past deliveries keep their reference. */
@@ -271,10 +279,19 @@ function retryDelayMs(attempts: number): number {
   return Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_CAP_MS);
 }
 
+/** Whether the reminder still resolves to this firing's due time: active, not moved or snoozed past it. */
+function firingStillCurrent(driver: SqlDriver, delivery: DueDelivery): boolean {
+  const reminder = driver.first<Reminder>('SELECT * FROM reminders WHERE id = ?', delivery.reminder_id);
+  if (reminder === null) return false;
+  const { tasks, planningZone } = readReminderContextSync(driver, reminder.task_id);
+  const resolution = resolveReminder(reminder, tasks, planningZone);
+  return resolution.state === 'scheduled' && resolution.dueAt === delivery.due_at;
+}
+
 /**
- * Send every pending delivery whose attempt time has come. A delivery is claimed (attempt
- * counted, next attempt pushed out) before it is sent, so a crash mid-send retries it later
- * rather than losing it or sending it in a loop.
+ * Send every pending delivery whose attempt time has come. A batch is claimed (attempt
+ * counted, next attempt pushed out) before anything is sent, so a crash mid-send retries it
+ * later and an overlapping run does not send it twice.
  */
 export async function deliverDuePushes(
   driver: SqlDriver,
@@ -289,66 +306,66 @@ export async function deliverDuePushes(
     nowIso, nowIso,
   ).rowsWritten;
   summary.expired += expired;
-  // Acknowledged, snoozed, paused or cancelled before it went out (say, from another device).
-  summary.skipped += driver.run(
-    `UPDATE push_deliveries SET status = 'skipped', next_attempt_at = NULL, last_error = 'the reminder changed before sending', updated_at = ?
-     WHERE status = 'pending' AND firing_id IN (
-       SELECT f.id FROM reminder_firings f JOIN reminders r ON r.id = f.reminder_id
-       WHERE r.status <> 'active' OR (r.snoozed_until IS NOT NULL AND r.snoozed_fire_at = f.fire_at AND r.snoozed_until <> f.due_at))`,
-    nowIso,
-  ).rowsWritten;
-  const due = driver.exec<DueDelivery>(
+  // Claim a batch in one statement before any await, so a second run (the alarm and the cron
+  // backstop can overlap while a send is in flight) neither sees nor sends the same rows.
+  const claimUntil = new Date(now.getTime() + CLAIM_MS).toISOString();
+  const claimed = driver.exec<{ firing_id: number; subscription_id: string }>(
+    `UPDATE push_deliveries SET attempts = attempts + 1, next_attempt_at = ?, updated_at = ?
+     WHERE rowid IN (SELECT rowid FROM push_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at, firing_id LIMIT ${BATCH})
+     RETURNING firing_id, subscription_id`,
+    claimUntil, nowIso, nowIso,
+  );
+  const due = claimed.map(key => driver.first<DueDelivery>(
     `SELECT d.firing_id, d.subscription_id, d.attempts, d.expires_at,
             s.endpoint, s.p256dh, s.auth, s.api_base,
             f.reminder_id, f.task_id, f.title, f.due_at
      FROM push_deliveries d
      JOIN push_subscriptions s ON s.id = d.subscription_id
      JOIN reminder_firings f ON f.id = d.firing_id
-     WHERE d.status = 'pending' AND d.next_attempt_at <= ?
-     ORDER BY d.next_attempt_at, d.firing_id
-     LIMIT 50`,
-    nowIso,
-  );
+     WHERE d.firing_id = ? AND d.subscription_id = ?`,
+    key.firing_id, key.subscription_id,
+  )).filter((row): row is DueDelivery => row !== null);
+  // Every settling write is guarded on 'pending', so a row turned off meanwhile (its browser
+  // answered 410 for another firing, or was unsubscribed) keeps that state.
+  const settle = (delivery: DueDelivery, status: DeliveryStatus, fields: { nextAttemptAt?: string | null; lastStatus?: number | null; lastError?: string | null }) =>
+    driver.run(
+      `UPDATE push_deliveries SET status = ?, next_attempt_at = ?, last_status = COALESCE(?, last_status), last_error = ?, updated_at = ?
+       WHERE firing_id = ? AND subscription_id = ? AND status = 'pending'`,
+      status, fields.nextAttemptAt ?? null, fields.lastStatus ?? null, fields.lastError ?? null, nowIso, delivery.firing_id, delivery.subscription_id,
+    ).rowsWritten > 0;
   for (const delivery of due) {
-    const attempts = delivery.attempts + 1;
-    const key = [delivery.firing_id, delivery.subscription_id] as const;
+    const attempts = delivery.attempts;
     if (config === null) {
-      driver.run(`UPDATE push_deliveries SET status = 'failed', attempts = ?, next_attempt_at = NULL, last_error = ?, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-        attempts, 'push is not configured', nowIso, ...key);
-      summary.failed += 1;
+      if (settle(delivery, 'failed', { lastError: 'push is not configured' })) summary.failed += 1;
       continue;
     }
-    const retryAt = new Date(now.getTime() + retryDelayMs(attempts)).toISOString();
-    driver.run(`UPDATE push_deliveries SET attempts = ?, next_attempt_at = ?, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-      attempts, retryAt, nowIso, ...key);
+    // Acknowledged, snoozed, re-timed, paused, cancelled or gone (say, from another device or a
+    // restore) since the firing: the push would show a reminder that no longer stands.
+    if (!firingStillCurrent(driver, delivery)) {
+      if (settle(delivery, 'skipped', { lastError: 'the reminder changed before sending' })) summary.skipped += 1;
+      continue;
+    }
     const payload = reminderPayload(driver, delivery, await pushActionToken(config, delivery.firing_id));
     const ttl = (Date.parse(delivery.expires_at) - now.getTime()) / 1000;
+    // The row may have been turned off while the token was signed.
+    if (driver.first("SELECT 1 AS found FROM push_deliveries WHERE firing_id = ? AND subscription_id = ? AND status = 'pending'", delivery.firing_id, delivery.subscription_id) === null) continue;
     const result = await sendOne(config, send, delivery, payload, ttl, topicFor(delivery.reminder_id));
     const status = 'status' in result ? result.status : null;
     if (status !== null && status >= 200 && status < 300) {
-      driver.run(`UPDATE push_deliveries SET status = 'sent', next_attempt_at = NULL, last_status = ?, last_error = NULL, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-        status, nowIso, ...key);
+      if (settle(delivery, 'sent', { lastStatus: status })) summary.sent += 1;
       driver.run('UPDATE push_subscriptions SET last_success_at = ? WHERE id = ?', nowIso, delivery.subscription_id);
-      summary.sent += 1;
     } else if (status === 404 || status === 410) {
-      driver.run(`UPDATE push_deliveries SET status = 'gone', next_attempt_at = NULL, last_status = ?, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-        status, nowIso, ...key);
+      if (settle(delivery, 'gone', { lastStatus: status })) summary.gone += 1;
       disablePushSubscriptionSync(driver, delivery.endpoint, `push service answered ${status}`, nowIso);
-      summary.gone += 1;
     } else {
       const retryable = status === null || status === 429 || status >= 500;
       const lastError = 'error' in result ? result.error : `push service answered ${status}`;
+      const retryAt = new Date(now.getTime() + retryDelayMs(attempts)).toISOString();
       if (!retryable || attempts >= PUSH_MAX_ATTEMPTS) {
-        driver.run(`UPDATE push_deliveries SET status = 'failed', next_attempt_at = NULL, last_status = ?, last_error = ?, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-          status, lastError, nowIso, ...key);
-        summary.failed += 1;
+        if (settle(delivery, 'failed', { lastStatus: status, lastError })) summary.failed += 1;
       } else if (retryAt >= delivery.expires_at) {
-        driver.run(`UPDATE push_deliveries SET status = 'expired', next_attempt_at = NULL, last_status = ?, last_error = ?, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-          status, lastError, nowIso, ...key);
-        summary.expired += 1;
-      } else {
-        driver.run(`UPDATE push_deliveries SET last_status = ?, last_error = ?, updated_at = ? WHERE firing_id = ? AND subscription_id = ?`,
-          status, lastError, nowIso, ...key);
+        if (settle(delivery, 'expired', { lastStatus: status, lastError })) summary.expired += 1;
+      } else if (settle(delivery, 'pending', { nextAttemptAt: retryAt, lastStatus: status, lastError })) {
         summary.retrying += 1;
       }
     }

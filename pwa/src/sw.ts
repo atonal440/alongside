@@ -52,6 +52,8 @@ interface ReminderPush {
   reminderId?: string;
   taskId?: string | null;
   action?: { url: string; token: string };
+  /** The body as the worker sent it, kept when a retry note is added. */
+  originalBody?: string | null;
 }
 
 type NotificationAction = { action: string; title: string };
@@ -79,10 +81,15 @@ function tellClientsToSync(): Promise<void> {
 }
 
 self.addEventListener('push', ((event: PushEvent) => {
-  const push = readPush(event);
-  if (push === null) return;
+  // A push must always show something; an unreadable one gets a plain notice.
+  const push = readPush(event) ?? { v: 1, kind: 'test', title: 'Alongside', body: 'A reminder came due. Open Alongside to see it.', tag: 'alongside-unreadable' };
   event.waitUntil(showReminder(push));
 }) as EventListener);
+
+function withNote(push: ReminderPush, note: string): ReminderPush {
+  const original = push.originalBody !== undefined ? push.originalBody : push.body;
+  return { ...push, originalBody: original, body: original ? `${original}\n${note}` : note };
+}
 
 self.addEventListener('notificationclick', ((event: NotificationEvent) => {
   const push = event.notification.data as ReminderPush | undefined;
@@ -94,12 +101,20 @@ self.addEventListener('notificationclick', ((event: NotificationEvent) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ firingId: push.firingId, action: event.action, token: push.action.token }),
       })
-        .then(response => {
+        .then(async response => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          return tellClientsToSync();
+          const answer = await response.json().catch(() => null) as { result?: string } | null;
+          await tellClientsToSync();
+          // The reminder changed since this notification (handled elsewhere, moved or cancelled).
+          if (answer?.result === 'unchanged') {
+            await self.registration.showNotification(push.title, {
+              body: 'Nothing changed: this reminder was already updated elsewhere. Open Alongside to see it.',
+              tag: push.tag,
+            });
+          }
         })
         // Offline or refused: put the notification back so the button can be tried again.
-        .catch(() => showReminder({ ...push, body: `${push.body ? `${push.body}\n` : ''}Could not reach Alongside. Try again.` })),
+        .catch(() => showReminder(withNote(push, 'Could not reach Alongside. Try again.'))),
     );
     return;
   }

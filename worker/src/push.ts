@@ -102,6 +102,11 @@ export async function handlePushRequest(request: Request, url: URL, env: Env, is
       if (body instanceof Response) return body;
       return json(unwrapRpcJson(await stub.rpcPushUnsubscribe(body.endpoint)));
     }
+    case 'POST status': {
+      const body = await readBody(request, EndpointBodySchema);
+      if (body instanceof Response) return body;
+      return json(unwrapRpcJson(await stub.rpcPushStatus(body.endpoint)));
+    }
     case 'POST test': {
       const body = await readBody(request, EndpointBodySchema);
       if (body instanceof Response) return body;

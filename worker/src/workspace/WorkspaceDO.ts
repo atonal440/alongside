@@ -214,6 +214,13 @@ export class WorkspaceDO extends DurableObject<Env> {
     }));
   }
 
+  async rpcPushStatus(endpoint: string): Promise<string> {
+    return captureRpcJson(() => {
+      const row = this.engine.listPushSubscriptions().find(subscription => subscription.endpoint === endpoint);
+      return { enrolled: row !== undefined && row.disabled_at === null, disabled_reason: row?.disabled_reason ?? null };
+    });
+  }
+
   async rpcPushTest(endpoint: string): Promise<string> {
     return captureRpcJson(async () => {
       const config = readPushConfig(this.env);
