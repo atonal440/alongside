@@ -55,6 +55,43 @@ function pendingFirings(driver: SqlDriver): Pending[] {
   return pending;
 }
 
+export interface UpcomingReminder {
+  reminderId: string;
+  taskId: string | null;
+  title: string;
+  body: string | null;
+  fireAt: string;
+  dueAt: string;
+  expiresAt: string;
+}
+
+/**
+ * Active reminders whose current firing is still ahead and within `horizonHours`, soonest
+ * first. The Android app sets its own alarms from this list (docs/worker/reminders.md, stage 4).
+ */
+export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonHours: number): UpcomingReminder[] {
+  const reminders = driver.exec<Reminder>(`SELECT r.* FROM reminders r WHERE r.status = 'active' ORDER BY r.id`);
+  if (reminders.length === 0) return [];
+  const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
+  const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
+  const from = now.getTime();
+  const until = from + horizonHours * 3_600_000;
+  const upcoming: UpcomingReminder[] = [];
+  for (const reminder of reminders) {
+    const resolution = resolveReminder(reminder, tasks, zone);
+    if (resolution.state !== 'scheduled') continue;
+    const due = Date.parse(resolution.dueAt);
+    if (due <= from || due > until) continue;
+    const task = reminder.task_id === null ? null : byId.get(reminder.task_id) ?? null;
+    const title = reminder.title ?? task?.title ?? 'Reminder';
+    const body = reminder.notes ?? (task !== null && task.title !== title ? task.title : null);
+    upcoming.push({ reminderId: reminder.id, taskId: reminder.task_id, title, body, fireAt: resolution.fireAt, dueAt: resolution.dueAt, expiresAt: resolution.expiresAt });
+  }
+  return upcoming.sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.reminderId.localeCompare(b.reminderId));
+}
+
 /** The earliest moment a firing is due that has not been handled, or null. A past one means now. */
 export function nextReminderDueMs(driver: SqlDriver): number | null {
   let next: number | null = null;

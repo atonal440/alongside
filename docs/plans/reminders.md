@@ -2,10 +2,12 @@
 
 Status: stages 1 to 3 built (2026-12-07): model, commands, sync, MCP reads and export, the
 alarm dispatcher and inbox, then Web Push with PWA enrollment, on the Durable Object backend
-only. Stage 3's acceptance (a reminder on the Pixel with the app closed) is still to record. See
+only. Stage 3's acceptance passed on 2026-12-07 (a closed-app reminder arrived on the Pixel and the
+PC; Chrome on Android showed it behind a "possible spam" notice). Stage 4 (Android alarms from a
+worker-resolved upcoming list) is built and awaits a test on the Pixel. See
 [docs/worker/reminders.md](../worker/reminders.md), including its deviations (lazy anchors
 instead of a stored `fire_at` and generation; completing or deleting a task leaves its reminders
-waiting rather than cancelling them; one inbox row per firing). Stage 4 remains. This
+waiting rather than cancelling them; one inbox row per firing). This
 narrows and sequences [power-user-todo.md §6](power-user-todo.md) and the Slice
 5 boxes in [the implementation checklist](power-user-todo-implementation-todo.md).
 Where this plan differs from §6, this plan wins and §6 should be edited to match

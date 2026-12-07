@@ -12,6 +12,7 @@ import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
 import com.atonal440.alongside.domain.toWire
 import com.atonal440.alongside.domain.workerZoneId
+import com.atonal440.alongside.reminders.ReminderAlarms
 import com.atonal440.alongside.widget.AlongsideWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,13 +78,19 @@ class Repository private constructor(private val context: Context) {
         // Writes queued for the old source don't belong to the new one. The new settings become
         // visible in the same step as the reset, so a sync can't pair the new server with the old queue.
         engine.reset(sourceKey(saved), if (saved.sampleMode) SampleData.workspace() else null) { _settings.value = saved }
-        if (saved.isConnected && !saved.sampleMode) engine.sync()
+        // Alarms set for the old server don't belong to the new one.
+        ReminderAlarms.clear(context)
+        if (saved.isConnected && !saved.sampleMode) {
+            engine.sync()
+            ReminderAlarms.refresh(context, saved)
+        }
     }
 
-    /** Sends queued writes, then pulls. */
+    /** Sends queued writes, then pulls, then sets the phone's reminder alarms from the worker's upcoming list. */
     suspend fun refresh() {
         ensureLoaded()
         engine.sync()
+        ReminderAlarms.refresh(context, _settings.value)
     }
 
     fun refreshInBackground() {

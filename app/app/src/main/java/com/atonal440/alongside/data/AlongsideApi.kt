@@ -59,6 +59,15 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
         call("POST", "/api/v2/changes", envelope)
     }
 
+    /** Reminder firings due within [hours], resolved by the worker: what [ReminderAlarms] sets alarms for. */
+    suspend fun upcomingReminders(hours: Int): JsonObject = parse(call("GET", "/api/v2/reminders/upcoming?hours=$hours", null))
+
+    /** Done ("done") or Snooze ("snooze") on a reminder notification, for the firing due at [dueAt]. */
+    suspend fun reminderAction(reminderId: String, dueAt: String, action: String): JsonObject =
+        parse(call("POST", "/api/v2/reminders/actions", buildJsonObject {
+            put("reminderId", reminderId); put("dueAt", dueAt); put("action", action)
+        }))
+
     private fun parse(text: String): JsonObject = try {
         json.parseToJsonElement(text).jsonObject
     } catch (e: SerializationException) {

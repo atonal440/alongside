@@ -178,7 +178,8 @@ that allows only Done and Snooze on that one firing: an HMAC-SHA-256 of the firi
 from the VAPID private key. `POST /api/v2/push/actions { firingId, action: 'done' | 'snooze',
 token }` needs no bearer token. Done is `reminder.acknowledge`; Snooze is `reminder.snooze`
 until ten minutes from the tap (and after the firing). Both go through the planner with a
-command id fixed by the firing and action, so a repeated tap changes nothing. If the reminder
+command id fixed by the reminder, the firing's due time and the action, so a repeated tap (on
+any device, including the Android app's own notification) changes nothing. If the reminder
 changed since that firing (acknowledged elsewhere, cancelled, re-timed), the action answers
 `{ result: 'unchanged', reason }` and changes nothing; the service worker then says so in a
 notification instead of closing silently.
@@ -194,6 +195,39 @@ which sends a test notification now and answers `sent`, `gone` or `failed`.
 Inbox rows from `find({ entity: 'inbox' })` carry `push`: each delivery's `status`,
 `subscription_id` and `attempts`. Subscriptions and deliveries are not synced or exported, and a
 restore keeps them.
+
+## Android alarms (stage 4, `app/.../reminders/`)
+
+The Android app sets its own alarms instead of receiving Web Push, so a reminder fires with the
+app closed and the phone offline, and Chrome's spam filtering is out of the way.
+
+- **What to alarm for.** `GET /api/v2/reminders/upcoming?hours=168` (owner token) lists the
+  active reminders whose current firing is still ahead within the horizon, soonest first:
+  `{ generatedAt, items: [{ reminderId, taskId, title, body, fireAt, dueAt, expiresAt }] }`.
+  The worker resolves them, so the app keeps no second copy of the resolver (a deviation from
+  the plan's "schedule from synced rows"; reminder rows still sync and Android still ignores them).
+- **When.** After every sync (`Repository.refresh`) the app fetches the list, keeps it, and sets
+  one exact alarm per reminder (`setExactAndAllowWhileIdle`, request code from the reminder id,
+  so a newer firing replaces the older one). Alarms for firings no longer listed are cancelled.
+  While the app is closed, an inexact half-hourly wake-up syncs and refreshes the list; the system
+  may stretch it in Doze. So a reminder made elsewhere shortly before its time may reach the
+  phone late or not at all; Web Push in the PWA does not have that gap.
+- **Reboot and clock changes.** `ReminderRescheduleReceiver` sets the alarms again from the kept
+  list on boot, app update, time or zone change, then syncs.
+- **Permissions.** `USE_EXACT_ALARM` (Android 13+, granted at install; Play limits it to alarm
+  and calendar apps, which is fine while the app is sideloaded) and `SCHEDULE_EXACT_ALARM` up to
+  Android 12. Without the grant the alarm is set inexact. `POST_NOTIFICATIONS` is asked once, the
+  first time a reminder is waiting to fire on the phone.
+- **The notification** (channel "Reminders", high importance) shows the title and body with Done
+  and Snooze 10 min. Tapping it opens the task when there is one. An alarm past the firing's
+  expiry shows nothing.
+- **Buttons.** `POST /api/v2/reminders/actions { reminderId, dueAt, action }` (owner token) runs
+  the same action as the Web Push buttons. Both are keyed by reminder, due time and action
+  (command id `c_rem` plus a hash), so Done on the phone and Done on the PC for the same firing
+  land once. Offline, the notification comes back with a note so the button can be tried again;
+  an `unchanged` answer says the reminder was already updated elsewhere.
+- **One device, one channel.** A phone running the app should leave PWA notifications off
+  (the PWA's Settings says so), or both will alert.
 
 ## Storage and sync
 

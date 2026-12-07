@@ -22,13 +22,15 @@ import { applyChangesExec, executeToolVerbSync, pinIntentSync, previewChangesExe
 import { computeNextAlarmMs, materializeDueDutiesSync } from './dutyScheduler';
 import { exportWorkspaceSync, getMigrationVerificationSync, importRawD1DumpSync, restoreWorkspaceSync, type MigrationVerification, type RawWorkspaceDump } from './exportRestore';
 import { applyPlanSync } from './planExecutor';
-import { dispatchDueRemindersSync, listReminderFiringsSync, nextReminderDueMs, type ReminderDispatchSummary, type ReminderFiring } from './reminderDispatcher';
+import { dispatchDueRemindersSync, listReminderFiringsSync, listUpcomingRemindersSync, nextReminderDueMs, type UpcomingReminder, type ReminderDispatchSummary, type ReminderFiring } from './reminderDispatcher';
 import { getActionLogSync, getAllPreferencesSync, getProjectSync, getTaskLinksSync, getTaskSync, listAllLinksSync, listAllTasksSync, listCommandAuditSync, listDutiesSync, listDutyInstancesSync, listRemindersSync, listFocusedTasksSync, listLegacyDueDatesSync, listProjectsSync, listReadyTasksSync, listSubtasksSync, listTasksSync } from './queryService';
 import { readChildrenSync, readEntitySnapshotSync, readEntityVersionSync, readLinkContextSync, readPlanningSettingsSync, readReminderContextSync } from './readers';
 import { deliverDuePushes, disablePushSubscriptionSync, listDeliveriesForFiringsSync, listPushSubscriptionsSync, nextPushAttemptMs, readFiringSync, sendTestPush, snoozeUntil, upsertPushSubscriptionSync, type PushConfig, type PushDeliverySummary, type PushSender, type PushSubscriptionRow } from './pushDelivery';
 import { resolveReminder } from '@shared/reminders';
 import type { SqlDriver } from './sqlDriver';
 import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
+
+export type ReminderActionResult = { result: 'acknowledged' | 'snoozed' | 'unchanged'; reason?: string };
 
 export const SYNC_VERB_NAMES = new Set<string>(['add_task', 'complete_task', 'defer_task', 'update_task', 'focus_task']);
 
@@ -79,31 +81,43 @@ export class WorkspaceEngine {
     return sendTestPush(this.driver, config, send, endpoint, now);
   }
 
-  /**
-   * A notification button: Done acknowledges the reminder, Snooze delays it ten minutes. Both go
-   * through the planner like any other write, with a command id fixed by the firing and the
-   * action, so a repeated tap replays the first result. A reminder that changed since this
-   * firing (cancelled, acknowledged elsewhere, re-timed) is left alone.
-   */
-  async runPushAction(firingId: number, action: 'done' | 'snooze', now: Date = new Date()): Promise<{ result: 'acknowledged' | 'snoozed' | 'unchanged'; reason?: string }> {
+  /** A Web Push notification button: the firing names the reminder and the due time it was for. */
+  async runPushAction(firingId: number, action: 'done' | 'snooze', now: Date = new Date()): Promise<ReminderActionResult> {
     const firing = readFiringSync(this.driver, firingId);
     if (firing === null) return { result: 'unchanged', reason: 'firing_missing' };
-    const snapshot = readEntitySnapshotSync(this.driver, { entity: 'reminder', id: firing.reminder_id as never });
+    return this.runReminderAction(firing.reminder_id, firing.due_at, action, now);
+  }
+
+  /**
+   * A notification button (Web Push or the Android app's own alarm): Done acknowledges the
+   * reminder, Snooze delays it ten minutes. Both go through the planner like any other write,
+   * with a command id fixed by the reminder, the due time and the action, so a repeated tap (on
+   * any device) replays the first result. A reminder that changed since that due time
+   * (cancelled, acknowledged elsewhere, re-timed) is left alone.
+   */
+  async runReminderAction(reminderId: string, dueAt: string, action: 'done' | 'snooze', now: Date = new Date()): Promise<ReminderActionResult> {
+    const snapshot = readEntitySnapshotSync(this.driver, { entity: 'reminder', id: reminderId as never });
     if (snapshot.entity !== 'reminder' || snapshot.row === null || snapshot.version === null) return { result: 'unchanged', reason: 'reminder_missing' };
     const reminder = snapshot.row;
-    const commandId = `c_push${firingId}${action}`;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${reminderId}@${dueAt}:${action}`)));
+    const commandId = `c_rem${Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('')}`;
     const done = action === 'done' ? 'acknowledged' as const : 'snoozed' as const;
     // A repeated tap (or a retried request) finds the first one's receipt and changes nothing.
     if (this.driver.first('SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId) !== null) return { result: done };
     if (reminder.status !== 'active') return { result: 'unchanged', reason: `reminder_${reminder.status}` };
     const { tasks, planningZone } = readReminderContextSync(this.driver, reminder.task_id);
     const resolution = resolveReminder(reminder, tasks, planningZone);
-    if (resolution.state !== 'scheduled' || resolution.dueAt !== firing.due_at) return { result: 'unchanged', reason: 'superseded' };
+    if (resolution.state !== 'scheduled' || resolution.dueAt !== dueAt) return { result: 'unchanged', reason: 'superseded' };
     const command = action === 'done'
       ? { kind: 'reminder.acknowledge', id: reminder.id, expectedRevision: snapshot.version.revision }
-      : { kind: 'reminder.snooze', id: reminder.id, expectedRevision: snapshot.version.revision, until: snoozeUntil(now, firing.due_at) };
+      : { kind: 'reminder.snooze', id: reminder.id, expectedRevision: snapshot.version.revision, until: snoozeUntil(now, dueAt) };
     await this.callCommandTool('apply_changes', { contractVersion: 2, commandId, actor: 'user', commands: [command] }, { source: 'rest' });
     return { result: done };
+  }
+
+  /** Scheduled firings due within the horizon, resolved here so the Android app keeps no second resolver. */
+  listUpcomingReminders(now: Date = new Date(), horizonHours = 168): UpcomingReminder[] {
+    return listUpcomingRemindersSync(this.driver, now, horizonHours);
   }
 
   dispatchDueReminders(now?: Date): ReminderDispatchSummary {

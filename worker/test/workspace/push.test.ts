@@ -251,3 +251,27 @@ describe('notification actions', () => {
     expect(await engine.runPushAction(99, 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'firing_missing' });
   });
 });
+
+describe('Android alarms', () => {
+  it('lists upcoming firings within the horizon, soonest first', async () => {
+    const { engine, apply } = await setup(0);
+    const structural = async () => ((await engine.callCommandTool('get_workspace_snapshot', {})) as Json).structuralRevision as number;
+    await apply({ kind: 'reminder.create', id: 'r_push0002', expectedRevision: null, expectedStructuralRevision: await structural(),
+      values: { title: 'Later', notes: null, taskId: null, trigger: { kind: 'at', at: iso(base + 200 * 3_600_000) }, pastDue: 'send_now' } });
+    await apply({ kind: 'reminder.create', id: 'r_push0003', expectedRevision: null, expectedStructuralRevision: await structural(),
+      values: { title: 'Sooner', notes: null, taskId: null, trigger: { kind: 'at', at: iso(base - 30 * minute) }, pastDue: 'send_now' } });
+    const upcoming = engine.listUpcomingReminders(new Date(base - 60 * minute), 168);
+    expect(upcoming.map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
+    expect(upcoming[1]).toMatchObject({ title: 'Call the bank', body: 'Before noon', dueAt: iso(base), expiresAt: iso(base + 60 * minute), taskId: null });
+    expect(engine.listUpcomingReminders(new Date(base), 168).map(item => item.reminderId)).toEqual([]);
+  });
+
+  it('a button on one device replays on another for the same firing', async () => {
+    const { engine } = await setup();
+    engine.dispatchDueReminders(new Date(base));
+    expect(await engine.runReminderAction('r_push0001', iso(base), 'done', new Date(base))).toEqual({ result: 'acknowledged' });
+    expect(await engine.runPushAction(1, 'done', new Date(base))).toEqual({ result: 'acknowledged' });
+    expect(await engine.runReminderAction('r_push0001', iso(base + minute), 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'reminder_acknowledged' });
+    expect(await engine.runReminderAction('r_nothere1', iso(base), 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'reminder_missing' });
+  });
+});
