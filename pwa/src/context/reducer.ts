@@ -7,7 +7,7 @@ export interface AppState {
   projects: Project[];
   links: TaskLink[];
   duties: Duty[];
-  currentView: 'suggest' | 'all' | 'review' | 'routines';
+  currentView: 'suggest' | 'all' | 'review' | 'routines' | 'settings';
   selectedProjectId: string | null;
   editingTaskId: string | null;
   detailTaskId: string | null;

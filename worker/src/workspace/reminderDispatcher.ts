@@ -3,6 +3,7 @@ import { resolveReminder, type ReminderResolution } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
 import { listTasksWithAncestorsSync } from './queryService';
 import { readPlanningSettingsSync } from './readers';
+import { enqueuePushDeliveriesSync } from './pushDelivery';
 import type { SqlDriver } from './sqlDriver';
 
 export type FiringOutcome = 'notify' | 'inbox_only' | 'skipped' | 'missed';
@@ -16,6 +17,8 @@ export type ReminderFiring = {
   due_at: string;
   outcome: FiringOutcome;
   created_at: string;
+  /** Web Push to each enrolled browser, for a `notify` firing. */
+  push?: { status: string; subscription_id: string; attempts: number }[];
 };
 
 export interface ReminderDispatchSummary { notify: number; inbox_only: number; skipped: number; missed: number }
@@ -83,8 +86,8 @@ export function firingOutcome(pending: Pending, now: number): FiringOutcome {
 
 /**
  * Record every firing that is due at `now` in the inbox, once. Idempotent: a firing is keyed by
- * its reminder and due time, so a repeated alarm or a cron backstop run adds nothing. Stage 3
- * sends a push for each `notify` row.
+ * its reminder and due time, so a repeated alarm or a cron backstop run adds nothing. A `notify`
+ * row is queued for Web Push to every enrolled browser (pushDelivery.ts).
  */
 export function dispatchDueRemindersSync(driver: SqlDriver, now: Date = new Date()): ReminderDispatchSummary {
   const summary: ReminderDispatchSummary = { notify: 0, inbox_only: 0, skipped: 0, missed: 0 };
@@ -96,11 +99,13 @@ export function dispatchDueRemindersSync(driver: SqlDriver, now: Date = new Date
     for (const pending of due) {
       const outcome = firingOutcome(pending, at);
       const title = pending.reminder.title ?? pending.task?.title ?? 'Reminder';
-      driver.run(
+      const inserted = driver.first<{ id: number }>(
         `INSERT INTO reminder_firings (reminder_id, task_id, title, fire_at, due_at, outcome, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reminder_id, due_at) DO NOTHING`,
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reminder_id, due_at) DO NOTHING RETURNING id`,
         pending.reminder.id, pending.reminder.task_id, title, pending.resolution.fireAt, pending.resolution.dueAt, outcome, created,
       );
+      // Each enrolled browser gets the push; the alarm sends it right after this transaction.
+      if (inserted !== null && outcome === 'notify') enqueuePushDeliveriesSync(driver, inserted.id, pending.resolution.expiresAt, created);
       summary[outcome] += 1;
     }
   });

@@ -89,6 +89,7 @@ Components are organized into four groups:
 | [[AllView]] | Task browser — filter chips, sort, search, detail panel |
 | [[ReviewView]] | End-of-day close-out — four panels (Current Focus, Done Today, Carry Forward, Next Suggestion) |
 | [[RoutinesView]] | Routines (duties): list, create, edit, pause, end and reschedule repeating series |
+| [[SettingsView]] | Device settings: reminder notifications (Web Push enrollment and test) |
 | [[DetailView]] | Read-only task detail with dependency visualization |
 | [[EditView]] | Task edit form |
 

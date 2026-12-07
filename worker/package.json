@@ -13,13 +13,15 @@
     "test": "vitest run",
     "test:workers": "vitest run --config vitest.workers.config.mts",
     "build:dry": "wrangler deploy --dry-run",
-    "oauth:client": "node scripts/oauth-client.mjs"
+    "oauth:client": "node scripts/oauth-client.mjs",
+    "push:keys": "node scripts/push-keys.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@pushforge/builder": "^2.0.5",
     "drizzle-orm": "^0.43.1",
     "nanoid": "^3.3.11",
     "rrule": "2.8.1",
