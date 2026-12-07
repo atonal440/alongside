@@ -11,7 +11,10 @@ import { parseCommandEnvelope } from '@shared/wire/commands';
 
 type Json = Record<string, any>;
 
-function setup() {
+/** Every new reminder belongs to a task; most tests hang theirs on this one. */
+const HOST = 't_host0001';
+
+async function setup() {
   const driver = new NodeSqlDriver();
   applyWorkspaceMigrations(driver);
   const engine = new WorkspaceEngine(driver);
@@ -21,6 +24,7 @@ function setup() {
   const revision = async (id: string) => ((await engine.callMcpTool('get_context', { entity: 'reminder', id, depth: 0 })) as Json).version.revision as number;
   const addTask = async (id: string, title = 'Taxes') => apply({ kind: 'task.create', id, expectedRevision: null, expectedStructuralRevision: await structural(),
     values: { title, notes: null, kickoffNote: null, taskType: 'action', project: null } });
+  await addTask(HOST, 'Host task');
   return { driver, engine, apply, structural, revision, addTask };
 }
 
@@ -28,13 +32,13 @@ const at = (iso: string) => ({ kind: 'at', at: iso });
 const future = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 16) + ':00Z';
 
 describe('reminders on the Durable Object workspace', () => {
-  it('creates a standalone reminder, versions it and feeds it to sync', async () => {
-    const { engine, apply, structural } = setup();
+  it('creates a reminder, versions it and feeds it to sync', async () => {
+    const { engine, apply, structural } = await setup();
     const result = await apply({ kind: 'reminder.create', id: 'r_call001', clientRef: 'call', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'Call the bank', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } });
+      values: { title: 'Call the bank', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now' } });
     expect(parseChangesResult(result).ok).toBe(true);
     expect(result.refs).toEqual({ call: 'r_call001' });
-    expect(result.changes[0].after).toMatchObject({ revision: 1, row: { id: 'r_call001', status: 'active', expires_after_minutes: 1440, task_id: null } });
+    expect(result.changes[0].after).toMatchObject({ revision: 1, row: { id: 'r_call001', status: 'active', expires_after_minutes: 1440, task_id: HOST } });
 
     const snapshot = await engine.callCommandTool('get_workspace_snapshot', {});
     expect(parseWorkspaceSnapshot(snapshot).ok).toBe(true);
@@ -46,19 +50,32 @@ describe('reminders on the Durable Object workspace', () => {
     expect(history.entries).toContainEqual(expect.objectContaining({ source: 'action_log', tool_name: 'reminder.create', title: 'Call the bank' }));
   });
 
-  it('refuses a standalone reminder without a title or with a task-relative time', async () => {
-    const { apply, structural } = setup();
+  it('refuses a reminder without a task, or on a missing task', async () => {
+    const { apply, structural } = await setup();
     await expect(apply({ kind: 'reminder.create', id: 'r_bad0001', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: null, notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
-    await expect(apply({ kind: 'reminder.create', id: 'r_bad0002', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'X', notes: null, taskId: null, trigger: { kind: 'task_date', role: 'deadline', offset: { kind: 'elapsed_minutes', minutes: 0 } }, pastDue: 'skip' } }))
-      .rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+      values: { title: 'X', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
     await expect(apply({ kind: 'reminder.create', id: 'r_bad0003', expectedRevision: null, expectedStructuralRevision: await structural(),
       values: { title: null, notes: null, taskId: 't_missing1', trigger: at(future), pastDue: 'skip' } })).rejects.toMatchObject({ detail: { code: 'revision_conflict' } });
   });
 
+  it('keeps an older reminder made without a task working, with a title and a fixed time', async () => {
+    const { driver, engine, apply, revision, structural } = await setup();
+    await apply({ kind: 'reminder.create', id: 'r_old0001', expectedRevision: null, expectedStructuralRevision: await structural(),
+      values: { title: 'Old one', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now' } });
+    // As if made before every reminder needed a task.
+    driver.exec(`UPDATE reminders SET task_id = NULL WHERE id = 'r_old0001'`);
+    const context = await engine.callMcpTool('get_context', { entity: 'reminder', id: 'r_old0001' }) as Json;
+    expect(context.context.resolution).toMatchObject({ state: 'scheduled', dueAt: future });
+    await expect(apply({ kind: 'reminder.content.set', id: 'r_old0001', expectedRevision: await revision('r_old0001'), values: { title: null, notes: null } }))
+      .rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+    await expect(apply({ kind: 'reminder.trigger.set', id: 'r_old0001', expectedRevision: await revision('r_old0001'),
+      values: { trigger: { kind: 'task_date', role: 'deadline', offset: { kind: 'elapsed_minutes', minutes: 0 } }, pastDue: 'skip' } }))
+      .rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+    expect((await apply({ kind: 'reminder.content.set', id: 'r_old0001', expectedRevision: await revision('r_old0001'), values: { title: 'Renamed', notes: null } })).applied).toBe(true);
+  });
+
   it('follows the task date it is anchored on and lists under the task', async () => {
-    const { engine, apply, structural, addTask } = setup();
+    const { engine, apply, structural, addTask } = await setup();
     await addTask('t_taxes01');
     await apply({ kind: 'reminder.create', id: 'r_taxes01', expectedRevision: null, expectedStructuralRevision: await structural(),
       values: { title: null, notes: null, taskId: 't_taxes01', trigger: { kind: 'task_date', role: 'deadline', offset: { kind: 'elapsed_minutes', minutes: -60 } }, pastDue: 'inbox_only' } });
@@ -84,9 +101,9 @@ describe('reminders on the Durable Object workspace', () => {
   });
 
   it('snoozes, acknowledges, re-arms on a new time, and ends at cancel', async () => {
-    const { engine, apply, structural, revision } = setup();
+    const { engine, apply, structural, revision } = await setup();
     await apply({ kind: 'reminder.create', id: 'r_flow001', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'Stretch', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now', expiresAfterMinutes: 30 } });
+      values: { title: 'Stretch', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now', expiresAfterMinutes: 30 } });
     const later = new Date(Date.parse(future) + 10 * 60_000).toISOString();
     // A snooze only delays: a time before the reminder is due would make it fire sooner.
     const sooner = new Date(Date.parse(future) - 10 * 60_000).toISOString();
@@ -114,15 +131,15 @@ describe('reminders on the Durable Object workspace', () => {
   });
 
   it('keeps reminder commands standalone', async () => {
-    const { engine, structural } = setup();
+    const { engine, structural } = await setup();
     const create = (id: string) => ({ kind: 'reminder.create', id, expectedRevision: null, expectedStructuralRevision: 0,
-      values: { title: 'A', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } });
+      values: { title: 'A', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now' } });
     await expect(engine.callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_batch0001', actor: 'llm',
       expectedStructuralRevision: await structural(), commands: [create('r_batch001'), create('r_batch002')] })).rejects.toBeDefined();
   });
 
   it('fills in revisions for loose intents', async () => {
-    const { engine, addTask } = setup();
+    const { engine, addTask } = await setup();
     await addTask('t_loose001', 'Dentist');
     const loose = async (command: Json) => {
       const preview = await engine.callMcpTool('preview_changes', { intent: true, contractVersion: 2, commands: [command] }) as Json;
@@ -141,13 +158,13 @@ describe('reminders on the Durable Object workspace', () => {
   });
 
   it('exports and restores reminders', async () => {
-    const { engine, apply, structural } = setup();
+    const { engine, apply, structural } = await setup();
     await apply({ kind: 'reminder.create', id: 'r_keep001', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'Keep me', notes: 'n', taskId: null, trigger: at(future), pastDue: 'send_now' } });
+      values: { title: 'Keep me', notes: 'n', taskId: HOST, trigger: at(future), pastDue: 'send_now' } });
     const exported = await engine.callCommandTool('export_workspace', {}) as Json;
     expect(exported.reminders).toEqual([expect.objectContaining({ id: 'r_keep001', title: 'Keep me' })]);
 
-    const target = setup();
+    const target = await setup();
     const cursor = ((await target.engine.callCommandTool('get_workspace_snapshot', {})) as Json).cursor;
     const restored = await target.engine.callCommandTool('restore_workspace', { contractVersion: 2, mode: 'apply', expectedCursor: cursor, document: exported }) as Json;
     expect(restored.restores.reminders).toBe(1);
@@ -156,7 +173,7 @@ describe('reminders on the Durable Object workspace', () => {
   });
 
   it('describes the reminder command family', async () => {
-    const { engine } = setup();
+    const { engine } = await setup();
     const described = await engine.callMcpTool('describe_commands', { family: 'reminder' }) as Json;
     expect(described.commands.map((variant: Json) => variant.properties.kind.const)).toEqual([
       'reminder.create', 'reminder.content.set', 'reminder.trigger.set', 'reminder.status.set', 'reminder.snooze', 'reminder.acknowledge']);
@@ -167,7 +184,7 @@ describe('reminders on the Durable Object workspace', () => {
     try {
       const db = new DB(d1);
       const envelope = parseCommandEnvelope({ contractVersion: 2, commandId: 'c_d1remind', actor: 'llm', commands: [{ kind: 'reminder.create', id: 'r_d1remind',
-        expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'A', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } }] });
+        expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'A', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now' } }] });
       if (!envelope.ok) throw new Error('bad envelope');
       await expect(db.applyChanges(envelope.value)).rejects.toMatchObject({ status: 400, detail: { code: 'unsupported' } });
       await expect(db.previewChanges(envelope.value)).rejects.toMatchObject({ detail: { code: 'unsupported' } });
@@ -182,9 +199,9 @@ describe('reminder dispatch and inbox', () => {
   const base = Math.ceil(Date.now() / minute) * minute + 60 * minute;
 
   async function withReminder(trigger: Json, extra: Json = {}) {
-    const ctx = setup();
+    const ctx = await setup();
     await ctx.apply({ kind: 'reminder.create', id: 'r_disp001', expectedRevision: null, expectedStructuralRevision: await ctx.structural(),
-      values: { title: 'Water plants', notes: null, taskId: null, trigger, pastDue: 'send_now', ...extra } });
+      values: { title: 'Water plants', notes: null, taskId: HOST, trigger, pastDue: 'send_now', ...extra } });
     return ctx;
   }
 
@@ -229,7 +246,7 @@ describe('reminder dispatch and inbox', () => {
   });
 
   it('follows a moved task date to a new firing', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     await ctx.addTask('t_move001');
     const setDeadline = async (ms: number) => ctx.apply({ kind: 'task.dates.set', id: 't_move001',
       expectedRevision: ((await ctx.engine.callMcpTool('get_context', { entity: 'task', id: 't_move001', depth: 0 })) as Json).version.revision,
@@ -254,7 +271,7 @@ describe('reminder dispatch and inbox', () => {
   });
 
   it('resolves an inherited deadline from only the task and its ancestors', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     await ctx.addTask('t_parent01', 'Parent');
     await ctx.addTask('t_child001', 'Child');
     await ctx.addTask('t_other001', 'Unrelated');
@@ -269,7 +286,7 @@ describe('reminder dispatch and inbox', () => {
   });
 
   it('applies past_due when reopening its task re-armed it after its time', async () => {
-    const ctx = setup();
+    const ctx = await setup();
     await ctx.addTask('t_reopen01');
     await ctx.apply({ kind: 'reminder.create', id: 'r_reopen01', expectedRevision: null, expectedStructuralRevision: await ctx.structural(),
       values: { title: null, notes: null, taskId: 't_reopen01', trigger: at(iso(base)), pastDue: 'skip' } });
@@ -289,7 +306,7 @@ describe('reminder dispatch and inbox', () => {
   });
 
   it('rejects inbox filters that do not apply', async () => {
-    const { engine } = setup();
+    const { engine } = await setup();
     await expect(engine.callMcpTool('find', { entity: 'inbox', filter: { status: 'active' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
     await expect(engine.callMcpTool('find', { entity: 'task', filter: { outcome: 'notify' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
     await expect(engine.callMcpTool('find', { entity: 'inbox', cursor: 'bogus' })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });

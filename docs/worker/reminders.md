@@ -16,15 +16,17 @@ document that carries reminders is refused.
 | --- | --- |
 | `id` | `r_*`, minted by the caller like every other entity. |
 | `title`, `notes` | What the notification says. A null title shows the task's title. |
-| `task_id` | The task it belongs to, or null for a standalone reminder. No foreign key: see below. |
+| `task_id` | The task it belongs to. `reminder.create` requires one; null only on rows made before that rule. No foreign key: see below. |
 | `trigger_json` | Canonical `ReminderTrigger` JSON (one spelling, fixed key order). |
 | `status` | `active`, `paused`, `acknowledged` or `cancelled` (final). |
 | `past_due` | What the dispatcher will do if the time has already passed when it is armed: `send_now`, `inbox_only` or `skip`. Always set explicitly on create. |
 | `expires_after_minutes` | How long after the due time an undelivered firing may still be sent (default 1440, at most a week). |
 | `snoozed_until`, `snoozed_fire_at` | A snooze, and the firing it delays. Set together or not at all. |
 
-A standalone reminder needs a title and a fixed (`at`) trigger; the table, the row codec and
-the planner all hold that.
+Every new reminder belongs to a task: `reminder.create` refuses a null `taskId` (decided
+2026-12-07; a notification with nothing to open was a misfeature). Rows made earlier without a
+task keep working, and their edits must keep a title and a fixed (`at`) trigger; the table, the
+row codec and the planner all hold that.
 
 ## Triggers and resolution
 
@@ -86,7 +88,7 @@ Loose-intent `preview_changes` fills in revisions and IDs for all six, merging p
 ## Reads
 
 - `find({ entity: 'reminder', filter?: { status?, task_id? } })`: newest first; acknowledged and
-  cancelled ones only when asked for by status; `task_id: null` keeps standalone ones. Each
+  cancelled ones only when asked for by status; `task_id: null` keeps older ones made without a task. Each
   item carries its `resolution`.
 - `get_context({ entity: 'reminder', id })`: the row plus `context: { task, resolution }`.
 - `get_context({ entity: 'task', id })`: `context.reminders` lists the task's reminders that

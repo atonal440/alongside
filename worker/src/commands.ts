@@ -142,7 +142,7 @@ const dutySchemas = [
 ];
 const reminderId = { type: 'string', pattern: '^r_[0-9A-Za-z_-]{5,}$' };
 const reminderContentProperties = {
-  title: { type: ['string', 'null'], maxLength: 200, description: 'What the notification says. Null shows the task title; a standalone reminder needs one.' },
+  title: { type: ['string', 'null'], maxLength: 200, description: 'What the notification says. Null shows the task title.' },
   notes: { type: ['string', 'null'], maxLength: 2000 },
 };
 const reminderTimingProperties = {
@@ -160,11 +160,11 @@ const reminderTimingProperties = {
   expiresAfterMinutes: { type: 'integer', minimum: 1, maximum: 10080, description: 'How long after the due time an undelivered firing may still be sent; then it is recorded as missed. Default 1440.' },
 };
 const reminderSchemas = [
-  { type: 'object', additionalProperties: false, description: 'Creates a reminder. It is never made implicitly. With taskId null it is standalone and needs a title and an "at" trigger.', properties: {
+  { type: 'object', additionalProperties: false, description: 'Creates a reminder on a task. It is never made implicitly. Every reminder belongs to a task, which tapping its notification opens.', properties: {
     kind: { const: 'reminder.create' }, id: reminderId, clientRef: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$' },
     expectedRevision: { type: 'null' }, expectedStructuralRevision: revisionSchema,
     values: { type: 'object', additionalProperties: false, properties: { ...reminderContentProperties, ...reminderTimingProperties,
-      taskId: { type: ['string', 'null'], pattern: '^t_[0-9A-Za-z_-]{5,}$' } }, required: ['title', 'notes', 'taskId', 'trigger', 'pastDue'] },
+      taskId: { type: 'string', pattern: '^t_[0-9A-Za-z_-]{5,}$', description: 'The task the reminder is about.' } }, required: ['title', 'notes', 'taskId', 'trigger', 'pastDue'] },
   }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'values'] },
   { type: 'object', additionalProperties: false, properties: { kind: { const: 'reminder.content.set' }, id: reminderId, expectedRevision: revisionSchema,
     values: { type: 'object', additionalProperties: false, properties: reminderContentProperties, required: ['title', 'notes'] } },
