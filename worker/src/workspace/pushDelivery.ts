@@ -89,18 +89,18 @@ export function vapidPublicKey(jwk: JsonWebKey): string {
 /** The push configuration from Worker secrets, or null when push is not set up. */
 export function readPushConfig(env: PushEnv): PushConfig | null {
   if (!env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return null;
-  let jwk: JsonWebKey;
+  // The Durable Object's constructor calls this, so a bad secret must never throw.
   try {
-    jwk = JSON.parse(env.VAPID_PRIVATE_KEY) as JsonWebKey;
+    const jwk = JSON.parse(env.VAPID_PRIVATE_KEY) as JsonWebKey;
+    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d || !jwk.x || !jwk.y) {
+      console.error('VAPID_PRIVATE_KEY is not a P-256 private key; push is off.');
+      return null;
+    }
+    return { privateJwk: jwk, publicKey: vapidPublicKey(jwk), subject: env.VAPID_SUBJECT };
   } catch {
-    console.error('VAPID_PRIVATE_KEY is not a JSON Web Key; push is off.');
+    console.error('VAPID_PRIVATE_KEY is not a usable JSON Web Key; push is off.');
     return null;
   }
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.d || !jwk.x || !jwk.y) {
-    console.error('VAPID_PRIVATE_KEY is not a P-256 private key; push is off.');
-    return null;
-  }
-  return { privateJwk: jwk, publicKey: vapidPublicKey(jwk), subject: env.VAPID_SUBJECT };
 }
 
 // ── Action tokens ──────────────────────────────────────────────────────────────

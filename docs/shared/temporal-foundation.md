@@ -77,8 +77,9 @@ layer with a fresh command ID and the current expected revision.
 zone, `timezoneSource`, setup requirement, limits, features, and delivery state.
 An explicit request zone wins over a stored setting. Without either, UTC is
 returned as `fallback_utc`, with `setupRequired: true`. The host timezone never
-supplies user intent. New graph/date/reminder/command/sync features remain false;
-inbox is unavailable, Web Push unconfigured, and background work disabled.
+supplies user intent. Reminder and delivery fields depend on the storage backend:
+the Durable Object reports what it runs, D1 reports them off
+(see [reminders](../worker/reminders.md#deviations-from-the-plan)).
 
 ## Legacy dry-run
 
