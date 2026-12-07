@@ -237,6 +237,10 @@ describe('notification actions', () => {
     const until = await snoozedUntil();
     expect(until).toBe(Math.ceil((tap.getTime() + 10 * minute) / minute) * minute);
     expect(engine.nextAlarmParts().reminder).toBe(until);
+    // The app's route answers with the snoozed firing, so the Android app can set its alarm without
+    // another fetch; a repeat (the same firing) replays. The token-only push route leaves it out.
+    expect(await engine.runReminderAction('r_push0001', iso(past), 'snooze', new Date(tap.getTime() + minute)))
+      .toMatchObject({ result: 'snoozed', next: { reminderId: 'r_push0001', dueAt: iso(until), expiresAt: iso(until + 60 * minute) } });
     // A second tap on the same notification changes nothing.
     expect(await engine.runPushAction(1, 'snooze', new Date(tap.getTime() + minute))).toEqual({ result: 'snoozed' });
     expect(await snoozedUntil()).toBe(until);
@@ -263,7 +267,20 @@ describe('Android alarms', () => {
     const upcoming = engine.listUpcomingReminders(new Date(base - 60 * minute), 168);
     expect(upcoming.map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
     expect(upcoming[1]).toMatchObject({ title: 'Call the bank', body: 'Before noon', dueAt: iso(base), expiresAt: iso(base + 60 * minute), taskId: null });
-    expect(engine.listUpcomingReminders(new Date(base), 168).map(item => item.reminderId)).toEqual([]);
+    // Due but not yet expired still rings (a late alarm, a reboot past the due time); expired drops out.
+    expect(engine.listUpcomingReminders(new Date(base), 168).map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
+    const expiry = Date.parse(upcoming[0]!.expiresAt);
+    expect(engine.listUpcomingReminders(new Date(expiry), 168).map(item => item.reminderId)).not.toContain('r_push0003');
+  });
+
+  it('leaves out a past firing that was skipped or sent to the inbox only', async () => {
+    const { engine, apply, revision } = await setup(0);
+    // Set after its time with pastDue skip: the dispatcher skips it, so the phone must not ring.
+    await apply({ kind: 'reminder.trigger.set', id: 'r_push0001', expectedRevision: await revision('r_push0001'),
+      values: { trigger: { kind: 'at', at: iso(Date.now() - 5 * minute) }, pastDue: 'skip', expiresAfterMinutes: 60 } });
+    expect(engine.listUpcomingReminders(new Date(), 168)).toEqual([]);
+    engine.dispatchDueReminders(new Date());
+    expect(engine.listUpcomingReminders(new Date(), 168)).toEqual([]);
   });
 
   it('a button on one device replays on another for the same firing', async () => {

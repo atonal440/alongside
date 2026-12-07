@@ -66,11 +66,16 @@ export interface UpcomingReminder {
 }
 
 /**
- * Active reminders whose current firing is still ahead and within `horizonHours`, soonest
- * first. The Android app sets its own alarms from this list (docs/worker/reminders.md, stage 4).
+ * Active reminders whose current firing should ring on a device that keeps its own alarms (the
+ * Android app, docs/worker/reminders.md, stage 4), soonest first. That is a firing due within
+ * `horizonHours`, and also one already due but not yet expired whose outcome is (or, before the
+ * dispatcher reaches it, will be) `notify`, so a late alarm or a reboot past the due time still
+ * rings. A firing that was skipped, sent to the inbox only or missed is left out.
  */
-export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonHours: number): UpcomingReminder[] {
-  const reminders = driver.exec<Reminder>(`SELECT r.* FROM reminders r WHERE r.status = 'active' ORDER BY r.id`);
+export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonHours: number, onlyReminderId?: string): UpcomingReminder[] {
+  const reminders = onlyReminderId === undefined
+    ? driver.exec<Reminder>(`SELECT r.* FROM reminders r WHERE r.status = 'active' ORDER BY r.id`)
+    : driver.exec<Reminder>(`SELECT r.* FROM reminders r WHERE r.status = 'active' AND r.id = ?`, onlyReminderId);
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
@@ -83,8 +88,16 @@ export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonH
     const resolution = resolveReminder(reminder, tasks, zone);
     if (resolution.state !== 'scheduled') continue;
     const due = Date.parse(resolution.dueAt);
-    if (due <= from || due > until) continue;
+    if (due > until || from >= Date.parse(resolution.expiresAt)) continue;
     const task = reminder.task_id === null ? null : byId.get(reminder.task_id) ?? null;
+    if (due <= from) {
+      const recorded = driver.first<{ outcome: FiringOutcome }>(
+        'SELECT outcome FROM reminder_firings WHERE reminder_id = ? AND due_at = ? LIMIT 1', reminder.id, resolution.dueAt,
+      );
+      const source = resolution.sourceTaskId === null ? null : byId.get(resolution.sourceTaskId) ?? null;
+      const outcome = recorded?.outcome ?? firingOutcome({ reminder, resolution, task, source }, from);
+      if (outcome !== 'notify') continue;
+    }
     const title = reminder.title ?? task?.title ?? 'Reminder';
     const body = reminder.notes ?? (task !== null && task.title !== title ? task.title : null);
     upcoming.push({ reminderId: reminder.id, taskId: reminder.task_id, title, body, fireAt: resolution.fireAt, dueAt: resolution.dueAt, expiresAt: resolution.expiresAt });

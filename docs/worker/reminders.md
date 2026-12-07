@@ -202,18 +202,26 @@ The Android app sets its own alarms instead of receiving Web Push, so a reminder
 app closed and the phone offline, and Chrome's spam filtering is out of the way.
 
 - **What to alarm for.** `GET /api/v2/reminders/upcoming?hours=168` (owner token) lists the
-  active reminders whose current firing is still ahead within the horizon, soonest first:
+  active reminders whose current firing is due within the horizon, soonest first. A firing
+  already due but not yet expired stays listed when its outcome is (or will be) `notify`, so a
+  late alarm or a reboot past the due time still rings; one skipped, sent to the inbox only or
+  missed does not:
   `{ generatedAt, items: [{ reminderId, taskId, title, body, fireAt, dueAt, expiresAt }] }`.
   The worker resolves them, so the app keeps no second copy of the resolver (a deviation from
   the plan's "schedule from synced rows"; reminder rows still sync and Android still ignores them).
 - **When.** After every sync (`Repository.refresh`) the app fetches the list, keeps it, and sets
   one exact alarm per reminder (`setExactAndAllowWhileIdle`, request code from the reminder id,
-  so a newer firing replaces the older one). Alarms for firings no longer listed are cancelled.
-  While the app is closed, an inexact half-hourly wake-up syncs and refreshes the list; the system
+  so a newer firing replaces the older one). A firing already due rings at once, and each firing
+  rings once (the app remembers which alarms went off). Alarms for firings no longer listed are
+  cancelled. A fetch reply older than the last applied change (another fetch, a snooze) is
+  dropped, and so is one that finishes after the user switched server. While the app is closed, an inexact half-hourly wake-up (its own private receiver)
+  refreshes the list; the system
   may stretch it in Doze. So a reminder made elsewhere shortly before its time may reach the
   phone late or not at all; Web Push in the PWA does not have that gap.
 - **Reboot and clock changes.** `ReminderRescheduleReceiver` sets the alarms again from the kept
-  list on boot, app update, time or zone change, then syncs.
+  list on boot, app update, time or zone change, then fetches the list. Receivers cap their
+  network calls (8 s each) so each broadcast finishes within Android's limit; they don't run a
+  full sync.
 - **Permissions.** `USE_EXACT_ALARM` (Android 13+, granted at install; Play limits it to alarm
   and calendar apps, which is fine while the app is sideloaded) and `SCHEDULE_EXACT_ALARM` up to
   Android 12. Without the grant the alarm is set inexact. `POST_NOTIFICATIONS` is asked once, the
@@ -224,8 +232,10 @@ app closed and the phone offline, and Chrome's spam filtering is out of the way.
 - **Buttons.** `POST /api/v2/reminders/actions { reminderId, dueAt, action }` (owner token) runs
   the same action as the Web Push buttons. Both are keyed by reminder, due time and action
   (command id `c_rem` plus a hash), so Done on the phone and Done on the PC for the same firing
-  land once. Offline, the notification comes back with a note so the button can be tried again;
-  an `unchanged` answer says the reminder was already updated elsewhere.
+  land once. A `snoozed` answer carries `next`, the snoozed firing in the upcoming-list shape, and
+  the app sets its alarm from it without another fetch. Offline, the notification comes back with
+  a quiet note so the button can be tried again; an `unchanged` answer says the reminder was
+  already updated elsewhere. The token-only `push/actions` route leaves `next` out. After the answer the app syncs in the background.
 - **One device, one channel.** A phone running the app should leave PWA notifications off
   (the PWA's Settings says so), or both will alert.
 

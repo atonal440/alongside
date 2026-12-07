@@ -43,6 +43,9 @@
             android:name=".reminders.ReminderActionReceiver"
             android:exported="false" />
         <receiver
+            android:name=".reminders.ReminderRefreshReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".reminders.ReminderRescheduleReceiver"
             android:exported="true">
             <intent-filter>

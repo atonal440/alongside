@@ -62,7 +62,11 @@ object ReminderNotifications {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Show the reminder. [note] adds a line, such as a retry hint after a button could not reach the worker. */
-    fun show(context: Context, item: UpcomingReminder, note: String? = null) {
+    /**
+     * Post (or update) the reminder's notification. [quiet] updates it in place without sound or
+     * vibration (a note after a button tap); [actions] false leaves the buttons off.
+     */
+    fun show(context: Context, item: UpcomingReminder, note: String? = null, quiet: Boolean = false, actions: Boolean = true) {
         if (!canPost(context)) return
         ensureChannel(context)
         val open = Intent(context, MainActivity::class.java)
@@ -76,9 +80,15 @@ object ReminderNotifications {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(quiet)
+            .setSilent(quiet)
             .setContentIntent(PendingIntent.getActivity(context, item.requestCode, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-            .addAction(0, "Done", actionIntent(context, item, ReminderActionReceiver.ACTION_DONE))
-            .addAction(0, "Snooze 10 min", actionIntent(context, item, ReminderActionReceiver.ACTION_SNOOZE))
+            .apply {
+                if (actions) {
+                    addAction(0, "Done", actionIntent(context, item, ReminderActionReceiver.ACTION_DONE))
+                    addAction(0, "Snooze 10 min", actionIntent(context, item, ReminderActionReceiver.ACTION_SNOOZE))
+                }
+            }
             .build()
         try {
             NotificationManagerCompat.from(context).notify(item.requestCode, notification)

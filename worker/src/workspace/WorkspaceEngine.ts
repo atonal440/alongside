@@ -30,7 +30,8 @@ import { resolveReminder } from '@shared/reminders';
 import type { SqlDriver } from './sqlDriver';
 import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
 
-export type ReminderActionResult = { result: 'acknowledged' | 'snoozed' | 'unchanged'; reason?: string };
+/** `next` is the reminder's firing after a snooze, so the Android app can set its alarm without another fetch. */
+export type ReminderActionResult = { result: 'acknowledged' | 'snoozed' | 'unchanged'; reason?: string; next?: UpcomingReminder | null };
 
 export const SYNC_VERB_NAMES = new Set<string>(['add_task', 'complete_task', 'defer_task', 'update_task', 'focus_task']);
 
@@ -85,7 +86,10 @@ export class WorkspaceEngine {
   async runPushAction(firingId: number, action: 'done' | 'snooze', now: Date = new Date()): Promise<ReminderActionResult> {
     const firing = readFiringSync(this.driver, firingId);
     if (firing === null) return { result: 'unchanged', reason: 'firing_missing' };
-    return this.runReminderAction(firing.reminder_id, firing.due_at, action, now);
+    // This route takes no bearer token, so the reply leaves out the reminder's current text (`next`).
+    const reply = await this.runReminderAction(firing.reminder_id, firing.due_at, action, now);
+    delete reply.next;
+    return reply;
   }
 
   /**
@@ -103,7 +107,7 @@ export class WorkspaceEngine {
     const commandId = `c_rem${Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('')}`;
     const done = action === 'done' ? 'acknowledged' as const : 'snoozed' as const;
     // A repeated tap (or a retried request) finds the first one's receipt and changes nothing.
-    if (this.driver.first('SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId) !== null) return { result: done };
+    if (this.driver.first('SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId) !== null) return this.actionResult(done, reminderId, now);
     if (reminder.status !== 'active') return { result: 'unchanged', reason: `reminder_${reminder.status}` };
     const { tasks, planningZone } = readReminderContextSync(this.driver, reminder.task_id);
     const resolution = resolveReminder(reminder, tasks, planningZone);
@@ -112,7 +116,12 @@ export class WorkspaceEngine {
       ? { kind: 'reminder.acknowledge', id: reminder.id, expectedRevision: snapshot.version.revision }
       : { kind: 'reminder.snooze', id: reminder.id, expectedRevision: snapshot.version.revision, until: snoozeUntil(now, dueAt) };
     await this.callCommandTool('apply_changes', { contractVersion: 2, commandId, actor: 'user', commands: [command] }, { source: 'rest' });
-    return { result: done };
+    return this.actionResult(done, reminderId, now);
+  }
+
+  private actionResult(result: 'acknowledged' | 'snoozed', reminderId: string, now: Date): ReminderActionResult {
+    if (result !== 'snoozed') return { result };
+    return { result, next: listUpcomingRemindersSync(this.driver, now, 24 * 31, reminderId)[0] ?? null };
   }
 
   /** Scheduled firings due within the horizon, resolved here so the Android app keeps no second resolver. */
