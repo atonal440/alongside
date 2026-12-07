@@ -227,7 +227,10 @@ Export (`reminders` family, optional in older documents) and restore carry remin
 - **One inbox row per firing instead of a delivery row per channel.** Stage 2 has only the
   inbox, so `reminder_firings` is keyed by firing; stage 3 adds per-subscription push
   deliveries that point at a firing row.
-- **`features.reminders` in capabilities stays false** until a notification has reached a
-  real device with the app closed (the stage 3 acceptance check).
+- **Capabilities.** On the Durable Object backend `get_capabilities` reports
+  `features.reminders: true`, `delivery.inbox: "available"` and `backgroundEnabled: true`
+  (false during read-only maintenance, when nothing is dispatched). `delivery.webPush` is
+  `configured` when both VAPID secrets are set and the key parses as P-256; it does not check
+  that push services accept them or that any browser is enrolled. The D1 backend stores no reminders and reports all of these as off.
 - **No `sending` state.** A delivery is claimed by moving its next attempt forward before it is
   sent, which covers the plan's `sending` recovery without another status.

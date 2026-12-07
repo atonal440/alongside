@@ -33,7 +33,7 @@ import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
 export const SYNC_VERB_NAMES = new Set<string>(['add_task', 'complete_task', 'defer_task', 'update_task', 'focus_task']);
 
 export class WorkspaceEngine {
-  constructor(private readonly driver: SqlDriver) {}
+  constructor(private readonly driver: SqlDriver, private readonly options: { webPushConfigured?: boolean; maintenance?: boolean } = {}) {}
 
   private isLooseIntent(args: unknown): args is Record<string, unknown> {
     return args !== null && typeof args === 'object' && !Array.isArray(args) && (args as Record<string, unknown>).intent === true;
@@ -270,7 +270,10 @@ export class WorkspaceEngine {
       case 'get_capabilities': {
         const parsed = parseSchema(CapabilitiesInputSchema, args);
         if (!parsed.ok) throw new FoundationInputError(invalidInput(parsed.error));
-        return getCapabilities(parsed.value.timezone, readPlanningSettingsSync(this.driver), now, { atomicStatements: null });
+        return getCapabilities(parsed.value.timezone, readPlanningSettingsSync(this.driver), now, {
+          atomicStatements: null,
+          reminders: { webPushConfigured: this.options.webPushConfigured === true, backgroundEnabled: this.options.maintenance !== true },
+        });
       }
       case 'resolve_time': {
         const parsed = parseSchema(ResolveTimeInputSchema, args);

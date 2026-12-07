@@ -96,7 +96,7 @@ export const READ_TOOLS = [
   },
   {
     name: 'describe_commands',
-    description: 'Schema, an example and the error codes for one command family accepted by preview_changes / apply_changes. Call it before building a command you have not used. Families: task, project, duty (recurring series; standalone only), link, planning, preference.',
+    description: 'Schema, an example and the error codes for one command family accepted by preview_changes / apply_changes. Call it before building a command you have not used. Families: task, project, duty (recurring series; standalone only), reminder (timed notifications; a task due date alone never notifies), link, planning, preference.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: { family: { enum: ['task', 'project', 'duty', 'reminder', 'link', 'planning', 'preference'] } },

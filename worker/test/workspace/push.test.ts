@@ -251,3 +251,31 @@ describe('notification actions', () => {
     expect(await engine.runPushAction(99, 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'firing_missing' });
   });
 });
+
+describe('capabilities report on the Durable Object backend', () => {
+  it.each([
+    [true, 'configured'],
+    [false, 'unconfigured'],
+  ])('reports reminders on and, with keys=%s, Web Push %s', async (webPushConfigured, webPush) => {
+    const driver = new NodeSqlDriver();
+    applyWorkspaceMigrations(driver);
+    const engine = new WorkspaceEngine(driver, { webPushConfigured });
+    expect(await engine.callFoundationTool('get_capabilities', {})).toMatchObject({
+      features: { reminders: true },
+      delivery: { inbox: 'available', webPush, backgroundEnabled: true },
+    });
+  });
+
+  it('reports background delivery off during maintenance', async () => {
+    const driver = new NodeSqlDriver();
+    applyWorkspaceMigrations(driver);
+    const engine = new WorkspaceEngine(driver, { maintenance: true });
+    expect(await engine.callFoundationTool('get_capabilities', {})).toMatchObject({ delivery: { backgroundEnabled: false } });
+  });
+
+  it('treats a key that cannot be decoded as no push, without throwing', () => {
+    const bad = { kty: 'EC', crv: 'P-256', d: 'AA', x: '!!', y: '!!' };
+    expect(readPushConfig({ VAPID_PRIVATE_KEY: JSON.stringify(bad), VAPID_SUBJECT: 'https://alongside.invalid' })).toBeNull();
+    expect(readPushConfig({ VAPID_PRIVATE_KEY: 'null', VAPID_SUBJECT: 'https://alongside.invalid' })).toBeNull();
+  });
+});
