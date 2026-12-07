@@ -72,7 +72,8 @@ export const ReminderTimingValuesSchema = v.strictObject({
 export const ReminderCreateCommandSchema = v.strictObject({
   kind: v.literal('reminder.create'), id: ReminderIdSchema, clientRef: v.optional(ClientRefSchema),
   expectedRevision: v.null(), expectedStructuralRevision: RevisionSchema,
-  values: v.strictObject({ ...ReminderContentValuesSchema.entries, ...ReminderTimingValuesSchema.entries, taskId: TaskIdSchema }),
+  values: v.strictObject({ ...ReminderContentValuesSchema.entries, ...ReminderTimingValuesSchema.entries,
+    taskId: v.pipe(v.string('A reminder needs a task: set taskId to the task it is about.'), TaskIdSchema) }),
 });
 export const ReminderContentCommandSchema = v.strictObject({
   kind: v.literal('reminder.content.set'), id: ReminderIdSchema, expectedRevision: RevisionSchema, values: ReminderContentValuesSchema,

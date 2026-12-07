@@ -53,7 +53,8 @@ describe('reminders on the Durable Object workspace', () => {
   it('refuses a reminder without a task, or on a missing task', async () => {
     const { apply, structural } = await setup();
     await expect(apply({ kind: 'reminder.create', id: 'r_bad0001', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'X', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+      values: { title: 'X', notes: null, taskId: null, trigger: at(future), pastDue: 'send_now' } }))
+      .rejects.toMatchObject({ detail: { code: 'invalid_input', message: expect.stringMatching(/needs a task/) } });
     await expect(apply({ kind: 'reminder.create', id: 'r_bad0003', expectedRevision: null, expectedStructuralRevision: await structural(),
       values: { title: null, notes: null, taskId: 't_missing1', trigger: at(future), pastDue: 'skip' } })).rejects.toMatchObject({ detail: { code: 'revision_conflict' } });
   });
@@ -132,10 +133,12 @@ describe('reminders on the Durable Object workspace', () => {
 
   it('keeps reminder commands standalone', async () => {
     const { engine, structural } = await setup();
-    const create = (id: string) => ({ kind: 'reminder.create', id, expectedRevision: null, expectedStructuralRevision: 0,
+    const revision = await structural();
+    const create = (id: string) => ({ kind: 'reminder.create', id, expectedRevision: null, expectedStructuralRevision: revision,
       values: { title: 'A', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now' } });
     await expect(engine.callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_batch0001', actor: 'llm',
-      expectedStructuralRevision: await structural(), commands: [create('r_batch001'), create('r_batch002')] })).rejects.toBeDefined();
+      expectedStructuralRevision: revision, commands: [create('r_batch001'), create('r_batch002')] }))
+      .rejects.toMatchObject({ detail: { code: 'invalid_input', message: expect.stringMatching(/standalone/) } });
   });
 
   it('fills in revisions for loose intents', async () => {
@@ -145,6 +148,10 @@ describe('reminders on the Durable Object workspace', () => {
       const preview = await engine.callMcpTool('preview_changes', { intent: true, contractVersion: 2, commands: [command] }) as Json;
       return engine.callMcpTool('apply_changes', preview.pinnedEnvelope) as Promise<Json>;
     };
+    // A loose intent without a task is refused with a clear reason.
+    await expect(engine.callMcpTool('preview_changes', { intent: true, contractVersion: 2, commands: [{ kind: 'reminder.create',
+      values: { title: 'No task', trigger: at(future), pastDue: 'send_now' } }] }))
+      .rejects.toMatchObject({ detail: { code: 'invalid_input', path: ['commands', '0', 'values', 'taskId'] } });
     const created = await loose({ kind: 'reminder.create',
       values: { taskId: 't_loose001', trigger: { kind: 'task_date', role: 'target', offset: { kind: 'elapsed_minutes', minutes: -30 } }, pastDue: 'send_now' } });
     const id = created.changes[0].id as string;
