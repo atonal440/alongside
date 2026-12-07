@@ -14,6 +14,7 @@ import { unwrapRpcJson } from './workspace/rpc';
  */
 
 const PUSH_PREFIX = '/api/v2/push/';
+const REMINDER_DELIVERY_PATHS = new Set(['/api/v2/reminders/upcoming', '/api/v2/reminders/actions']);
 export const PUSH_ACTIONS_PATH = '/api/v2/push/actions';
 
 const Base64UrlSchema = (max: number) => v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]+=*$/), v.maxLength(max));
@@ -27,6 +28,12 @@ const SubscribeSchema = v.strictObject({
   label: v.optional(v.nullable(v.pipe(v.string(), v.trim(), v.maxLength(80))), null),
 });
 const EndpointBodySchema = v.strictObject({ endpoint: EndpointSchema });
+const MinuteInstantSchema = v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/));
+const ReminderActionSchema = v.strictObject({
+  reminderId: v.pipe(v.string(), v.regex(/^r_[0-9A-Za-z_-]{5,64}$/)),
+  dueAt: MinuteInstantSchema,
+  action: v.picklist(['done', 'snooze']),
+});
 const ActionSchema = v.strictObject({
   firingId: v.pipe(v.number(), v.integer(), v.minValue(1)),
   action: v.picklist(['done', 'snooze']),
@@ -54,7 +61,7 @@ async function readBody<T extends v.GenericSchema>(request: Request, schema: T):
 }
 
 export function isPushPath(pathname: string): boolean {
-  return pathname.startsWith(PUSH_PREFIX);
+  return pathname.startsWith(PUSH_PREFIX) || REMINDER_DELIVERY_PATHS.has(pathname);
 }
 
 /** The notification action route, before the bearer check. Null for any other path. */
@@ -79,6 +86,7 @@ export async function handlePushActionRequest(request: Request, url: URL, env: E
 export async function handlePushRequest(request: Request, url: URL, env: Env, isOwner: boolean): Promise<Response | null> {
   if (!isPushPath(url.pathname)) return null;
   if (!isOwner) return error('forbidden', 'Owner token required.', 403);
+  if (REMINDER_DELIVERY_PATHS.has(url.pathname)) return handleReminderDeliveryRequest(request, url, env);
   const config = readPushConfig(env);
   const route = `${request.method} ${url.pathname.slice(PUSH_PREFIX.length)}`;
   if (route === 'GET config') {
@@ -114,5 +122,30 @@ export async function handlePushRequest(request: Request, url: URL, env: Env, is
     }
     default:
       return error('not_found', 'No such push route.', 404);
+  }
+}
+
+/**
+ * The Android app's own alarms (stage 4): the upcoming firings it should set alarms for, and the
+ * Done and Snooze buttons on the notifications it posts. Owner token.
+ */
+async function handleReminderDeliveryRequest(request: Request, url: URL, env: Env): Promise<Response> {
+  if (resolveStorageBackend(env) !== 'do') return error('unsupported', 'Reminders need the Durable Object backend.', 501);
+  const stub = resolveWorkspaceStub(env);
+  if (url.pathname === '/api/v2/reminders/upcoming') {
+    if (request.method !== 'GET') return error('method_not_allowed', 'Use GET.', 405);
+    const hours = Number(url.searchParams.get('hours') ?? '168');
+    if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 31) return error('invalid_input', 'hours must be a whole number from 1 to 744.', 400);
+    return json(unwrapRpcJson(await stub.rpcUpcomingReminders(hours)));
+  }
+  if (request.method !== 'POST') return error('method_not_allowed', 'Use POST.', 405);
+  if (env.MAINTENANCE_READ_ONLY === 'true') return error('maintenance_read_only', 'The workspace is read-only for maintenance.', 503);
+  const body = await readBody(request, ReminderActionSchema);
+  if (body instanceof Response) return body;
+  try {
+    return json(unwrapRpcJson(await stub.rpcReminderAction(body.reminderId, body.dueAt, body.action)));
+  } catch (cause) {
+    if (cause instanceof CommandError) return json({ contractVersion: 2, error: cause.detail }, cause.status);
+    throw cause;
   }
 }

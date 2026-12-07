@@ -364,7 +364,10 @@ Durable Object backend only; details in [reminders](worker/reminders.md#web-push
   buttons' route. It takes no bearer token: the per-notification `token` from the push allows
   only these two actions on that firing.
 
-These routes need the owner `AUTH_TOKEN` (except `actions`) and are not behind the client write gate.
+- `GET /api/v2/reminders/upcoming?hours=168` → `{ generatedAt, items }`: firings due within the horizon (and due ones not yet expired that notify), for the Android app's alarms.
+- `POST /api/v2/reminders/actions` `{ reminderId, dueAt, action: 'done' | 'snooze' }`: the Android notification buttons. Answers `{ result, reason?, next? }`; after a snooze, `next` is the snoozed firing in the upcoming-list shape.
+
+These routes need the owner `AUTH_TOKEN` (except `push/actions`) and are not behind the client write gate.
 
 ## Admin Migration & Maintenance Freeze
 

@@ -59,6 +59,16 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
         call("POST", "/api/v2/changes", envelope)
     }
 
+    /** Reminder firings due within [hours], resolved by the worker: what [ReminderAlarms] sets alarms for. */
+    suspend fun upcomingReminders(hours: Int, timeoutSeconds: Long? = null): JsonObject =
+        parse(call("GET", "/api/v2/reminders/upcoming?hours=$hours", null, timeoutSeconds))
+
+    /** Done ("done") or Snooze ("snooze") on a reminder notification, for the firing due at [dueAt]. */
+    suspend fun reminderAction(reminderId: String, dueAt: String, action: String, timeoutSeconds: Long? = null): JsonObject =
+        parse(call("POST", "/api/v2/reminders/actions", buildJsonObject {
+            put("reminderId", reminderId); put("dueAt", dueAt); put("action", action)
+        }, timeoutSeconds))
+
     private fun parse(text: String): JsonObject = try {
         json.parseToJsonElement(text).jsonObject
     } catch (e: SerializationException) {
@@ -67,7 +77,8 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
         throw ApiException(0, UNREADABLE)
     }
 
-    private suspend fun call(method: String, path: String, body: JsonObject?): String = withContext(Dispatchers.IO) {
+    /** [timeoutSeconds] caps the whole call, for broadcast receivers that must finish within the system's limit. */
+    private suspend fun call(method: String, path: String, body: JsonObject?, timeoutSeconds: Long? = null): String = withContext(Dispatchers.IO) {
         val url = (base + path).toHttpUrlOrNull() ?: throw ApiException(0, "That server address isn't a valid http(s) URL.")
         val request = Request.Builder()
             .url(url)
@@ -75,7 +86,8 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
             .header("X-Alongside-Client", CLIENT)
             .method(method, body?.toString()?.toRequestBody(JSON))
             .build()
-        client.newCall(request).execute().use { response ->
+        val caller = if (timeoutSeconds == null) client else client.newBuilder().callTimeout(timeoutSeconds, TimeUnit.SECONDS).build()
+        caller.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw refusal(response.code, text)
             text

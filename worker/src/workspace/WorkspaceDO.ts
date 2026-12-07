@@ -229,6 +229,18 @@ export class WorkspaceDO extends DurableObject<Env> {
     });
   }
 
+  async rpcUpcomingReminders(horizonHours: number): Promise<string> {
+    return captureRpcJson(() => ({ generatedAt: new Date().toISOString(), items: this.engine.listUpcomingReminders(new Date(), horizonHours) }));
+  }
+
+  async rpcReminderAction(reminderId: string, dueAt: string, action: 'done' | 'snooze'): Promise<string> {
+    return captureRpcJson(async () => {
+      const result = await this.engine.runReminderAction(reminderId, dueAt, action);
+      await this.scheduleNextAlarm();
+      return result;
+    });
+  }
+
   async rpcPushAction(firingId: number, action: 'done' | 'snooze'): Promise<string> {
     return captureRpcJson(async () => {
       const result = await this.engine.runPushAction(firingId, action);

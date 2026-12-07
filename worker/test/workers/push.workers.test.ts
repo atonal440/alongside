@@ -72,4 +72,16 @@ describe('push routes', () => {
     expect(await allowed.json()).toEqual({ result: 'unchanged', reason: 'firing_missing' });
     expect((await call(makeEnv({ ...(await vapidEnv()), STORAGE_BACKEND: 'd1' }), 'POST', '/api/v2/push/actions', { firingId: 1, action: 'done', token: 'AAAA' }, {})).status).toBe(501);
   });
+
+  it('serves upcoming reminders and takes Android notification actions with the owner token', async () => {
+    const e = makeEnv();
+    const upcoming = await call(e, 'GET', '/api/v2/reminders/upcoming?hours=24');
+    expect(upcoming.status).toBe(200);
+    expect(await upcoming.json()).toMatchObject({ items: [] });
+    expect((await call(e, 'GET', '/api/v2/reminders/upcoming?hours=0')).status).toBe(400);
+    expect((await call(e, 'GET', '/api/v2/reminders/upcoming', undefined, {})).status).toBe(401);
+    const acted = await call(e, 'POST', '/api/v2/reminders/actions', { reminderId: 'r_missing1', dueAt: '2026-12-07T09:00:00Z', action: 'snooze' });
+    expect(await acted.json()).toEqual({ result: 'unchanged', reason: 'reminder_missing' });
+    expect((await call(e, 'POST', '/api/v2/reminders/actions', { reminderId: 'r_missing1', dueAt: 'soon', action: 'snooze' })).status).toBe(400);
+  });
 });

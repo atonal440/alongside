@@ -110,6 +110,14 @@ They are written through three sync intents (`data/sync/Intent.kt`): the kickoff
 
 A time makes the due date a local instant (not all-day). A sentence with a repeat makes a series with `duty.create` (see `docs/worker/duties.md`) instead of a task: the parsed date and time are the series' first occurrence, a time repeats at that clock time in the phone's zone, and no time makes an all-day series. The kickoff note goes on the series; Not before and Waiting on belong to one task, so a repeat leaves them out and the canvas says so. The worker makes each occurrence as a task only once it is due, so a new series shows in Routines straight away and its first task appears on the day. End dates (`UNTIL`, `COUNT`) are not parsed yet: "until november 1" stays in the title and the series has no end. The prompt lab that picked this design is in `scripts/llm-lab/` (see its README).
 
+## Reminder alarms
+
+`reminders/`: after each sync the app asks the worker which reminders fire in the next week and
+sets an exact alarm for each, so they ring with the app closed and the phone offline; the
+notification has Done and Snooze 10 min. Alarms come back after a reboot, and a half-hourly
+wake-up picks up reminders made elsewhere while the app is closed. Details in
+[docs/worker/reminders.md](../worker/reminders.md).
+
 ## Out of scope for now
 
 - A series' schedule and project can't be edited (the worker fixes the schedule; end the series and start another). Series made on other devices appear, and can be paused, resumed, ended and have their template edited.

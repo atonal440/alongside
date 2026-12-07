@@ -237,6 +237,10 @@ describe('notification actions', () => {
     const until = await snoozedUntil();
     expect(until).toBe(Math.ceil((tap.getTime() + 10 * minute) / minute) * minute);
     expect(engine.nextAlarmParts().reminder).toBe(until);
+    // The app's route answers with the snoozed firing, so the Android app can set its alarm without
+    // another fetch; a repeat (the same firing) replays. The token-only push route leaves it out.
+    expect(await engine.runReminderAction('r_push0001', iso(past), 'snooze', new Date(tap.getTime() + minute)))
+      .toMatchObject({ result: 'snoozed', next: { reminderId: 'r_push0001', dueAt: iso(until), expiresAt: iso(until + 60 * minute) } });
     // A second tap on the same notification changes nothing.
     expect(await engine.runPushAction(1, 'snooze', new Date(tap.getTime() + minute))).toEqual({ result: 'snoozed' });
     expect(await snoozedUntil()).toBe(until);
@@ -249,5 +253,42 @@ describe('notification actions', () => {
       values: { trigger: { kind: 'at', at: iso(base + 120 * minute) }, pastDue: 'send_now', expiresAfterMinutes: 60 } });
     expect(await engine.runPushAction(1, 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'superseded' });
     expect(await engine.runPushAction(99, 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'firing_missing' });
+  });
+});
+
+describe('Android alarms', () => {
+  it('lists upcoming firings within the horizon, soonest first', async () => {
+    const { engine, apply } = await setup(0);
+    const structural = async () => ((await engine.callCommandTool('get_workspace_snapshot', {})) as Json).structuralRevision as number;
+    await apply({ kind: 'reminder.create', id: 'r_push0002', expectedRevision: null, expectedStructuralRevision: await structural(),
+      values: { title: 'Later', notes: null, taskId: null, trigger: { kind: 'at', at: iso(base + 200 * 3_600_000) }, pastDue: 'send_now' } });
+    await apply({ kind: 'reminder.create', id: 'r_push0003', expectedRevision: null, expectedStructuralRevision: await structural(),
+      values: { title: 'Sooner', notes: null, taskId: null, trigger: { kind: 'at', at: iso(base - 30 * minute) }, pastDue: 'send_now' } });
+    const upcoming = engine.listUpcomingReminders(new Date(base - 60 * minute), 168);
+    expect(upcoming.map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
+    expect(upcoming[1]).toMatchObject({ title: 'Call the bank', body: 'Before noon', dueAt: iso(base), expiresAt: iso(base + 60 * minute), taskId: null });
+    // Due but not yet expired still rings (a late alarm, a reboot past the due time); expired drops out.
+    expect(engine.listUpcomingReminders(new Date(base), 168).map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
+    const expiry = Date.parse(upcoming[0]!.expiresAt);
+    expect(engine.listUpcomingReminders(new Date(expiry), 168).map(item => item.reminderId)).not.toContain('r_push0003');
+  });
+
+  it('leaves out a past firing that was skipped or sent to the inbox only', async () => {
+    const { engine, apply, revision } = await setup(0);
+    // Set after its time with pastDue skip: the dispatcher skips it, so the phone must not ring.
+    await apply({ kind: 'reminder.trigger.set', id: 'r_push0001', expectedRevision: await revision('r_push0001'),
+      values: { trigger: { kind: 'at', at: iso(Date.now() - 5 * minute) }, pastDue: 'skip', expiresAfterMinutes: 60 } });
+    expect(engine.listUpcomingReminders(new Date(), 168)).toEqual([]);
+    engine.dispatchDueReminders(new Date());
+    expect(engine.listUpcomingReminders(new Date(), 168)).toEqual([]);
+  });
+
+  it('a button on one device replays on another for the same firing', async () => {
+    const { engine } = await setup();
+    engine.dispatchDueReminders(new Date(base));
+    expect(await engine.runReminderAction('r_push0001', iso(base), 'done', new Date(base))).toEqual({ result: 'acknowledged' });
+    expect(await engine.runPushAction(1, 'done', new Date(base))).toEqual({ result: 'acknowledged' });
+    expect(await engine.runReminderAction('r_push0001', iso(base + minute), 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'reminder_acknowledged' });
+    expect(await engine.runReminderAction('r_nothere1', iso(base), 'done', new Date(base))).toMatchObject({ result: 'unchanged', reason: 'reminder_missing' });
   });
 });

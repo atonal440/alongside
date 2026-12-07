@@ -46,6 +46,7 @@ app/               Android app (Gradle project; open in Android Studio)
     data/          v2 REST client, Repository; data/sync/ is the port of the PWA sync engine
     domain/        Task buckets (Board), date labels, time helpers
     ui/            Compose screens, components, theme
+    reminders/     Reminder alarms, notifications and their receivers
     widget/        Glance widgets
 ```
 
