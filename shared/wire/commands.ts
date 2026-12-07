@@ -60,7 +60,7 @@ export const DutyContentCommandSchema = v.strictObject({
 export const DutyStatusCommandSchema = v.strictObject({
   kind: v.literal('duty.status.set'), id: DutyIdSchema, expectedRevision: RevisionSchema, status: v.picklist(['active', 'paused', 'ended']),
 });
-/** A reminder's text. A null title shows the task's title (standalone reminders need one). */
+/** A reminder's text. A null title shows the task's title (an older reminder without a task needs one). */
 export const ReminderContentValuesSchema = v.strictObject({
   title: v.nullable(nonEmptyStringSchema(REMINDER_TITLE_MAX)), notes: v.nullable(boundedStringSchema(REMINDER_NOTES_MAX)),
 });
@@ -72,7 +72,8 @@ export const ReminderTimingValuesSchema = v.strictObject({
 export const ReminderCreateCommandSchema = v.strictObject({
   kind: v.literal('reminder.create'), id: ReminderIdSchema, clientRef: v.optional(ClientRefSchema),
   expectedRevision: v.null(), expectedStructuralRevision: RevisionSchema,
-  values: v.strictObject({ ...ReminderContentValuesSchema.entries, ...ReminderTimingValuesSchema.entries, taskId: v.nullable(TaskIdSchema) }),
+  values: v.strictObject({ ...ReminderContentValuesSchema.entries, ...ReminderTimingValuesSchema.entries,
+    taskId: v.pipe(v.string('A reminder needs a task: set taskId to the task it is about.'), TaskIdSchema) }),
 });
 export const ReminderContentCommandSchema = v.strictObject({
   kind: v.literal('reminder.content.set'), id: ReminderIdSchema, expectedRevision: RevisionSchema, values: ReminderContentValuesSchema,

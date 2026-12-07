@@ -133,8 +133,8 @@ export const oauthTokens = sqliteTable('oauth_tokens', {
   check('oauth_tokens_kind', sql`${t.kind} IN ('access','refresh')`),
 ]);
 
-// A reminder: a user-made alert, either standalone or on a task. Nothing creates one
-// implicitly. trigger_json is canonical ReminderTrigger JSON (shared/reminders.ts); the
+// A reminder: a user-made alert on a task (task_id is null only on rows made before
+// reminder.create required a task). Nothing creates one implicitly. trigger_json is canonical ReminderTrigger JSON (shared/reminders.ts); the
 // time it fires is resolved from it and the task's current dates when read, never stored,
 // so moving a date moves the reminder. task_id has no foreign key on purpose: a reminder
 // whose task is closed or deleted goes quiet instead of blocking the task write.
