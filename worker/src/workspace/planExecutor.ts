@@ -412,6 +412,7 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       driver.run('UPDATE sync_metadata SET epoch=epoch+1 WHERE id=1');
       return;
     case 'workspace.wipe':
+      // reminder_firings survives: it records what already fired, so restored reminders do not fire again.
       for (const table of ['task_links', 'action_log', 'reminders', 'tasks', 'duties', 'projects', 'user_preferences', 'planning_settings']) {
         driver.run(`DELETE FROM ${table}`);
       }

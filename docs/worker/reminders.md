@@ -1,10 +1,10 @@
 # Reminders (`shared/reminders.ts`, `worker/src/domain/reminderCommands.ts`)
 
 A reminder is something the user asked to be told about at a time. Nothing creates one
-implicitly: not a deadline, not a duty, not focus. Stage 1 (this note) stores reminders,
-edits them through the one command planner, syncs them and reads them over MCP. Nothing is
-delivered yet; the dispatcher, inbox and Web Push are stages 2 and 3 of
-[the plan](../plans/reminders.md).
+implicitly: not a deadline, not a duty, not focus. Stage 1 stores reminders, edits them through
+the one command planner, syncs them and reads them over MCP. Stage 2 wakes the workspace at
+each firing and records it in an inbox. Pushing a notification to a device is stage 3 (Web
+Push) and stage 4 (Android alarms) of [the plan](../plans/reminders.md).
 
 Reminders exist only in the Durable Object workspace (production since 2026-12-01). On the D1
 backend reminder commands are refused with `unsupported`, `find` returns none, and a restore
@@ -93,6 +93,45 @@ Loose-intent `preview_changes` fills in revisions and IDs for all six, merging p
   are not cancelled, each with its resolution.
 - `describe_commands({ family: 'reminder' })`.
 
+## Dispatch and inbox (stage 2, `worker/src/workspace/reminderDispatcher.ts`)
+
+The `WorkspaceDO` alarm already woke the workspace for the next duty occurrence. Its
+`computeNextAlarmMs` now takes the earlier of that and the next **unhandled firing**: an
+active reminder whose resolution is `scheduled` and which has no inbox row for its current
+`dueAt`. Every command re-runs that computation, so creating, snoozing or moving a date
+re-aims the alarm. The 15-minute cron backstop calls the same dispatch.
+
+When the alarm runs, `dispatchDueRemindersSync` writes one `reminder_firings` row (the inbox)
+for every firing whose `dueAt` has come, in one transaction. A row is keyed by
+`(reminder_id, due_at)`: a repeated alarm or a cron run adds nothing, while a snooze or a moved
+date gives a new due time and so a new firing. The row keeps the title shown, the task, the
+trigger's `fire_at`, the `due_at` and an outcome:
+
+- `missed`: the dispatcher got to it after `expiresAt` (an outage, or a reminder set with a
+  time far enough in the past). It stays in the inbox; nothing is sent later.
+- When the firing was **armed late** (the write that produced its due time came after that
+  time: the reminder's own last change, a change to its task such as reopening it, or a change
+  to the task whose date anchors it), its
+  `past_due` policy decides: `send_now` gives `notify`, `inbox_only` gives `inbox_only`, `skip`
+  gives `skipped`.
+- Otherwise `notify`.
+
+Stage 3 sends a Web Push for each `notify` row; `inbox_only`, `skipped` and `missed` rows are
+never pushed. The inbox is local to the workspace: not synced and not exported. A restore
+keeps it, so restored reminders whose firing was already handled do not fire again.
+
+The dispatcher reads only the active reminders, their tasks and those tasks' ancestors, and
+checks each firing by its key, so the work per write follows the number of active reminders,
+not the workspace's size or inbox history. When the alarm backs off after a failure (5
+minutes), a reminder due sooner still sets the alarm.
+
+Read it with `find({ entity: 'inbox', filter?: { outcome?, reminder_id? }, limit?, cursor? })`,
+newest due first, or as `recent_firings` (the last 5) in a reminder's `get_context`.
+
+"Armed late" uses `updated_at`, so an unrelated edit to the anchoring task after its reminder
+came due, while the dispatcher was not running, also counts as late. The alarm normally runs
+at the due minute, before any such edit, so this matters only after an outage.
+
 ## Storage and sync
 
 DO migration `002_reminders` adds the `reminders` table and its version and sync triggers.
@@ -122,4 +161,7 @@ Export (`reminders` family, optional in older documents) and restore carry remin
 - **Completing or deleting a task does not rewrite its reminders.** They wait as
   `task_closed` or `task_missing` instead of being cancelled in the same plan. Reopening a
   task re-arms them. Stage 2's dispatcher skips anything not `scheduled`.
-- **`features.reminders` in capabilities stays false** until delivery exists (stage 2/3).
+- **One inbox row per firing instead of a delivery row per channel.** Stage 2 has only the
+  inbox, so `reminder_firings` is keyed by firing; stage 3 adds per-subscription push
+  deliveries that point at a firing row.
+- **`features.reminders` in capabilities stays false** until a notification reaches a device (stage 3).

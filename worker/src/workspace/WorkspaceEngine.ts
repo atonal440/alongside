@@ -22,6 +22,7 @@ import { applyChangesExec, executeToolVerbSync, pinIntentSync, previewChangesExe
 import { computeNextAlarmMs, materializeDueDutiesSync } from './dutyScheduler';
 import { exportWorkspaceSync, getMigrationVerificationSync, importRawD1DumpSync, restoreWorkspaceSync, type MigrationVerification, type RawWorkspaceDump } from './exportRestore';
 import { applyPlanSync } from './planExecutor';
+import { dispatchDueRemindersSync, listReminderFiringsSync, nextReminderDueMs, type ReminderDispatchSummary, type ReminderFiring } from './reminderDispatcher';
 import { getActionLogSync, getAllPreferencesSync, getProjectSync, getTaskLinksSync, getTaskSync, listAllLinksSync, listAllTasksSync, listCommandAuditSync, listDutiesSync, listDutyInstancesSync, listRemindersSync, listFocusedTasksSync, listLegacyDueDatesSync, listProjectsSync, listReadyTasksSync, listSubtasksSync, listTasksSync } from './queryService';
 import { readChildrenSync, readEntitySnapshotSync, readEntityVersionSync, readLinkContextSync, readPlanningSettingsSync } from './readers';
 import type { SqlDriver } from './sqlDriver';
@@ -42,8 +43,23 @@ export class WorkspaceEngine {
     return materializeDueDutiesSync(this.driver, at);
   }
 
+  /** The earlier of the next duty occurrence and the next unhandled reminder firing. */
   computeNextAlarmMs(): number | null {
-    return computeNextAlarmMs(this.driver);
+    const { duty, reminder } = this.nextAlarmParts();
+    return duty === null ? reminder : reminder === null ? duty : Math.min(duty, reminder);
+  }
+
+  /** The next duty occurrence and the next unhandled reminder firing, separately. */
+  nextAlarmParts(): { duty: number | null; reminder: number | null } {
+    return { duty: computeNextAlarmMs(this.driver), reminder: nextReminderDueMs(this.driver) };
+  }
+
+  dispatchDueReminders(now?: Date): ReminderDispatchSummary {
+    return dispatchDueRemindersSync(this.driver, now);
+  }
+
+  async listReminderFirings(options: Parameters<typeof listReminderFiringsSync>[1]): Promise<ReminderFiring[]> {
+    return listReminderFiringsSync(this.driver, options);
   }
 
   async getTask(id: string): Promise<Task | null> {

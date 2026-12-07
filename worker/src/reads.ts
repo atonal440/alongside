@@ -15,6 +15,7 @@ export type ReadStore = Pick<
   | 'listProjects'
   | 'listDuties'
   | 'listReminders'
+  | 'listReminderFirings'
   | 'listReadyTasks'
   | 'listAllTasks'
   | 'listAllLinks'
@@ -44,11 +45,11 @@ const DEFAULT_ORDER: Record<Sort, 1 | -1> = { created: -1, updated: -1, due: 1, 
 export const READ_TOOLS = [
   {
     name: 'find',
-    description: 'Search tasks, projects, duties or reminders (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id (null: standalone only), newest first, acknowledged and cancelled omitted by default, each with its resolution: when it fires next or why it is waiting). entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id, parent_id (a task id: its direct subtasks; null: top-level tasks only) and focused (true: only tasks whose focus has not expired; false: only the rest); preset "ready" restricts to unblocked, non-deferred pending tasks. entity "project" filters by status (default "active"). Order is sort (created, updated, due, deadline or readiness; default created) in the given order (asc or desc; default desc for created, updated and readiness, asc for due and deadline; undated tasks count as latest). due sorts the target date, deadline the hard deadline. Readiness is a heuristic score (order applies to the score only; ties break oldest first) that favors tasks with a kickoff note or session log, recent edits and near due dates or deadlines, and ranks tasks that are not yet available with blocked ones; ask for it only if you want it. Results are deterministic and page with nextCursor.',
+    description: 'Search tasks, projects, duties or reminders (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id (null: standalone only), newest first, acknowledged and cancelled omitted by default, each with its resolution: when it fires next or why it is waiting; entity "inbox" lists reminder firings, newest due first, each with its outcome: notify, inbox_only (it came due before it was set and its policy said inbox only), skipped (same, policy skip) or missed (past its expiry before it could be handled), filterable by outcome and reminder_id). entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id, parent_id (a task id: its direct subtasks; null: top-level tasks only) and focused (true: only tasks whose focus has not expired; false: only the rest); preset "ready" restricts to unblocked, non-deferred pending tasks. entity "project" filters by status (default "active"). Order is sort (created, updated, due, deadline or readiness; default created) in the given order (asc or desc; default desc for created, updated and readiness, asc for due and deadline; undated tasks count as latest). due sorts the target date, deadline the hard deadline. Readiness is a heuristic score (order applies to the score only; ties break oldest first) that favors tasks with a kickoff note or session log, recent edits and near due dates or deadlines, and ranks tasks that are not yet available with blocked ones; ask for it only if you want it. Results are deterministic and page with nextCursor.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
-        entity: { enum: ['task', 'project', 'duty', 'reminder'] },
+        entity: { enum: ['task', 'project', 'duty', 'reminder', 'inbox'] },
         preset: { enum: ['ready'], description: 'Task only. Mutually exclusive with statuses.' },
         filter: {
           type: 'object', additionalProperties: false,
@@ -57,6 +58,8 @@ export const READ_TOOLS = [
             text: { type: 'string', description: 'Task only. Matches title and notes.' },
             project_id: { type: 'string', description: 'Task only. Restrict to one project.' },
             task_id: { type: ['string', 'null'], description: 'Reminder only. A task id keeps that task\'s reminders; null keeps standalone ones.' },
+            outcome: { enum: ['notify', 'inbox_only', 'skipped', 'missed'], description: 'Inbox only. Keep firings with this outcome.' },
+            reminder_id: { type: 'string', description: 'Inbox only. Keep one reminder\'s firings.' },
             parent_id: { type: ['string', 'null'], description: 'Task only. A task id keeps its direct subtasks; null keeps top-level tasks.' },
             focused: { type: 'boolean', description: 'Task only. true keeps tasks whose focus has not expired; false keeps the others.' },
             status: { enum: ['active', 'archived', 'paused', 'ended', 'acknowledged', 'cancelled'], description: 'Project: active (default) or archived. Duty: active, paused or ended (default: active and paused). Reminder: active, paused, acknowledged or cancelled (default: active and paused).' },
@@ -72,7 +75,7 @@ export const READ_TOOLS = [
   },
   {
     name: 'get_context',
-    description: 'Read one entity. depth 0 returns the row plus entity and structural revisions. The default depth 1 adds the neighborhood for a task (project, prerequisites, dependents, related tasks, reminders) a project (ready tasks, task counts), a duty (its project and the 20 most recent generated tasks) or a reminder (its task and resolution: when it fires next, or why it waits); links, settings and preferences have no neighborhood. entity "preferences" returns the stored user preferences (key to value, defaults merged in), which the server never acts on.',
+    description: 'Read one entity. depth 0 returns the row plus entity and structural revisions. The default depth 1 adds the neighborhood for a task (project, prerequisites, dependents, related tasks, reminders) a project (ready tasks, task counts), a duty (its project and the 20 most recent generated tasks) or a reminder (its task, its resolution: when it fires next or why it waits, and its 5 most recent inbox firings); links, settings and preferences have no neighborhood. entity "preferences" returns the stored user preferences (key to value, defaults merged in), which the server never acts on.',
     inputSchema: {
       type: 'object',
       oneOf: [
@@ -174,8 +177,32 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
   only(args, ['entity', 'preset', 'filter', 'sort', 'order', 'limit', 'cursor']);
   const limit = limitOf(args.limit);
   const filter = args.filter === undefined ? {} : object(args.filter);
-  only(filter, ['statuses', 'text', 'project_id', 'parent_id', 'focused', 'status', 'task_id'], ['filter']);
+  only(filter, ['statuses', 'text', 'project_id', 'parent_id', 'focused', 'status', 'task_id', 'outcome', 'reminder_id'], ['filter']);
   if (args.entity !== 'reminder' && 'task_id' in filter) throw bad(['filter', 'task_id'], 'task_id applies to reminders only.');
+  if (args.entity !== 'inbox') for (const key of ['outcome', 'reminder_id']) if (key in filter) throw bad(['filter', key], `${key} applies to the inbox only.`);
+  if (args.entity === 'inbox') {
+    if (args.preset !== undefined || args.sort !== undefined || args.order !== undefined) throw bad(['entity'], 'The inbox takes only filter.outcome, filter.reminder_id, limit and cursor; it is newest first.');
+    for (const key of Object.keys(filter)) if (key !== 'outcome' && key !== 'reminder_id') throw bad(['filter', key], `${key} does not apply to the inbox.`);
+    const outcome = filter.outcome;
+    if (outcome !== undefined && !['notify', 'inbox_only', 'skipped', 'missed'].includes(outcome as string)) throw bad(['filter', 'outcome'], 'outcome must be "notify", "inbox_only", "skipped" or "missed".');
+    const reminderId = filter.reminder_id;
+    if (reminderId !== undefined && typeof reminderId !== 'string') throw bad(['filter', 'reminder_id'], 'reminder_id must be a string.');
+    let before: { due_at: string; id: number } | undefined;
+    if (args.cursor !== undefined) {
+      try {
+        const decoded = JSON.parse(atob(String(args.cursor).replace(/-/g, '+').replace(/_/g, '/'))) as unknown;
+        if (!Array.isArray(decoded) || decoded[0] !== 'inbox' || typeof decoded[1] !== 'string' || !Number.isSafeInteger(decoded[2])) throw new Error('shape');
+        before = { due_at: decoded[1], id: decoded[2] as number };
+      } catch { throw bad(['cursor'], 'cursor must be a nextCursor from an earlier inbox page.'); }
+    }
+    const rows = await db.listReminderFirings({ outcome: outcome as never, reminderId: reminderId as string | undefined, limit: limit + 1, before });
+    const items = rows.slice(0, limit);
+    const last = items[items.length - 1];
+    const nextCursor = rows.length > limit && last !== undefined
+      ? btoa(JSON.stringify(['inbox', last.due_at, last.id])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      : null;
+    return { entity: 'inbox', items, nextCursor };
+  }
   if (args.entity === 'reminder') {
     if (args.preset !== undefined) throw bad(['preset'], 'Reminders have no presets.');
     if (args.sort !== undefined) throw bad(['sort'], 'sort applies to tasks only; reminders sort by creation (use order).');
@@ -220,7 +247,7 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
       .sort((a, b) => dir * compareKeys(dutyKey(a), dutyKey(b)));
     return { entity: 'duty', ...(({ items, nextCursor }) => ({ items, nextCursor }))(page(duties, limit, args.cursor, dutyKey, dir, `duty:${dir}`)) };
   }
-  if (args.entity !== 'task') throw bad(['entity'], 'entity must be "task", "project", "duty" or "reminder".');
+  if (args.entity !== 'task') throw bad(['entity'], 'entity must be "task", "project", "duty", "reminder" or "inbox".');
   if ('status' in filter) throw bad(['filter', 'status'], 'status applies to projects only; use statuses for tasks.');
   const projectId = filter.project_id;
   if (projectId !== undefined && typeof projectId !== 'string') throw bad(['filter', 'project_id'], 'project_id must be a string.');
@@ -309,7 +336,8 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
     const row = snapshot.row;
     const { tasks, zone } = await reminderInputs(db, row.task_id);
     const task = row.task_id === null ? null : tasks.find(candidate => candidate.id === row.task_id) ?? null;
-    return { ...snapshot, context: { task, resolution: resolveReminder(row, tasks, zone) } };
+    const firings = await db.listReminderFirings({ reminderId: row.id, limit: 5 });
+    return { ...snapshot, context: { task, resolution: resolveReminder(row, tasks, zone), recent_firings: firings } };
   }
   if (snapshot.entity === 'duty') {
     const [project, instances] = await Promise.all([snapshot.row.project_id ? db.getProject(snapshot.row.project_id) : null, db.listDutyInstances(snapshot.id, 20)]);

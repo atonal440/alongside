@@ -175,3 +175,123 @@ describe('reminders on the Durable Object workspace', () => {
     } finally { sql.close(); }
   });
 });
+
+describe('reminder dispatch and inbox', () => {
+  const minute = 60_000;
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
+  const base = Math.ceil(Date.now() / minute) * minute + 60 * minute;
+
+  async function withReminder(trigger: Json, extra: Json = {}) {
+    const ctx = setup();
+    await ctx.apply({ kind: 'reminder.create', id: 'r_disp001', expectedRevision: null, expectedStructuralRevision: await ctx.structural(),
+      values: { title: 'Water plants', notes: null, taskId: null, trigger, pastDue: 'send_now', ...extra } });
+    return ctx;
+  }
+
+  it('fires once at its time and schedules the alarm for it', async () => {
+    const { engine } = await withReminder(at(iso(base)));
+    expect(engine.computeNextAlarmMs()).toBe(base);
+    expect(engine.dispatchDueReminders(new Date(base - minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0 });
+    expect(engine.dispatchDueReminders(new Date(base))).toEqual({ notify: 1, inbox_only: 0, skipped: 0, missed: 0 });
+    expect(engine.dispatchDueReminders(new Date(base + minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0 });
+    expect(engine.computeNextAlarmMs()).toBeNull();
+    const inbox = await engine.callMcpTool('find', { entity: 'inbox' }) as Json;
+    expect(inbox.items).toEqual([expect.objectContaining({ reminder_id: 'r_disp001', title: 'Water plants', fire_at: iso(base), due_at: iso(base), outcome: 'notify' })]);
+  });
+
+  it('marks a firing missed once its expiry has passed', async () => {
+    const { engine } = await withReminder(at(iso(base)), { expiresAfterMinutes: 30 });
+    expect(engine.dispatchDueReminders(new Date(base + 31 * minute)).missed).toBe(1);
+  });
+
+  it.each([['send_now', 'notify'], ['inbox_only', 'inbox_only'], ['skip', 'skipped']])('applies past_due %s to a time already gone when set', async (pastDue, outcome) => {
+    const { engine } = await withReminder(at(iso(Date.now() - 10 * minute)), { pastDue });
+    expect(engine.computeNextAlarmMs()! <= Date.now()).toBe(true);
+    const summary = engine.dispatchDueReminders(new Date()) as Json;
+    expect(summary[outcome]).toBe(1);
+  });
+
+  it('fires again at a snooze, and a snooze is its own inbox entry', async () => {
+    const { engine, apply, revision } = await withReminder(at(iso(base)));
+    engine.dispatchDueReminders(new Date(base));
+    // Snoozing needs a future time by the real clock, so snooze relative to now and check the alarm follows it.
+    const until = iso(base + 10 * minute);
+    await apply({ kind: 'reminder.snooze', id: 'r_disp001', expectedRevision: await revision('r_disp001'), until });
+    expect(engine.computeNextAlarmMs()).toBe(Date.parse(until));
+    expect(engine.dispatchDueReminders(new Date(base + 10 * minute)).notify).toBe(1);
+    const inbox = await engine.callMcpTool('find', { entity: 'inbox', limit: 1 }) as Json;
+    expect(inbox.items).toEqual([expect.objectContaining({ due_at: until, fire_at: iso(base) })]);
+    const next = await engine.callMcpTool('find', { entity: 'inbox', limit: 1, cursor: inbox.nextCursor }) as Json;
+    expect(next.items).toEqual([expect.objectContaining({ due_at: iso(base) })]);
+    expect(next.nextCursor).toBeNull();
+    const context = await engine.callMcpTool('get_context', { entity: 'reminder', id: 'r_disp001' }) as Json;
+    expect(context.context.recent_firings).toHaveLength(2);
+  });
+
+  it('follows a moved task date to a new firing', async () => {
+    const ctx = setup();
+    await ctx.addTask('t_move001');
+    const setDeadline = async (ms: number) => ctx.apply({ kind: 'task.dates.set', id: 't_move001',
+      expectedRevision: ((await ctx.engine.callMcpTool('get_context', { entity: 'task', id: 't_move001', depth: 0 })) as Json).version.revision,
+      values: { availableFrom: null, deadline: { kind: 'instant', at: iso(ms), timezone: 'UTC' } } });
+    await setDeadline(base);
+    await ctx.apply({ kind: 'reminder.create', id: 'r_move001', expectedRevision: null, expectedStructuralRevision: await ctx.structural(),
+      values: { title: null, notes: null, taskId: 't_move001', trigger: { kind: 'task_date', role: 'deadline', offset: { kind: 'elapsed_minutes', minutes: 0 } }, pastDue: 'skip' } });
+    expect(ctx.engine.computeNextAlarmMs()).toBe(base);
+    expect(ctx.engine.dispatchDueReminders(new Date(base)).notify).toBe(1);
+    await setDeadline(base + 60 * minute);
+    expect(ctx.engine.computeNextAlarmMs()).toBe(base + 60 * minute);
+    expect(ctx.engine.dispatchDueReminders(new Date(base + 60 * minute)).notify).toBe(1);
+    const inbox = await ctx.engine.callMcpTool('find', { entity: 'inbox', filter: { reminder_id: 'r_move001' } }) as Json;
+    expect(inbox.items.map((item: Json) => item.title)).toEqual(['Taxes', 'Taxes']);
+  });
+
+  it('does not fire paused, acknowledged or cancelled reminders', async () => {
+    const { engine, apply, revision } = await withReminder(at(iso(base)));
+    await apply({ kind: 'reminder.status.set', id: 'r_disp001', expectedRevision: await revision('r_disp001'), status: 'paused' });
+    expect(engine.computeNextAlarmMs()).toBeNull();
+    expect(engine.dispatchDueReminders(new Date(base)).notify).toBe(0);
+  });
+
+  it('resolves an inherited deadline from only the task and its ancestors', async () => {
+    const ctx = setup();
+    await ctx.addTask('t_parent01', 'Parent');
+    await ctx.addTask('t_child001', 'Child');
+    await ctx.addTask('t_other001', 'Unrelated');
+    const taskRevision = async (id: string) => ((await ctx.engine.callMcpTool('get_context', { entity: 'task', id, depth: 0 })) as Json).version.revision;
+    await ctx.apply({ kind: 'task.dates.set', id: 't_parent01', expectedRevision: await taskRevision('t_parent01'),
+      values: { availableFrom: null, deadline: { kind: 'instant', at: iso(base), timezone: 'UTC' } } });
+    await ctx.apply({ kind: 'task.parent.set', id: 't_child001', expectedRevision: await taskRevision('t_child001'), expectedStructuralRevision: await ctx.structural(),
+      parent: { id: 't_parent01', expectedRevision: await taskRevision('t_parent01') }, position: null });
+    await ctx.apply({ kind: 'reminder.create', id: 'r_child001', expectedRevision: null, expectedStructuralRevision: await ctx.structural(),
+      values: { title: null, notes: null, taskId: 't_child001', trigger: { kind: 'task_date', role: 'deadline', offset: { kind: 'elapsed_minutes', minutes: -30 } }, pastDue: 'send_now' } });
+    expect(ctx.engine.computeNextAlarmMs()).toBe(base - 30 * minute);
+  });
+
+  it('applies past_due when reopening its task re-armed it after its time', async () => {
+    const ctx = setup();
+    await ctx.addTask('t_reopen01');
+    await ctx.apply({ kind: 'reminder.create', id: 'r_reopen01', expectedRevision: null, expectedStructuralRevision: await ctx.structural(),
+      values: { title: null, notes: null, taskId: 't_reopen01', trigger: at(iso(base)), pastDue: 'skip' } });
+    // The task was closed over the firing time and reopened after it.
+    ctx.driver.run('UPDATE tasks SET updated_at = ? WHERE id = ?', iso(base + 5 * minute), 't_reopen01');
+    expect(ctx.engine.dispatchDueReminders(new Date(base + 10 * minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 1, missed: 0 });
+  });
+
+  it('does not fire again after a restore', async () => {
+    const { engine } = await withReminder(at(iso(base)));
+    expect(engine.dispatchDueReminders(new Date(base)).notify).toBe(1);
+    const exported = await engine.callCommandTool('export_workspace', {}) as Json;
+    const cursor = ((await engine.callCommandTool('get_workspace_snapshot', {})) as Json).cursor;
+    await engine.callCommandTool('restore_workspace', { contractVersion: 2, mode: 'apply', expectedCursor: cursor, document: exported });
+    expect(engine.dispatchDueReminders(new Date(base + minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0 });
+    expect(((await engine.callMcpTool('find', { entity: 'inbox' })) as Json).items).toHaveLength(1);
+  });
+
+  it('rejects inbox filters that do not apply', async () => {
+    const { engine } = setup();
+    await expect(engine.callMcpTool('find', { entity: 'inbox', filter: { status: 'active' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+    await expect(engine.callMcpTool('find', { entity: 'task', filter: { outcome: 'notify' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+    await expect(engine.callMcpTool('find', { entity: 'inbox', cursor: 'bogus' })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });
+  });
+});

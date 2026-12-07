@@ -61,6 +61,7 @@ import {
 import { applyPlan } from './storage';
 import { isDutyCommand, planDutyCommand } from './domain/dutyCommands';
 import { isReminderCommand } from './domain/reminderCommands';
+import type { ReminderFiring } from './workspace/reminderDispatcher';
 
 /** Reminders live only in the Durable Object workspace (docs/worker/reminders.md). */
 function reminderUnsupported(): CommandError {
@@ -597,6 +598,11 @@ export class DB {
 
   /** Reminders are Durable Object only; a D1 workspace has none. */
   async listReminders(_taskId?: string): Promise<Reminder[]> {
+    return [];
+  }
+
+  /** The reminder inbox is Durable Object only. */
+  async listReminderFirings(_options: unknown): Promise<ReminderFiring[]> {
     return [];
   }
 

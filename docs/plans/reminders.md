@@ -1,9 +1,10 @@
 # Reminders (Slice 5)
 
-Status: stage 1 built (2026-12-06): model, commands, sync, MCP reads and export, on the
-Durable Object backend only. See [docs/worker/reminders.md](../worker/reminders.md), including
-its deviations (lazy anchors instead of a stored `fire_at` and generation; completing or
-deleting a task leaves its reminders waiting rather than cancelling them). Stages 2-4 remain. This
+Status: stages 1 and 2 built (2026-12-06): model, commands, sync, MCP reads and export, then
+the alarm dispatcher and inbox, on the Durable Object backend only. See
+[docs/worker/reminders.md](../worker/reminders.md), including its deviations (lazy anchors
+instead of a stored `fire_at` and generation; completing or deleting a task leaves its reminders
+waiting rather than cancelling them; one inbox row per firing). Stages 3 and 4 remain. This
 narrows and sequences [power-user-todo.md §6](power-user-todo.md) and the Slice
 5 boxes in [the implementation checklist](power-user-todo-implementation-todo.md).
 Where this plan differs from §6, this plan wins and §6 should be edited to match

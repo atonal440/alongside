@@ -7,6 +7,7 @@ export const WORKSPACE_TABLES = [
   'tasks',
   'task_links',
   'reminders',
+  'reminder_firings',
   'user_preferences',
   'action_log',
   'planning_settings',
@@ -24,7 +25,7 @@ export const WORKSPACE_TABLES = [
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
 /** Tables that also exist in D1. Reminders are Durable Object only, so a D1 dump reads them as empty. */
-export const D1_WORKSPACE_TABLES = WORKSPACE_TABLES.filter(table => table !== 'reminders');
+export const D1_WORKSPACE_TABLES = WORKSPACE_TABLES.filter(table => table !== 'reminders' && table !== 'reminder_firings');
 
 /** Workspace tables in reverse FK dependency order for trigger-free wipes. */
 export const WORKSPACE_TABLES_REVERSE = [...WORKSPACE_TABLES].reverse() as readonly WorkspaceTableName[];
@@ -96,6 +97,23 @@ const REMINDERS_TABLE = `CREATE TABLE IF NOT EXISTS reminders (
     CHECK (task_id IS NOT NULL OR (title IS NOT NULL AND json_extract(trigger_json,'$.kind') = 'at'))
   )`;
 
+/**
+ * The inbox: one row per reminder firing the dispatcher handled (docs/worker/reminders.md).
+ * Keyed by the time it became due, so a snooze or a moved date is a new firing and a
+ * repeated dispatch is not. Local to the workspace: not synced, not exported.
+ */
+const REMINDER_FIRINGS_TABLE = `CREATE TABLE IF NOT EXISTS reminder_firings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    reminder_id TEXT NOT NULL,
+    task_id     TEXT,
+    title       TEXT NOT NULL,
+    fire_at     TEXT NOT NULL,
+    due_at      TEXT NOT NULL,
+    outcome     TEXT NOT NULL CHECK (outcome IN ('notify','inbox_only','skipped','missed')),
+    created_at  TEXT NOT NULL,
+    UNIQUE (reminder_id, due_at)
+  )`;
+
 export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS projects (
     id           TEXT PRIMARY KEY,
@@ -161,6 +179,8 @@ export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
   )`,
   REMINDERS_TABLE,
   `CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)`,
+  REMINDER_FIRINGS_TABLE,
+  `CREATE INDEX IF NOT EXISTS reminder_firings_due ON reminder_firings(due_at)`,
   `CREATE TABLE IF NOT EXISTS user_preferences (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -479,6 +499,7 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
     statements: [...WORKSPACE_TABLE_STATEMENTS, ...WORKSPACE_TRIGGER_STATEMENTS],
   },
   { id: '002_reminders', statements: REMINDERS_MIGRATION },
+  { id: '003_reminder_firings', statements: [REMINDER_FIRINGS_TABLE, 'CREATE INDEX IF NOT EXISTS reminder_firings_due ON reminder_firings(due_at)'] },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {
