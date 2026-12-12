@@ -467,10 +467,12 @@ fun EditTaskScreen(
                     }
                     (existing + task.id).toSet()
                 }
-                val candidates = remember(board, linkQuery, excluded) {
+                val candidates = remember(board, linkQuery, excluded, draft.waitingOn, draft.blocking) {
                     val q = linkQuery.trim()
+                    val kind = LinkKind.entries[linkKind]
                     board.ws.tasks
                         .filter { !it.isDone && it.id !in excluded && (q.isEmpty() || it.title.contains(q, ignoreCase = true)) }
+                        .filter { !linkCandidateConflicts(board.ws, task.id, draft, kind, it.id) }
                         .sortedByDescending { it.updated_at }
                         .take(8)
                 }
