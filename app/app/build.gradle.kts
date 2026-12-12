@@ -41,11 +41,12 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            proguardFiles("proguard-rules.pro")
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
     compileOptions {
