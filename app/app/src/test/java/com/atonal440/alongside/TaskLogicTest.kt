@@ -1,6 +1,8 @@
 package com.atonal440.alongside
 
 import com.atonal440.alongside.data.AlongsideApi
+import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
@@ -157,5 +159,79 @@ class TaskLogicTest {
         assertEquals(LocalDate.of(2026, 10, 24), point.displayDate())
         // Some locales put a narrow no-break space before am/pm.
         assertEquals("6 pm", friendlyTime(point.at, point.zone).replace(' ', ' '))
+    }
+
+    @Test
+    fun `parseInstant fast path matches standard ISO, SQLite, offset, and invalid inputs`() {
+        assertEquals(Instant.parse("2026-10-24T18:00:00Z"), parseInstant("2026-10-24T18:00:00Z"))
+        assertEquals(Instant.parse("2026-10-24T18:00:00.123Z"), parseInstant("2026-10-24T18:00:00.123Z"))
+        assertEquals(Instant.parse("2026-10-24T18:00:00.123456789Z"), parseInstant("2026-10-24T18:00:00.123456789Z"))
+        assertEquals(Instant.parse("2026-10-24T12:30:00Z"), parseInstant("2026-10-24T18:00:00+05:30"))
+        assertEquals(Instant.parse("2026-10-24T18:00:00Z"), parseInstant("2026-10-24 18:00:00"))
+        assertEquals(Instant.parse("2026-10-24T18:00:00Z"), parseInstant("2026-10-24T18:00:00"))
+        assertEquals(Instant.parse("2024-02-29T12:00:00Z"), parseInstant("2024-02-29"))
+        assertNull(parseInstant(null))
+        assertNull(parseInstant(""))
+        assertNull(parseInstant("   "))
+        assertNull(parseInstant("2026-02-30"))
+        assertNull(parseInstant("2026-13-01"))
+        assertNull(parseInstant("2026-01-01T25:00:00Z"))
+        assertNull(parseInstant("2026-10-24 18:00:00Z"))
+    }
+
+    @Test
+    fun `workspace indices and sameContentAs work across entities`() {
+        val p1 = Project("p_1", "Alpha")
+        val d1 = Duty("d_1", "Daily", rrule = "FREQ=DAILY", dtstart = "2026-10-25T12:00:00Z")
+        val ws1 = Workspace(
+            tasks = listOf(
+                task("parent"),
+                task("c3") { copy(parent_id = "parent", position = null, created_at = "2026-01-02T00:00:00Z") },
+                task("c2") { copy(parent_id = "parent", position = 2.0, created_at = "2026-01-01T00:00:00Z") },
+                task("c1") { copy(parent_id = "parent", position = 1.0, created_at = "2026-01-03T00:00:00Z") },
+            ),
+            projects = listOf(p1),
+            links = listOf(TaskLink("c1", "c2", "blocks")),
+            syncedAtMillis = 100L,
+            duties = listOf(d1),
+        )
+        val ws2 = ws1.copy(syncedAtMillis = 999L)
+        assertTrue(ws1.sameContentAs(ws2))
+        assertFalse(ws1.sameContentAs(ws1.copy(tasks = ws1.tasks.dropLast(1))))
+        assertFalse(ws1.sameContentAs(ws1.copy(projects = emptyList())))
+        assertFalse(ws1.sameContentAs(ws1.copy(links = emptyList())))
+        assertFalse(ws1.sameContentAs(ws1.copy(duties = emptyList())))
+
+        assertEquals("parent", ws1.task("parent")?.id)
+        assertNull(ws1.task("missing"))
+        assertEquals(p1, ws1.project("p_1"))
+        assertEquals(d1, ws1.duty("d_1"))
+        assertEquals(listOf("c1", "c2", "c3"), ws1.children("parent").map { it.id })
+    }
+
+    @Test
+    fun `board computes facts and todayProgress accurately on a larger workspace`() {
+        val dueToday = now.toString()
+        val tasks = (0 until 300).map { i ->
+            when {
+                i < 50 -> task("t_$i") { copy(status = "done", updated_at = dueToday) }
+                i < 100 -> task("t_$i") { copy(due_date = dueToday) }
+                else -> task("t_$i")
+            }
+        } + (0 until 100).map { i ->
+            task("sub_$i") { copy(parent_id = "t_${50 + i}") }
+        }
+        val links = (0 until 100).map { i ->
+            TaskLink("t_${100 + i}", "t_${200 + i}", "blocks")
+        }
+        val board = Board(Workspace(tasks = tasks, links = links), now)
+        assertEquals(300, board.facts.size)
+        assertEquals(150, board.counts.ready)
+        assertEquals(100, board.counts.waiting)
+        assertEquals(50, board.counts.done)
+        assertEquals(50 to 50, board.todayProgress())
+        assertEquals(1, board.facts("t_50")!!.subtasks.size)
+        assertTrue(board.facts("t_200")!!.isBlocked)
+        assertFalse(board.facts("t_100")!!.isBlocked)
     }
 }

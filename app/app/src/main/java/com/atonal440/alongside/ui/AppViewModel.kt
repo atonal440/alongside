@@ -8,17 +8,20 @@ import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
 import com.atonal440.alongside.data.ai.OnDeviceQuickAdd
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.Filters
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.Show
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,16 +39,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val settings = repo.settings
     val needsAttention = repo.needsAttention
     val sync = repo.sync
+    val syncedAtMillis = repo.syncedAtMillis
     /** Naps end, focus lapses and windows open with no data change, so the board also rebuilds every minute. */
     private val minuteTicks = flow {
+        var tick = 0
         while (true) {
-            emit(Unit)
+            emit(tick++)
             delay(60_000)
         }
     }
 
-    val board: StateFlow<Board> = combine(repo.workspace, minuteTicks) { ws, _ -> Board(ws) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, Board(repo.workspace.value))
+    val board: StateFlow<Board> = combine(repo.board, minuteTicks) { b, _ ->
+        // Rebuild only when the board is a minute old (a tick); a board just built for a data change is used as is.
+        if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.board.value)
 
     private val _filters = MutableStateFlow(Filters())
     val filters: StateFlow<Filters> = _filters.asStateFlow()
@@ -66,11 +75,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val undo = MutableSharedFlow<UndoableCompletion>(extraBufferCapacity = 4)
     val messages = repo.messages
 
-    init {
-        viewModelScope.launch { repo.refresh() }
-    }
-
-    fun refresh() = viewModelScope.launch { repo.refresh() }
+    fun refresh() = repo.refreshInBackground()
 
     fun selectTab(tab: Tab) { _tab.value = tab }
     fun open(taskId: String) { _detail.update { it + taskId } }
@@ -142,8 +147,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSettings(settings: Settings) {
         _showSettings.value = false
         viewModelScope.launch {
-            repo.updateSettings(settings)
-            repo.refresh()
+            if (!repo.updateSettings(settings)) repo.refresh()
         }
     }
 }

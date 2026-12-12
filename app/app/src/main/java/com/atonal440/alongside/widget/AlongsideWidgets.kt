@@ -71,6 +71,7 @@ import com.atonal440.alongside.domain.dateLabel
 import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -216,8 +217,10 @@ class ReadyWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
+            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
             val ws by repo.workspace.collectAsState()
-            ReadyContent(Board(ws))
+            val board = remember(ws) { Board(ws) }
+            ReadyContent(board)
         }
     }
 }
@@ -564,8 +567,10 @@ class FocusWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
+            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
             val ws by repo.workspace.collectAsState()
-            FocusContent(Board(ws))
+            val board = remember(ws) { Board(ws) }
+            FocusContent(board)
         }
     }
 }
@@ -709,8 +714,10 @@ class TodayWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
+            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
             val ws by repo.workspace.collectAsState()
-            TodayContent(Board(ws))
+            val board = remember(ws) { Board(ws) }
+            TodayContent(board)
         }
     }
 }
@@ -757,27 +764,30 @@ private fun TodayContent(board: Board) {
     }
 }
 
+private val displayTypefaceCache = ConcurrentHashMap<Pair<Int, Int>, Typeface>()
+
 /**
  * The bundled fonts are variable, so a weight has to be set on their `wght` axis; asking `Typeface.create` for a
  * weight only picks the default instance or fakes bold. That needs API 29; older phones get the nearest style.
  */
-private fun loadDisplayTypeface(context: Context, fontRes: Int, weight: Int): Typeface {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        runCatching {
-            val font = Font.Builder(context.resources, fontRes)
-                .setFontVariationSettings("'wght' $weight")
-                .setWeight(weight)
-                .build()
-            return Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).build()
+private fun loadDisplayTypeface(context: Context, fontRes: Int, weight: Int): Typeface =
+    displayTypefaceCache.getOrPut(fontRes to weight) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val font = Font.Builder(context.resources, fontRes)
+                    .setFontVariationSettings("'wght' $weight")
+                    .setWeight(weight)
+                    .build()
+                return@getOrPut Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).build()
+            }
+        }
+        val base = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull() ?: Typeface.DEFAULT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(base, weight, false)
+        } else {
+            Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
         }
     }
-    val base = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull() ?: Typeface.DEFAULT
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        Typeface.create(base, weight, false)
-    } else {
-        Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
-    }
-}
 
 /**
  * Renders an expressive Material 3 wavy circular progress ring into a bitmap at the screen's density, so it is as

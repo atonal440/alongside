@@ -7,6 +7,7 @@ import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.sync.SyncEngine
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.data.sync.mintId
+import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
@@ -20,9 +21,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -44,7 +51,14 @@ class Repository private constructor(private val context: Context) {
     })
 
     val workspace: StateFlow<Workspace> = engine.workspace
+    val syncedAtMillis: StateFlow<Long?> = engine.syncedAtMillis
     val sync: StateFlow<SyncStatus> = engine.status
+
+    val board: StateFlow<Board> = engine.workspace
+        .distinctUntilChanged(Workspace::sameContentAs)
+        .map { Board(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(scope, SharingStarted.Eagerly, Board(engine.workspace.value))
 
     /** Changes the server refused, kept so they can be tried again or discarded. */
     val needsAttention: StateFlow<List<RetainedOp>> = engine.retained
@@ -53,8 +67,12 @@ class Repository private constructor(private val context: Context) {
     val messages: Flow<String> = merge(engine.messages, extraMessages)
 
     init {
-        // Widgets redraw whenever what the screen shows changes (equal values are not re-emitted).
-        scope.launch { engine.workspace.collect { AlongsideWidgets.updateAll(context) } }
+        // Widgets redraw only when workspace content changes (never on syncs that change nothing).
+        scope.launch {
+            engine.workspace
+                .distinctUntilChanged(Workspace::sameContentAs)
+                .collectLatest { AlongsideWidgets.updateAll(context) }
+        }
     }
 
     private fun sourceKey(s: Settings) = if (s.sampleMode) SAMPLE_SOURCE else s.serverUrl.trim()
@@ -65,7 +83,7 @@ class Repository private constructor(private val context: Context) {
         engine.load(sourceKey(s), if (s.sampleMode) SampleData.workspace() else null)
     }
 
-    suspend fun updateSettings(settings: Settings) {
+    suspend fun updateSettings(settings: Settings): Boolean {
         val old = _settings.value
         val switchedSource = settings.sampleMode != old.sampleMode ||
             settings.serverUrl.trim() != old.serverUrl || settings.token.trim() != old.token
@@ -73,7 +91,7 @@ class Repository private constructor(private val context: Context) {
         val saved = Settings.load(context)
         if (!switchedSource) {
             _settings.value = saved
-            return
+            return false
         }
         // Writes queued for the old source don't belong to the new one. The new settings become
         // visible in the same step as the reset, so a sync can't pair the new server with the old queue.
@@ -83,7 +101,9 @@ class Repository private constructor(private val context: Context) {
         if (saved.isConnected && !saved.sampleMode) {
             engine.sync()
             ReminderAlarms.refresh(context, saved)
+            return true
         }
+        return false
     }
 
     /** Sends queued writes, then pulls, then sets the phone's reminder alarms from the worker's upcoming list. */
@@ -101,7 +121,7 @@ class Repository private constructor(private val context: Context) {
     fun refreshIfStale(maxAgeMillis: Long) {
         val settings = _settings.value
         if (!settings.isConnected || settings.sampleMode || engine.status.value == SyncStatus.Syncing) return
-        val syncedAt = engine.workspace.value.syncedAtMillis
+        val syncedAt = engine.syncedAtMillis.value
         if (engine.hasPendingWrites || syncedAt == null || System.currentTimeMillis() - syncedAt > maxAgeMillis) refreshInBackground()
     }
 

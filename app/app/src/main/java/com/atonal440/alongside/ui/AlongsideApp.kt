@@ -92,7 +92,6 @@ fun AlongsideApp(vm: AppViewModel) {
     val tab by vm.tab.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
     val showSettings by vm.showSettings.collectAsStateWithLifecycle()
-    val sync by vm.sync.collectAsStateWithLifecycle()
     val newTaskRequested by vm.newTaskRequested.collectAsState()
     val needsAttention by vm.needsAttention.collectAsStateWithLifecycle()
 
@@ -122,7 +121,8 @@ fun AlongsideApp(vm: AppViewModel) {
     BackHandler(enabled = detail.isNotEmpty() || showSettings || tab != Tab.Tasks) { vm.back() }
 
     if (!settings.isConfigured) {
-        SettingsScreen(settings, board.ws.syncedAtMillis, firstRun = true, onSave = vm::saveSettings, onClose = {})
+        val syncedAtMillis by vm.syncedAtMillis.collectAsStateWithLifecycle()
+        SettingsScreen(settings, syncedAtMillis, firstRun = true, onSave = vm::saveSettings, onClose = {})
         return
     }
 
@@ -145,12 +145,15 @@ fun AlongsideApp(vm: AppViewModel) {
                 label = "tab",
             ) { currentTab ->
                 when (currentTab) {
-                    Tab.Tasks -> ListScreen(
-                        board = board, filters = filters, name = settings.name, sync = sync,
-                        onRefresh = { vm.refresh() }, onQuickView = vm::quickView, onSearch = vm::search,
-                        onOpenFilters = { filtersOpen = true }, onOpenTask = vm::open, onComplete = { vm.complete(it) },
-                        onOpenSettings = { vm.openSettings(true) },
-                    )
+                    Tab.Tasks -> {
+                        val sync by vm.sync.collectAsStateWithLifecycle()
+                        ListScreen(
+                            board = board, filters = filters, name = settings.name, sync = sync,
+                            onRefresh = { vm.refresh() }, onQuickView = vm::quickView, onSearch = vm::search,
+                            onOpenFilters = { filtersOpen = true }, onOpenTask = vm::open, onComplete = { vm.complete(it) },
+                            onOpenSettings = { vm.openSettings(true) },
+                        )
+                    }
                     Tab.Projects -> ProjectsScreen(board, onOpenProject = vm::showProject)
                     Tab.Routines -> RoutinesScreen(board, onOpenTask = vm::open, onOpenSeries = { seriesFor = it })
                 }
@@ -200,8 +203,9 @@ fun AlongsideApp(vm: AppViewModel) {
             label = "settings",
         ) { visible ->
             if (visible) {
+                val syncedAtMillis by vm.syncedAtMillis.collectAsStateWithLifecycle()
                 SettingsScreen(
-                    settings, board.ws.syncedAtMillis, firstRun = false, onSave = vm::saveSettings, onClose = { vm.openSettings(false) },
+                    settings, syncedAtMillis, firstRun = false, onSave = vm::saveSettings, onClose = { vm.openSettings(false) },
                     needsAttention = needsAttention, onRetryNeedsAttention = { vm.retryNeedsAttention() }, onDiscardNeedsAttention = { vm.discardNeedsAttention(needsAttention) },
                 )
             }

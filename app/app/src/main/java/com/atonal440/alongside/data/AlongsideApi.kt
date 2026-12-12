@@ -42,17 +42,17 @@ class ApiException(
 class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
     private val base = baseUrl.trimEnd('/')
 
-    override suspend fun snapshot(): JsonObject = parse(call("GET", "/api/v2/sync/snapshot", null))
+    override suspend fun snapshot(): JsonObject = callJson("GET", "/api/v2/sync/snapshot", null)
 
     override suspend fun delta(cursor: SyncCursor, watermark: SyncCursor?, limit: Int): JsonObject =
-        parse(call("POST", "/api/v2/sync/delta", buildJsonObject {
+        callJson("POST", "/api/v2/sync/delta", buildJsonObject {
             put("cursor", buildJsonObject { put("epoch", cursor.epoch); put("sequence", cursor.sequence) })
             if (watermark != null) put("watermark", buildJsonObject { put("epoch", watermark.epoch); put("sequence", watermark.sequence) })
             put("limit", limit)
-        }))
+        })
 
     override suspend fun entity(entity: String, id: String): JsonObject =
-        parse(call("POST", "/api/v2/entity", buildJsonObject { put("entity", entity); put("id", id) }))
+        callJson("POST", "/api/v2/entity", buildJsonObject { put("entity", entity); put("id", id) })
 
     /** Apply a v2 command envelope. Same command id + payload replays; a 2xx means it is settled. */
     override suspend fun applyChanges(envelope: JsonObject) {
@@ -61,13 +61,13 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
 
     /** Reminder firings due within [hours], resolved by the worker: what [ReminderAlarms] sets alarms for. */
     suspend fun upcomingReminders(hours: Int, timeoutSeconds: Long? = null): JsonObject =
-        parse(call("GET", "/api/v2/reminders/upcoming?hours=$hours", null, timeoutSeconds))
+        callJson("GET", "/api/v2/reminders/upcoming?hours=$hours", null, timeoutSeconds)
 
     /** Done ("done") or Snooze ("snooze") on a reminder notification, for the firing due at [dueAt]. */
     suspend fun reminderAction(reminderId: String, dueAt: String, action: String, timeoutSeconds: Long? = null): JsonObject =
-        parse(call("POST", "/api/v2/reminders/actions", buildJsonObject {
+        callJson("POST", "/api/v2/reminders/actions", buildJsonObject {
             put("reminderId", reminderId); put("dueAt", dueAt); put("action", action)
-        }, timeoutSeconds))
+        }, timeoutSeconds)
 
     private fun parse(text: String): JsonObject = try {
         json.parseToJsonElement(text).jsonObject
@@ -77,8 +77,14 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
         throw ApiException(0, UNREADABLE)
     }
 
+    private suspend fun callJson(method: String, path: String, body: JsonObject?, timeoutSeconds: Long? = null): JsonObject =
+        withContext(Dispatchers.IO) { parse(executeCall(method, path, body, timeoutSeconds)) }
+
     /** [timeoutSeconds] caps the whole call, for broadcast receivers that must finish within the system's limit. */
-    private suspend fun call(method: String, path: String, body: JsonObject?, timeoutSeconds: Long? = null): String = withContext(Dispatchers.IO) {
+    private suspend fun call(method: String, path: String, body: JsonObject?, timeoutSeconds: Long? = null): String =
+        withContext(Dispatchers.IO) { executeCall(method, path, body, timeoutSeconds) }
+
+    private fun executeCall(method: String, path: String, body: JsonObject?, timeoutSeconds: Long? = null): String {
         val url = (base + path).toHttpUrlOrNull() ?: throw ApiException(0, "That server address isn't a valid http(s) URL.")
         val request = Request.Builder()
             .url(url)
@@ -87,7 +93,7 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
             .method(method, body?.toString()?.toRequestBody(JSON))
             .build()
         val caller = if (timeoutSeconds == null) client else client.newBuilder().callTimeout(timeoutSeconds, TimeUnit.SECONDS).build()
-        caller.newCall(request).execute().use { response ->
+        return caller.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw refusal(response.code, text)
             text
