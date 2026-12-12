@@ -1,0 +1,120 @@
+name: Android Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional semantic version name (defaults to 1.0.<run_number>)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || missing+=("ANDROID_KEYSTORE_BASE64")
+          [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || missing+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -n "$ANDROID_KEY_ALIAS" ] || missing+=("ANDROID_KEY_ALIAS")
+          [ -n "$ANDROID_KEY_PASSWORD" ] || missing+=("ANDROID_KEY_PASSWORD")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing required Android signing secret(s): ${missing[*]}. See docs/android/releases.md."
+            exit 1
+          fi
+
+      - name: Compute release version and tag
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="${INPUT_VERSION_NAME:-1.0.${GITHUB_RUN_NUMBER}}"
+          TAG="android-v${VERSION_NAME}"
+          APK_NAME="alongside-${VERSION_NAME}.apk"
+          {
+            echo "ANDROID_VERSION_CODE=${VERSION_CODE}"
+            echo "ANDROID_VERSION_NAME=${VERSION_NAME}"
+            echo "RELEASE_TAG=${TAG}"
+            echo "APK_NAME=${APK_NAME}"
+          } >> "$GITHUB_ENV"
+
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          chmod 600 "$RUNNER_TEMP/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Accept Android SDK licenses
+        # GitHub's ubuntu runners ship the Android SDK; setup-android@v3 fails there ("Failed to find package 'tools'").
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build signed release APK
+        working-directory: app
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify signed APK and generate checksums
+        run: |
+          APK_PATH="app/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Signed release APK not found at $APK_PATH"
+            exit 1
+          fi
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+          cp "$APK_PATH" "$RUNNER_TEMP/$APK_NAME"
+          (cd "$RUNNER_TEMP" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "$RUNNER_TEMP/$APK_NAME" \
+            "$RUNNER_TEMP/SHA256SUMS.txt" \
+            --title "Alongside Android ${ANDROID_VERSION_NAME}" \
+            --generate-notes
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"

@@ -20,6 +20,9 @@ cd app
 ./gradlew :app:testDebugUnitTest    # JVM unit tests
 ```
 
+Signed release builds and Obtainium updates are handled by GitHub Actions; see
+[Android releases & Obtainium](releases.md).
+
 `minSdk` is 26 (for `java.time`), `targetSdk`/`compileSdk` 37.
 
 On first launch the app asks for a server address and access token (the worker's `AUTH_TOKEN`),
