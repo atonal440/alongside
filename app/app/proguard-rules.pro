@@ -7,9 +7,12 @@
     <init>();
 }
 
-# Future-proofing if packageScope is widened beyond androidx/kotlin/kotlinx.
+# Reflective instantiations in Glance, Lifecycle ViewModel, and Firebase/ML Kit components.
 -keep public class * extends androidx.glance.appwidget.action.ActionCallback {
     public <init>();
+}
+-keep class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
 }
 -keep class * implements com.google.firebase.components.ComponentRegistrar {
     <init>();
