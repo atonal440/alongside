@@ -55,7 +55,7 @@ fun parseInstant(text: String?): Instant? {
                 len == 19 -> 0
                 text[10] == 'T' && text[len - 1] == 'Z' -> when {
                     len == 20 -> 0
-                    text[19] == '.' && len in 22..29 -> {
+                    text[19] == '.' && len in 22..30 -> {
                         val fracLen = len - 21
                         val raw = parseAsciiDigits(text, 20, fracLen)
                         if (raw < 0) -1 else {

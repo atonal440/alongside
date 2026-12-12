@@ -217,7 +217,9 @@ class ReadyWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
-            val board by repo.board.collectAsState()
+            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
+            val ws by repo.workspace.collectAsState()
+            val board = remember(ws) { Board(ws) }
             ReadyContent(board)
         }
     }
@@ -565,7 +567,9 @@ class FocusWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
-            val board by repo.board.collectAsState()
+            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
+            val ws by repo.workspace.collectAsState()
+            val board = remember(ws) { Board(ws) }
             FocusContent(board)
         }
     }
@@ -710,7 +714,9 @@ class TodayWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
-            val board by repo.board.collectAsState()
+            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
+            val ws by repo.workspace.collectAsState()
+            val board = remember(ws) { Board(ws) }
             TodayContent(board)
         }
     }

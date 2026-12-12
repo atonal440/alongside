@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -68,11 +67,10 @@ class Repository private constructor(private val context: Context) {
     val messages: Flow<String> = merge(engine.messages, extraMessages)
 
     init {
-        // Widgets redraw only when workspace content changes (never on 0-change syncs or the initial empty state).
+        // Widgets redraw only when workspace content changes (never on syncs that change nothing).
         scope.launch {
             engine.workspace
                 .distinctUntilChanged(Workspace::sameContentAs)
-                .drop(1)
                 .collectLatest { AlongsideWidgets.updateAll(context) }
         }
     }

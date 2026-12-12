@@ -8,6 +8,7 @@ import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
 import com.atonal440.alongside.data.ai.OnDeviceQuickAdd
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.Filters
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.Show
@@ -48,8 +49,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val board: StateFlow<Board> = combine(repo.board, minuteTicks) { b, tick ->
-        if (tick == 0) b else Board(b.ws)
+    val board: StateFlow<Board> = combine(repo.board, minuteTicks) { b, _ ->
+        // Rebuild only when the board is a minute old (a tick); a board just built for a data change is used as is.
+        if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, repo.board.value)

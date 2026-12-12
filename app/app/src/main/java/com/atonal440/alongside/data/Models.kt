@@ -116,10 +116,10 @@ data class Workspace(
     val syncedAtMillis: Long? = null,
     val duties: List<Duty> = emptyList(),
 ) {
-    // Lazy indices stay out of the primary constructor so serialization, equals, hashCode and copy stay unchanged.
-    private val tasksById: Map<String, Task> by lazy { tasks.associateBy { it.id } }
-    private val projectsById: Map<String, Project> by lazy { projects.associateBy { it.id } }
-    private val dutiesById: Map<String, Duty> by lazy { duties.associateBy { it.id } }
+    // Indices keep the first row for a repeated id, as the old firstOrNull lookups did. They stay out of the primary constructor so serialization, equals, hashCode and copy stay unchanged.
+    private val tasksById: Map<String, Task> by lazy { tasks.asReversed().associateBy { it.id } }
+    private val projectsById: Map<String, Project> by lazy { projects.asReversed().associateBy { it.id } }
+    private val dutiesById: Map<String, Duty> by lazy { duties.asReversed().associateBy { it.id } }
     private val childrenByParent: Map<String, List<Task>> by lazy {
         tasks.asSequence()
             .filter { it.parent_id != null }
