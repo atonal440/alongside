@@ -3,6 +3,7 @@ package com.atonal440.alongside.domain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -17,9 +18,66 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
+private fun parseAsciiDigits(text: String, start: Int, count: Int): Int {
+    var value = 0
+    for (i in start until start + count) {
+        val d = text[i] - '0'
+        if (d < 0 || d > 9) return -1
+        value = value * 10 + d
+    }
+    return value
+}
+
 /** Parses the worker's timestamps: ISO instants, SQLite `YYYY-MM-DD HH:MM:SS`, or bare dates (noon UTC). */
 fun parseInstant(text: String?): Instant? {
     if (text.isNullOrBlank()) return null
+    val len = text.length
+    if (len == 10 && text[4] == '-' && text[7] == '-') {
+        val y = parseAsciiDigits(text, 0, 4)
+        val m = parseAsciiDigits(text, 5, 2)
+        val d = parseAsciiDigits(text, 8, 2)
+        if (y >= 0 && m >= 0 && d >= 0) {
+            return try {
+                Instant.ofEpochSecond(LocalDate.of(y, m, d).toEpochDay() * 86_400L + 43_200L)
+            } catch (_: DateTimeException) {
+                null
+            }
+        }
+    } else if (len >= 19 && text[4] == '-' && text[7] == '-' && (text[10] == 'T' || text[10] == ' ') && text[13] == ':' && text[16] == ':') {
+        val y = parseAsciiDigits(text, 0, 4)
+        val m = parseAsciiDigits(text, 5, 2)
+        val d = parseAsciiDigits(text, 8, 2)
+        val h = parseAsciiDigits(text, 11, 2)
+        val mi = parseAsciiDigits(text, 14, 2)
+        val s = parseAsciiDigits(text, 17, 2)
+        if (y >= 0 && m >= 0 && d >= 0 && h in 0..23 && mi in 0..59 && s in 0..59) {
+            val nanos = when {
+                len == 19 -> 0
+                text[10] == 'T' && text[len - 1] == 'Z' -> when {
+                    len == 20 -> 0
+                    text[19] == '.' && len in 22..29 -> {
+                        val fracLen = len - 21
+                        val raw = parseAsciiDigits(text, 20, fracLen)
+                        if (raw < 0) -1 else {
+                            var scaled = raw
+                            for (i in fracLen until 9) scaled *= 10
+                            scaled
+                        }
+                    }
+                    else -> -1
+                }
+                else -> -1
+            }
+            if (nanos >= 0) {
+                return try {
+                    val epochDay = LocalDate.of(y, m, d).toEpochDay()
+                    Instant.ofEpochSecond(epochDay * 86_400L + h * 3_600L + mi * 60L + s, nanos.toLong())
+                } catch (_: DateTimeException) {
+                    null
+                }
+            }
+        }
+    }
     runCatching { return Instant.parse(text) }
     runCatching { return LocalDateTime.parse(text.replace(' ', 'T')).toInstant(ZoneOffset.UTC) }
     runCatching { return LocalDate.parse(text).atTime(12, 0).toInstant(ZoneOffset.UTC) }

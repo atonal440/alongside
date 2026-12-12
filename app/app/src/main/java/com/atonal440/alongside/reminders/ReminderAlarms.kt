@@ -8,8 +8,10 @@ import android.os.Build
 import com.atonal440.alongside.data.AlongsideApi
 import com.atonal440.alongside.data.Settings
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
@@ -67,21 +69,21 @@ object ReminderAlarms {
     private var applied = 0L
 
     /** Fetch the upcoming firings and set alarms for them. Quietly keeps the old list when offline. */
-    suspend fun refresh(context: Context, settings: Settings) {
+    suspend fun refresh(context: Context, settings: Settings): Unit = withContext(Dispatchers.IO) {
         if (!settings.isConnected || settings.sampleMode) {
             clear(context)
-            return
+            return@withContext
         }
         val ticket = generation.incrementAndGet()
         val items = runCatching {
             val reply = AlongsideApi(settings.serverUrl, settings.token).upcomingReminders(HORIZON_HOURS, FETCH_TIMEOUT_SECONDS)
-            val array = reply["items"] as? JsonArray ?: return
+            val array = reply["items"] as? JsonArray ?: return@withContext
             AlongsideApi.json.decodeFromJsonElement(listSerializer, array)
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return@withContext
         lock.withLock {
-            if (ticket < applied) return
+            if (ticket < applied) return@withContext
             // The user switched server or signed out while this was in flight: the list isn't theirs.
-            if (!sameSource(settings, Settings.load(context))) return
+            if (!sameSource(settings, Settings.load(context))) return@withContext
             applied = ticket
             save(context, items)
             schedule(context)
@@ -89,10 +91,10 @@ object ReminderAlarms {
     }
 
     /** After a Snooze: set the alarm for the snoozed firing the worker answered with, without another fetch. */
-    suspend fun applySnooze(context: Context, settings: Settings, next: UpcomingReminder) {
+    suspend fun applySnooze(context: Context, settings: Settings, next: UpcomingReminder): Unit = withContext(Dispatchers.IO) {
         val ticket = generation.incrementAndGet()
         lock.withLock {
-            if (!sameSource(settings, Settings.load(context))) return
+            if (!sameSource(settings, Settings.load(context))) return@withContext
             applied = ticket
             val items = load(context).filter { it.reminderId != next.reminderId } + next
             save(context, items.sortedBy { it.dueAt })
@@ -101,23 +103,25 @@ object ReminderAlarms {
     }
 
     /** Set the alarms again from the kept list (after a reboot, an app update or a clock change). */
-    suspend fun reschedule(context: Context) {
+    suspend fun reschedule(context: Context): Unit = withContext(Dispatchers.IO) {
         lock.withLock { schedule(context) }
     }
 
     /** The alarm for this firing went off. True the first time only, so a firing rings once. */
-    suspend fun claimShown(context: Context, item: UpcomingReminder): Boolean = lock.withLock {
-        val shown = shownKeys(context)
-        if (item.key in shown) return@withLock false
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet(KEY_SHOWN, shown + item.key).apply()
-        true
+    suspend fun claimShown(context: Context, item: UpcomingReminder): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val shown = shownKeys(context)
+            if (item.key in shown) return@withLock false
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet(KEY_SHOWN, shown + item.key).apply()
+            true
+        }
     }
 
     /** Whether any reminder is waiting to fire on this phone (the app asks for notification permission then). */
     fun hasUpcoming(context: Context): Boolean = load(context).isNotEmpty()
 
     /** Cancel every alarm and forget the list (disconnected, sample mode or signed out). */
-    suspend fun clear(context: Context) {
+    suspend fun clear(context: Context): Unit = withContext(Dispatchers.IO) {
         val ticket = generation.incrementAndGet()
         lock.withLock {
             applied = ticket

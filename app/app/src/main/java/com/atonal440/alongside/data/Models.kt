@@ -116,14 +116,30 @@ data class Workspace(
     val syncedAtMillis: Long? = null,
     val duties: List<Duty> = emptyList(),
 ) {
-    fun task(id: String) = tasks.firstOrNull { it.id == id }
-    fun duty(id: String?) = id?.let { did -> duties.firstOrNull { it.id == did } }
-    fun project(id: String?) = id?.let { pid -> projects.firstOrNull { it.id == pid } }
-    fun children(parentId: String) = tasks.filter { it.parent_id == parentId }
-        .sortedWith(compareBy<Task, Double?>(nullsLast()) { it.position }.thenBy { it.created_at })
+    // Lazy indices stay out of the primary constructor so serialization, equals, hashCode and copy stay unchanged.
+    private val tasksById: Map<String, Task> by lazy { tasks.associateBy { it.id } }
+    private val projectsById: Map<String, Project> by lazy { projects.associateBy { it.id } }
+    private val dutiesById: Map<String, Duty> by lazy { duties.associateBy { it.id } }
+    private val childrenByParent: Map<String, List<Task>> by lazy {
+        tasks.asSequence()
+            .filter { it.parent_id != null }
+            .groupBy { it.parent_id!! }
+            .mapValues { (_, list) ->
+                list.sortedWith(compareBy<Task, Double?>(nullsLast()) { it.position }.thenBy { it.created_at })
+            }
+    }
+
+    fun task(id: String): Task? = tasksById[id]
+    fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
+    fun project(id: String?): Project? = id?.let { projectsById[it] }
+    fun children(parentId: String): List<Task> = childrenByParent[parentId].orEmpty()
+
+    /** True when all workspace entities match, ignoring metadata such as [syncedAtMillis]. */
+    fun sameContentAs(other: Workspace): Boolean =
+        tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties
 
     fun replace(task: Task) = copy(tasks = tasks.map { if (it.id == task.id) task else it })
-    fun upsert(task: Task) = if (tasks.any { it.id == task.id }) replace(task) else copy(tasks = tasks + task)
+    fun upsert(task: Task) = if (task(task.id) != null) replace(task) else copy(tasks = tasks + task)
     fun remove(id: String) = copy(tasks = tasks.filterNot { it.id == id })
 }
 
