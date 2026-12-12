@@ -153,3 +153,42 @@ jobs:
           ./gradlew --no-daemon jsNodeProductionLibraryDistribution
           node scripts/spec.mjs
         working-directory: quickadd
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for Android changes
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- app/ .github/workflows/checks.yml)"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            CHANGED="initial"
+          else
+            CHANGED="$(git diff --name-only "${{ github.event.before }}...${{ github.sha }}" -- app/ .github/workflows/checks.yml)"
+          fi
+          if [ -n "$CHANGED" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.changes.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Accept Android SDK licenses
+        if: steps.changes.outputs.run == 'true'
+        # GitHub's ubuntu runners ship the Android SDK; setup-android@v3 fails there ("Failed to find package 'tools'").
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.changes.outputs.run == 'true'
+      - name: Run Android unit tests and build debug APK
+        if: steps.changes.outputs.run == 'true'
+        working-directory: app
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
