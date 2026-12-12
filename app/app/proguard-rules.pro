@@ -1,16 +1,16 @@
-# Consumer rules from older Jetpack/Firebase libraries omit constructors required under R8 Full Mode.
+# WorkManager 2.7.1 (transitive via Glance) bundles Room 2.2.5 whose pre-R8-Full-Mode
+# consumer rules keep the classes below without retaining their reflective no-arg constructors.
 -keep class * extends androidx.room.RoomDatabase {
-    void <init>();
+    <init>();
 }
 -keep class * extends androidx.work.InputMerger {
-    void <init>(...);
+    <init>();
 }
+
+# Future-proofing if packageScope is widened beyond androidx/kotlin/kotlinx.
 -keep public class * extends androidx.glance.appwidget.action.ActionCallback {
-    void <init>();
+    public <init>();
 }
 -keep class * implements com.google.firebase.components.ComponentRegistrar {
-    void <init>();
-}
--keep class * implements androidx.versionedparcelable.VersionedParcelable {
-    void <init>();
+    <init>();
 }
