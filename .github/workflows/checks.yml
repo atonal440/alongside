@@ -183,6 +183,8 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: false
         if: steps.changes.outputs.run == 'true'
       - name: Accept Android SDK licenses
         if: steps.changes.outputs.run == 'true'
