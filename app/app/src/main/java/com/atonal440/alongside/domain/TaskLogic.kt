@@ -4,6 +4,7 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 /** The views a task can show up in. A task can be in several (a focused task is also ready). */
@@ -42,33 +43,66 @@ data class Filters(
 }
 
 /** Everything the list and widgets need to know about one task, worked out once per frame. */
-class TaskFacts(val task: Task, ws: Workspace, now: Instant) {
+class TaskFacts(
+    val task: Task,
+    ws: Workspace,
+    now: Instant,
+    zone: ZoneId = Clock.zone,
+    today: LocalDate = LocalDate.now(zone),
+    directlyBlockedIds: Set<String>? = null,
+) {
     val subtasks = ws.children(task.id)
     val subtasksDone = subtasks.count { it.isDone }
     val target: Instant? = parseInstant(task.due_date)
     val targetAllDay = task.due_all_day ?: true
-    /**
-     * The task and its ancestors, nearest first; loop-safe and depth-bounded like
-     * `chainOf` in shared/readiness.ts.
-     */
-    private val chain: List<Task> = buildList {
-        add(task)
-        val seen = mutableSetOf(task.id)
-        var at = task.parent_id?.let(ws::task)
-        while (at != null && at.id !in seen && size <= 33) {
-            add(at)
-            seen += at.id
-            at = at.parent_id?.let(ws::task)
+
+    val deadlinePoint: TemporalPoint?
+    val deadline: Instant?
+    val opensAt: Instant?
+    val isBlocked: Boolean
+
+    init {
+        if (task.parent_id == null) {
+            deadlinePoint = parseTemporalPoint(task.deadline)
+            deadline = deadlinePoint?.deadlineBoundary()
+            opensAt = parseTemporalPoint(task.available_from)?.openingBoundary()
+            isBlocked = if (directlyBlockedIds != null) {
+                task.id in directlyBlockedIds
+            } else {
+                ws.links.any { link ->
+                    link.link_type == "blocks" && link.to_task_id == task.id && ws.task(link.from_task_id)?.isDone == false
+                }
+            }
+        } else {
+            // The task and its ancestors, nearest first; loop-safe and depth-bounded like `chainOf` in shared/readiness.ts.
+            val chain = buildList {
+                add(task)
+                val seen = mutableSetOf(task.id)
+                var at = ws.task(task.parent_id)
+                while (at != null && at.id !in seen && size <= 33) {
+                    add(at)
+                    seen += at.id
+                    at = at.parent_id?.let(ws::task)
+                }
+            }
+            // Hard date roles after inheritance, as `effectiveDates` in shared/readiness.ts: the earliest
+            // deadline and the latest opening among the task and its ancestors. Ties go to the nearest.
+            deadlinePoint = chain.mapNotNull { parseTemporalPoint(it.deadline) }.minByOrNull { it.deadlineBoundary() }
+            deadline = deadlinePoint?.deadlineBoundary()
+            opensAt = chain.mapNotNull { parseTemporalPoint(it.available_from)?.openingBoundary() }.maxOrNull()
+            // An unfinished prerequisite of the task or any ancestor blocks it, as in shared/readiness.ts.
+            isBlocked = chain.any { member ->
+                if (directlyBlockedIds != null) {
+                    member.id in directlyBlockedIds
+                } else {
+                    ws.links.any { link ->
+                        link.link_type == "blocks" && link.to_task_id == member.id && ws.task(link.from_task_id)?.isDone == false
+                    }
+                }
+            }
         }
     }
 
-    /**
-     * Hard date roles after inheritance, as `effectiveDates` in shared/readiness.ts: the earliest
-     * deadline and the latest opening among the task and its ancestors. Ties go to the nearest.
-     */
-    val deadlinePoint: TemporalPoint? = chain.mapNotNull { parseTemporalPoint(it.deadline) }.minByOrNull { it.deadlineBoundary() }
-    val deadline: Instant? = deadlinePoint?.deadlineBoundary()
-    val opensAt: Instant? = chain.mapNotNull { parseTemporalPoint(it.available_from)?.openingBoundary() }.maxOrNull()
     val deferUntil: Instant? = parseInstant(task.defer_until)
 
     val isDone = task.isDone
@@ -76,12 +110,6 @@ class TaskFacts(val task: Task, ws: Workspace, now: Instant) {
     val isNapping = !isDone && task.defer_kind == "until" && deferUntil != null && deferUntil > now
     val isDeferred = isSomeday || isNapping
     val isFocused = !isDone && !isDeferred && parseInstant(task.focused_until)?.let { it > now } == true
-    /** An unfinished prerequisite of the task or any ancestor blocks it, as in shared/readiness.ts. */
-    val isBlocked = chain.any { member ->
-        ws.links.any { link ->
-            link.link_type == "blocks" && link.to_task_id == member.id && ws.task(link.from_task_id)?.isDone == false
-        }
-    }
     val notYetOpen = opensAt != null && opensAt > now
     val isWaiting = !isDone && !isDeferred && (isBlocked || notYetOpen)
     val isReady = !isDone && !isDeferred && !isWaiting
@@ -90,14 +118,14 @@ class TaskFacts(val task: Task, ws: Workspace, now: Instant) {
     /** The sooner of the hard deadline and the softer target; what "Soonest" sorts on. */
     val soonest: Instant? = listOfNotNull(target, deadline).minOrNull()
 
-    val targetDay: LocalDate? = target?.atZone(Clock.zone)?.toLocalDate()
+    val targetDay: LocalDate? = target?.atZone(zone)?.toLocalDate()
     val isOverdue = !isDone && (
         (deadline != null && deadline < now) ||
-            (target != null && targetDay!! < Clock.today()) ||
+            (target != null && targetDay!! < today) ||
             (target != null && !targetAllDay && target < now)
         )
     val isDueSoon = !isDone && !isDeferred && soonest != null &&
-        ChronoUnit.DAYS.between(Clock.today(), soonest.atZone(Clock.zone).toLocalDate()) <= 3
+        ChronoUnit.DAYS.between(today, soonest.atZone(zone).toLocalDate()) <= 3
 
     fun shows(show: Show) = when (show) {
         Show.Ready -> isReady
@@ -204,11 +232,20 @@ data class Counts(
 
 /** Precomputed facts for every top-level task; subtasks live inside their parent's detail. */
 class Board(val ws: Workspace, val now: Instant = Clock.now()) {
+    private val zone: ZoneId = Clock.zone
+    private val today: LocalDate = LocalDate.now(zone)
+    private val directlyBlockedIds: Set<String> = buildSet {
+        for (link in ws.links) {
+            if (link.link_type == "blocks" && ws.task(link.from_task_id)?.isDone == false) {
+                add(link.to_task_id)
+            }
+        }
+    }
     val facts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
-        .map { TaskFacts(it, ws, now) }
+        .map { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
     private val byId = facts.associateBy { it.task.id }
 
-    fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now) }
+    fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
 
     val counts = Counts(
         ready = facts.count { it.isReady },
@@ -236,15 +273,16 @@ class Board(val ws: Workspace, val now: Instant = Clock.now()) {
             .toList()
     }
 
-    /** What "today" means for the progress widget: due or focused today, plus what got done today. */
-    fun todayProgress(): Pair<Int, Int> {
-        val today = Clock.today()
+    private val cachedTodayProgress: Pair<Int, Int> by lazy {
         fun dueToday(f: TaskFacts) = f.isOverdue || f.targetDay?.let { it <= today } == true ||
             f.deadlinePoint?.displayDate()?.let { it <= today } == true
         val left = facts.count { (it.isReady && (dueToday(it) || it.isFocused)) }
-        val done = facts.count { it.isDone && parseInstant(it.task.updated_at)?.atZone(Clock.zone)?.toLocalDate() == today }
-        return done to left
+        val done = facts.count { it.isDone && parseInstant(it.task.updated_at)?.atZone(zone)?.toLocalDate() == today }
+        done to left
     }
+
+    /** What "today" means for the progress widget: due or focused today, plus what got done today. */
+    fun todayProgress(): Pair<Int, Int> = cachedTodayProgress
 
     /** The headline task for the focus widget: a focused one, else the most pressing ready one. */
     fun headline(): TaskFacts? = facts.filter { it.isFocused }.minWithOrNull(comparator(Order.Soonest, false))

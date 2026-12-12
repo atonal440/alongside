@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -530,5 +531,92 @@ class SyncEngineTest {
         assertEquals(JsonNull, edit["values"]!!.jsonObject["project"])
         assertFalse("duty commands are standalone", "expectedStructuralRevision" in edit)
         try { com.atonal440.alongside.data.sync.buildEnvelope(QueuedOp(1, "c_abcde", Intent.SetDutyStatus("d_aaaaa", "paused"), 4, "t"), ctx); fail("a missing duty row is refused") } catch (_: com.atonal440.alongside.data.sync.EnvelopeRefused) {}
+    }
+
+    @Test
+    fun `zero-change delta pull preserves workspace content and cached CanonicalView while advancing syncedAtMillis`() = runBlocking {
+        server.put("t_aaaaa")
+        var clock = Instant.parse("2026-10-24T12:00:00Z")
+        val e = SyncEngine(store, { server }, { clock }, Dispatchers.Unconfined)
+        e.load("https://w.example")
+        e.sync()
+        val beforeWs = e.workspace.value
+        assertEquals(clock.toEpochMilli(), e.syncedAtMillis.value)
+
+        // Advance server log with ignored entity so delta has 0 kept changes.
+        server.noise()
+        clock = Instant.parse("2026-10-24T12:05:00Z")
+        e.sync()
+        val afterWs = e.workspace.value
+        assertTrue(beforeWs.sameContentAs(afterWs))
+        assertEquals(clock.toEpochMilli(), e.syncedAtMillis.value)
+
+        // Also check applyStagedPull reuses the cached CanonicalView instance on 0 kept changes.
+        val image = SyncImage("task", "t_aaaaa", 1, row = server.taskRow("t_aaaaa"))
+        val base = CanonicalWorkspace(SyncCursor(1, 1), mapOf(image.id to image)).also { it.view }
+        val emptyPage = SyncWire.delta(kotlinx.serialization.json.buildJsonObject {
+            val cur = { s: Long -> kotlinx.serialization.json.buildJsonObject { put("epoch", JsonPrimitive(1)); put("sequence", JsonPrimitive(s)) } }
+            put("contractVersion", JsonPrimitive(2)); put("from", cur(1)); put("cursor", cur(2)); put("watermark", cur(2)); put("hasMore", JsonPrimitive(false))
+            put("changes", kotlinx.serialization.json.JsonArray(emptyList()))
+        })
+        val pulled = applyStagedPull(base, listOf(emptyPage))
+        assertTrue(pulled.view === base.view)
+    }
+
+    @Test
+    fun `incremental delta pull updates CanonicalView for added, modified, and deleted entities`() {
+        fun projectRow(id: String, title: String) = kotlinx.serialization.json.buildJsonObject {
+            put("id", id); put("title", title); put("notes", JsonNull); put("kickoff_note", JsonNull)
+            put("status", "active"); put("created_at", "2026-10-01T00:00:00Z"); put("updated_at", "2026-10-01T00:00:00Z")
+        }
+        fun linkRow(from: String, to: String) = kotlinx.serialization.json.buildJsonObject {
+            put("from_task_id", from); put("to_task_id", to); put("link_type", "blocks")
+        }
+        val p1 = SyncImage("project", "p_1", 1, row = projectRow("p_1", "Work"))
+        val t1 = SyncImage("task", "t_1", 1, row = server.taskRow("t_1", "First"))
+        val t2 = SyncImage("task", "t_2", 1, row = server.taskRow("t_2", "Second"))
+        val d1 = SyncImage("duty", "d_1", 1, row = server.dutyRow("d_1", "Daily"))
+        val l1Key = com.atonal440.alongside.data.sync.linkKey("t_1", "t_2", "blocks")
+        val l1 = SyncImage("link", l1Key, 1, row = linkRow("t_1", "t_2"))
+        val base = CanonicalWorkspace(SyncCursor(1, 5), listOf(p1, t1, t2, d1, l1).associateBy { it.id }).also { it.view }
+
+        fun change(seq: Long, entity: String, key: String, rev: Long, row: JsonObject?) = kotlinx.serialization.json.buildJsonObject {
+            put("sequence", JsonPrimitive(seq))
+            put("entity", kotlinx.serialization.json.buildJsonObject {
+                put("entity", JsonPrimitive(entity)); put("key", JsonPrimitive(key)); put("revision", JsonPrimitive(rev))
+                put("deletedAt", if (row == null) JsonPrimitive("2026-10-24T00:00:00Z") else JsonNull)
+                put("row", row ?: JsonNull)
+            })
+        }
+        val page1 = SyncWire.delta(kotlinx.serialization.json.buildJsonObject {
+            val cur = { s: Long -> kotlinx.serialization.json.buildJsonObject { put("epoch", JsonPrimitive(1)); put("sequence", JsonPrimitive(s)) } }
+            put("contractVersion", JsonPrimitive(2)); put("from", cur(5)); put("cursor", cur(8)); put("watermark", cur(11)); put("hasMore", JsonPrimitive(true))
+            put("changes", kotlinx.serialization.json.JsonArray(listOf(
+                change(6, "task", "t_1", 2, server.taskRow("t_1", "First edited")),
+                change(7, "task", "t_3", 1, server.taskRow("t_3", "Third")),
+                change(8, "link", l1Key, 2, null),
+            )))
+        })
+        val page2 = SyncWire.delta(kotlinx.serialization.json.buildJsonObject {
+            val cur = { s: Long -> kotlinx.serialization.json.buildJsonObject { put("epoch", JsonPrimitive(1)); put("sequence", JsonPrimitive(s)) } }
+            put("contractVersion", JsonPrimitive(2)); put("from", cur(8)); put("cursor", cur(11)); put("watermark", cur(11)); put("hasMore", JsonPrimitive(false))
+            put("changes", kotlinx.serialization.json.JsonArray(listOf(
+                change(9, "task", "t_1", 3, server.taskRow("t_1", "First final")),
+                change(10, "duty", "d_1", 2, null),
+                change(11, "project", "p_1", 2, projectRow("p_1", "Work updated")),
+            )))
+        })
+
+        val updated = applyStagedPull(base, listOf(page1, page2))
+        val freshFromImages = CanonicalWorkspace(updated.cursor, updated.images).view
+        assertEquals(freshFromImages.tasks.toSet(), updated.view.tasks.toSet())
+        assertEquals(freshFromImages.projects.toSet(), updated.view.projects.toSet())
+        assertEquals(freshFromImages.links.toSet(), updated.view.links.toSet())
+        assertEquals(freshFromImages.duties.toSet(), updated.view.duties.toSet())
+        assertEquals("First final", updated.view.tasks.first { it.id == "t_1" }.title)
+        assertTrue(updated.view.tasks.any { it.id == "t_3" })
+        assertTrue(updated.view.links.isEmpty())
+        assertTrue(updated.view.duties.isEmpty())
+        assertEquals("Work updated", updated.view.projects.single().title)
     }
 }

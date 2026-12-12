@@ -99,6 +99,21 @@ fun ListScreen(
 ) {
     val c = LocalColors.current
     val visible = remember(board, filters) { board.filtered(filters) }
+    val focus = remember(visible, filters.isPlainReady) {
+        if (filters.isPlainReady) visible.filter { it.isFocused } else emptyList()
+    }
+    val rest = remember(visible, filters.isPlainReady) {
+        if (filters.isPlainReady) visible.filterNot { it.isFocused } else emptyList()
+    }
+    val folds = remember(board, filters.isPlainReady) {
+        if (!filters.isPlainReady) emptyList() else {
+            val napping = board.facts.filter { it.isNapping }
+            buildList {
+                if (napping.isNotEmpty()) add(Triple(AppIcons.Moon, nappingLabel(napping), Show.Napping to napping.size))
+                if (board.counts.waiting > 0) add(Triple(AppIcons.Lock, "Waiting on something", Show.Waiting to board.counts.waiting))
+            }
+        }
+    }
     val projectTitle = { id: String? -> board.ws.project(id)?.title }
     val pullState = rememberPullToRefreshState()
 
@@ -126,9 +141,6 @@ fun ListScreen(
             item(key = "chips") { QuickChips(board, filters, onQuickView) }
 
             if (filters.isPlainReady) {
-                val focus = visible.filter { it.isFocused }
-                val rest = visible.filterNot { it.isFocused }
-
                 if (focus.isNotEmpty()) {
                     item(key = "focus_header") {
                         SectionLabel("Focus", icon = AppIcons.StarFilled, count = focus.size, accent = true)
@@ -169,11 +181,6 @@ fun ListScreen(
                     }
                 }
 
-                val napping = board.facts.filter { it.isNapping }
-                val folds = buildList {
-                    if (napping.isNotEmpty()) add(Triple(AppIcons.Moon, nappingLabel(napping), Show.Napping to napping.size))
-                    if (board.counts.waiting > 0) add(Triple(AppIcons.Lock, "Waiting on something", Show.Waiting to board.counts.waiting))
-                }
                 if (folds.isNotEmpty()) {
                     item(key = "folds_header") { SectionLabel("On the side") }
                     itemsIndexed(folds, key = { _, f -> "fold:${f.third.first}" }) { index, (icon, label, pair) ->

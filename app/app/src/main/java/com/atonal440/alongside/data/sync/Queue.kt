@@ -94,6 +94,12 @@ class OverlayView(val workspace: Workspace, val outcomes: List<SkipReason?>)
  * queued is the point: the server decides, and a refusal is retained for review.
  */
 fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): OverlayView {
+    if (ops.isEmpty()) {
+        return OverlayView(
+            Workspace(base?.tasks.orEmpty(), base?.projects.orEmpty(), base?.links.orEmpty(), syncedAtMillis, base?.duties.orEmpty()),
+            emptyList(),
+        )
+    }
     val tasks = LinkedHashMap<String, Task>()
     base?.tasks?.forEach { tasks[it.id] = it }
     val links = LinkedHashMap<String, TaskLink>()

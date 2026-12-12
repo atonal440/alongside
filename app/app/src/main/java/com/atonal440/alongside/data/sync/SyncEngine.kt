@@ -90,6 +90,9 @@ class SyncEngine(
     /** Commands the server refused, kept so they can be retried as new commands or discarded. */
     val retained: StateFlow<List<RetainedOp>> = _retained.asStateFlow()
 
+    private val _syncedAtMillis = MutableStateFlow<Long?>(null)
+    val syncedAtMillis: StateFlow<Long?> = _syncedAtMillis.asStateFlow()
+
     private val _status = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
@@ -230,7 +233,11 @@ class SyncEngine(
     suspend fun sync() {
         syncRequested.set(true)
         while (syncRequested.get()) {
-            syncMutex.withLock { while (syncRequested.getAndSet(false)) cycle() }
+            syncMutex.withLock {
+                withContext(io) {
+                    while (syncRequested.getAndSet(false)) cycle()
+                }
+            }
         }
     }
 
@@ -393,6 +400,8 @@ class SyncEngine(
         } catch (e: ResetRequired) {
             bootstrap(api)
         }
+        // Warm the decoded view outside the lock so publish() never decodes while holding it.
+        runCatching { result.next.view }
         // A bootstrap or a change to something the app keeps is written out; a cursor that only
         // moved past entities it drops is not worth rewriting the file for (a replay is harmless).
         // The generation check, the file write and the swap share the lock `reset` takes, so a pull for
@@ -481,6 +490,7 @@ class SyncEngine(
         val view = canonical?.let { runCatching { it.view }.getOrNull() }
         _workspace.value = overlay(view, state.landed + state.queue, state.syncedAtMillis).workspace
         _retained.value = state.retained
+        _syncedAtMillis.value = state.syncedAtMillis
     }
 
     private fun readCanonical(source: String): CanonicalWorkspace? {
