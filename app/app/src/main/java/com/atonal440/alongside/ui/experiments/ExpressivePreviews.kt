@@ -36,6 +36,7 @@ import com.atonal440.alongside.ui.components.PebbleCheck
 import com.atonal440.alongside.ui.components.PrimaryButton
 import com.atonal440.alongside.ui.components.TonalButton
 import com.atonal440.alongside.ui.screens.DetailScreen
+import com.atonal440.alongside.ui.screens.EditTaskScreen
 import com.atonal440.alongside.ui.screens.FiledReceipt
 import com.atonal440.alongside.ui.screens.ListScreen
 import com.atonal440.alongside.ui.screens.ProjectsScreen
@@ -126,6 +127,19 @@ fun ExpressiveDetailDark() {
             onWake = {},
             onSomeday = {},
             onDelete = {},
+        )
+    }
+}
+
+@Preview(name = "Edit Task · Light", widthDp = 392, heightDp = 852, showBackground = true)
+@Composable
+fun ExpressiveEditTaskLight() {
+    AlongsideTheme(darkTheme = false) {
+        EditTaskScreen(
+            board = sampleBoard,
+            task = sampleBoard.ws.task("t_tax")!!,
+            onSave = { _, _ -> },
+            onDismiss = {},
         )
     }
 }

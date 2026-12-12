@@ -50,4 +50,13 @@ object AppIcons {
     val Trash = icon("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
     val ArrowUp = icon("arrow_up", "M12 19V5M6 11l6-6 6 6", stroke = 2.2f)
     val ArrowDown = icon("arrow_down", "M12 5v14M6 13l6 6 6-6", stroke = 2.2f)
+    val Edit = icon("edit", "M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4Z", "M14 6l4 4")
+    val Link = icon(
+        "link",
+        "M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71",
+        "M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71",
+    )
+    val ExternalLink = icon("external_link", "M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6", "M15 3h6v6", "M10 14L21 3")
+    val Reopen = icon("reopen", "M3 7v6h6", "M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13")
+    val Clock = icon("clock", circle(12f, 12f, 9f), "M12 7v5l3 2")
 }

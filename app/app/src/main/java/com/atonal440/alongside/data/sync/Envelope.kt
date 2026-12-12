@@ -66,6 +66,16 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("expectedStructuralRevision", structural)
         })
     }
+    if (intent is Intent.AddLink) {
+        return wrap(buildJsonObject {
+            put("kind", "link.add")
+            put("from", intent.canonicalFrom)
+            put("to", intent.canonicalTo)
+            put("linkType", intent.linkType)
+            put("expectedRevision", op.base)
+            put("expectedStructuralRevision", structural)
+        })
+    }
     if (intent is Intent.CreateDuty) {
         // Standalone: its structural guard rides on the command, not the envelope.
         return wrap(buildJsonObject {
@@ -89,6 +99,16 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
         })
     }
     val base = op.base ?: throw EnvelopeRefused("This change has no base revision to guard against.")
+    if (intent is Intent.RemoveLink) {
+        return wrap(buildJsonObject {
+            put("kind", "link.remove")
+            put("from", intent.canonicalFrom)
+            put("to", intent.canonicalTo)
+            put("linkType", intent.linkType)
+            put("expectedRevision", base)
+            put("expectedStructuralRevision", structural)
+        })
+    }
     if (intent is Intent.SetDutyContent || intent is Intent.SetDutyStatus) {
         val duty = ctx.duty ?: throw EnvelopeRefused("That repeat no longer exists on the server.")
         return wrap(
@@ -118,6 +138,20 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
     return wrap(
         when (intent) {
             is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus -> error("handled above")
+            is Intent.AddLink, is Intent.RemoveLink -> error("handled above")
+            is Intent.SetContent -> buildJsonObject {
+                put("kind", "task.content.set"); put("id", id); put("expectedRevision", base)
+                put("values", buildJsonObject {
+                    put("title", intent.title ?: row.title)
+                    put("notes", (if (intent.setNotes) intent.notes else row.notes).json())
+                    put("kickoffNote", (if (intent.setKickoffNote) intent.kickoffNote else row.kickoff_note).json())
+                    put("sessionLog", (if (intent.setSessionLog) intent.sessionLog else row.session_log).json())
+                })
+            }
+            is Intent.SetType -> buildJsonObject {
+                put("kind", "task.type.set"); put("id", id); put("expectedRevision", base)
+                put("taskType", intent.taskType)
+            }
             is Intent.SetProject -> buildJsonObject {
                 put("kind", "task.project.set"); put("id", id); put("expectedRevision", base)
                 put("expectedStructuralRevision", structural)
@@ -128,8 +162,32 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             is Intent.SetDue -> buildJsonObject {
                 put("kind", "task.due.set"); put("id", id); put("expectedRevision", base)
                 put("values", buildJsonObject {
-                    put("dueDate", intent.dueDate)
-                    put("dueAllDay", intent.dueAllDay)
+                    put("dueDate", intent.dueDate.json())
+                    put("dueAllDay", intent.dueAllDay?.let(::JsonPrimitive) ?: JsonNull)
+                })
+            }
+            is Intent.SetDates -> buildJsonObject {
+                fun parsePointOrNull(raw: String?, errorMessage: String) = raw?.let { text ->
+                    runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: throw EnvelopeRefused(errorMessage)
+                } ?: JsonNull
+                put("kind", "task.dates.set"); put("id", id); put("expectedRevision", base)
+                put("values", buildJsonObject {
+                    put(
+                        "availableFrom",
+                        if (intent.setAvailableFrom) {
+                            parsePointOrNull(intent.availableFrom, "The opening date couldn't be read.")
+                        } else {
+                            parsePointOrNull(row.available_from, "The task's opening date couldn't be read, so its dates weren't changed.")
+                        },
+                    )
+                    put(
+                        "deadline",
+                        if (intent.setDeadline) {
+                            parsePointOrNull(intent.deadline, "The deadline couldn't be read.")
+                        } else {
+                            parsePointOrNull(row.deadline, "The task's deadline couldn't be read, so its dates weren't changed.")
+                        },
+                    )
                 })
             }
             is Intent.SetAvailableFrom -> buildJsonObject {

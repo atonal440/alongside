@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
+import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.ai.OnDeviceQuickAdd
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.Filters
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.Show
+import com.atonal440.alongside.domain.TaskEditDraft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -103,6 +105,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun undoComplete(item: UndoableCompletion) = viewModelScope.launch { repo.reopen(item.taskId, item.spawnedId) }
+    fun reopen(taskId: String) = viewModelScope.launch { repo.reopen(taskId, spawnedId = null) }
     fun toggleFocus(taskId: String, focused: Boolean) = viewModelScope.launch { repo.setFocus(taskId, focused) }
     fun nap(taskId: String, choice: NapChoice) = viewModelScope.launch { repo.nap(taskId, choice.until()) }
     fun wake(taskId: String) = viewModelScope.launch { repo.wake(taskId) }
@@ -134,6 +137,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun editSeries(id: String, title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) = viewModelScope.launch {
         repo.editSeries(id, title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, plan, catchUpAll)
+    }
+
+    fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) = viewModelScope.launch {
+        repo.editTask(task, initial, draft)
     }
 
     fun setSeriesStatus(id: String, status: String) = viewModelScope.launch { repo.setSeriesStatus(id, status) }

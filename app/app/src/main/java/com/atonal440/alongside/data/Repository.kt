@@ -9,6 +9,8 @@ import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.data.sync.mintId
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.TaskEditDraft
+import com.atonal440.alongside.domain.buildEditIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
 import com.atonal440.alongside.domain.toWire
@@ -222,6 +224,12 @@ class Repository private constructor(private val context: Context) {
     /** Rewrites a series' title, notes, kind and catch-up for the occurrences still to come (`duty.content.set`). */
     suspend fun editSeries(id: String, title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) {
         write(Intent.SetDutyContent(id, title, notes, if (plan) "plan" else "action", if (catchUpAll) "all" else "next"))
+    }
+
+    /** Queues minimal guarded commands for every changed task field and link. */
+    suspend fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) {
+        val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now())
+        if (intents.isNotEmpty()) write(*intents.toTypedArray())
     }
 
     /** Pauses, resumes or ends a series. Ending is final. */

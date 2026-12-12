@@ -128,11 +128,35 @@ data class Workspace(
                 list.sortedWith(compareBy<Task, Double?>(nullsLast()) { it.position }.thenBy { it.created_at })
             }
     }
+    private val blockersByTarget: Map<String, List<String>> by lazy {
+        links.asSequence()
+            .filter { it.link_type == "blocks" }
+            .groupBy({ it.to_task_id }, { it.from_task_id })
+            .mapValues { (_, ids) -> ids.distinct() }
+    }
+    private val blockingBySource: Map<String, List<String>> by lazy {
+        links.asSequence()
+            .filter { it.link_type == "blocks" }
+            .groupBy({ it.from_task_id }, { it.to_task_id })
+            .mapValues { (_, ids) -> ids.distinct() }
+    }
+    private val relatedByTask: Map<String, List<String>> by lazy {
+        val grouped = LinkedHashMap<String, MutableList<String>>()
+        for (link in links) {
+            if (link.link_type != "related") continue
+            grouped.getOrPut(link.from_task_id) { mutableListOf() }.add(link.to_task_id)
+            grouped.getOrPut(link.to_task_id) { mutableListOf() }.add(link.from_task_id)
+        }
+        grouped.mapValues { (_, ids) -> ids.distinct() }
+    }
 
     fun task(id: String): Task? = tasksById[id]
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
     fun children(parentId: String): List<Task> = childrenByParent[parentId].orEmpty()
+    fun blockersOf(taskId: String): List<Task> = blockersByTarget[taskId].orEmpty().mapNotNull(::task)
+    fun blockingFrom(taskId: String): List<Task> = blockingBySource[taskId].orEmpty().mapNotNull(::task)
+    fun relatedTo(taskId: String): List<Task> = relatedByTask[taskId].orEmpty().mapNotNull(::task)
 
     /** True when all workspace entities match, ignoring metadata such as [syncedAtMillis]. */
     fun sameContentAs(other: Workspace): Boolean =

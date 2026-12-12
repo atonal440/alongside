@@ -161,6 +161,19 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 links[linkKey(intent.blockerId, intent.taskId, "blocks")] = TaskLink(intent.blockerId, intent.taskId, "blocks")
                 null
             }
+            is Intent.AddLink -> {
+                if (intent.canonicalFrom == intent.canonicalTo) return@map SkipReason.Invalid
+                if (intent.canonicalFrom !in tasks || intent.canonicalTo !in tasks) return@map SkipReason.TaskMissing
+                links[linkKey(intent.canonicalFrom, intent.canonicalTo, intent.linkType)] =
+                    TaskLink(intent.canonicalFrom, intent.canonicalTo, intent.linkType)
+                null
+            }
+            is Intent.RemoveLink -> {
+                val key = linkKey(intent.canonicalFrom, intent.canonicalTo, intent.linkType)
+                if (key !in links) return@map SkipReason.Invalid
+                links.remove(key)
+                null
+            }
             else -> {
                 val task = tasks[intent.taskId] ?: return@map SkipReason.TaskMissing
                 if (intent is Intent.Complete && hasOpenSubtasks(intent.taskId)) return@map SkipReason.Invalid
