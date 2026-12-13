@@ -1,10 +1,17 @@
 # Roadmap checklist
 
+> **Stale (checked 2026-12-13).** Compiled 2026-10-24 and not maintained since. Slices 3, 5 and 6
+> have mostly shipped (hierarchy and dates, reminders stages 1–4, duties and the Routines screen),
+> the Durable Objects migration is live, and the Android edit screen and PWA redesign landed, but
+> the boxes below still read as open. Treat it as history; `power-user-todo.md` and the
+> `reminders.md` / `pwa-duties-screen.md` plans own current direction. Still genuinely open:
+> tags, priority and estimates (slice 3 leftovers), timeblocks (slice 4), a PWA "Remind me" editor,
+> and the Android alarm device test.
+
 One place for everything still to do. It was compiled on 2026-10-24 from the
 plan checklists in this directory, the Android docs, `alongside-ideas.md`, and
 the maintainer's saved notes. It does not replace them: each item links to the
-document that owns the detail. When an item lands, tick it here and in the
-owning checklist.
+document that owns the detail. (Historical: it is no longer ticked as items land.)
 
 Legend: **[ ]** open, **[~]** partly done (the note says what is left),
 **[x]** done but listed because the owning doc may still read as open.
