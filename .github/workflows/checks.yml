@@ -57,6 +57,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Cache Gradle's plugins and dependencies so a Maven or plugin-portal blip doesn't fail the build.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - run: npm --prefix pwa run build:quickadd
       - run: npm --prefix pwa run typecheck
       - run: npm --prefix pwa test
@@ -91,6 +95,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Cache Gradle's plugins and dependencies so a Maven or plugin-portal blip doesn't fail the build.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - run: npm --prefix pwa run build:quickadd
       - name: Cache Playwright browsers
         id: pw-cache
@@ -142,6 +150,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Cache Gradle's plugins and dependencies so a Maven or plugin-portal blip doesn't fail the build.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -188,6 +200,8 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
         if: steps.changes.outputs.run == 'true'
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Run Android unit tests and build debug APK
         if: steps.changes.outputs.run == 'true'
         working-directory: app
