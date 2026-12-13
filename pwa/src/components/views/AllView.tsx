@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasDoneAncestor, isAvailable } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
-import { buildBlocksMap, buildBlockedByMap } from '../../utils/linkMaps';
+import { buildBlocksMap } from '../../utils/linkMaps';
 import {
   completeTaskAction,
   deferTaskAction,
-  deleteTaskAction,
   focusTaskAction,
   unfocusTaskAction,
   reopenTaskAction,
 } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
-import { Markdown } from '../common/Markdown';
 import {
   isBlocked,
   isDeferred,
@@ -19,14 +17,12 @@ import {
   projectTitle,
   taskSort,
 } from '../../utils/design';
-import { StepList } from '../task/StepList';
 import { useShortcuts } from '../../hooks/useShortcuts';
-import { ACTION_KEYS } from '../../utils/actionKeys';
 import { currentStep, stepsOf } from '../../utils/steps';
 import { DeferMenu } from '../task/DeferMenu';
 import type { DeferInput } from '../../domain/taskMutations';
 import { captureTask } from '../../quickadd/capture';
-import { deriveTaskFlow, type TaskFlowAction, type TaskFlowActionId } from '../../utils/taskFlow';
+import { deriveTaskFlow } from '../../utils/taskFlow';
 import type { StatusFilter } from '../../context/reducer';
 import type { Project, Task, TaskLink } from '../../types';
 
@@ -40,6 +36,8 @@ export function AllView() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('readiness');
   const [deferTargetId, setDeferTargetId] = useState<string | null>(null);
+  // The highlighted row for keyboard use; opening a task is a separate step.
+  const [cursorId, setCursorId] = useState<string | null>(null);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const selectedProject = state.selectedProjectId
     ? state.projects.find(project => project.id === state.selectedProjectId)
@@ -47,7 +45,6 @@ export function AllView() {
 
   const taskMap = useMemo(() => Object.fromEntries(state.tasks.map(t => [t.id, t])), [state.tasks]);
   const blocksMap = useMemo(() => buildBlocksMap(state.links), [state.links]);
-  const blockedByMap = useMemo(() => buildBlockedByMap(state.links), [state.links]);
 
   const matchingTasks = useMemo(() => {
     const lower = query.trim().toLowerCase();
@@ -98,7 +95,8 @@ export function AllView() {
   const blockedTasks = state.statusFilter === 'ready'
     ? sortedTasks.filter(t => isBlocked(t, state.links, state.tasks))
     : [];
-  const selectedTask = state.detailTaskId ? taskMap[state.detailTaskId] : (readyTasks[0] ?? blockedTasks[0]);
+  // Only a row that is on screen can be the cursor; filters and completions drop it back to the first row.
+  const selectedTask = [...readyTasks, ...blockedTasks].find(t => t.id === cursorId) ?? readyTasks[0] ?? blockedTasks[0];
 
   function handleAdd(text: string): boolean {
     // The task is queued as typed before this returns, so the box clears at once; the date, time and model's title follow.
@@ -120,11 +118,6 @@ export function AllView() {
     dispatch({ type: 'SET_PROJECT_FILTER', id: null });
     dispatch({ type: 'SET_VIEW', view: 'suggest' });
     pushNav({ view: 'suggest', detailId: null, editId: null });
-  }
-
-  async function handleDelete(id: string) {
-    await deleteTaskAction(id, config, dispatch);
-    dispatch({ type: 'SET_DETAIL', id: null });
   }
 
   async function handleUnfocus(id: string) {
@@ -150,11 +143,6 @@ export function AllView() {
     pushNav({ view: state.currentView, detailId: id, editId: id });
   }
 
-  function handleBack() {
-    dispatch({ type: 'SET_DETAIL', id: null });
-    pushNav({ view: state.currentView, detailId: null, editId: null });
-  }
-
   const listRef = useRef<HTMLDivElement>(null);
   const navigable = useMemo(() => [...readyTasks, ...blockedTasks], [readyTasks, blockedTasks]);
 
@@ -162,8 +150,7 @@ export function AllView() {
     if (navigable.length === 0) return;
     const index = Math.max(0, navigable.findIndex(t => t.id === selectedTask?.id));
     const next = navigable[Math.min(navigable.length - 1, Math.max(0, index + delta))];
-    // Plain dispatch: stepping through the list shouldn't push a history entry per task.
-    if (next) dispatch({ type: 'SET_DETAIL', id: next.id });
+    if (next) setCursorId(next.id);
   }
 
   const selectedSteps = selectedTask ? stepsOf(selectedTask, state.tasks) : [];
@@ -176,6 +163,7 @@ export function AllView() {
     { keys: 'f', run: () => (selectedTask.focused_until && selectedTask.focused_until > new Date().toISOString() ? void handleUnfocus(selectedTask.id) : void handleFocus(selectedTask.id)) },
     { keys: 'd', run: () => setDeferTargetId(selectedTask.id) },
     { keys: 'e', run: () => handleEdit(selectedTask.id) },
+    { keys: 'o', run: () => handleSelect(selectedTask.id) },
   ] : [], !deferTargetId);
 
   useShortcuts([
@@ -190,7 +178,7 @@ export function AllView() {
   }, [selectedTaskId]);
 
   return (
-    <div className={`all-view${state.detailTaskId ? ' has-detail' : ''}`}>
+    <div className="all-view">
       <aside className="task-list-col">
         <div className="list-header">
           <div className="list-title">{selectedProject ? selectedProject.title : 'All Tasks'}</div>
@@ -234,6 +222,13 @@ export function AllView() {
           </div>
         </div>
 
+        {deferTargetId && (
+          <DeferMenu
+            {...(taskMap[deferTargetId] ? { taskTitle: taskMap[deferTargetId].title } : {})}
+            onChoose={(choice) => { void handleDefer(deferTargetId, choice); }}
+            onCancel={() => setDeferTargetId(null)}
+          />
+        )}
         <div className="list-scroll" ref={listRef}>
           {state.statusFilter === 'ready' ? (
             <>
@@ -275,28 +270,6 @@ export function AllView() {
           )}
         </div>
       </aside>
-
-      <DetailPanel
-        task={selectedTask}
-        projects={state.projects}
-        links={state.links}
-        allTasks={state.tasks}
-        taskMap={taskMap}
-        blocksMap={blocksMap}
-        blockedByMap={blockedByMap}
-        deferTargetId={deferTargetId}
-        onSelect={handleSelect}
-        onFocus={handleFocus}
-        onComplete={handleComplete}
-        onUnfocus={handleUnfocus}
-        onDeferRequest={(id) => setDeferTargetId(id)}
-        onDeferChoose={handleDefer}
-        onDeferCancel={() => setDeferTargetId(null)}
-        onReopen={handleReopen}
-        onEdit={handleEdit}
-        onDelete={handleDelete}
-        onBack={handleBack}
-      />
     </div>
   );
 }
@@ -371,169 +344,5 @@ function TaskGroup({ label, tasks, selectedId, projects, links, allTasks, blocks
         );
       })}
     </>
-  );
-}
-
-function DetailPanel({ task, projects, links, allTasks, taskMap, blocksMap, blockedByMap, deferTargetId, onSelect, onFocus, onComplete, onUnfocus, onDeferRequest, onDeferChoose, onDeferCancel, onReopen, onEdit, onDelete, onBack }: {
-  task?: Task | undefined;
-  projects: Project[];
-  links: TaskLink[];
-  allTasks: Task[];
-  taskMap: Record<string, Task>;
-  blocksMap: Record<string, Set<string>>;
-  blockedByMap: Record<string, Set<string>>;
-  deferTargetId: string | null;
-  onSelect: (id: string) => void;
-  onFocus: (id: string) => void;
-  onComplete: (id: string) => void;
-  onUnfocus: (id: string) => void;
-  onDeferRequest: (id: string) => void;
-  onDeferChoose: (id: string, choice: DeferInput) => void;
-  onDeferCancel: () => void;
-  onReopen: (id: string) => void;
-  onEdit: (id: string) => void;
-  onDelete: (id: string) => void;
-  onBack: () => void;
-}) {
-  if (!task) {
-    return (
-      <section className="detail-panel">
-        <div className="detail-scroll">
-          <div className="empty">No tasks yet.</div>
-        </div>
-      </section>
-    );
-  }
-
-  const currentTask = task;
-  const blockedBy = [...(blockedByMap[currentTask.id] ?? [])]
-    .map(id => taskMap[id])
-    .filter((blocker): blocker is Task => !!blocker && blocker.status !== 'done');
-  const blocking = [...(blocksMap[currentTask.id] ?? [])].map(id => taskMap[id]).filter((t): t is Task => t !== undefined);
-  const flow = deriveTaskFlow(currentTask, { projects, links, tasks: allTasks, surface: 'detail', selected: true });
-  const steps = stepsOf(currentTask, allTasks);
-  const step = currentStep(steps);
-  const showAction = (action: TaskFlowAction) => !(step && action.id === 'complete');
-
-  function handleAction(action: TaskFlowActionId) {
-    switch (action) {
-      case 'focus':
-        onFocus(currentTask.id);
-        break;
-      case 'complete':
-        onComplete(currentTask.id);
-        break;
-      case 'edit':
-        onEdit(currentTask.id);
-        break;
-      case 'delete':
-        onDelete(currentTask.id);
-        break;
-      case 'unfocus':
-        onUnfocus(currentTask.id);
-        break;
-      case 'defer':
-        onDeferRequest(currentTask.id);
-        break;
-      case 'reopen':
-        onReopen(currentTask.id);
-        break;
-    }
-  }
-
-  return (
-    <section className="detail-panel">
-      <div className="detail-breadcrumb">
-        <button className="detail-breadcrumb-back" onClick={onBack} aria-label="Back to task list">&larr; Back</button>
-        <span className="breadcrumb-item current">All Tasks</span>
-        <span className="breadcrumb-sep">&gt;</span>
-        <span className="breadcrumb-item current">{task.title}</span>
-      </div>
-
-      <div className="detail-scroll">
-        {blockedBy.length > 0 && (
-          <DependencySection label="Waiting on" tasks={blockedBy} onSelect={onSelect} />
-        )}
-
-        <div className="detail-heading">
-          <div className="detail-meta">
-            <span className="list-item-dot" style={{ background: flow.projectColor }} />
-            {flow.projectLabel}
-            {flow.dueLabel && <span>- {flow.dueLabel}</span>}
-          </div>
-          <h1 className="detail-title">{flow.title}</h1>
-        </div>
-
-        <div className="notes-card">
-          {flow.kickoff ? (
-            <div className="notes-kickoff">{flow.kickoff}</div>
-          ) : (
-            <button className="notes-placeholder" onClick={() => onEdit(currentTask.id)}>+ Add a starting point...</button>
-          )}
-          <div className="notes-rule" />
-          {flow.notePreview ? (
-            <Markdown src={flow.notePreview} />
-          ) : (
-            <div className="notes-empty">No notes yet.</div>
-          )}
-        </div>
-
-        <StepList steps={steps} onComplete={onComplete} onOpen={onSelect} />
-
-        {blocking.length > 0 && (
-          <DependencySection label="Unlocks" tasks={blocking} onSelect={onSelect} />
-        )}
-      </div>
-
-      <div className="detail-action-bar">
-        {step && <button className="btn-act" onClick={() => onComplete(step.id)}>Step {steps.indexOf(step) + 1} done<span className="kbd" aria-hidden="true">x</span></button>}
-        {flow.primaryAction && showAction(flow.primaryAction) && <FlowActionButton action={flow.primaryAction} onAction={handleAction} />}
-        {flow.secondaryActions.filter(showAction).map(action => (
-          <FlowActionButton key={action.id} action={action} onAction={handleAction} />
-        ))}
-      </div>
-      {deferTargetId === currentTask.id && (
-        <DeferMenu
-          onChoose={(choice) => onDeferChoose(currentTask.id, choice)}
-          onCancel={onDeferCancel}
-        />
-      )}
-    </section>
-  );
-}
-
-function FlowActionButton({ action, onAction }: {
-  action: TaskFlowAction;
-  onAction: (id: TaskFlowActionId) => void;
-}) {
-  const className = action.tone === 'primary'
-    ? 'btn-act'
-    : action.tone === 'danger'
-      ? 'btn-delete'
-      : 'btn-skip';
-
-  return (
-    <button className={className} onClick={() => onAction(action.id)}>
-      {action.label}
-      {ACTION_KEYS[action.id] && <span className="kbd" aria-hidden="true">{ACTION_KEYS[action.id]}</span>}
-    </button>
-  );
-}
-
-function DependencySection({ label, tasks, onSelect }: {
-  label: string;
-  tasks: Task[];
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <div className="dependency-section">
-      <div className="dep-section-label">{label}</div>
-      {tasks.map(task => (
-        <button key={task.id} className="dependency-card" onClick={() => onSelect(task.id)}>
-          <span>{task.title}</span>
-          <span>-&gt;</span>
-        </button>
-      ))}
-    </div>
   );
 }

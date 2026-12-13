@@ -1,6 +1,6 @@
 # pwa/src/components/layout/Sidebar.tsx
 
-Primary navigation for desktop (`Sidebar`) and compact widths (`CompactNavigation`). Both variants expose Today, All Tasks, Review, project filters, sync status, and logout when worker credentials are configured. The Today badge and per-project task counts now use the shared `isReady` predicate from `shared/readiness.ts` — they exclude done, deferred, and blocked tasks instead of counting every non-done task.
+Primary navigation for desktop (`Sidebar`) and compact widths (`CompactNavigation`). `Sidebar` is the desktop nav island. `CompactNavigation` (≤ 680 px) is a thin top bar (wordmark, logout) plus an Android-style floating bottom nav pill and a round add button that focuses the capture box (jumping to Today first when the current screen has none). Both variants expose Today, All Tasks, Review, project filters, sync status, and logout when worker credentials are configured. The Today badge and per-project task counts now use the shared `isReady` predicate from `shared/readiness.ts` — they exclude done, deferred, and blocked tasks instead of counting every non-done task.
 
 ## Logout
 
