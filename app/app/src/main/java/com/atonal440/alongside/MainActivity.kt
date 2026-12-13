@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        LauncherIcon.sync(this)
+        LauncherIcon.syncInBackground(this)
         vm.repo.refreshInBackground()
         askForNotificationsIfNeeded()
     }

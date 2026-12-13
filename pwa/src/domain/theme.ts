@@ -15,6 +15,8 @@ export interface ThemePrefs {
 
 export const THEME_STORAGE_KEY = 'alongside_theme';
 export const THEME_CHANGED_EVENT = 'alongside-theme-changed';
+/** The CSS variables last applied, replayed by the inline script in index.html. */
+export const THEME_APPLIED_KEY = 'alongside_theme_applied';
 
 export const DEFAULT_THEME: ThemePrefs = { mode: 'system', scheme: 'cycle', fixed: 'lavender', week: [...DEFAULT_WEEK] };
 
@@ -108,8 +110,11 @@ export function applyTheme(date: Date = new Date()): void {
   const dark = isDarkFor(prefs.mode, window.matchMedia('(prefers-color-scheme: dark)').matches);
   const colors = dark ? palette.dark : palette.light;
   const root = document.documentElement;
-  for (const [name, value] of Object.entries(cssVariables(colors, dark))) root.style.setProperty(name, value);
+  const vars = cssVariables(colors, dark);
+  for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   root.style.colorScheme = dark ? 'dark' : 'light';
+  // index.html replays this before first paint so a reload doesn't flash the stylesheet's defaults.
+  try { localStorage.setItem(THEME_APPLIED_KEY, JSON.stringify({ vars, dark })); } catch { /* storage unavailable: first paint uses the defaults */ }
   root.dataset.palette = palette.id;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colors.nav);
   document.querySelector('link[rel="icon"]')?.setAttribute('href', `data:image/svg+xml,${encodeURIComponent(iconSvg(palette))}`);

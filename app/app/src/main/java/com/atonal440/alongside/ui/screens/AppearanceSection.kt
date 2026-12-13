@@ -108,7 +108,7 @@ fun AppearanceSection(theme: ThemePrefs, onTheme: (ThemePrefs) -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Match launcher icon", style = Type.rowTitle, color = c.ink)
-                    Text("The icon takes the palette's colors. Off keeps the lavender icon.", style = Type.meta, color = c.muted)
+                    Text("The icon takes the day's colors. Some launchers drop a home-screen shortcut when it changes. Off keeps the lavender icon.", style = Type.meta, color = c.muted)
                 }
                 Switch(
                     checked = theme.matchIcon,

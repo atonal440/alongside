@@ -33,6 +33,8 @@ and the favicon. `startThemeUpdates()` runs at startup and again on a setting ch
 when the tab becomes visible, and at local midnight. `index.css` still carries the original values as the
 fallback before the script runs. The Appearance card is in Settings (`SettingsView.tsx`).
 
+The first paint replays the last applied variables (`alongside_theme_applied`, an inline script in `index.html`) so a reload does not flash the defaults.
+
 The installed-app icon (`pwa/public/icon.svg`) is the lavender one; browsers read the manifest icon once, so
 only the favicon follows the day.
 
@@ -51,7 +53,7 @@ The manifest declares one `activity-alias` per palette (`.icon.Lavender`, `.icon
 adaptive icon (`mipmap-anydpi-v26/ic_launcher_<id>.xml`). `MainActivity` itself is not a launcher entry any more.
 `appearance/LauncherIcon.kt` enables the alias for the day's icon palette and disables the rest (the new one first,
 so a launcher entry always exists). It runs when the app opens, from a midnight alarm (`IconRefreshReceiver`) and after
-reboots, updates, and clock or time zone changes. The setting "Match launcher icon" off pins the lavender icon.
+reboots, updates, and clock or time zone changes. "Match launcher icon" is off by default, which keeps the lavender icon; turning it on opts in to the daily switching.
 
 Sharp edges: launchers refresh after a few seconds to minutes; some launchers drop a home-screen shortcut when
 the enabled alias changes (the first update after this change also replaces the old `MainActivity` launcher

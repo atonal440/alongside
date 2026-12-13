@@ -21,6 +21,12 @@ object LauncherIcon {
     private fun component(context: Context, paletteId: String) =
         ComponentName(context, "$PACKAGE.icon.${paletteId.replaceFirstChar { it.uppercase() }}")
 
+    /** [sync] off the main thread: it makes several package-manager calls. */
+    fun syncInBackground(context: Context) {
+        val app = context.applicationContext
+        Thread { sync(app) }.start()
+    }
+
     /** Shows the icon for [today] under the saved theme choices, then arranges to do it again at midnight. */
     fun sync(context: Context, today: LocalDate = Clock.today()) {
         val app = context.applicationContext

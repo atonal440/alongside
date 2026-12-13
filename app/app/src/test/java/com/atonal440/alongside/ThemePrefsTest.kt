@@ -28,8 +28,9 @@ class ThemePrefsTest {
 
     @Test
     fun `the icon palette falls back to lavender when matching is off`() {
-        assertEquals("sky", ThemePrefs().iconPaletteFor(monday).id)
+        assertEquals("sky", ThemePrefs(matchIcon = true).iconPaletteFor(monday).id)
         assertEquals("lavender", ThemePrefs(matchIcon = false).iconPaletteFor(monday).id)
+        assertEquals("lavender", ThemePrefs().iconPaletteFor(monday).id)
     }
 
     @Test

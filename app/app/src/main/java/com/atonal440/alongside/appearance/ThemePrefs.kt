@@ -21,8 +21,11 @@ data class ThemePrefs(
     val fixedId: String = Palettes.default.id,
     /** Palette ids for Monday through Sunday. */
     val week: List<String> = Palettes.defaultWeek,
-    /** Whether the launcher icon takes the palette's colors. Off keeps the original lavender icon. */
-    val matchIcon: Boolean = true,
+    /**
+     * Whether the launcher icon takes the palette's colors. Off (the default) keeps the lavender icon. Changing the
+     * icon swaps launcher entries, which some launchers answer by dropping a home-screen shortcut, so it is opt-in.
+     */
+    val matchIcon: Boolean = false,
 ) {
     fun paletteFor(day: LocalDate): ThemePalette =
         Palettes.byId(if (cycle) week.getOrNull(day.dayOfWeek.ordinal) else fixedId)
@@ -56,7 +59,7 @@ data class ThemePrefs(
                 cycle = p.getBoolean("cycle", true),
                 fixedId = p.getString("fixed", null),
                 week = p.getString("week", null),
-                matchIcon = p.getBoolean("match_icon", true),
+                matchIcon = p.getBoolean("match_icon", false),
             )
         }
 

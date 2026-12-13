@@ -37,7 +37,7 @@ export default defineConfig({
       },
       injectManifest: {
         // Fonts are part of the design, so they must work offline.
-        globPatterns: ['**/*.{js,css,html,ttf}'],
+        globPatterns: ['**/*.{js,css,html,ttf,svg}'],
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],

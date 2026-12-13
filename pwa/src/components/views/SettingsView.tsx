@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import { THEME_PALETTES } from '@shared/theme';
-import { DEFAULT_THEME, loadThemePrefs, paletteById, paletteFor, saveThemePrefs, type ThemeMode, type ThemePrefs } from '../../domain/theme';
+import { DEFAULT_THEME, THEME_CHANGED_EVENT, loadThemePrefs, paletteById, paletteFor, saveThemePrefs, type ThemeMode, type ThemePrefs } from '../../domain/theme';
 import { disablePush, enablePush, readPushState, testPush, type PushState } from '../../domain/pushEnrollment';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -23,8 +23,15 @@ function Swatches({ id }: { id: string }) {
 /** Light/dark/system, and either one palette or a different one for each weekday. Saved on this device and applied at once. */
 function AppearanceCard() {
   const [prefs, setPrefs] = useState<ThemePrefs>(() => loadThemePrefs());
+  // Another tab can change the theme; keep this card in step so its next change doesn't write stale values back.
+  useEffect(() => {
+    const reload = () => setPrefs(loadThemePrefs());
+    window.addEventListener(THEME_CHANGED_EVENT, reload);
+    window.addEventListener('storage', reload);
+    return () => { window.removeEventListener(THEME_CHANGED_EVENT, reload); window.removeEventListener('storage', reload); };
+  }, []);
   const change = (patch: Partial<ThemePrefs>) => {
-    const next = { ...prefs, ...patch };
+    const next = { ...loadThemePrefs(), ...patch };
     setPrefs(next);
     saveThemePrefs(next);
   };
