@@ -56,16 +56,24 @@ class TaskFacts(
     val target: Instant? = parseInstant(task.due_date)
     val targetAllDay = task.due_all_day ?: true
 
+    val ownDeadlinePoint: TemporalPoint? = parseTemporalPoint(task.deadline)
+    val ownOpensPoint: TemporalPoint? = parseTemporalPoint(task.available_from)
     val deadlinePoint: TemporalPoint?
     val deadline: Instant?
+    val opensPoint: TemporalPoint?
     val opensAt: Instant?
+    val deadlineInherited: Boolean
+    val opensInherited: Boolean
     val isBlocked: Boolean
 
     init {
         if (task.parent_id == null) {
-            deadlinePoint = parseTemporalPoint(task.deadline)
+            deadlinePoint = ownDeadlinePoint
             deadline = deadlinePoint?.deadlineBoundary()
-            opensAt = parseTemporalPoint(task.available_from)?.openingBoundary()
+            opensPoint = ownOpensPoint
+            opensAt = opensPoint?.openingBoundary()
+            deadlineInherited = false
+            opensInherited = false
             isBlocked = if (directlyBlockedIds != null) {
                 task.id in directlyBlockedIds
             } else {
@@ -89,7 +97,12 @@ class TaskFacts(
             // deadline and the latest opening among the task and its ancestors. Ties go to the nearest.
             deadlinePoint = chain.mapNotNull { parseTemporalPoint(it.deadline) }.minByOrNull { it.deadlineBoundary() }
             deadline = deadlinePoint?.deadlineBoundary()
-            opensAt = chain.mapNotNull { parseTemporalPoint(it.available_from)?.openingBoundary() }.maxOrNull()
+            opensPoint = chain.mapNotNull { parseTemporalPoint(it.available_from) }.maxByOrNull { it.openingBoundary() }
+            opensAt = opensPoint?.openingBoundary()
+            deadlineInherited = deadlinePoint != null &&
+                (ownDeadlinePoint == null || (deadline != null && ownDeadlinePoint.deadlineBoundary() != deadline))
+            opensInherited = opensPoint != null &&
+                (ownOpensPoint == null || (opensAt != null && ownOpensPoint.openingBoundary() != opensAt))
             // An unfinished prerequisite of the task or any ancestor blocks it, as in shared/readiness.ts.
             isBlocked = chain.any { member ->
                 if (directlyBlockedIds != null) {

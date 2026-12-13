@@ -1,8 +1,10 @@
 package com.atonal440.alongside.domain
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.Instant
@@ -128,6 +130,33 @@ fun TemporalPoint.displayDate(): LocalDate = when (this) {
     is TemporalPoint.At -> at.atZone(zone).toLocalDate()
 }
 
+fun TemporalPoint.toWireJson(): String = when (this) {
+    is TemporalPoint.OnDate -> buildJsonObject {
+        put("kind", "date")
+        put("date", date.toString())
+        put("timezone", zone.id)
+    }.toString()
+    is TemporalPoint.At -> buildJsonObject {
+        put("kind", "instant")
+        put("at", at.toWire())
+        put("timezone", zone.id)
+    }.toString()
+}
+
+fun temporalPointFor(
+    date: LocalDate,
+    time: LocalTime?,
+    zone: ZoneId,
+    now: Instant = Clock.now(),
+): TemporalPoint {
+    val safeZone = ZoneId.of(workerZoneId(zone, now))
+    return if (time == null) {
+        TemporalPoint.OnDate(date, safeZone)
+    } else {
+        TemporalPoint.At(date.atTime(time).atZone(zone).toInstant().truncatedTo(ChronoUnit.MINUTES), safeZone)
+    }
+}
+
 object Clock {
     val zone: ZoneId get() = ZoneId.systemDefault()
     fun now(): Instant = Instant.now()
@@ -167,6 +196,11 @@ fun friendlyTime(at: Instant, zone: ZoneId = Clock.zone): String {
 
 fun longDate(date: LocalDate): String =
     "${weekdayLong(date)}, ${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.FULL, Locale.getDefault())}"
+
+fun friendlyStamp(at: Instant, zone: ZoneId = Clock.zone): String {
+    val date = at.atZone(zone).toLocalDate()
+    return "${friendlyDay(date, withDayNumber = true)}, ${friendlyTime(at, zone)}"
+}
 
 fun greeting(name: String, now: ZonedDateTime = ZonedDateTime.now(Clock.zone)): String {
     val part = when (now.hour) {

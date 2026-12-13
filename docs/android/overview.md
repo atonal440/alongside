@@ -39,8 +39,7 @@ and device transfer.
 - **Tasks**: greeting, a one-line summary, search, quick views (Ready, Focus, Due soon, Waiting,
   Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
   sheet adds When, Project, Kind and Order by.
-- **Task detail**: kickoff note with the next subtask, subtasks, dates, recurrence, and Mark done /
-  Nap until / Wake.
+- **Task detail**: kickoff note with the next subtask, rich Markdown notes with clickable links and link chips, carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links).
 - **Projects** and **Routines**: repeating series (duties) soonest first, then older repeating tasks that are not in a series. Tapping a series opens its sheet: title, notes, kind and catch-up, Pause / Resume, End. A task made from a series has the same sheet under "Edit repeat".
 - **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
   cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
@@ -124,5 +123,5 @@ wake-up picks up reminders made elsewhere while the app is closed. Details in
 ## Out of scope for now
 
 - A series' schedule and project can't be edited (the worker fixes the schedule; end the series and start another). Series made on other devices appear, and can be paused, resumed, ended and have their template edited.
-- No editing of titles, notes, links or subtasks yet; no project management.
+- No subtask creation/reordering or project management yet.
 - The Ready now widget has no chips: Glance can't scroll horizontally.

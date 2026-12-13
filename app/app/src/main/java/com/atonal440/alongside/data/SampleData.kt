@@ -43,6 +43,13 @@ object SampleData {
                 "t_tax", "Mail the Q3 estimated tax payment", "p_taxes", due = day(1), deadline = deadline(2),
                 focused = true, recurrence = "FREQ=MONTHLY;INTERVAL=3",
                 kickoff = "Vouchers are in the blue folder. Pay from savings, not checking, and copy the voucher number from last quarter's receipt.",
+                notes = """
+                    ## Filing checklist
+                    - [x] Check prior **Form 1040-ES** voucher total
+                    - [ ] Verify savings balance before `ACH` transfer
+
+                    Use the [IRS Direct Pay portal](https://www.irs.gov/payments/direct-pay) or check https://www.irs.gov/businesses/small-businesses-self-employed/estimated-taxes for due dates.
+                """.trimIndent(),
             ),
             task("t_tax_1", "Download the payment voucher", "p_taxes", parent = "t_tax", position = 1.0, done = true),
             task("t_tax_2", "Move money from savings", "p_taxes", parent = "t_tax", position = 2.0, done = true),
@@ -68,7 +75,10 @@ object SampleData {
             task("t_cane", "Pick up reed cane", "p_reeds", done = true),
             task("t_bill", "Pay the electric bill", "p_home", done = true),
         )
-        val links = listOf(TaskLink("t_marta", "t_schedule", "blocks"))
+        val links = listOf(
+            TaskLink("t_marta", "t_schedule", "blocks"),
+            TaskLink("t_duties", "t_tax", "related"),
+        )
         return Workspace(tasks, projects, links, syncedAtMillis = null)
     }
 }

@@ -234,4 +234,39 @@ class TaskLogicTest {
         assertTrue(board.facts("t_200")!!.isBlocked)
         assertFalse(board.facts("t_100")!!.isBlocked)
     }
+
+    @Test
+    fun `workspace link indices and TaskFacts inheritance flags work cleanly`() {
+        val parent = task("parent") {
+            copy(
+                available_from = """{"kind":"date","date":"2026-10-10","timezone":"UTC"}""",
+                deadline = """{"kind":"date","date":"2026-10-20","timezone":"UTC"}""",
+            )
+        }
+        val child = task("child") { copy(parent_id = "parent") }
+        val blocker = task("blocker")
+        val unlocked = task("unlocked")
+        val peer = task("peer")
+        val ws = Workspace(
+            tasks = listOf(parent, child, blocker, unlocked, peer),
+            links = listOf(
+                TaskLink("blocker", "child", "blocks"),
+                TaskLink("blocker", "child", "blocks"), // duplicate link
+                TaskLink("child", "unlocked", "blocks"),
+                TaskLink("child", "peer", "related"),
+            ),
+        )
+        assertEquals(listOf("blocker"), ws.blockersOf("child").map { it.id })
+        assertEquals(listOf("unlocked"), ws.blockingFrom("child").map { it.id })
+        assertEquals(listOf("peer"), ws.relatedTo("child").map { it.id })
+        assertEquals(listOf("child"), ws.relatedTo("peer").map { it.id })
+
+        val facts = Board(ws, Instant.parse("2026-10-05T12:00:00Z")).facts("child")!!
+        assertNull(facts.ownDeadlinePoint)
+        assertNull(facts.ownOpensPoint)
+        assertTrue(facts.deadlineInherited)
+        assertTrue(facts.opensInherited)
+        assertEquals(LocalDate.of(2026, 10, 20), facts.deadlinePoint?.displayDate())
+        assertEquals(LocalDate.of(2026, 10, 10), facts.opensPoint?.displayDate())
+    }
 }

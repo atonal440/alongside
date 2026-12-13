@@ -96,17 +96,77 @@ sealed interface Intent {
         }
     }
 
+    @Serializable @SerialName("task.content")
+    data class SetContent(
+        override val taskId: String,
+        val title: String? = null,
+        val setNotes: Boolean = false,
+        val notes: String? = null,
+        val setKickoffNote: Boolean = false,
+        val kickoffNote: String? = null,
+        val setSessionLog: Boolean = false,
+        val sessionLog: String? = null,
+    ) : Intent {
+        override fun apply(task: Task, at: String) = task.copy(
+            title = title ?: task.title,
+            notes = if (setNotes) notes else task.notes,
+            kickoff_note = if (setKickoffNote) kickoffNote else task.kickoff_note,
+            session_log = if (setSessionLog) sessionLog else task.session_log,
+            updated_at = at,
+        )
+
+        override fun describe(): String {
+            val fields = buildList {
+                if (title != null) add("title")
+                if (setNotes) add("notes")
+                if (setKickoffNote) add("kickoff note")
+                if (setSessionLog) add("carry-forward note")
+            }
+            return if (fields.isEmpty()) "Edit task" else "Edit task ${fields.joinToString(", ")}"
+        }
+    }
+
+    @Serializable @SerialName("task.type")
+    data class SetType(override val taskId: String, val taskType: String) : Intent {
+        override fun apply(task: Task, at: String) = task.copy(task_type = taskType, updated_at = at)
+        override fun describe() = "Change task type"
+    }
+
     @Serializable @SerialName("task.project")
     data class SetProject(override val taskId: String, val projectId: String?) : Intent {
         override fun apply(task: Task, at: String) = task.copy(project_id = projectId, updated_at = at)
         override fun describe() = "Move task to a project"
     }
 
-    /** Sets the due date (the soft target). Repeating work is a duty, so this never touches a repeat rule. */
+    /** Sets or clears the due date (the soft target). Repeating work is a duty, so this never touches a repeat rule. */
     @Serializable @SerialName("task.schedule")
-    data class SetDue(override val taskId: String, val dueDate: String, val dueAllDay: Boolean) : Intent {
+    data class SetDue(override val taskId: String, val dueDate: String?, val dueAllDay: Boolean?) : Intent {
         override fun apply(task: Task, at: String) = task.copy(due_date = dueDate, due_all_day = dueAllDay, updated_at = at)
-        override fun describe() = "Change due date"
+        override fun describe() = if (dueDate == null) "Clear due date" else "Change due date"
+    }
+
+    /**
+     * Replaces availability and/or deadline (`task.dates.set`), carrying untouched fields from the server row.
+     */
+    @Serializable @SerialName("task.dates")
+    data class SetDates(
+        override val taskId: String,
+        val setAvailableFrom: Boolean = false,
+        val availableFrom: String? = null,
+        val setDeadline: Boolean = false,
+        val deadline: String? = null,
+    ) : Intent {
+        override fun apply(task: Task, at: String) = task.copy(
+            available_from = if (setAvailableFrom) availableFrom else task.available_from,
+            deadline = if (setDeadline) deadline else task.deadline,
+            updated_at = at,
+        )
+
+        override fun describe() = when {
+            setAvailableFrom && setDeadline -> "Change task dates"
+            setDeadline -> "Change deadline"
+            else -> "Change opening date"
+        }
     }
 
     /**
@@ -131,6 +191,32 @@ sealed interface Intent {
     data class Block(override val taskId: String, val blockerId: String) : Intent {
         override val writes get() = listOf(identity("link", linkKey(blockerId, taskId, "blocks")))
         override fun describe() = "Mark a task as waiting on another"
+    }
+
+    @Serializable @SerialName("link.add")
+    data class AddLink(
+        override val taskId: String,
+        val fromId: String,
+        val toId: String,
+        val linkType: String,
+    ) : Intent {
+        val canonicalFrom get() = if (linkType == "related" && fromId > toId) toId else fromId
+        val canonicalTo get() = if (linkType == "related" && fromId > toId) fromId else toId
+        override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
+        override fun describe() = if (linkType == "related") "Link related tasks" else "Link tasks"
+    }
+
+    @Serializable @SerialName("link.remove")
+    data class RemoveLink(
+        override val taskId: String,
+        val fromId: String,
+        val toId: String,
+        val linkType: String,
+    ) : Intent {
+        val canonicalFrom get() = if (linkType == "related" && fromId > toId) toId else fromId
+        val canonicalTo get() = if (linkType == "related" && fromId > toId) fromId else toId
+        override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
+        override fun describe() = if (linkType == "related") "Unlink related tasks" else "Unlink tasks"
     }
 
     /** [kind] is `none`, `someday` or `until`; deferring clears focus on the server, so it does here. */
@@ -188,7 +274,11 @@ sealed interface Intent {
 
 /** Does this intent touch [taskId] (as its target, or as the successor it will create)? */
 fun Intent.references(taskId: String): Boolean =
-    this.taskId == taskId || (this is Intent.Complete && successorId == taskId) || (this is Intent.Block && blockerId == taskId)
+    this.taskId == taskId ||
+        (this is Intent.Complete && successorId == taskId) ||
+        (this is Intent.Block && blockerId == taskId) ||
+        (this is Intent.AddLink && (fromId == taskId || toId == taskId)) ||
+        (this is Intent.RemoveLink && (fromId == taskId || toId == taskId))
 
 private val random = SecureRandom()
 private const val ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
