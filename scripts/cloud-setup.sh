@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code cloud environment setup: Android SDK so Gradle can build app/ and test quickadd/.
-# Needs network access to dl.google.com. JDK 21 is in the image; app/ pins its Gradle daemon to JDK 25
-# (gradle-daemon-jvm.properties), and api.foojay.io is blocked, so install 25 from Ubuntu instead.
+# Needs network access to dl.google.com. Also api.foojay.io: app/ pins its Gradle daemon to JDK 25
+# (gradle-daemon-jvm.properties) and Gradle fetches it from there. JDK 21 is already in the image.
 set -euo pipefail
-
-if [ ! -d /usr/lib/jvm/java-25-openjdk-amd64 ]; then
-  apt-get update -qq && apt-get install -y -qq openjdk-25-jdk-headless
-fi
 
 SDK="${ANDROID_HOME:-/opt/android-sdk}"
 CMDLINE_ZIP="commandlinetools-linux-11076708_latest.zip"
