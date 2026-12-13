@@ -12,10 +12,12 @@ import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import com.atonal440.alongside.MainActivity
 import com.atonal440.alongside.R
+import com.atonal440.alongside.appearance.ThemeStore
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
@@ -86,33 +89,29 @@ object AlongsideWidgets {
     }
 }
 
-/**
- * Day/night color tokens aligned with Alongside's Material 3 Expressive theme (`LightPalette` / `DarkPalette`).
- * Contained cards sit on the cool lavender ground, accented with peach capture actions, violet focus
- * surfaces, and electric lime completion indicators.
- */
 private fun fixedColor(color: Color) = ColorProvider(day = color, night = color)
 
+/** The widgets' colors for the current palette and mode, provided around every widget's content (see [WidgetColors]). */
 private object W {
-    val ground = ColorProvider(Color(0xFFF4F2FB), Color(0xFF14122B))
-    val card = ColorProvider(Color(0xFFFFFFFF), Color(0xFF231F42))
-    val softBg = ColorProvider(Color(0xFFEBE6FA), Color(0xFF2A254D))
-    val ink = ColorProvider(Color(0xFF1C1736), Color(0xFFF4F1FF))
-    val muted = ColorProvider(Color(0xFF5A557D), Color(0xFFBBB4E0))
-    val focusBg = ColorProvider(Color(0xFFE7E0FF), Color(0xFF2E2758))
-    val focusAccent = ColorProvider(Color(0xFF5944C6), Color(0xFFCBBFFF))
-    val urgentBg = ColorProvider(Color(0xFFFFD8C8), Color(0xFF5E222A))
-    val urgentFg = ColorProvider(Color(0xFF8C2708), Color(0xFFFFD8D0))
-    val peach = ColorProvider(Color(0xFFFF7A38), Color(0xFFFF8C52))
-    val onPeach = fixedColor(Color(0xFF1C1736))
-    val lime = ColorProvider(Color(0xFFB8EC5C), Color(0xFFC2F06C))
-    val limeContainer = ColorProvider(Color(0xFFDDF9A5), Color(0xFF2E3D13))
-    val onLimeContainer = ColorProvider(Color(0xFF1A2900), Color(0xFFD9FA96))
-    val nav = ColorProvider(Color(0xFF1F1A3B), Color(0xFF28234A))
-    val navFg = fixedColor(Color(0xFFF5F2FF))
-    val darkInk = fixedColor(Color(0xFF1C1736))
-    val focusActionBg = ColorProvider(Color(0xFF1C1736), Color(0xFFC2F06C))
-    val focusActionFg = ColorProvider(Color(0xFFB8EC5C), Color(0xFF1C1736))
+    val ground: GlanceColorProvider @Composable get() = LocalWidgetColors.current.ground
+    val card: GlanceColorProvider @Composable get() = LocalWidgetColors.current.card
+    val softBg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.softBg
+    val ink: GlanceColorProvider @Composable get() = LocalWidgetColors.current.ink
+    val muted: GlanceColorProvider @Composable get() = LocalWidgetColors.current.muted
+    val focusBg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.focusBg
+    val focusAccent: GlanceColorProvider @Composable get() = LocalWidgetColors.current.focusAccent
+    val urgentBg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.urgentBg
+    val urgentFg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.urgentFg
+    val peach: GlanceColorProvider @Composable get() = LocalWidgetColors.current.peach
+    val onPeach: GlanceColorProvider @Composable get() = LocalWidgetColors.current.onPeach
+    val lime: GlanceColorProvider @Composable get() = LocalWidgetColors.current.lime
+    val limeContainer: GlanceColorProvider @Composable get() = LocalWidgetColors.current.limeContainer
+    val onLimeContainer: GlanceColorProvider @Composable get() = LocalWidgetColors.current.onLimeContainer
+    val nav: GlanceColorProvider @Composable get() = LocalWidgetColors.current.nav
+    val navFg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.navFg
+    val darkInk: GlanceColorProvider @Composable get() = LocalWidgetColors.current.darkInk
+    val focusActionBg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.focusActionBg
+    val focusActionFg: GlanceColorProvider @Composable get() = LocalWidgetColors.current.focusActionFg
 }
 
 val TaskIdKey = ActionParameters.Key<String>("taskId")
@@ -142,6 +141,16 @@ private fun openApp(context: Context, taskId: String? = null, newTask: Boolean =
                 if (newTask) data = android.net.Uri.parse("alongside://new")
             },
     )
+
+/** Wraps a widget's content in the colors for the saved theme choices and today's date. */
+@Composable
+private fun Themed(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val prefs by remember(context) { ThemeStore.state(context) }.collectAsState()
+    val today = Clock.today()
+    val colors = remember(prefs, today) { WidgetColors.of(prefs, today) }
+    CompositionLocalProvider(LocalWidgetColors provides colors, content = content)
+}
 
 private fun style(size: TextUnit, color: GlanceColorProvider, bold: Boolean = false) =
     TextStyle(color = color, fontSize = size, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium)
@@ -220,7 +229,7 @@ class ReadyWidget : GlanceAppWidget() {
             // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
             val ws by repo.workspace.collectAsState()
             val board = remember(ws) { Board(ws) }
-            ReadyContent(board)
+            Themed { ReadyContent(board) }
         }
     }
 }
@@ -570,7 +579,7 @@ class FocusWidget : GlanceAppWidget() {
             // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
             val ws by repo.workspace.collectAsState()
             val board = remember(ws) { Board(ws) }
-            FocusContent(board)
+            Themed { FocusContent(board) }
         }
     }
 }
@@ -717,7 +726,7 @@ class TodayWidget : GlanceAppWidget() {
             // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
             val ws by repo.workspace.collectAsState()
             val board = remember(ws) { Board(ws) }
-            TodayContent(board)
+            Themed { TodayContent(board) }
         }
     }
 }
@@ -732,7 +741,8 @@ private fun TodayContent(board: Board) {
     val (done, left) = board.todayProgress()
     val total = done + left
     val description = if (left == 0) "All clear today, $done done" else "$done done, $left left today"
-    val ring = remember(done, left) { wavyRingBitmap(context, done, left) }
+    val inkArgb = LocalWidgetColors.current.palette.light.ink.toArgb()
+    val ring = remember(done, left, inkArgb) { wavyRingBitmap(context, done, left, inkArgb) }
 
     Column(
         GlanceModifier.fillMaxSize()
@@ -794,7 +804,7 @@ private fun loadDisplayTypeface(context: Context, fontRes: Int, weight: Int): Ty
  * sharp as the vector icons around it. Even at density 4 that is about 424px square (~720KB), well inside what
  * RemoteViews accepts; the bound only guards against odd density values.
  */
-private fun wavyRingBitmap(context: Context, done: Int, left: Int): Bitmap {
+private fun wavyRingBitmap(context: Context, done: Int, left: Int, ink: Int): Bitmap {
     val density = context.resources.displayMetrics.density
     val px = (106 * density).toInt().coerceIn(140, 640)
     val scale = px / 106f
@@ -807,8 +817,7 @@ private fun wavyRingBitmap(context: Context, done: Int, left: Int): Bitmap {
     val stroke = 9.5f * scale
     val amp = 2.6f * scale
     val waves = 12
-    val ink = 0xFF1C1736.toInt()
-    val trackColor = 0x451C1736
+    val trackColor = (ink and 0x00FFFFFF) or 0x45000000
     val medallionColor = 0x66FFFFFF
 
     val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

@@ -9,7 +9,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.ui.theme.Palettes
+import com.atonal440.alongside.widget.AlongsideWidgets
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * The launcher icon follows the day's palette. Each palette has its own launcher alias (see the manifest,
@@ -63,6 +68,12 @@ object LauncherIcon {
 /** Runs at midnight, after a reboot or app update, and when the clock or time zone changes. */
 class IconRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        LauncherIcon.sync(context)
+        val pending = goAsync()
+        runCatching { LauncherIcon.sync(context) }
+        // The widgets take the day's palette too, so they redraw when the day rolls over (or the clock changes).
+        val app = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            try { AlongsideWidgets.updateAll(app) } finally { pending.finish() }
+        }
     }
 }

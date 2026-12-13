@@ -48,7 +48,7 @@ and device transfer.
   Complete button; wider or taller sizes add the kickoff note and a steps count, and long text is
   cut short before it can push the button out) and *Today* (2×2 wavy progress ring of what's left
   today, closed only once a day with tasks is all done). Rows complete tasks in place; tapping
-  elsewhere opens the app. Widgets follow the system light/dark theme.
+  elsewhere opens the app. Widgets use the app's palette and light/dark mode (see `docs/appearance.md`).
 
 To add a widget, long-press the home screen, choose Widgets, and find Alongside.
 
