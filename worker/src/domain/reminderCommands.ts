@@ -26,11 +26,14 @@ function validRow(candidate: unknown, path: string[]) {
   return row.value;
 }
 
-/** A standalone reminder has no task to name it or to anchor on. */
+/**
+ * A reminder without a task (made before every reminder needed one) has no task to name it or to
+ * anchor on, so its edits must keep a title and a fixed time. New reminders always have a task.
+ */
 function standaloneProblem(taskId: string | null, title: string | null, triggerKind: string, path: string[]): CommandError | null {
   if (taskId !== null) return null;
-  if (triggerKind !== 'at') return invalid([...path, 'trigger'], 'missing_task', 'A reminder relative to a task date needs a task; a standalone reminder fires at a fixed time.');
-  if (title === null) return invalid([...path, 'title'], 'missing_title', 'A standalone reminder needs a title.');
+  if (triggerKind !== 'at') return invalid([...path, 'trigger'], 'missing_task', 'A reminder relative to a task date needs a task; this one has none, so it fires at a fixed time.');
+  if (title === null) return invalid([...path, 'title'], 'missing_title', 'A reminder without a task needs a title.');
   return null;
 }
 
@@ -50,17 +53,13 @@ export function planReminderCommand(
     const rev = parseRevision(1);
     if (!rev.ok) throw new Error('Invalid initial revision.');
     const { title, notes, taskId, trigger, pastDue, expiresAfterMinutes } = command.values;
-    const problem = standaloneProblem(taskId, title, trigger.kind, ['commands', '0', 'values']);
-    if (problem) throw problem;
     const assertions: Plan['assertions'] = [{ kind: 'entity.revision', key, expected: null },
       { kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision }];
-    if (taskId !== null) {
-      if (task?.entity !== 'task' || task.id !== taskId) throw new Error('Task snapshot identity mismatch.');
-      if (task.row === null) throw new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'values', 'taskId'],
-        message: 'The task is missing.', retryable: false, currentEntity: task, expectedRevision: null,
-        recoveryHint: 'Keep the proposed reminder, pick an existing task or make it standalone, and submit a new command ID.' });
-      assertions.push({ kind: 'task.exists', id: taskId });
-    }
+    if (task?.entity !== 'task' || task.id !== taskId) throw new Error('Task snapshot identity mismatch.');
+    if (task.row === null) throw new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'values', 'taskId'],
+      message: 'The task is missing.', retryable: false, currentEntity: task, expectedRevision: null,
+      recoveryHint: 'Keep the proposed reminder, pick an existing task, and submit a new command ID.' });
+    assertions.push({ kind: 'task.exists', id: taskId });
     const row = validRow({ id: command.id, title, notes, task_id: taskId, trigger_json: reminderTriggerText(trigger), status: 'active',
       past_due: pastDue, expires_after_minutes: expiresAfterMinutes, snoozed_until: null, snoozed_fire_at: null,
       created_at: now, updated_at: now }, ['commands', '0', 'values']);

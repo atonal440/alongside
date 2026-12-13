@@ -59,8 +59,11 @@ async function setup(subscriptions = 1) {
     engine.upsertPushSubscription({ endpoint, ...(await browserKeys()), label: `Device ${i}`, apiBase: 'https://alongside.invalid' });
   }
   const config = await makeConfig();
+  // Every reminder belongs to a task.
+  await apply({ kind: 'task.create', id: 't_push0001', expectedRevision: null, expectedStructuralRevision: await structural(),
+    values: { title: 'Bank errands', notes: null, kickoffNote: null, taskType: 'action', project: null } });
   await apply({ kind: 'reminder.create', id: 'r_push0001', expectedRevision: null, expectedStructuralRevision: await structural(),
-    values: { title: 'Call the bank', notes: 'Before noon', taskId: null, trigger: { kind: 'at', at: iso(base) }, pastDue: 'send_now', expiresAfterMinutes: 60 } });
+    values: { title: 'Call the bank', notes: 'Before noon', taskId: 't_push0001', trigger: { kind: 'at', at: iso(base) }, pastDue: 'send_now', expiresAfterMinutes: 60 } });
   return { driver, engine, apply, revision, endpoints, config };
 }
 
@@ -261,12 +264,12 @@ describe('Android alarms', () => {
     const { engine, apply } = await setup(0);
     const structural = async () => ((await engine.callCommandTool('get_workspace_snapshot', {})) as Json).structuralRevision as number;
     await apply({ kind: 'reminder.create', id: 'r_push0002', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'Later', notes: null, taskId: null, trigger: { kind: 'at', at: iso(base + 200 * 3_600_000) }, pastDue: 'send_now' } });
+      values: { title: 'Later', notes: null, taskId: 't_push0001', trigger: { kind: 'at', at: iso(base + 200 * 3_600_000) }, pastDue: 'send_now' } });
     await apply({ kind: 'reminder.create', id: 'r_push0003', expectedRevision: null, expectedStructuralRevision: await structural(),
-      values: { title: 'Sooner', notes: null, taskId: null, trigger: { kind: 'at', at: iso(base - 30 * minute) }, pastDue: 'send_now' } });
+      values: { title: 'Sooner', notes: null, taskId: 't_push0001', trigger: { kind: 'at', at: iso(base - 30 * minute) }, pastDue: 'send_now' } });
     const upcoming = engine.listUpcomingReminders(new Date(base - 60 * minute), 168);
     expect(upcoming.map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
-    expect(upcoming[1]).toMatchObject({ title: 'Call the bank', body: 'Before noon', dueAt: iso(base), expiresAt: iso(base + 60 * minute), taskId: null });
+    expect(upcoming[1]).toMatchObject({ title: 'Call the bank', body: 'Before noon', dueAt: iso(base), expiresAt: iso(base + 60 * minute), taskId: 't_push0001' });
     // Due but not yet expired still rings (a late alarm, a reboot past the due time); expired drops out.
     expect(engine.listUpcomingReminders(new Date(base), 168).map(item => item.reminderId)).toEqual(['r_push0003', 'r_push0001']);
     const expiry = Date.parse(upcoming[0]!.expiresAt);
