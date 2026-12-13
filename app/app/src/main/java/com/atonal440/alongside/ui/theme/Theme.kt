@@ -235,9 +235,11 @@ fun AlongsideTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     themePalette: ThemePalette = Palettes.default,
     expressive: Boolean = true,
+    /** Overrides the built-in palette; used by screenshot tests to try alternatives. */
+    paletteOverride: AlongsideColors? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = themePalette.colors(darkTheme)
+    val palette = paletteOverride?.copy(isDark = darkTheme) ?: themePalette.colors(darkTheme)
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = palette.peach,

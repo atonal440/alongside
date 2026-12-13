@@ -41,7 +41,7 @@ already schedules duty materialization with `ctx.storage.setAlarm`
 
 ## Model (first cut)
 
-Kept from §6: owner union (standalone or task, both in the first cut; block owners wait for Slice 4),
+Kept from §6: owner union (a task in the first cut; standalone was built, then dropped per decision 3; block owners wait for Slice 4),
 trigger union (`absolute`, `task_date` with an offset), state
 (`active|paused|acknowledged|cancelled`), revision, generation, resolved
 `fire_at`, `snoozed_until`, expiry (default 24 h after `fire_at`), explicit
@@ -74,7 +74,7 @@ changes a contributing date recomputes `fire_at` in the same plan.
   `entity: 'inbox'` read lists recent deliveries with honest states. A quick
   verb (`add_reminder`) only if usage shows it is needed.
 - **Sync**: reminder rows in snapshot/feed; client protocol bump.
-- **PWA**: a "Remind me" control on task detail and a standalone reminder entry,
+- **PWA**: a "Remind me" control on task detail,
   an inbox list, notification permission + subscription enrollment in settings
   with a "Send test" button, and a service-worker `push` handler whose actions
   are Done (acknowledge), Snooze 10 min and Open.
@@ -134,7 +134,11 @@ Rough size: stages 1–3 are about three medium PRs; stage 4 is one more medium 
 2. **Every enrolled device fires.** No per-reminder channel choice in the first
    cut. The notification `tag` is the reminder id plus generation, so
    acknowledging on one device lets the others drop theirs on next sync.
-3. **Standalone reminders are in the first cut**, alongside task-anchored ones.
+3. ~~Standalone reminders are in the first cut~~, alongside task-anchored ones.
+   **Revised 2026-12-07:** every reminder belongs to a task. After the Android
+   test, Vee found a reminder with nothing to open a misfeature ("I misunderstood
+   the concept of standalone reminders"). `reminder.create` now requires `taskId`;
+   rows made earlier without a task keep working.
 4. **Repeating reminders wait** for duty templates (stage 5, with Slice 6).
 5. **Quiet hours wait** (stage 5).
 6. **Fixed snooze choices:** 10 minutes, 1 hour, and tomorrow at 09:00 in the

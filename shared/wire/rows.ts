@@ -159,7 +159,7 @@ export const ReminderRowSchema = v.pipe(v.strictObject({
   snoozed_until: v.nullable(MinuteInstantSchema), snoozed_fire_at: v.nullable(MinuteInstantSchema),
   created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
 }), v.check(row => row.task_id !== null || (row.title !== null && JSON.parse(row.trigger_json).kind === 'at'),
-  'A standalone reminder needs a title and a fixed time.'),
+  'A reminder without a task needs a title and a fixed time.'),
 v.check(row => (row.snoozed_until === null) === (row.snoozed_fire_at === null), 'A snooze names both its time and the firing it delays.'));
 export type ParsedReminderRow = InferOutput<typeof ReminderRowSchema>;
 export type ParsedTaskRow = InferOutput<typeof TaskRowSchema>;

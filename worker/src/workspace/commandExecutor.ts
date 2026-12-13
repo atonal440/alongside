@@ -113,7 +113,7 @@ export function planCommandSync(
   if (isReminderCommand(command)) {
     const current = reader.entity({ entity: 'reminder', id: command.id });
     const taskId = command.kind === 'reminder.create' ? command.values.taskId : current.entity === 'reminder' ? current.row?.task_id ?? null : null;
-    const task = command.kind === 'reminder.create' && taskId !== null ? reader.entity({ entity: 'task', id: taskId as never }) : null;
+    const task = command.kind === 'reminder.create' ? reader.entity({ entity: 'task', id: taskId as never }) : null;
     return planReminderCommand(input, current, task, readReminderContextSync(driver, taskId), hash, clock);
   }
   if (command.kind === 'task.delete' || command.kind === 'project.delete') {
@@ -696,7 +696,8 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           standalone();
           const input = values();
           only(input, ['title', 'notes', 'taskId', 'trigger', 'pastDue', 'expiresAfterMinutes'], [...at, 'values']);
-          const taskId = input.taskId === undefined || input.taskId === null ? null : resolve(input.taskId, 'task', [...at, 'values', 'taskId']).id;
+          if (input.taskId === undefined || input.taskId === null) throw fail([...at, 'values', 'taskId'], 'A reminder needs a task: set taskId to the task it is about.');
+          const taskId = resolve(input.taskId, 'task', [...at, 'values', 'taskId']).id;
           const id = `r_${nanoid(8)}`;
           commands.push({
             kind: 'reminder.create', id, ...clientRef(), expectedRevision: null, expectedStructuralRevision: structural,

@@ -310,13 +310,15 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     const create = (id: string, at: string, commandId: string, structural: number) => backend.callCommandTool('apply_changes', {
       contractVersion: 2, commandId, actor: 'user',
       commands: [{ kind: 'reminder.create', id, expectedRevision: null, expectedStructuralRevision: structural,
-        values: { title: `Reminder ${id}`, notes: null, taskId: null, trigger: { kind: 'at', at }, pastDue: 'send_now' } }],
+        values: { title: `Reminder ${id}`, notes: null, taskId: 't_doHost01', trigger: { kind: 'at', at }, pastDue: 'send_now' } }],
     });
 
-    await create('r_future01', minuteIso(future), 'c_doRemind1', 0);
+    await backend.callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_doRemind0', actor: 'user', commands: [{ kind: 'task.create',
+      id: 't_doHost01', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Host', notes: null, kickoffNote: null, taskType: 'action', project: null } }] });
+    await create('r_future01', minuteIso(future), 'c_doRemind1', 1);
     expect(await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())).toBe(future);
 
-    await create('r_past0001', minuteIso(Date.now() - 300_000), 'c_doRemind2', 1);
+    await create('r_past0001', minuteIso(Date.now() - 300_000), 'c_doRemind2', 2);
     const soon = await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm());
     expect(soon).not.toBeNull();
     expect(soon!).toBeLessThan(future);
