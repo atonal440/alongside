@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
 enum class EditSection { Title, Project, Kickoff, Notes, SessionLog, Dates, Links }
@@ -70,14 +71,19 @@ data class TaskEditDraft(
     companion object {
         fun from(task: Task, ws: Workspace, zone: ZoneId = Clock.zone): TaskEditDraft {
             val dueInstant = parseInstant(task.due_date)
-            val dueDate = dueInstant?.atZone(zone)?.toLocalDate()
+            // All-day due dates are stored as noon UTC, so their calendar day is the UTC date, not the phone's.
+            val dueDate = if (task.due_all_day != false) {
+                dueInstant?.atZone(ZoneOffset.UTC)?.toLocalDate()
+            } else {
+                dueInstant?.atZone(zone)?.toLocalDate()
+            }
             val dueTime = if (dueInstant != null && task.due_all_day == false) {
                 dueInstant.atZone(zone).toLocalTime().truncatedTo(ChronoUnit.MINUTES)
             } else {
                 null
             }
-            val (deadlineDate, deadlineTime) = splitTemporalPoint(parseTemporalPoint(task.deadline))
-            val (availableFromDate, availableFromTime) = splitTemporalPoint(parseTemporalPoint(task.available_from))
+            val (deadlineDate, deadlineTime) = splitTemporalPoint(parseTemporalPoint(task.deadline), zone)
+            val (availableFromDate, availableFromTime) = splitTemporalPoint(parseTemporalPoint(task.available_from), zone)
 
             return TaskEditDraft(
                 title = task.title,
@@ -102,10 +108,14 @@ data class TaskEditDraft(
 
 private fun normalizedText(value: String): String? = value.trim().takeIf { it.isNotEmpty() }
 
-private fun splitTemporalPoint(point: TemporalPoint?): Pair<LocalDate?, LocalTime?> = when (point) {
+/**
+ * Shows instants in the phone's [zone], because [buildEditIntents] rebuilds edited points in that same zone. Reading
+ * them in the stored zone would shift the real moment whenever the user changed only the day.
+ */
+private fun splitTemporalPoint(point: TemporalPoint?, zone: ZoneId): Pair<LocalDate?, LocalTime?> = when (point) {
     is TemporalPoint.OnDate -> point.date to null
     is TemporalPoint.At -> {
-        val local = point.at.atZone(point.zone)
+        val local = point.at.atZone(zone)
         local.toLocalDate() to local.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
     }
     null -> null to null
@@ -212,3 +222,39 @@ fun buildEditIntents(
         add(Intent.AddLink(task.id, fromId = task.id, toId = other, linkType = "related"))
     }
 }
+
+/** Which list a link candidate would join in the edit screen. */
+enum class LinkKind { WaitingOn, Blocks, Related }
+
+/**
+ * Whether [from] reaches [to] through blocks links, using the saved graph with the draft's edits to [taskId]'s own
+ * links applied: its outgoing edges are the draft's blocking list and its incoming edges the draft's waiting-on list.
+ */
+private fun blocksReach(ws: Workspace, taskId: String, draft: TaskEditDraft, from: String, to: String): Boolean {
+    fun successors(id: String): Set<String> {
+        if (id == taskId) return draft.blocking.toSet()
+        val saved = ws.blockingFrom(id).map { it.id }.filter { it != taskId }
+        return if (id in draft.waitingOn) (saved + taskId).toSet() else saved.toSet()
+    }
+    val seen = mutableSetOf(from)
+    val queue = ArrayDeque(listOf(from))
+    while (queue.isNotEmpty()) {
+        for (next in successors(queue.removeFirst())) {
+            if (next == to) return true
+            if (seen.add(next)) queue.addLast(next)
+        }
+    }
+    return false
+}
+
+/**
+ * True when adding [candidateId] to [kind] would contradict the draft or close a loop of blocks links, which the
+ * worker would refuse at sync. A task can't wait on and block the same task, nor wait on something it already blocks
+ * (directly or through other tasks).
+ */
+fun linkCandidateConflicts(ws: Workspace, taskId: String, draft: TaskEditDraft, kind: LinkKind, candidateId: String): Boolean =
+    when (kind) {
+        LinkKind.WaitingOn -> candidateId in draft.blocking || blocksReach(ws, taskId, draft, taskId, candidateId)
+        LinkKind.Blocks -> candidateId in draft.waitingOn || blocksReach(ws, taskId, draft, candidateId, taskId)
+        LinkKind.Related -> false
+    }

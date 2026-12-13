@@ -9,6 +9,8 @@ import com.atonal440.alongside.data.sync.MemorySyncStore
 import com.atonal440.alongside.data.sync.RetainedReason
 import com.atonal440.alongside.data.sync.SyncEngine
 import com.atonal440.alongside.domain.EditSection
+import com.atonal440.alongside.domain.LinkKind
+import com.atonal440.alongside.domain.linkCandidateConflicts
 import com.atonal440.alongside.domain.TaskEditDraft
 import com.atonal440.alongside.domain.buildEditIntents
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +77,8 @@ class TaskEditTest {
         assertEquals(LocalDate.of(2026, 11, 5), draft.dueDate)
         assertEquals(LocalTime.of(9, 0), draft.dueTime)
         assertEquals(LocalDate.of(2026, 11, 10), draft.deadlineDate)
-        assertEquals(LocalTime.of(13, 30), draft.deadlineTime)
+        // Stored as 1:30 PM New York; the editor shows it in the phone's zone so a day-only edit keeps the real moment.
+        assertEquals(LocalTime.of(10, 30), draft.deadlineTime)
         assertNull(draft.availableFromDate)
         assertNull(draft.availableFromTime)
         assertEquals(listOf("t_block"), draft.waitingOn)
@@ -204,6 +207,55 @@ class TaskEditTest {
         assertEquals(1, engine.retained.value.size)
         assertTrue(engine.retained.value.single().reason is RetainedReason.Conflict)
         assertEquals("Web title", engine.workspace.value.task("t_main")!!.title)
+    }
+
+    @Test
+    fun `editing only the day of a deadline set in another zone keeps its time of day on the phone`() {
+        val task = Task(
+            id = "t_1",
+            title = "T",
+            deadline = """{"kind":"instant","at":"2026-11-10T18:30:00Z","timezone":"America/New_York"}""",
+        )
+        val ws = Workspace(tasks = listOf(task))
+        val initial = TaskEditDraft.from(task, ws, pacific)
+        val next = initial.copy(deadlineDate = LocalDate.of(2026, 11, 11))
+        val dates = buildEditIntents(task, initial, next, pacific, now).single() as Intent.SetDates
+        assertTrue(dates.deadline!!.contains("2026-11-11T18:30:00Z"))
+    }
+
+    @Test
+    fun `all-day due date loads as its UTC day on a phone far ahead of UTC`() {
+        val task = Task(id = "t_1", title = "T", due_date = "2026-11-05T12:00:00Z", due_all_day = true)
+        val draft = TaskEditDraft.from(task, Workspace(tasks = listOf(task)), ZoneId.of("Pacific/Auckland"))
+        assertEquals(LocalDate.of(2026, 11, 5), draft.dueDate)
+    }
+
+    @Test
+    fun `link candidates that contradict the draft or loop are refused`() {
+        val a = Task("t_a", "A"); val b = Task("t_b", "B"); val c = Task("t_c", "C"); val d = Task("t_d", "D")
+        // a blocks b, b blocks c
+        val ws = Workspace(
+            tasks = listOf(a, b, c, d),
+            links = listOf(TaskLink("t_a", "t_b", "blocks"), TaskLink("t_b", "t_c", "blocks")),
+        )
+        val draft = TaskEditDraft.from(a, ws, pacific)
+        // a already blocks c transitively, so c can't block a; d is fine either way.
+        assertTrue(linkCandidateConflicts(ws, "t_a", draft, LinkKind.WaitingOn, "t_c"))
+        assertFalse(linkCandidateConflicts(ws, "t_a", draft, LinkKind.WaitingOn, "t_d"))
+        // d has no path back to a, so a may block d.
+        assertFalse(linkCandidateConflicts(ws, "t_a", draft, LinkKind.Blocks, "t_d"))
+        // Can't both wait on and block the same task in one draft.
+        assertTrue(linkCandidateConflicts(ws, "t_a", draft.copy(waitingOn = listOf("t_d")), LinkKind.Blocks, "t_d"))
+        assertTrue(linkCandidateConflicts(ws, "t_a", draft.copy(blocking = listOf("t_d")), LinkKind.WaitingOn, "t_d"))
+        // From c's side, a (which reaches c) can't be something c blocks.
+        assertTrue(linkCandidateConflicts(ws, "t_c", TaskEditDraft.from(c, ws, pacific), LinkKind.Blocks, "t_a"))
+        assertFalse(linkCandidateConflicts(ws, "t_a", draft, LinkKind.Related, "t_c"))
+        // Draft edits count: once a's blocking link is removed in the draft, a no longer reaches c.
+        val unlinked = draft.copy(blocking = emptyList())
+        assertFalse(linkCandidateConflicts(ws, "t_a", unlinked, LinkKind.WaitingOn, "t_c"))
+        // And a link added in the draft counts: d blocking b now reaches c, so d can't wait on c.
+        val dDraft = TaskEditDraft.from(d, ws, pacific).copy(blocking = listOf("t_b"))
+        assertTrue(linkCandidateConflicts(ws, "t_d", dDraft, LinkKind.WaitingOn, "t_c"))
     }
 
     @Test
