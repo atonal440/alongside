@@ -149,4 +149,23 @@ class MarkdownTest {
         assertEquals("Docs", links.single().label)
         assertEquals("https://example.com/a", links.single().url)
     }
+
+    @Test
+    fun `bold nested inside italic keeps both styles`() {
+        val block = parseMarkdown("*a **b** c*").single() as MarkdownBlock.Paragraph
+        val italic = block.inlines.single() as MarkdownInline.Italic
+        assertEquals("a b c", inlinePlainText(italic.children))
+        assertTrue(italic.children.any { it is MarkdownInline.Bold })
+    }
+
+    @Test
+    fun `emphasis closing flush against a nested span still renders`() {
+        val a = (parseMarkdown("*a **b***").single() as MarkdownBlock.Paragraph).inlines.single() as MarkdownInline.Italic
+        assertEquals("a b", inlinePlainText(a.children))
+        assertTrue(a.children.any { it is MarkdownInline.Bold })
+
+        val b = (parseMarkdown("**bold *italic***").single() as MarkdownBlock.Paragraph).inlines.single() as MarkdownInline.Bold
+        assertEquals("bold italic", inlinePlainText(b.children))
+        assertTrue(b.children.any { it is MarkdownInline.Italic })
+    }
 }

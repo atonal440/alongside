@@ -542,6 +542,7 @@ private fun findClosingDelimiter(
     if (from >= text.length || text[from].isWhitespace()) return -1
 
     var i = from
+    var pendingStrong = 0
     while (i + count <= text.length) {
         val c = text[i]
         if (c == '\\') {
@@ -556,8 +557,29 @@ private fun findClosingDelimiter(
         }
         if (c == ch) {
             val run = countRun(text, i, ch)
-            if (run == count || (count == 1 && run > 1 && i + count <= text.length)) {
-                val closeStart = if (run == count) i else i + run - count
+            val opensHere = i == from || text[i - 1].isWhitespace()
+            if (count == 1 && run >= 2 && opensHere) {
+                // `**` after a space starts a nested strong span (`*a **b** c*`), so it can't close this one.
+                pendingStrong++
+                i += run
+                continue
+            }
+            if (count == 1 && run >= 2 && pendingStrong > 0) {
+                // This run first closes the nested strong span; a leftover single delimiter can still close ours.
+                pendingStrong--
+                val rest = run - 2
+                if (rest == 1 && text[i - 1].let { !it.isWhitespace() }) {
+                    val closeStart = i + 2
+                    val afterClose = closeStart + 1
+                    val boundaryOk = !wordBoundary || afterClose >= text.length || !text[afterClose].isLetterOrDigit()
+                    if (boundaryOk) return closeStart
+                }
+                i += run
+                continue
+            }
+            // A longer run can still close at its last `count` characters (`**bold *italic***`).
+            if (run >= count && (run == count || count <= 2)) {
+                val closeStart = i + run - count
                 val beforeClose = closeStart - 1
                 val afterClose = closeStart + count
                 val boundaryOk = !wordBoundary || afterClose >= text.length || !text[afterClose].isLetterOrDigit()
