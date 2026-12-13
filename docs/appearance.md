@@ -45,7 +45,11 @@ only the favicon follows the day.
   minute) to choose the palette passed to `AlongsideTheme`.
 - Settings has an Appearance section (`ui/screens/AppearanceSection.kt`).
 - The in-app mark (`AlongsideMark`) is drawn in the current palette's icon colors.
-- Widgets keep their own fixed colors for now.
+- The home-screen widgets use the same palette and mode (`widget/WidgetTheme.kt`, `WidgetColors`). Following the phone
+  gives each color a light and a dark value, so the system flips them with no redraw; choosing Light or Dark pins
+  them. They redraw when the Appearance choices change (`ThemeStore.update`) and at midnight, boot and clock changes
+  (`IconRefreshReceiver`), so the weekly cycle reaches them even with "Match launcher icon" off. The Today ring's
+  ink is the palette's light ink, since it sits on the lime card in both modes.
 
 ### Launcher icon
 

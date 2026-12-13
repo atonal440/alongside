@@ -3,6 +3,11 @@ package com.atonal440.alongside.appearance
 import android.content.Context
 import com.atonal440.alongside.ui.theme.Palettes
 import com.atonal440.alongside.ui.theme.ThemePalette
+import com.atonal440.alongside.widget.AlongsideWidgets
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,7 +90,13 @@ object ThemeStore {
 
     fun update(context: Context, prefs: ThemePrefs) {
         ThemePrefs.save(context, prefs)
+        val changed = flow(context).value != prefs
         flow(context).value = prefs
+        // Widgets draw in the theme, so they redraw when it changes.
+        if (changed) {
+            val app = context.applicationContext
+            CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { AlongsideWidgets.updateAll(app) }
+        }
     }
 
     @Synchronized
