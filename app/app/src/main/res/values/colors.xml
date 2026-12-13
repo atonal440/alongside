@@ -3,4 +3,11 @@
     <color name="ground">#FFF4F2FB</color>
     <color name="ink">#FF1F1B3A</color>
     <color name="lavender">#FFCFC5F5</color>
+    <color name="icon_bg_lavender">#FFD6CCFF</color>
+    <color name="icon_bg_moss">#FFCDE7B8</color>
+    <color name="icon_bg_tide">#FFBDE6EC</color>
+    <color name="icon_bg_paper">#FFEADFCB</color>
+    <color name="icon_bg_dusk">#FFF2CDE6</color>
+    <color name="icon_bg_sky">#FFC6D6FF</color>
+    <color name="icon_bg_slate">#FFD5DEEB</color>
 </resources>

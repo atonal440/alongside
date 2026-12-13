@@ -65,12 +65,24 @@ describe('palettes', () => {
       const start = kotlin.indexOf(`val ${p.id} = ThemePalette(`);
       expect(start, `${p.id} is in Palettes.kt`).toBeGreaterThanOrEqual(0);
       const block = kotlin.slice(start, kotlin.indexOf('\n    )\n', start));
-      for (const color of [...Object.values(p.light), ...Object.values(p.dark), ...Object.values(p.icon)]) {
-        // `scrim` and `danger` differ in shape between the apps (alpha handling, error color); the rest must match.
-        if (color.length === 9) continue;
+      const compared = (c: Record<string, string>) => Object.entries(c).filter(([key]) => key !== 'danger').map(([, v]) => v);
+      for (const color of [...compared(p.light), ...compared(p.dark), ...Object.values(p.icon)]) {
+        // The PWA's danger color has no Android twin (the Material error role is set separately there).
         expect(block, `${p.id} ${color}`).toContain(argb(color));
       }
     }
     expect(kotlin).toContain(`listOf(${DEFAULT_WEEK.map(id => `"${id}"`).join(', ')})`);
+  });
+});
+
+describe('icon', () => {
+  it('draws the mark in each palette\'s colors', async () => {
+    const { iconSvg } = await import('../../src/domain/theme');
+    for (const p of THEME_PALETTES) {
+      const svg = iconSvg(p);
+      expect(svg).toContain(p.icon.bg);
+      expect(svg).toContain(p.icon.ink);
+      expect(svg).toContain(p.icon.accent);
+    }
   });
 });

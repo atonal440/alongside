@@ -19,7 +19,7 @@ export const THEME_CHANGED_EVENT = 'alongside-theme-changed';
 export const DEFAULT_THEME: ThemePrefs = { mode: 'system', scheme: 'cycle', fixed: 'lavender', week: [...DEFAULT_WEEK] };
 
 export function paletteById(id: string | undefined): ThemePalette {
-  return THEME_PALETTES.find(p => p.id === id) ?? THEME_PALETTES[0]!;
+  return THEME_PALETTES.find(p => p.id === id) ?? (THEME_PALETTES[0] as ThemePalette);
 }
 
 function knownId(value: unknown): string | null {
@@ -93,6 +93,15 @@ export function cssVariables(colors: ThemeColors, dark: boolean): Record<string,
   return vars;
 }
 
+/** The Alongside mark as an SVG: two paths leaning together like the legs of an A, with a dot underneath. */
+export function iconSvg(palette: ThemePalette): string {
+  const { bg, ink, accent } = palette.icon;
+  return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'><rect width='108' height='108' rx='26' fill='${bg}'/>`
+    + `<g transform='translate(54 54) scale(.92) translate(-54 -54)' fill='none' stroke-linecap='round' stroke-width='10'>`
+    + `<path d='M30 80C36 62 44 44 54 28' stroke='${ink}'/><path d='M78 80C72 62 64 44 54 28' stroke='${accent}'/>`
+    + `<circle cx='54' cy='82' r='8' fill='${ink}' stroke='none'/></g></svg>`;
+}
+
 export function applyTheme(date: Date = new Date()): void {
   const prefs = loadThemePrefs();
   const palette = paletteFor(prefs, date);
@@ -103,6 +112,7 @@ export function applyTheme(date: Date = new Date()): void {
   root.style.colorScheme = dark ? 'dark' : 'light';
   root.dataset.palette = palette.id;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colors.nav);
+  document.querySelector('link[rel="icon"]')?.setAttribute('href', `data:image/svg+xml,${encodeURIComponent(iconSvg(palette))}`);
 }
 
 /** Applies the theme now and again whenever it could change: a setting, the system mode, midnight, or coming back to the tab. Returns a stop function. */

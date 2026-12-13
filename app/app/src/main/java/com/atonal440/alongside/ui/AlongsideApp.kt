@@ -96,6 +96,7 @@ fun AlongsideApp(vm: AppViewModel) {
     val showSettings by vm.showSettings.collectAsStateWithLifecycle()
     val newTaskRequested by vm.newTaskRequested.collectAsState()
     val needsAttention by vm.needsAttention.collectAsStateWithLifecycle()
+    val theme by vm.theme.collectAsStateWithLifecycle()
 
     var filtersOpen by remember { mutableStateOf(false) }
     var newTaskOpen by remember { mutableStateOf(false) }
@@ -235,6 +236,7 @@ fun AlongsideApp(vm: AppViewModel) {
                 SettingsScreen(
                     settings, syncedAtMillis, firstRun = false, onSave = vm::saveSettings, onClose = { vm.openSettings(false) },
                     needsAttention = needsAttention, onRetryNeedsAttention = { vm.retryNeedsAttention() }, onDiscardNeedsAttention = { vm.discardNeedsAttention(needsAttention) },
+                    theme = theme, onTheme = vm::setTheme,
                 )
             }
         }
