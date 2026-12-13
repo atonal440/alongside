@@ -146,6 +146,8 @@ npm run build
 # Android (from app/, using Android Studio's bundled JDK as JAVA_HOME)
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
+# Render Android screens to PNGs on the JVM (see docs/android/screenshots.md)
+ANDROID_HOME=/opt/android-sdk ./gradlew :app:testDebugUnitTest --tests "*ScreenshotTest*" -Proborazzi.test.record=true  # cloud: see Maven mirror note in the doc
 ```
 
 Run `wrangler deploy --dry-run` before merging worker changes that touch `wrangler.toml`, `shared/schema.ts`, migrations, or dependencies. It catches bundling/resolution failures typecheck can miss.

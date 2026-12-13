@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.roborazzi)
 }
 
 val releaseVersionCode = providers.environmentVariable("ANDROID_VERSION_CODE").orNull?.toIntOrNull() ?: 1
@@ -56,6 +57,26 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        unitTests {
+            // Robolectric needs merged resources and the manifest to render Compose screens.
+            isIncludeAndroidResources = true
+            all { test ->
+                // Robolectric downloads its android-all jar at run time; allow a Maven mirror (see docs/android/screenshots.md).
+                providers.environmentVariable("ROBOLECTRIC_DEPENDENCY_REPO_URL").orNull?.let {
+                    test.systemProperty("robolectric.dependency.repo.url", it)
+                }
+                // Screenshot tests only run when asked (-Proborazzi.test.record=true), so normal test runs and CI skip them.
+                if (providers.gradleProperty("roborazzi.test.record").orNull == "true") test.systemProperty("alongside.screenshots", "1")
+                // Forward the palettes file (resolved from app/) and track it as an input so edits re-render.
+                providers.environmentVariable("ALONGSIDE_PALETTES").orNull?.let {
+                    val f = rootProject.file(it)
+                    test.systemProperty("alongside.palettes", f.absolutePath)
+                    test.inputs.file(f)
+                }
+            }
+        }
+    }
 }
 
 dependencies {
@@ -76,6 +97,11 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.mlkit.genai.prompt)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
