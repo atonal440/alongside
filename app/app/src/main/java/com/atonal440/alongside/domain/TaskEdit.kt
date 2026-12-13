@@ -226,14 +226,22 @@ fun buildEditIntents(
 /** Which list a link candidate would join in the edit screen. */
 enum class LinkKind { WaitingOn, Blocks, Related }
 
-private fun blocksReach(ws: Workspace, from: String, to: String): Boolean {
+/**
+ * Whether [from] reaches [to] through blocks links, using the saved graph with the draft's edits to [taskId]'s own
+ * links applied: its outgoing edges are the draft's blocking list and its incoming edges the draft's waiting-on list.
+ */
+private fun blocksReach(ws: Workspace, taskId: String, draft: TaskEditDraft, from: String, to: String): Boolean {
+    fun successors(id: String): Set<String> {
+        if (id == taskId) return draft.blocking.toSet()
+        val saved = ws.blockingFrom(id).map { it.id }.filter { it != taskId }
+        return if (id in draft.waitingOn) (saved + taskId).toSet() else saved.toSet()
+    }
     val seen = mutableSetOf(from)
     val queue = ArrayDeque(listOf(from))
     while (queue.isNotEmpty()) {
-        val id = queue.removeFirst()
-        for (next in ws.blockingFrom(id)) {
-            if (next.id == to) return true
-            if (seen.add(next.id)) queue.addLast(next.id)
+        for (next in successors(queue.removeFirst())) {
+            if (next == to) return true
+            if (seen.add(next)) queue.addLast(next)
         }
     }
     return false
@@ -246,7 +254,7 @@ private fun blocksReach(ws: Workspace, from: String, to: String): Boolean {
  */
 fun linkCandidateConflicts(ws: Workspace, taskId: String, draft: TaskEditDraft, kind: LinkKind, candidateId: String): Boolean =
     when (kind) {
-        LinkKind.WaitingOn -> candidateId in draft.blocking || blocksReach(ws, taskId, candidateId)
-        LinkKind.Blocks -> candidateId in draft.waitingOn || blocksReach(ws, candidateId, taskId)
+        LinkKind.WaitingOn -> candidateId in draft.blocking || blocksReach(ws, taskId, draft, taskId, candidateId)
+        LinkKind.Blocks -> candidateId in draft.waitingOn || blocksReach(ws, taskId, draft, candidateId, taskId)
         LinkKind.Related -> false
     }

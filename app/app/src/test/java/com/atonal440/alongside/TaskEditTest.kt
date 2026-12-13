@@ -242,7 +242,7 @@ class TaskEditTest {
         // a already blocks c transitively, so c can't block a; d is fine either way.
         assertTrue(linkCandidateConflicts(ws, "t_a", draft, LinkKind.WaitingOn, "t_c"))
         assertFalse(linkCandidateConflicts(ws, "t_a", draft, LinkKind.WaitingOn, "t_d"))
-        // c blocks nothing that reaches a... but a waiting on c's chain: c reaches a? no, so a may block d.
+        // d has no path back to a, so a may block d.
         assertFalse(linkCandidateConflicts(ws, "t_a", draft, LinkKind.Blocks, "t_d"))
         // Can't both wait on and block the same task in one draft.
         assertTrue(linkCandidateConflicts(ws, "t_a", draft.copy(waitingOn = listOf("t_d")), LinkKind.Blocks, "t_d"))
@@ -250,6 +250,12 @@ class TaskEditTest {
         // From c's side, a (which reaches c) can't be something c blocks.
         assertTrue(linkCandidateConflicts(ws, "t_c", TaskEditDraft.from(c, ws, pacific), LinkKind.Blocks, "t_a"))
         assertFalse(linkCandidateConflicts(ws, "t_a", draft, LinkKind.Related, "t_c"))
+        // Draft edits count: once a's blocking link is removed in the draft, a no longer reaches c.
+        val unlinked = draft.copy(blocking = emptyList())
+        assertFalse(linkCandidateConflicts(ws, "t_a", unlinked, LinkKind.WaitingOn, "t_c"))
+        // And a link added in the draft counts: d blocking b now reaches c, so d can't wait on c.
+        val dDraft = TaskEditDraft.from(d, ws, pacific).copy(blocking = listOf("t_b"))
+        assertTrue(linkCandidateConflicts(ws, "t_d", dDraft, LinkKind.WaitingOn, "t_c"))
     }
 
     @Test

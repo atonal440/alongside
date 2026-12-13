@@ -469,7 +469,7 @@ fun EditTaskScreen(
                     }
                     (existing + task.id).toSet()
                 }
-                val candidates = remember(board, linkQuery, excluded, draft.waitingOn, draft.blocking) {
+                val candidates = remember(board, task.id, linkKind, linkQuery, excluded, draft.waitingOn, draft.blocking) {
                     val q = linkQuery.trim()
                     val kind = LinkKind.entries[linkKind]
                     board.ws.tasks
