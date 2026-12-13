@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -68,83 +69,14 @@ data class AlongsideColors(
     val isDark: Boolean,
 )
 
-val LightPalette = AlongsideColors(
-    ink = Color(0xFF1C1736),
-    ground = Color(0xFFF4F2FB),
-    surface = Color(0xFFFAF8FF),
-    card = Color(0xFFFFFFFF),
-    muted = Color(0xFF5A557D),
-    line = Color(0xFFD0C9EA),
-    soft = Color(0xFFEBE6FA),
-    surfaceHigh = Color(0xFFE2DBF6),
-    nav = Color(0xFF1F1A3B),
-    navPill = Color(0xFF3A3269),
-    lavender = Color(0xFFD6CCFF),
-    focusBg = Color(0xFFE7E0FF),
-    focusAccent = Color(0xFF5944C6),
-    peach = Color(0xFFFF7A38),
-    onPeach = Color(0xFF1C1736),
-    peachContainer = Color(0xFFFFE2D1),
-    onPeachContainer = Color(0xFF5B1F00),
-    lime = Color(0xFFB8EC5C),
-    limeContainer = Color(0xFFDDF9A5),
-    onLimeContainer = Color(0xFF1A2900),
-    urgentBg = Color(0xFFFFD8C8),
-    urgentFg = Color(0xFF8C2708),
-    planBg = Color(0xFFD7E9FF),
-    planFg = Color(0xFF123663),
-    segOff = Color(0xFFD7D1EE),
-    divider = Color(0xFFEAE5F7),
-    chipOnBg = Color(0xFF1C1736),
-    chipOnFg = Color(0xFFFAF8FF),
-    noteBg = Color(0xFF1F1A3B),
-    noteFg = Color(0xFFF5F2FF),
-    noteAccent = Color(0xFFFFA876),
-    noteMuted = Color(0xFFBDB6E3),
-    noteRule = Color(0xFF4C447E),
-    scrim = Color(0x731C1736),
-    isDark = false,
-)
-
-val DarkPalette = AlongsideColors(
-    ink = Color(0xFFF4F1FF),
-    ground = Color(0xFF14122B),
-    surface = Color(0xFF1B1836),
-    card = Color(0xFF231F42),
-    muted = Color(0xFFBBB4E0),
-    line = Color(0xFF474078),
-    soft = Color(0xFF2A254D),
-    surfaceHigh = Color(0xFF332D5C),
-    nav = Color(0xFF28234A),
-    navPill = Color(0xFF4E4296),
-    lavender = Color(0xFF3E3578),
-    focusBg = Color(0xFF322A63),
-    focusAccent = Color(0xFFCBBFFF),
-    peach = Color(0xFFFF8C52),
-    onPeach = Color(0xFF1C1736),
-    peachContainer = Color(0xFF5F280C),
-    onPeachContainer = Color(0xFFFFDEC9),
-    lime = Color(0xFFC2F06C),
-    limeContainer = Color(0xFF2F4704),
-    onLimeContainer = Color(0xFFDDF9A5),
-    urgentBg = Color(0xFF5E252C),
-    urgentFg = Color(0xFFFFD8D0),
-    planBg = Color(0xFF1E3966),
-    planFg = Color(0xFFCFE4FF),
-    segOff = Color(0xFF463F75),
-    divider = Color(0xFF322C59),
-    chipOnBg = Color(0xFFC2F06C),
-    chipOnFg = Color(0xFF1C1736),
-    noteBg = Color(0xFF2E2857),
-    noteFg = Color(0xFFF4F1FF),
-    noteAccent = Color(0xFFFFAD7D),
-    noteMuted = Color(0xFFBEB7E5),
-    noteRule = Color(0xFF524A87),
-    scrim = Color(0xA6070512),
-    isDark = true,
-)
+/** The original lavender and peach colors; the palette used until a theme is chosen. */
+val LightPalette = Palettes.default.light
+val DarkPalette = Palettes.default.dark
 
 val LocalColors = staticCompositionLocalOf { LightPalette }
+
+/** Which palette is showing, for things drawn in its icon colors (the Alongside mark). */
+val LocalThemePalette = staticCompositionLocalOf { Palettes.default }
 
 @OptIn(ExperimentalTextApi::class)
 private fun figtree(weight: Int) = Font(
@@ -301,12 +233,13 @@ private fun alongsideTypography(): Typography {
 @Composable
 fun AlongsideTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    themePalette: ThemePalette = Palettes.default,
     expressive: Boolean = true,
     /** Overrides the built-in palette; used by screenshot tests to try alternatives. */
     paletteOverride: AlongsideColors? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = paletteOverride?.copy(isDark = darkTheme) ?: if (darkTheme) DarkPalette else LightPalette
+    val palette = paletteOverride?.copy(isDark = darkTheme) ?: themePalette.colors(darkTheme)
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = palette.peach,
@@ -331,7 +264,7 @@ fun AlongsideTheme(
             onSurface = palette.ink,
             surfaceVariant = palette.soft,
             onSurfaceVariant = palette.muted,
-            surfaceContainerLowest = Color(0xFF100E23),
+            surfaceContainerLowest = palette.ground,
             surfaceContainerLow = palette.surface,
             surfaceContainer = palette.card,
             surfaceContainerHigh = palette.soft,
@@ -353,7 +286,7 @@ fun AlongsideTheme(
             onSecondary = Color(0xFFFFFFFF),
             secondaryContainer = palette.lavender,
             onSecondaryContainer = palette.ink,
-            tertiary = Color(0xFF466B00),
+            tertiary = lerp(palette.lime, palette.ink, 0.55f),
             onTertiary = Color(0xFFFFFFFF),
             tertiaryContainer = palette.limeContainer,
             onTertiaryContainer = palette.onLimeContainer,
@@ -381,7 +314,7 @@ fun AlongsideTheme(
         )
     }
     val typography = alongsideTypography()
-    CompositionLocalProvider(LocalColors provides palette) {
+    CompositionLocalProvider(LocalColors provides palette, LocalThemePalette provides themePalette) {
         if (expressive) {
             MaterialExpressiveTheme(
                 colorScheme = scheme,

@@ -1,0 +1,61 @@
+# Appearance: palettes, weekday cycle, launcher icon
+
+Alongside ships seven color palettes, each with a light and a dark set. By default the PWA and the Android app
+follow the phone's light/dark setting and use a different palette each weekday ("weekly cycle"). Both apps let
+you pick light, dark or system, and either the weekly cycle or one fixed palette. These choices are saved per
+device; they do not sync.
+
+| Day | Palette |
+| --- | --- |
+| Mon | Sky & sun |
+| Tue | Tide & coral |
+| Wed | Moss & marigold |
+| Thu | Slate & citrus |
+| Fri | Dusk plum & butter |
+| Sat | Paper & vermilion |
+| Sun | Lavender & peach (the original) |
+
+## Where the palettes live
+
+- `shared/theme.ts` is the PWA's source: every palette's colors for light and dark, the launcher icon colors, and
+  `DEFAULT_WEEK`. Palette values are fully spelled out (including derived ones like `surfaceHigh`), so nothing is
+  computed at runtime.
+- `app/.../ui/theme/Palettes.kt` is the Android copy, as `AlongsideColors` sets. `pwa/test/domain/theme.test.ts`
+  reads this file and fails if any color or the default week drifts from `shared/theme.ts`. Change both together.
+- `scrim` is `#RRGGBBAA` in the PWA and an ARGB `Color` in Kotlin; the PWA-only `danger` color has no Android twin.
+
+## PWA
+
+`pwa/src/domain/theme.ts` loads the saved choices (`localStorage` key `alongside_theme`, repaired against the
+defaults if anything is missing or unknown), picks the palette for the date, and writes the CSS custom
+properties (`--ink`, `--peach`, `--lime` and so on) on `<html>`, plus `color-scheme`, the `theme-color` meta tag
+and the favicon. `startThemeUpdates()` runs at startup and again on a setting change, a system light/dark change,
+when the tab becomes visible, and at local midnight. `index.css` still carries the original values as the
+fallback before the script runs. The Appearance card is in Settings (`SettingsView.tsx`).
+
+The first paint replays the last applied variables (`alongside_theme_applied`, an inline script in `index.html`) so a reload does not flash the defaults.
+
+The installed-app icon (`pwa/public/icon.svg`) is the lavender one; browsers read the manifest icon once, so
+only the favicon follows the day.
+
+## Android
+
+- `appearance/ThemePrefs.kt` holds the choices (SharedPreferences `alongside_theme`) and `paletteFor(day)`.
+  `MainActivity` combines them with `isSystemInDarkTheme()` and today's date (`rememberToday()`, refreshed every
+  minute) to choose the palette passed to `AlongsideTheme`.
+- Settings has an Appearance section (`ui/screens/AppearanceSection.kt`).
+- The in-app mark (`AlongsideMark`) is drawn in the current palette's icon colors.
+- Widgets keep their own fixed colors for now.
+
+### Launcher icon
+
+The manifest declares one `activity-alias` per palette (`.icon.Lavender`, `.icon.Moss`, ...), each with its own
+adaptive icon (`mipmap-anydpi-v26/ic_launcher_<id>.xml`). `MainActivity` itself is not a launcher entry any more.
+`appearance/LauncherIcon.kt` enables the alias for the day's icon palette and disables the rest (the new one first,
+so a launcher entry always exists). It runs when the app opens, from a midnight alarm (`IconRefreshReceiver`) and after
+reboots, updates, and clock or time zone changes. "Match launcher icon" is off by default, which keeps the lavender icon; turning it on opts in to the daily switching.
+
+Sharp edges: launchers refresh after a few seconds to minutes; some launchers drop a home-screen shortcut when
+the enabled alias changes (the first update after this change also replaces the old `MainActivity` launcher
+entry, so the home-screen icon may need to be dragged back from the app drawer); the themed monochrome icon
+takes the wallpaper's tint, not the palette's.

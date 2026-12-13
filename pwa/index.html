@@ -5,8 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Alongside</title>
     <link rel="preload" href="/fonts/figtree.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#1F1A3B" />
+    <script>
+      // Replay the last applied theme before first paint (see applyTheme in src/domain/theme.ts).
+      try {
+        var t = JSON.parse(localStorage.getItem('alongside_theme_applied') || 'null');
+        if (t && t.vars) {
+          for (var k in t.vars) document.documentElement.style.setProperty(k, t.vars[k]);
+          document.documentElement.style.colorScheme = t.dark ? 'dark' : 'light';
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

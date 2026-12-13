@@ -3,6 +3,9 @@ package com.atonal440.alongside.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.atonal440.alongside.appearance.LauncherIcon
+import com.atonal440.alongside.appearance.ThemePrefs
+import com.atonal440.alongside.appearance.ThemeStore
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
@@ -39,6 +42,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val repo = Repository.get(app)
 
     val settings = repo.settings
+
+    /** Light/dark and palette choices, saved on this phone. */
+    val theme: StateFlow<ThemePrefs> = ThemeStore.state(app)
+
+    fun setTheme(prefs: ThemePrefs) {
+        ThemeStore.update(getApplication(), prefs)
+        LauncherIcon.sync(getApplication())
+    }
     val needsAttention = repo.needsAttention
     val sync = repo.sync
     val syncedAtMillis = repo.syncedAtMillis

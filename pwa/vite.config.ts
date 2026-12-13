@@ -32,16 +32,12 @@ export default defineConfig({
         theme_color: '#1F1A3B',
         description: 'A lightweight task manager built around conversational workflow',
         icons: [
-          {
-            src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='80' font-size='80'>%E2%9C%93</text></svg>",
-            sizes: 'any',
-            type: 'image/svg+xml',
-          },
+          { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
         ],
       },
       injectManifest: {
         // Fonts are part of the design, so they must work offline.
-        globPatterns: ['**/*.{js,css,html,ttf}'],
+        globPatterns: ['**/*.{js,css,html,ttf,svg}'],
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],

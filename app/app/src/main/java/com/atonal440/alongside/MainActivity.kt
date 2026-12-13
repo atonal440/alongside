@@ -7,8 +7,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atonal440.alongside.appearance.LauncherIcon
+import com.atonal440.alongside.appearance.ThemeMode
+import com.atonal440.alongside.appearance.rememberToday
 import com.atonal440.alongside.ui.AlongsideApp
 import com.atonal440.alongside.ui.AppViewModel
 import com.atonal440.alongside.reminders.ReminderAlarms
@@ -26,7 +34,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
         setContent {
-            AlongsideTheme {
+            val theme by vm.theme.collectAsStateWithLifecycle()
+            val today by rememberToday()
+            val dark = when (theme.mode) {
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+                ThemeMode.System -> isSystemInDarkTheme()
+            }
+            // The bars follow the chosen mode, not just the phone's, so their icons stay readable.
+            DisposableEffect(dark) {
+                val bars = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                onDispose { }
+            }
+            AlongsideTheme(darkTheme = dark, themePalette = theme.paletteFor(today)) {
                 AlongsideApp(vm)
             }
         }
@@ -39,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        LauncherIcon.syncInBackground(this)
         vm.repo.refreshInBackground()
         askForNotificationsIfNeeded()
     }

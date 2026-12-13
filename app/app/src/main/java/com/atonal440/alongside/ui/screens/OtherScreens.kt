@@ -70,6 +70,7 @@ import com.atonal440.alongside.domain.liveSeries
 import com.atonal440.alongside.domain.nextOccurrenceLabel
 import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
+import com.atonal440.alongside.appearance.ThemePrefs
 import com.atonal440.alongside.ui.components.AlongsideMark
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.ExpressiveBadge
@@ -440,6 +441,8 @@ fun SettingsScreen(
     needsAttention: List<RetainedOp> = emptyList(),
     onRetryNeedsAttention: () -> Unit = {},
     onDiscardNeedsAttention: () -> Unit = {},
+    theme: ThemePrefs? = null,
+    onTheme: (ThemePrefs) -> Unit = {},
 ) {
     val c = LocalColors.current
     var url by remember { mutableStateOf(current.serverUrl.ifBlank { "http://10.0.2.2:8787" }) }
@@ -480,6 +483,10 @@ fun SettingsScreen(
                 }
                 Text(status, style = Type.body, color = c.muted, modifier = Modifier.padding(top = 8.dp))
                 if (needsAttention.isNotEmpty()) NeedsAttentionCard(needsAttention, onRetryNeedsAttention, onDiscardNeedsAttention)
+            }
+            if (!firstRun && theme != null) {
+                Spacer(Modifier.height(20.dp))
+                AppearanceSection(theme, onTheme)
             }
             Spacer(Modifier.height(24.dp))
             SettingField("Server", url, { url = it }, "https://alongside.example.workers.dev", KeyboardType.Uri)

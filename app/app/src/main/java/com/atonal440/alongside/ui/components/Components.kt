@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -83,6 +84,7 @@ import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
 import com.atonal440.alongside.ui.theme.LocalColors
+import com.atonal440.alongside.ui.theme.LocalThemePalette
 import com.atonal440.alongside.ui.theme.Type
 import kotlinx.coroutines.delay
 
@@ -254,34 +256,23 @@ fun PebbleCheck(
 }
 
 /**
- * The Alongside mark, drawn on its lavender tile in the launcher icon's 108-unit grid: a big ink
- * pebble with a check, and a small peach pebble tucked in beside it.
+ * The Alongside mark: two paths leaning together like the legs of an A, with a dot underneath, on a tile in
+ * the current palette's icon colors. Same drawing as the launcher icon (res/drawable/ic_launcher_fg_*.xml), cropped tighter.
  */
 @Composable
 fun AlongsideMark(modifier: Modifier = Modifier) {
-    val tile = Color(0xFFD6CCFF)
-    Canvas(modifier.clip(RoundedCornerShape(32)).background(tile)) {
-        val s = size.minDimension / 72f
-        fun p(x: Float, y: Float) = Offset((54f + (x - 54f) * 0.84f - 18f) * s, (56f + (y - 56f) * 0.84f - 2f - 18f) * s)
-        fun d(v: Float) = v * 0.84f * s
-
-        val bigOrigin = p(26f, 34f)
-        val bigSize = Size(d(44f), d(38f))
-        rotate(-8f, pivot = bigOrigin + Offset(bigSize.width / 2, bigSize.height / 2)) {
-            drawPath(pebblePath(bigSize, bigOrigin), Color(0xFF1C1736))
-            val check = Path().apply {
-                p(38f, 53f).let { moveTo(it.x, it.y) }
-                p(44.5f, 59.5f).let { lineTo(it.x, it.y) }
-                p(57f, 46f).let { lineTo(it.x, it.y) }
-            }
-            drawPath(check, tile, style = Stroke(width = d(5f), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
-        val smallOrigin = p(61f, 59f)
-        val smallSize = Size(d(22f), d(20f))
-        rotate(14f, pivot = smallOrigin + Offset(smallSize.width / 2, smallSize.height / 2)) {
-            val small = pebblePath(smallSize, smallOrigin)
-            drawPath(small, tile, style = Stroke(width = d(6f)))
-            drawPath(small, Color(0xFFFF7A38))
+    val palette = LocalThemePalette.current
+    Canvas(modifier.clip(RoundedCornerShape(32)).background(palette.iconBg)) {
+        val crop = 80f
+        val s = size.minDimension / crop
+        withTransform({
+            scale(s, s, pivot = Offset.Zero)
+            translate(-14f, -14f)
+        }) {
+            val stroke = Stroke(width = 10f, cap = StrokeCap.Round)
+            drawPath(Path().apply { moveTo(30f, 80f); cubicTo(36f, 62f, 44f, 44f, 54f, 28f) }, palette.iconInk, style = stroke)
+            drawPath(Path().apply { moveTo(78f, 80f); cubicTo(72f, 62f, 64f, 44f, 54f, 28f) }, palette.iconAccent, style = stroke)
+            drawCircle(palette.iconInk, radius = 8f, center = Offset(54f, 82f))
         }
     }
 }
