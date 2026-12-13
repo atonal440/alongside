@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Claude Code cloud environment setup: Android SDK so Gradle can build app/ and test quickadd/.
-# Needs network access to dl.google.com. JDK 21 is already in the cloud image (AGP 9 needs 17+).
+# Needs network access to dl.google.com. JDK 21 is in the image; app/ pins its Gradle daemon to JDK 25
+# (gradle-daemon-jvm.properties), and api.foojay.io is blocked, so install 25 from Ubuntu instead.
 set -euo pipefail
+
+if [ ! -d /usr/lib/jvm/java-25-openjdk-amd64 ]; then
+  apt-get update -qq && apt-get install -y -qq openjdk-25-jdk-headless
+fi
 
 SDK="${ANDROID_HOME:-/opt/android-sdk}"
 CMDLINE_ZIP="commandlinetools-linux-11076708_latest.zip"
-PLATFORM="android-37"     # compileSdk / targetSdk in app/app/build.gradle.kts
+PLATFORM="android-37.0"  # compileSdk / targetSdk in app/app/build.gradle.kts
 BUILD_TOOLS="36.0.0"      # AGP downloads any other version it wants once licenses are accepted
 
 if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -26,6 +31,11 @@ yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
 JAVA_DIR="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 sed -i '/^ANDROID_HOME=/d;/^ANDROID_SDK_ROOT=/d' /etc/environment
 printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >> /etc/environment
+case "$(grep '^PATH=' /etc/environment || true)" in
+  *platform-tools*) ;;
+  "") echo "PATH=\"$PATH:$SDK/platform-tools\"" >> /etc/environment ;;
+  *) sed -i "s|^PATH=\"\(.*\)\"|PATH=\"\1:$SDK/platform-tools\"|" /etc/environment ;;
+esac
 grep -q 'ANDROID_HOME=' ~/.bashrc 2>/dev/null || {
   printf 'export ANDROID_HOME=%s\nexport ANDROID_SDK_ROOT=%s\nexport JAVA_HOME=%s\nexport PATH="$PATH:%s/platform-tools"\n' \
     "$SDK" "$SDK" "$JAVA_DIR" "$SDK" >> ~/.bashrc
