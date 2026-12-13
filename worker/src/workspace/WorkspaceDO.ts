@@ -58,7 +58,8 @@ export class WorkspaceDO extends DurableObject<Env> {
     this.driver = new DoSqlDriver(ctx.storage);
     this.engine = new WorkspaceEngine(this.driver, {
       webPushConfigured: readPushConfig(env) !== null,
-      maintenance: env.MAINTENANCE_READ_ONLY === 'true',
+      // Background delivery runs only on the active DO backend outside maintenance (see alarm()).
+      maintenance: !(env.STORAGE_BACKEND === 'do' && env.MAINTENANCE_READ_ONLY !== 'true'),
     });
     ctx.blockConcurrencyWhile(async () => {
       applyWorkspaceMigrations(this.driver);

@@ -320,6 +320,8 @@ describe('capabilities report on the Durable Object backend', () => {
   it('treats a key that cannot be decoded as no push, without throwing', () => {
     const bad = { kty: 'EC', crv: 'P-256', d: 'AA', x: '!!', y: '!!' };
     expect(readPushConfig({ VAPID_PRIVATE_KEY: JSON.stringify(bad), VAPID_SUBJECT: 'https://alongside.invalid' })).toBeNull();
+    const short = { kty: 'EC', crv: 'P-256', d: 'AA', x: 'AA', y: 'AA' };
+    expect(readPushConfig({ VAPID_PRIVATE_KEY: JSON.stringify(short), VAPID_SUBJECT: 'https://alongside.invalid' })).toBeNull();
     expect(readPushConfig({ VAPID_PRIVATE_KEY: 'null', VAPID_SUBJECT: 'https://alongside.invalid' })).toBeNull();
   });
 });

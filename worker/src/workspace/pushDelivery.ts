@@ -96,6 +96,11 @@ export function readPushConfig(env: PushEnv): PushConfig | null {
       console.error('VAPID_PRIVATE_KEY is not a P-256 private key; push is off.');
       return null;
     }
+    // A P-256 key has 32-byte coordinates and scalar; anything else cannot sign.
+    if ([jwk.d, jwk.x, jwk.y].some(part => base64UrlToBytes(part!).length !== 32)) {
+      console.error('VAPID_PRIVATE_KEY has the wrong key length; push is off.');
+      return null;
+    }
     return { privateJwk: jwk, publicKey: vapidPublicKey(jwk), subject: env.VAPID_SUBJECT };
   } catch {
     console.error('VAPID_PRIVATE_KEY is not a usable JSON Web Key; push is off.');

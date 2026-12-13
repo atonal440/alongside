@@ -276,7 +276,8 @@ Export (`reminders` family, optional in older documents) and restore carry remin
 - **Capabilities.** On the Durable Object backend `get_capabilities` reports
   `features.reminders: true`, `delivery.inbox: "available"` and `backgroundEnabled: true`
   (false during read-only maintenance, when nothing is dispatched). `delivery.webPush` is
-  `configured` when both VAPID secrets are set and the key parses as P-256; it does not check
-  that push services accept them or that any browser is enrolled. The D1 backend stores no reminders and reports all of these as off.
+  `configured` when both VAPID secrets are set and the key has P-256 shape (32-byte `d`, `x`, `y`); it does not check
+  that push services accept them or that any browser is enrolled. The D1 backend stores no reminders and reports all of these as off. The stage 3 device
+  acceptance gate passed on 2026-12-07 (Pixel and PC), which is why this now reports true.
 - **No `sending` state.** A delivery is claimed by moving its next attempt forward before it is
   sent, which covers the plan's `sending` recovery without another status.
