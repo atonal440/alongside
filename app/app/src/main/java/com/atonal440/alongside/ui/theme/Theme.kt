@@ -302,9 +302,11 @@ private fun alongsideTypography(): Typography {
 fun AlongsideTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     expressive: Boolean = true,
+    /** Overrides the built-in palette; used by screenshot tests to try alternatives. */
+    paletteOverride: AlongsideColors? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = if (darkTheme) DarkPalette else LightPalette
+    val palette = paletteOverride ?: if (darkTheme) DarkPalette else LightPalette
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = palette.peach,

@@ -1,0 +1,94 @@
+package com.atonal440.alongside.screenshots
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.atonal440.alongside.data.SampleData
+import com.atonal440.alongside.data.ai.ModelAvailability
+import com.atonal440.alongside.data.ai.ModelOutcome
+import com.atonal440.alongside.data.sync.SyncStatus
+import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.TapeDraft
+import com.atonal440.alongside.domain.TapeLine
+import com.atonal440.alongside.ui.ExpressiveBottomDock
+import com.atonal440.alongside.ui.Tab
+import com.atonal440.alongside.ui.screens.DetailScreen
+import com.atonal440.alongside.ui.screens.ListScreen
+import com.atonal440.alongside.ui.screens.ProjectsScreen
+import com.atonal440.alongside.ui.screens.QuickAddCanvas
+import com.atonal440.alongside.ui.screens.RoutinesScreen
+import com.atonal440.alongside.ui.theme.LocalColors
+import java.time.LocalTime
+
+/** The screens we render, each built from [SampleData] with no-op callbacks. */
+class ScreenCase(val name: String, val content: @Composable () -> Unit)
+
+private val board by lazy { Board(SampleData.workspace()) }
+
+@Composable
+private fun WithDock(tab: Tab, content: @Composable () -> Unit) {
+    val c = LocalColors.current
+    Box(Modifier.fillMaxSize().background(c.ground)) {
+        content()
+        ExpressiveBottomDock(
+            tab = tab,
+            onSelect = {},
+            onNewTask = {},
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 14.dp),
+        )
+    }
+}
+
+val screenCases: List<ScreenCase> = listOf(
+    ScreenCase("tasks") {
+        WithDock(Tab.Tasks) {
+            ListScreen(
+                board = board, filters = Filters(), name = "Alex", sync = SyncStatus.Idle,
+                onRefresh = {}, onQuickView = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {},
+                onComplete = {}, onOpenSettings = {},
+            )
+        }
+    },
+    ScreenCase("detail") {
+        DetailScreen(
+            board = board, taskId = "t_tax", onBack = {}, onOpenTask = {}, onComplete = {}, onToggleFocus = {},
+            onNap = {}, onWake = {}, onSomeday = {}, onDelete = {},
+        )
+    },
+    ScreenCase("projects") {
+        WithDock(Tab.Projects) { ProjectsScreen(board = board, onOpenProject = {}) }
+    },
+    ScreenCase("routines") {
+        WithDock(Tab.Routines) { RoutinesScreen(board = board, onOpenTask = {}, onOpenSeries = {}) }
+    },
+    ScreenCase("quick-add") {
+        QuickAddCanvas(
+            board = board,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onDismiss = {},
+            initialDraft = TapeDraft(
+                title = "Mail the Q3 estimated tax payment",
+                projectId = board.ws.projects.firstOrNull { it.title == "Taxes" }?.id,
+                date = Clock.today().plusDays(2),
+                time = LocalTime.of(17, 0),
+                kickoff = "Vouchers are in the blue folder. Pay from savings, not checking.",
+                printed = listOf(TapeLine.What, TapeLine.When, TapeLine.Kickoff),
+            ),
+            initialExpanded = TapeLine.When,
+            autoFocus = false,
+        )
+    },
+)
