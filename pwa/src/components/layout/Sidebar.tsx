@@ -145,8 +145,6 @@ export function Sidebar({ onShowHelp }: { onShowHelp?: () => void } = {}) {
 
 export function CompactNavigation() {
   const { state, dispatch } = useAppState();
-  const now = new Date().toISOString();
-  const readyCount = state.tasks.filter(t => isReady(t, state.links, state.tasks, now)).length;
   const isConfigured = Boolean(state.apiBase && state.authToken);
 
   function navigate(view: AppState['currentView']) {
@@ -167,27 +165,40 @@ export function CompactNavigation() {
     pushNav({ view: 'suggest', detailId: null, editId: null });
   }
 
+  function startCapture() {
+    const focusInput = () => document.querySelector<HTMLInputElement>('.search-input, .list-search-input')?.focus();
+    window.scrollTo({ top: 0 });
+    if (document.querySelector('.search-input, .list-search-input')) {
+      focusInput();
+      return;
+    }
+    // Detail, edit, review, routines and settings have no capture box: capture lives on Today.
+    dispatch({ type: 'SET_DETAIL', id: null });
+    dispatch({ type: 'SET_EDITING', id: null });
+    navigate('suggest');
+    setTimeout(focusInput, 50);
+  }
+
   return (
-    <nav className="compact-nav" aria-label="Primary">
-      <div className="compact-logo">Along<span>side</span></div>
-      <div className="compact-nav-items">
+    <>
+      <div className="compact-top">
+        <div className="compact-logo">Along<span>side</span></div>
+        {isConfigured && (
+          <button className="compact-logout" onClick={handleLogout}>Log out</button>
+        )}
+      </div>
+      <nav className="compact-nav" aria-label="Primary">
         {VIEWS.map(view => (
           <button
             key={view.id}
             className={`compact-nav-item${state.currentView === view.id && !state.selectedProjectId ? ' active' : ''}`}
             onClick={() => navigate(view.id)}
           >
-            <span className="sidebar-dot" style={{ background: view.id === 'suggest' ? 'var(--peach)' : 'var(--on-nav-muted)' }} />
-            <span>{view.label}</span>
-            {view.id === 'suggest' && <span className="sidebar-count">{readyCount}</span>}
+            <span>{view.id === 'all' ? 'All' : view.label}</span>
           </button>
         ))}
-        {isConfigured && (
-          <button className="compact-nav-item compact-logout" onClick={handleLogout}>
-            <span>Log out</span>
-          </button>
-        )}
-      </div>
-    </nav>
+      </nav>
+      <button className="compact-fab" onClick={startCapture} aria-label="Add a task">+</button>
+    </>
   );
 }

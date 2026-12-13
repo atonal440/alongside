@@ -20,10 +20,6 @@ import type { AppState } from './context/reducer';
 function AppShell() {
   useSync();
   useHistory();
-  const [isSingleColumn, setIsSingleColumn] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 680px)').matches : false,
-  );
-
   const { state, dispatch } = useAppState();
   const { currentView, editingTaskId, detailTaskId } = state;
   const [helpOpen, setHelpOpen] = useState(false);
@@ -64,31 +60,9 @@ function AppShell() {
     }
   }, []);
 
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 680px)');
-    const legacyMedia = media as MediaQueryList & {
-      addListener?: (listener: (this: MediaQueryList, ev: MediaQueryListEvent) => unknown) => void;
-      removeListener?: (listener: (this: MediaQueryList, ev: MediaQueryListEvent) => unknown) => void;
-    };
-    const updateLayout = () => setIsSingleColumn(media.matches);
-    updateLayout();
-
-    if (typeof media.addEventListener === 'function') {
-      media.addEventListener('change', updateLayout);
-      return () => media.removeEventListener('change', updateLayout);
-    }
-
-    if (typeof legacyMedia.addListener === 'function') {
-      legacyMedia.addListener(updateLayout);
-      return () => legacyMedia.removeListener?.(updateLayout);
-    }
-
-    return undefined;
-  }, []);
-
   function renderMain() {
     if (editingTaskId) return <EditView />;
-    if (detailTaskId && (currentView !== 'all' || isSingleColumn)) return <DetailView />;
+    if (detailTaskId) return <DetailView />;
     switch (currentView) {
       case 'suggest': return <SuggestView />;
       case 'all': return <AllView />;

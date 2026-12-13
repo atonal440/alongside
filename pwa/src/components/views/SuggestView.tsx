@@ -98,6 +98,8 @@ export function SuggestView() {
 
   function handlePickQueueTask(id: string) {
     setSelectedTaskId(id);
+    window.scrollTo({ top: 0 });
+    document.querySelector('.focus-view')?.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function handleOpenTask(id: string) {
@@ -177,71 +179,63 @@ export function SuggestView() {
     );
   }
 
+  const searchBar = (
+    <SearchBar
+      tasks={state.tasks}
+      projects={state.projects}
+      onCreateTask={handleAdd}
+      onOpenTask={handleOpenTask}
+      onOpenProject={handleOpenProject}
+      onTaskAction={handleCommandAction}
+    />
+  );
+  const dueTodayCount = state.tasks.filter(t => t.status !== 'done' && t.due_date && localDateOf(t.due_date) === localDateOf(nowIso)).length;
+
   if (!task || !flow) {
     return (
       <div className="focus-view">
-        <section className="main-column">
-          <SearchBar
-            tasks={state.tasks}
-            projects={state.projects}
-            onCreateTask={handleAdd}
-            onOpenTask={handleOpenTask}
-            onOpenProject={handleOpenProject}
-            onTaskAction={handleCommandAction}
-          />
+        <section className="today-col">
+          <TodayHeader focused={false} queueCount={0} dueTodayCount={dueTodayCount} />
+          {searchBar}
           {renderCommandDeferMenu(null)}
           <EmptyState message="All clear. Add something with search." />
         </section>
-        <QueuePanel queue={[]} currentId={null} projects={state.projects} links={state.links} tasks={state.tasks} doneToday={0} onPick={handlePickQueueTask} />
       </div>
     );
   }
 
   return (
     <div className={`focus-view${focused ? ' focused-mode' : ''}`}>
-      <section className="main-column">
-        <SearchBar
-          tasks={state.tasks}
-          projects={state.projects}
-          onCreateTask={handleAdd}
-          onOpenTask={handleOpenTask}
-          onOpenProject={handleOpenProject}
-          onTaskAction={handleCommandAction}
-        />
+      <section className="today-col">
+        <TodayHeader focused={focused} queueCount={queue.length} dueTodayCount={dueTodayCount} />
+        {searchBar}
         {renderCommandDeferMenu(task.id)}
-        <div className={`today-stage ${focused ? 'focused' : 'idle'}`}>
-          <div className={`focus-card-wrap ${focused ? 'promoted' : 'docked'}`}>
-                <CardContextStrip
-                  focused={focused}
-                  queueCount={queue.length}
-                  dueTodayCount={state.tasks.filter(t => t.status !== 'done' && t.due_date && localDateOf(t.due_date) === localDateOf(nowIso)).length}
-                />
-                    <TaskCard
-                      flow={flow}
-                      onAction={handleTaskAction}
-                      steps={<StepList steps={steps} onComplete={id => { void handleDone(id); }} onOpen={handleOpenTask} />}
-                      stepAction={stepAction}
-                    />
-                    {deferOpenForTaskId === task.id && (
-                      <DeferMenu
-                        taskTitle={task.title}
-                        onChoose={(choice) => handleDefer(task.id, choice)}
-                        onCancel={() => setDeferOpenForTaskId(null)}
-                      />
-                    )}
-                  </div>
+        <div className={`focus-card-wrap ${focused ? 'promoted' : 'docked'}`}>
+          <TaskCard
+            flow={flow}
+            onAction={handleTaskAction}
+            steps={<StepList steps={steps} onComplete={id => { void handleDone(id); }} onOpen={handleOpenTask} />}
+            stepAction={stepAction}
+          />
+          {deferOpenForTaskId === task.id && (
+            <DeferMenu
+              taskTitle={task.title}
+              onChoose={(choice) => handleDefer(task.id, choice)}
+              onCancel={() => setDeferOpenForTaskId(null)}
+            />
+          )}
         </div>
+        <QueueSection
+          queue={queue}
+          currentId={task.id}
+          projects={state.projects}
+          links={state.links}
+          tasks={state.tasks}
+          doneToday={state.tasks.filter(t => t.status === 'done' && t.updated_at.startsWith(nowIso.slice(0, 10))).length}
+          focused={focused}
+          onPick={handlePickQueueTask}
+        />
       </section>
-      <QueuePanel
-        queue={queue}
-        currentId={task.id}
-        projects={state.projects}
-        links={state.links}
-        tasks={state.tasks}
-        doneToday={state.tasks.filter(t => t.status === 'done' && t.updated_at.startsWith(nowIso.slice(0, 10))).length}
-        focused={focused}
-        onPick={handlePickQueueTask}
-      />
     </div>
   );
 }
@@ -253,30 +247,26 @@ function greeting(): string {
   return 'Good evening.';
 }
 
-function CardContextStrip({ focused, queueCount, dueTodayCount }: {
+function TodayHeader({ focused, queueCount, dueTodayCount }: {
   focused: boolean;
   queueCount: number;
   dueTodayCount: number;
 }) {
-  if (focused) {
-    const upNext = Math.max(0, queueCount - 1);
-    return (
-      <div className="card-context-strip focused">
-        <span className="context-title">In focus.</span>
-        <span className="context-meta">{upNext} up next.</span>
-      </div>
-    );
-  }
-
+  const date = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   return (
-    <div className="card-context-strip">
-      <span className="context-title">{greeting()}</span>
-      <span className="context-meta">{queueCount} ready, {dueTodayCount} due today.</span>
-    </div>
+    <header className="today-header">
+      <span className="today-date">{date}</span>
+      <h1 className="today-greeting">{focused ? 'In focus.' : greeting()}</h1>
+      <p className="today-summary">
+        {focused
+          ? `${Math.max(0, queueCount - 1)} up next.`
+          : `${queueCount} ready, ${dueTodayCount} due today.`}
+      </p>
+    </header>
   );
 }
 
-function QueuePanel({ queue, currentId, projects, links, tasks, doneToday, focused, onPick }: {
+function QueueSection({ queue, currentId, projects, links, tasks, doneToday, focused, onPick }: {
   queue: Task[];
   currentId: string | null;
   projects: Project[];
@@ -287,22 +277,22 @@ function QueuePanel({ queue, currentId, projects, links, tasks, doneToday, focus
   onPick: (id: string) => void;
 }) {
   return (
-    <aside className={`queue-panel${focused ? ' quiet' : ''}`}>
-      <div className="queue-heading">
-        <span>{focused ? 'Up next' : 'Ready queue'}</span>
-        <span>{queue.length}</span>
-      </div>
+    <section className={`queue-section${focused ? ' quiet' : ''}`} aria-label={focused ? 'Up next' : 'Ready queue'}>
+      <h2 className="queue-heading">
+        <span>{focused ? 'Up next' : 'Ready now'}</span>
+        <span>{Math.max(0, queue.length - 1)}</span>
+      </h2>
       <div className="queue-list">
-        {queue.map(task => {
+        {queue.filter(t => t.id !== currentId).map(task => {
           const flow = deriveTaskFlow(task, {
             projects,
             links,
             tasks,
             surface: 'queue',
-            selected: task.id === currentId,
+            selected: false,
           });
           return (
-            <button key={task.id} className={`queue-item${task.id === currentId ? ' current' : ''}`} onClick={() => onPick(task.id)}>
+            <button key={task.id} className="queue-item" onClick={() => onPick(task.id)}>
               <span className="queue-project">
                 <span className="queue-dot" style={{ background: flow.projectColor }} />
                 {flow.projectLabel}
@@ -322,6 +312,6 @@ function QueuePanel({ queue, currentId, projects, links, tasks, doneToday, focus
         })}
       </div>
       <div className="done-today">Done today: {doneToday}</div>
-    </aside>
+    </section>
   );
 }
