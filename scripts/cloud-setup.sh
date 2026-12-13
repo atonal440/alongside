@@ -21,10 +21,12 @@ fi
 
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
+[ -f "$SDK/licenses/android-sdk-license" ] || { echo "Android SDK licenses were not accepted" >&2; exit 1; }
 "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;$PLATFORM" "build-tools;$BUILD_TOOLS"
 
 # Make the SDK visible to every later shell, including Claude's.
 JAVA_DIR="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+touch /etc/environment
 sed -i '/^ANDROID_HOME=/d;/^ANDROID_SDK_ROOT=/d' /etc/environment
 printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >> /etc/environment
 case "$(grep '^PATH=' /etc/environment || true)" in

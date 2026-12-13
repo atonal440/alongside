@@ -11,8 +11,7 @@
 One place for everything still to do. It was compiled on 2026-10-24 from the
 plan checklists in this directory, the Android docs, `alongside-ideas.md`, and
 the maintainer's saved notes. It does not replace them: each item links to the
-document that owns the detail. When an item lands, tick it here and in the
-owning checklist.
+document that owns the detail. (Historical: it is no longer ticked as items land.)
 
 Legend: **[ ]** open, **[~]** partly done (the note says what is left),
 **[x]** done but listed because the owning doc may still read as open.
