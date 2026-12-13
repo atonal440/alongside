@@ -215,7 +215,7 @@ try {
   await page.getByRole('button', { name: 'All Tasks' }).first().click();
   await page.getByText(name('online add')).first().click();
   await setOffline(true);
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark done', exact: true }).click();
   await page.waitForTimeout(500);
   await page.reload();
   await page.getByText('Log out').first().waitFor();
@@ -243,7 +243,7 @@ try {
   await page.getByRole('button', { name: 'All Tasks' }).first().click();
   await page.getByText(name('contested')).first().click();
   await setOffline(true);
-  await page.getByRole('button', { name: /Focus this/ }).click();
+  await page.getByRole('button', { name: 'Focus', exact: true }).click();
   await page.waitForTimeout(500);
   await renameTask(contested.id, name('contested elsewhere'));
   await setOffline(false);
@@ -291,6 +291,8 @@ try {
   await help.waitFor({ state: 'detached' });
   step('the help sheet owns the keyboard while open');
 
+  await page.keyboard.press('Escape'); // back from the opened task to the list
+  await page.getByPlaceholder('Filter tasks, or Enter to add...').waitFor();
   await page.keyboard.press('/');
   assert.equal(await page.evaluate(() => document.activeElement?.className ?? ''), 'list-search-input');
   await page.keyboard.type('qqx'); // typing never fires shortcuts
@@ -300,17 +302,28 @@ try {
   await page.keyboard.press('Escape');
   step('/ focuses the filter; typing in it fires no shortcuts');
 
+  // Opening a task shows it full-width; the bare keys then act on that task.
+  const toAllTasks = async () => {
+    await open();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('g');
+    await page.keyboard.press('a');
+    await page.getByPlaceholder('Filter tasks, or Enter to add...').waitFor();
+  };
+  await toAllTasks();
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('f');
   await waitFor('f focuses the selected task', async () => (await getTask(keyed.id)).focused_until !== null);
   await page.keyboard.press('e');
   await page.getByRole('button', { name: 'Cancel' }).click();
+  await toAllTasks();
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('x');
   await waitFor('x completes the selected task', async () => (await getTask(keyed.id)).status === 'done');
   step('f focuses, e opens the editor, x completes the selected task');
 
   // The current step owns the check: x completes steps in order, then the task itself.
+  await toAllTasks();
   await page.getByText(name('steps parent')).first().click();
   await page.keyboard.press('x');
   await waitFor('first step done', async () => (await getTask(stepOne.id)).status === 'done');
