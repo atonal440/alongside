@@ -306,7 +306,7 @@ fun AlongsideTheme(
     paletteOverride: AlongsideColors? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = paletteOverride ?: if (darkTheme) DarkPalette else LightPalette
+    val palette = paletteOverride?.copy(isDark = darkTheme) ?: if (darkTheme) DarkPalette else LightPalette
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = palette.peach,

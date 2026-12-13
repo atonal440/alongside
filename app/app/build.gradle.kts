@@ -61,6 +61,20 @@ android {
         unitTests {
             // Robolectric needs merged resources and the manifest to render Compose screens.
             isIncludeAndroidResources = true
+            all { test ->
+                // Robolectric downloads its android-all jar at run time; allow a Maven mirror (see docs/android/screenshots.md).
+                providers.environmentVariable("ROBOLECTRIC_DEPENDENCY_REPO_URL").orNull?.let {
+                    test.systemProperty("robolectric.dependency.repo.url", it)
+                }
+                // Screenshot tests only run when asked (-Proborazzi.test.record=true), so normal test runs and CI skip them.
+                if (providers.gradleProperty("roborazzi.test.record").orNull == "true") test.systemProperty("alongside.screenshots", "1")
+                // Forward the palettes file (resolved from app/) and track it as an input so edits re-render.
+                providers.environmentVariable("ALONGSIDE_PALETTES").orNull?.let {
+                    val f = rootProject.file(it)
+                    test.systemProperty("alongside.palettes", f.absolutePath)
+                    test.inputs.file(f)
+                }
+            }
         }
     }
 }
