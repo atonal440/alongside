@@ -11,8 +11,9 @@ import {
   projectTitle,
   firstNoteEntry,
   readinessScore,
-  taskSort,
+  sortTasksIndexed,
 } from '../../src/utils/design';
+import { createReadinessIndex } from '@shared/readiness';
 import { makeTask, makeProject } from '../helpers/fixtures';
 
 const NOW = '2026-06-09T12:00:00.000Z';
@@ -224,52 +225,55 @@ describe('firstNoteEntry', () => {
   });
 });
 
-describe('taskSort', () => {
+describe('sortTasksIndexed', () => {
+  const order = (tasks: ReturnType<typeof makeTask>[]) =>
+    sortTasksIndexed(tasks, createReadinessIndex(tasks, []), NOW).map(t => t.id);
+
   test('higher readiness score comes first', () => {
     const a = makeTask({ id: 't_a', kickoff_note: 'kick', updated_at: OLD_UPDATED });
     const b = makeTask({ id: 't_b', updated_at: OLD_UPDATED });
-    expect(taskSort(a, b, [])).toBeLessThan(0); // a sorts before b
+    expect(order([b, a])).toEqual(['t_a', 't_b']);
   });
 
   test('equal readiness: earlier due date comes first', () => {
     const a = makeTask({ id: 't_a', due_date: '2026-07-01T12:00:00Z', updated_at: OLD_UPDATED });
     const b = makeTask({ id: 't_b', due_date: '2026-08-01T12:00:00Z', updated_at: OLD_UPDATED });
-    expect(taskSort(a, b, [])).toBeLessThan(0);
+    expect(order([b, a])).toEqual(['t_a', 't_b']);
   });
 
   test('no due date sorts last (after tasks with due dates)', () => {
     const a = makeTask({ id: 't_a', due_date: '2026-07-01T12:00:00Z', updated_at: OLD_UPDATED });
     const b = makeTask({ id: 't_b', due_date: null, updated_at: OLD_UPDATED });
-    expect(taskSort(a, b, [])).toBeLessThan(0);
+    expect(order([b, a])).toEqual(['t_a', 't_b']);
   });
 
   test('equal readiness and due date: title alphabetical', () => {
     const a = makeTask({ id: 't_a', title: 'Alpha', updated_at: OLD_UPDATED });
     const b = makeTask({ id: 't_b', title: 'Bravo', updated_at: OLD_UPDATED });
-    expect(taskSort(a, b, [])).toBeLessThan(0);
+    expect(order([b, a])).toEqual(['t_a', 't_b']);
   });
 
-  test('comparator is antisymmetric for arbitrary task pairs', () => {
+  test('a primary comparison wins over readiness', () => {
+    const a = makeTask({ id: 't_a', title: 'Zulu', updated_at: OLD_UPDATED });
+    const b = makeTask({ id: 't_b', title: 'Alpha', kickoff_note: 'kick', updated_at: OLD_UPDATED });
+    const tasks = [b, a];
+    const byIdDesc = (x: { id: string }, y: { id: string }) => y.id.localeCompare(x.id);
+    expect(sortTasksIndexed(tasks, createReadinessIndex(tasks, []), NOW, byIdDesc).map(t => t.id)).toEqual(['t_b', 't_a']);
+  });
+
+  test('order does not depend on input order for tasks with distinct titles', () => {
+    const fields = fc.record({
+      kickoff_note: fc.option(fc.string({ minLength: 1 }), { nil: null }),
+      due_date: fc.option(fc.constantFrom('2026-06-01T12:00:00Z', NOW, '2026-07-01T12:00:00Z', null), { nil: null }),
+      title: fc.string({ minLength: 1 }),
+    });
     fc.assert(
-      fc.property(
-        fc.record({
-          kickoff_note: fc.option(fc.string({ minLength: 1 }), { nil: null }),
-          due_date: fc.option(fc.constantFrom('2026-06-01T12:00:00Z', NOW, '2026-07-01T12:00:00Z', null), { nil: null }),
-          title: fc.string({ minLength: 1 }),
-        }),
-        fc.record({
-          kickoff_note: fc.option(fc.string({ minLength: 1 }), { nil: null }),
-          due_date: fc.option(fc.constantFrom('2026-06-01T12:00:00Z', NOW, '2026-07-01T12:00:00Z', null), { nil: null }),
-          title: fc.string({ minLength: 1 }),
-        }),
-        (aFields, bFields) => {
-          const a = makeTask({ id: 't_a', updated_at: OLD_UPDATED, ...aFields });
-          const b = makeTask({ id: 't_b', updated_at: OLD_UPDATED, ...bFields });
-          const ab = taskSort(a, b, [], [a, b], NOW);
-          const ba = taskSort(b, a, [], [b, a], NOW);
-          return Math.sign(ab) === -Math.sign(ba) || (ab === 0 && ba === 0);
-        },
-      ),
+      fc.property(fields, fields, (aFields, bFields) => {
+        fc.pre(aFields.title !== bFields.title);
+        const a = makeTask({ id: 't_a', updated_at: OLD_UPDATED, ...aFields });
+        const b = makeTask({ id: 't_b', updated_at: OLD_UPDATED, ...bFields });
+        return JSON.stringify(order([a, b])) === JSON.stringify(order([b, a]));
+      }),
     );
   });
 });

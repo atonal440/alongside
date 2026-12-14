@@ -1,7 +1,6 @@
 import type { Project, Task, TaskLink } from '../types';
 import { localParts, parseTemporalPointText } from '@shared/temporal';
 import {
-  createReadinessIndex,
   isDeferred as sharedIsDeferred,
   isFocused as sharedIsFocused,
   hasActiveBlocker,
@@ -100,13 +99,6 @@ export function isBlocked(task: Task, links: TaskLink[] | ReadinessIndex, tasks:
   if ('byId' in links) return hasActiveBlocker(task, links);
   if (tasks.length === 0) return links.some(l => l.link_type === 'blocks' && l.to_task_id === task.id);
   return hasActiveBlocker(task, links, tasks);
-}
-
-export function taskSort(a: Task, b: Task, links: TaskLink[], tasks: Task[] = [], nowIso = new Date().toISOString()): number {
-  const index = createReadinessIndex(tasks, links);
-  return readinessScoreIndexed(b, nowIso, index) - readinessScoreIndexed(a, nowIso, index)
-    || (a.due_date ?? '9999-99-99').localeCompare(b.due_date ?? '9999-99-99')
-    || a.title.localeCompare(b.title);
 }
 
 /** Schwartzian sort using precomputed readiness scores from a single ReadinessIndex. */
