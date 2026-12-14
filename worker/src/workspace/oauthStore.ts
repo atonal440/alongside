@@ -288,7 +288,9 @@ export function pruneRetentionSync(driver: SqlDriver, nowMs = Date.now()): Prune
     const commandAudit = auditFloor === null
       ? 0
       : driver.run(
-        'DELETE FROM command_audit WHERE created_at < ? AND created_at <= ?',
+        // Strictly older than the floor row, so entries sharing its timestamp (which may rank among the
+        // newest AUDIT_MIN_KEEP) are never pruned.
+        'DELETE FROM command_audit WHERE created_at < ? AND created_at < ?',
         auditCutoff,
         auditFloor.created_at,
       ).rowsWritten;

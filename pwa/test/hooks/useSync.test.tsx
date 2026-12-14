@@ -48,4 +48,22 @@ describe('useSync', () => {
     await waitFor(() => expect(refreshFromCanonical).toHaveBeenCalledTimes(1));
     expect(loadView).not.toHaveBeenCalled();
   });
+
+  it('skips a no-op refresh once hydrated, but not after a refusal took an optimistic edit off the queue', async () => {
+    refreshFromCanonical.mockResolvedValue({ online: true, unchanged: true, tasks: [], projects: [], links: [] });
+    flushPendingOps.mockResolvedValue({ flushed: 0, rejected: [], halted: false, unrecorded: false });
+    renderHook(() => useSync(), { wrapper });
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_DATA' })));
+
+    dispatch.mockClear();
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'SET_SYNC_STATUS', status: 'online' }));
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_DATA' }));
+
+    dispatch.mockClear();
+    flushPendingOps.mockResolvedValue({ flushed: 0, rejected: ['Refused.'], halted: false, unrecorded: false });
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'SET_TOAST', message: 'Refused.' }));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_DATA' }));
+  });
 });

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
 import { buildBlocksMap } from '../../utils/linkMaps';
 import {
   completeTaskAction,
@@ -32,7 +33,7 @@ export function AllView() {
 
   const blocksMap = useMemo(() => buildBlocksMap(state.links), [state.links]);
   const index = useMemo(() => createReadinessIndex(state.tasks, state.links), [state.tasks, state.links]);
-  const nowIso = useMemo(() => new Date().toISOString(), [state.tasks, state.links, state.statusFilter]);
+  const nowIso = useNow();
 
   const matchingTasks = useMemo(() => {
     const lower = query.trim().toLowerCase();

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
 import { suggestQueue } from '../../utils/suggestQueue';
 import { EmptyState } from '../common/EmptyState';
 import { TaskCard } from '../task/TaskCard';
@@ -20,9 +21,9 @@ export function SuggestView() {
   const [deferOpenForTaskId, setDeferOpenForTaskId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const config = { apiBase: state.apiBase, authToken: state.authToken };
+  const nowIso = useNow();
 
   const { queue, dueTodayCount, doneToday } = useMemo(() => {
-    const nowIso = new Date().toISOString();
     const todayLocal = localDateOf(nowIso);
     const q = suggestQueue(state.tasks, state.links, nowIso);
     let due = 0;
@@ -35,7 +36,7 @@ export function SuggestView() {
       }
     }
     return { queue: q, dueTodayCount: due, doneToday: done };
-  }, [state.tasks, state.links]);
+  }, [state.tasks, state.links, nowIso]);
 
   const selectedTask = selectedTaskId ? queue.find(t => t.id === selectedTaskId) : null;
   const task = selectedTask ?? queue[0];
