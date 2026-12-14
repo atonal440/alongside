@@ -6,28 +6,28 @@ This file is the canonical agent instruction file for Alongside. `CLAUDE.md` int
 
 Alongside is a lightweight task manager built around conversational workflow. It has three main surfaces:
 
-- A Cloudflare Worker backend with D1 storage, REST endpoints, MCP tools, OAuth routes, and widget UI routes.
+- A Cloudflare Worker backend: one SQLite-backed Durable Object (`WorkspaceDO`) holds the workspace, behind REST endpoints, MCP tools and OAuth routes.
 - A React + Vite + TypeScript PWA that is offline-first and syncs through the worker REST API.
 - A Kotlin + Jetpack Compose Android app in `app/` with Glance home-screen widgets, also offline-first over the worker REST API. See `docs/android/overview.md`.
 
-`shared/schema.ts` is the source of truth for database schema and shared row types.
+`shared/schema.ts` holds the shared row types; the SQLite DDL lives in `worker/src/workspace/migrations/index.ts`.
 
 ## Project Layout
 
 ```text
 shared/
-  schema.ts        Drizzle ORM table definitions
+  schema.ts        Canonical row types (Task, Project, Duty, Reminder, ...)
   types.ts         Shared Task, Project, TaskLink, ActionLog, pending op, and input types
+  quickadd/        Quick-add date/time parser and its spec table (shared with the Android Kotlin parser)
 
 worker/
   src/index.ts     Worker entrypoint, routing, CORS, auth dispatch
-  src/db.ts        D1 operations, recurrence, readiness scoring, export/import
-  src/api.ts       REST endpoints for the PWA
+  src/commands.ts  v2 command/sync REST routes and their tool schemas
+  src/foundation.ts Capabilities and time-resolution routes
   src/mcp.ts       MCP JSON-RPC handler and tool definitions
-  src/ui.ts        Iframe/widget UI route handlers
-  src/app-ui.ts    MCP App widget UI
-  schema.sql       Reference/local D1 schema
-  drizzle.config.ts Drizzle-kit config for generating migrations
+  src/reads.ts     MCP read tools (find, get_context, get_history, describe_commands)
+  src/oauth.ts     Single-owner OAuth server for MCP connectors
+  src/workspace/   WorkspaceDO, its engine, SQLite migrations, planner/executor, sync, reminders
   wrangler.toml    Worker configuration
 
 pwa/
@@ -78,9 +78,10 @@ Run the backend and PWA separately only when you need isolated logs or flags.
 ```sh
 cd worker
 npm install
-npm run db:init
 npm run dev
 ```
+
+Workspace storage is the `WorkspaceDO` Durable Object; `wrangler dev` creates and migrates it locally, so there is no database to initialize.
 
 The worker starts on `http://127.0.0.1:8787` or `http://localhost:8787`.
 
@@ -114,9 +115,9 @@ Then reload the PWA.
 ## Key Decisions
 
 - `nanoid` v3 is used in the worker because v3 supports CommonJS, which Wrangler bundles more reliably than v4+ in this project.
-- `AUTH_TOKEN` is the owner's single static bearer token and opens everything; the PWA and Android app use it. External MCP connectors (Claude.ai, Gemini) go through the single-owner OAuth server in `worker/src/oauth.ts`: they get their own expiring access tokens, valid for `/mcp` only. The `/ui/*` routes use signed URLs so the iframe widget can be embedded. See `docs/worker/oauth.md`.
-- Recurrence has two profiles during the duties rollout. Legacy task `Rrule` remains infinite/date-only (`DAILY|WEEKLY|MONTHLY|YEARLY` plus its date filters) until Stage 10. Duty-only `SeriesRrule` adds finite bounds and time filters for calendar frequencies; `HOURLY|MINUTELY` accept unfiltered intervals only. It rejects `SECONDLY`, `BYSECOND`, recurrence sets, and exceptions. The precise profile and separate output/search guards live in `docs/shared/parse/recurrence.md`. `COUNT` and `UNTIL` are mutually exclusive; UNTIL is basic UTC datetime text normalized to minute UTC. Zoned series expansion uses deterministic, host-independent `Intl` wall-clock conversion (spring gaps skip, fall folds choose the earliest UTC instant), with a named 10,000-occurrence guard. Duty `dtstart` is always timed — no bare-date/all-day/noon inference.
-- New code must not build on legacy or v1 paths. Repeating work is a duty (`duty.create`, `docs/worker/duties.md`); the task verbs and both apps refuse or never write a task `recurrence`. A task's due date target is written with `task.due.set`; `task.legacy-schedule.set` and the v1 REST task routes exist only for old records and clients.
+- `AUTH_TOKEN` is the owner's single static bearer token and opens everything; the PWA and Android app use it. External MCP connectors (Claude.ai, Gemini) go through the single-owner OAuth server in `worker/src/oauth.ts`: they get their own expiring access tokens, valid for `/mcp` only. See `docs/worker/oauth.md`.
+- Recurrence is duty-only. A stored task `recurrence` is legacy data: it is kept as stored, but nothing writes or shows it and completing such a task creates no successor. `SeriesRrule` adds finite bounds and time filters for calendar frequencies; `HOURLY|MINUTELY` accept unfiltered intervals only. It rejects `SECONDLY`, `BYSECOND`, recurrence sets, and exceptions. The precise profile and separate output/search guards live in `docs/shared/parse/recurrence.md`. `COUNT` and `UNTIL` are mutually exclusive; UNTIL is basic UTC datetime text normalized to minute UTC. Zoned series expansion uses deterministic, host-independent `Intl` wall-clock conversion (spring gaps skip, fall folds choose the earliest UTC instant), with a named 10,000-occurrence guard. Duty `dtstart` is always timed — no bare-date/all-day/noon inference.
+- New code must not build on legacy or v1 paths. Repeating work is a duty (`duty.create`, `docs/worker/duties.md`); the task verbs and both apps refuse or never write a task `recurrence`. A task's due date target is written with `task.due.set`.
 - The MCP endpoint is `/mcp` and expects JSON-RPC POST requests.
 - PWA sync is local-first: every user write is queued as a pending op, the UI shows the stored canonical workspace with the queue replayed on top, and the single-flight flush sends ops to the worker in order. Reads come from `pullWorkspace` (snapshot + fixed-watermark deltas); refused ops are retained for review, not dropped. See `docs/pwa/sync/canonical-workspace.md`.
 - State management is `useReducer` plus React context. Async ops are plain async functions in `pwa/src/context/actions.ts` that take `dispatch` as a parameter.
@@ -132,12 +133,13 @@ Use the narrowest verification command that matches the change.
 # Worker
 cd worker
 npm run typecheck
+npm run test
+npm run test:workers     # workerd: Durable Object limits (100 bound parameters, rowsWritten) differ from node:sqlite
 wrangler deploy --dry-run
 
 # PWA
 cd pwa
 npm run typecheck
-npm run build:quickadd   # JDK 17+; the quick-add parser tests are skipped without it
 npm run test
 npm run build
 ```
@@ -164,12 +166,6 @@ curl -X POST http://127.0.0.1:8787/mcp \
   -H "Authorization: Bearer dev-token-change-me" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-Widget route:
-
-```text
-http://127.0.0.1:8787/ui/active
 ```
 
 ## Cloudflare Pages Deployment

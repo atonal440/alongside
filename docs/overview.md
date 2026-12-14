@@ -4,7 +4,7 @@ tags: [overview]
 
 # Alongside — Documentation Overview
 
-Alongside is a lightweight, offline-first task manager built around conversational workflow with Claude. It consists of four main parts: a **Cloudflare Worker** backend (REST API + MCP endpoint + OAuth 2.1 server + iframe widget), a **React PWA** frontend (local-first with IndexedDB), a native **Android app** with home-screen widgets (local-first with an on-device write queue; see [Android app](android/overview.md)), and a **shared types/readiness** layer used by the worker and PWA.
+Alongside is a lightweight, offline-first task manager built around conversational workflow with Claude. It consists of four main parts: a **Cloudflare Worker** backend (REST API + MCP endpoint + OAuth 2.1 server, with all data in one SQLite Durable Object, `WorkspaceDO`), a **React PWA** frontend (local-first with IndexedDB), a native **Android app** with home-screen widgets (local-first with an on-device write queue; see [Android app](android/overview.md)), and a **shared types/readiness** layer used by the worker and PWA.
 
 The [power-user plan](plans/README.md) owns future work. Its first runtime
 foundation adds read-only capabilities, structured time resolution, and legacy
@@ -44,16 +44,16 @@ now includes all current live families and provenance from the same coherent sna
 - **Offline-first PWA** — all reads and writes go to IndexedDB first; changes sync to the server when online via [[sync|pwa/api/sync.ts]]
 - **Task deferral** — hide tasks until a specific date (`defer_kind: 'until'`) or indefinitely (`defer_kind: 'someday'`); the [[DeferMenu]] offers Tomorrow / Next week / 2 weeks / Someday / pick-a-date presets
 - **Focus with auto-decay** — any task can be set focused for a time window (`focused_until` timestamp); expired-focus tasks surface in the [[ReviewView]] Carry Forward panel
-- **Readiness scoring** — [[readiness|shared/readiness.ts]] determines whether a task is actionable (pending, not deferred, no active blocker); the worker's [[db|worker/db.ts]] extends this with a numeric score (+3 base, +3 kickoff note, +2 session log, +1 due within 7 days, +1 recently active)
+- **Readiness scoring** — [[readiness|shared/readiness.ts]] determines whether a task is actionable (pending, not deferred, no active blocker); the worker's read tools extend this with a numeric score (+3 base, +3 kickoff note, +2 session log, +1 due within 7 days, +1 recently active)
 - **Task dependencies / blocking** — `blocks` links hide the downstream task from ready lists until the upstream task completes; `related` links are informational
-- **Action log** — legacy mutation adapters append to `action_log`; reliable v2 commands record their before/after provenance in `command_audit`. Both are readable over MCP via `get_history` and exported in `GET /api/v2/export`
+- **Command audit** — every reliable v2 command records its before/after provenance in `command_audit`; historical `action_log` rows are kept. Both are readable over MCP via `get_history` and exported in `GET /api/v2/export`
 - **Search / command palette** — the [[SearchBar]] component (activated by `/` or `Cmd K`) lets users search tasks and projects, run inline actions (focus, complete, defer, edit), or create a new task from any view
 - **Review view** — the [[ReviewView]] is an end-of-day close-out surface with four panels: Current Focus, Done Today, Carry Forward, and Next Suggestion
 - **OAuth 2.1 / PKCE** — the [[oauth|worker/oauth.ts]] module is a single-owner authorization server (dynamic and pre-registered clients, PKCE, expiring access tokens, rotating refresh tokens, revocation) so Claude.ai, Gemini and other MCP clients connect without ever holding the static `AUTH_TOKEN`
 - **User preferences** — key-value store for per-user settings: `sort_by`, `urgency_visibility`, `kickoff_nudge`, `session_log`, `interruption_style`, `planning_prompt`; applied at session start
-- **Recurrence (duties)** — repeating work is a duty (`duty.create` through `apply_changes`; see [[mcp-tools]] and `docs/worker/duties.md`): an immutable RRULE schedule that a 15-minute cron and reads turn into ordinary tasks, one per occurrence, independent of completion. Completing a task never creates the next one. The old task-level `recurrence` field survives only for records that cannot become duties and is not a path for new work
-- **Reminders** — user-made alerts on a task, at a fixed time or at an offset from one of the task's dates (`reminder.*` commands through `apply_changes`; see `docs/worker/reminders.md`). The firing time is resolved from the current task dates, so it follows a moved date. Stored on the Durable Object backend only. The workspace alarm records each firing in an inbox (`find({ entity: 'inbox' })`); each `notify` firing goes to every browser enrolled in the PWA's Settings by Web Push (`npm run push:keys` sets the keys); the Android app sets its own exact alarms from `GET /api/v2/reminders/upcoming` and sends its notification buttons to `POST /api/v2/reminders/actions`
-- **Import / export** — `GET /api/v2/export` returns a full v2 JSON snapshot and `POST /api/v2/restore` restores it atomically with preflight, cursor guard, and epoch advance (capped at 100 generated SQL statements on D1 `STORAGE_BACKEND="d1"`, uncapped on Durable Objects `STORAGE_BACKEND="do"`)
+- **Recurrence (duties)** — repeating work is a duty (`duty.create` through `apply_changes`; see [[mcp-tools]] and `docs/worker/duties.md`): an immutable RRULE schedule that a 15-minute cron and reads turn into ordinary tasks, one per occurrence, independent of completion. Completing a task never creates the next one. A task-level `recurrence` on an old record is kept as stored data only: nothing reads it as a schedule
+- **Reminders** — user-made alerts on a task, at a fixed time or at an offset from one of the task's dates (`reminder.*` commands through `apply_changes`; see `docs/worker/reminders.md`). The firing time is resolved from the current task dates, so it follows a moved date. The workspace alarm records each firing in an inbox (`find({ entity: 'inbox' })`); the Android app sets its own exact alarms from `GET /api/v2/reminders/upcoming` and sends its notification buttons to `POST /api/v2/reminders/actions`
+- **Import / export** — `GET /api/v2/export` returns a full v2 JSON snapshot and `POST /api/v2/restore` restores it atomically with preflight, cursor guard, and epoch advance, in one uncapped Durable Object transaction
 - **MCP integration** — conversational tools over JSON-RPC at `/mcp` for Claude and other MCP clients; see [[mcp-tools]] for the full reference
 
 ## How data flows
@@ -69,7 +69,7 @@ IndexedDB write (optimistic, local-first)
        ├─► flushPendingOps ──────────────────► Worker REST API (/api/*)
        │     (queued if offline)                      │
        │                                              ▼
-       └─► refreshFromCanonical ◄────────────  Cloudflare D1 (SQLite)
+       └─► refreshFromCanonical ◄────────────  WorkspaceDO (SQLite DO)
              (snapshot + fixed-watermark               │
               deltas, then queue replayed)             │
                                                ┌───────┴──────────┐
@@ -83,7 +83,7 @@ IndexedDB write (optimistic, local-first)
                                             client
 ```
 
-Every user write is queued in IndexedDB first and shown immediately (canonical workspace + queue replayed). [[sync|pwa/api/sync.ts]] sends queued ops in order when the network is available (`flushPendingOps`), and `refreshFromCanonical` pulls the canonical workspace (snapshot, then deltas) for reconciliation. The Worker's [[db|worker/db.ts]] is the authoritative store; the same data is exposed over the MCP endpoint via [[mcp|worker/mcp.ts]]. External clients (e.g. Claude.ai) go through [[oauth|worker/oauth.ts]] before reaching `/mcp`.
+Every user write is queued in IndexedDB first and shown immediately (canonical workspace + queue replayed). [[sync|pwa/api/sync.ts]] sends queued ops in order when the network is available (`flushPendingOps`), and `refreshFromCanonical` pulls the canonical workspace (snapshot, then deltas) for reconciliation. The Worker's `WorkspaceDO` ([[WorkspaceDO|worker/workspace/WorkspaceDO.ts]]) is the authoritative store; the same data is exposed over the MCP endpoint via [[mcp|worker/mcp.ts]]. External clients (e.g. Claude.ai) go through [[oauth|worker/oauth.ts]] before reaching `/mcp`.
 
 ## Directory structure
 
@@ -101,18 +101,14 @@ docs/
     parse/                 ← shared/parse/* branded parser scaffolding
   worker/
     index.md               ← worker/src/index.ts
-    db.md                  ← worker/src/db.ts
-    api.md                 ← worker/src/api.ts
     mcp.md                 ← worker/src/mcp.ts
-    ui.md                  ← worker/src/ui.ts
     oauth.md               ← worker/src/oauth.ts
-    sign.md                ← worker/src/sign.ts
-    app-ui.md              ← worker/src/app-ui.ts
-    dev-harness.md         ← worker/src/dev-harness.ts
+    duties.md              ← duty scheduling and materialization
+    reminders.md           ← reminders, firings and the Android alarm endpoints
     parse/                 ← worker/src/parse/* request/parser helpers
-    domain/                ← worker/src/domain/* domain type scaffolding
-    wire/                  ← worker/src/wire/* wire schema scaffolding
-    storage/               ← worker/src/storage/* storage codec/apply scaffolding
+    domain/                ← worker/src/domain/* domain types, commands and plans
+    wire/                  ← worker/src/wire/* wire schemas
+    workspace/             ← worker/src/workspace/* WorkspaceDO, migrations, sync
   android/
     overview.md            ← app/: setup, screens, widgets, offline sync
   pwa/

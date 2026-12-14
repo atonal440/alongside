@@ -1,26 +1,26 @@
 # MCP Tools Reference
 
-Alongside lists 14 tools on the MCP endpoint at `/mcp` (JSON-RPC POST). All calls require an `Authorization: Bearer {AUTH_TOKEN}` header.
+Alongside lists 13 tools on the MCP endpoint at `/mcp` (JSON-RPC POST). All calls require an `Authorization: Bearer {AUTH_TOKEN}` header.
 
 ## Endpoints, tiers and annotations
 
 Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`, plus `idempotentHint` where true) so a host can approve per tier: reads are `readOnlyHint: true`; conversational writes are non-destructive; `apply_changes` (which carries deletes) and `restore_workspace` are `destructiveHint: true`.
 
-`/mcp/admin` is an opt-in second endpoint with the same bearer token. Connect it only when needed. It lists `export_workspace`, `restore_workspace`, `get_workspace_snapshot` (the cursor read restore needs, and the way to check after a lost restore response whether it committed), `export_planning_settings` and `preview_legacy_dates`. It has no widget resources.
+`/mcp/admin` is an opt-in second endpoint with the same bearer token. Connect it only when needed. It lists `export_workspace`, `restore_workspace`, `get_workspace_snapshot` (the cursor read restore needs, and the way to check after a lost restore response whether it committed), and `export_planning_settings`.
 
-The default `/mcp` list is `get_capabilities`, `resolve_time`, `find`, `get_context`, `get_history`, `describe_commands`, `preview_changes`, `apply_changes`, `show_tasks` and the quick verbs `add_task`, `update_task`, `complete_task`, `defer_task` and `focus_task`. Phase D removed the deprecated tools: calling any other name returns `Unknown tool`. The sync reads `get_workspace_delta` and `get_entity_version` (and the old `get_entity`, `get_link` and `get_planning_settings`) are REST only (`/api/v2/…`); export, restore and the snapshot read are on `/mcp/admin`. `initialize` on `/mcp` carries a short neutral `instructions` field (what the tools are, the retry rule); it prescribes no workflow. `get_capabilities` reports `toolSurface` (`version`, `commandCatalog`, `adminEndpoint`).
+The default `/mcp` list is `get_capabilities`, `resolve_time`, `find`, `get_context`, `get_history`, `describe_commands`, `preview_changes`, `apply_changes` and the quick verbs `add_task`, `update_task`, `complete_task`, `defer_task` and `focus_task`. Phase D removed the deprecated tools: calling any other name returns `Unknown tool`. The sync reads `get_workspace_delta` and `get_entity_version` (and the old `get_entity`, `get_link` and `get_planning_settings`) are REST only (`/api/v2/…`); export, restore and the snapshot read are on `/mcp/admin`. `initialize` on `/mcp` carries a short neutral `instructions` field (what the tools are, the retry rule); it prescribes no workflow. `get_capabilities` reports `toolSurface` (`version`, `commandCatalog`, `adminEndpoint`).
 
 ---
 
-## Action-log entries from `apply_changes`
+## History
 
-Through MCP, `apply_changes` also writes one action-log entry per command, in declared order, in the same atomic batch as the receipt: `tool_name` is the command kind (`task.create`, `link.add`, …), `task_id` is the task for task commands (a deleted task keeps its ID), `title` is the entity's final title (links read `A → B`), and `detail` carries the kind-specific value (the new type, due date, deferral, focus time, `→ recurs <date>` for a completion, the project title for an assignment, the link type). Settings commands (`planning.set`, `preference.set`) write no entry, matching `update_preference`. A replay writes nothing, a failed command leaves nothing, and the REST `POST /api/v2/changes` the PWA uses writes no entries. The rows reach clients through the sync feed, which is why the sync read gate (protocol 3) had to be in force first. The quick verbs and deprecated mutating tools keep recording their own tool names.
+Reliable commands record their provenance in `command_audit` (actor, reason, before/after diffs), read with `get_history`. `apply_changes` and the quick verbs no longer write `action_log` entries; rows written before that are kept, synced and exported, and `get_history` merges them in.
 
 ## The `preference.set` command
 
 Duty commands (`duty.create`, `duty.content.set`, `duty.status.set`) create, edit and pause/resume/end a recurring series; they are standalone like `preference.set`. Read duties with `find({ entity: 'duty' })` and `get_context({ entity: 'duty', id })`. Details in `docs/worker/duties.md`.
 
-Reminder commands (`reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge`) are standalone too. Every reminder belongs to a task (`taskId` is required) and fires at a fixed time or at an offset from one of the task's dates. Read them with `find({ entity: 'reminder' })`, `get_context({ entity: 'reminder', id })` and a task's `context.reminders`; each carries a `resolution` (when it fires next, or why it waits). The workspace alarm fires them at their time into an inbox (`find({ entity: 'inbox' })`, each row with its push deliveries) and sends a Web Push to every browser enrolled in the PWA's Settings. Durable Object workspaces only. Details in `docs/worker/reminders.md`.
+Reminder commands (`reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge`) are standalone too. Every reminder belongs to a task (`taskId` is required) and fires at a fixed time or at an offset from one of the task's dates. Read them with `find({ entity: 'reminder' })`, `get_context({ entity: 'reminder', id })` and a task's `context.reminders`; each carries a `resolution` (when it fires next, or why it waits). The workspace alarm fires them at their time into an inbox (`find({ entity: 'inbox' })`); the Android app rings them with its own alarms. Details in `docs/worker/reminders.md`.
 
 `preference.set` is a standalone command (it cannot join a mixed batch, like `planning.set`): `{ kind: 'preference.set', key, value, expectedRevision }`. `key` is one of the preference keys (including the internal `last_session_at`, which stays accepted); `value` is validated against the key's allowed set. `expectedRevision` is the preference's sync revision, or `null` if it has never been set. The result holds one change, `{ entity: 'preference', id: key, before: { revision, value } | null, after: { revision, value } }`, with `after.revision` one past `before.revision`. The write is guarded in the same batch as the receipt and audit row, and lands in the sync feed through the existing triggers. The legacy command feed (`change_feed`) has no preference rows. It is the only way to set a preference over MCP (the `update_preference` tool was removed in phase D); `describe_commands({ family: 'preference' })` and loose-intent `preview_changes` support it.
 
@@ -36,7 +36,7 @@ These tools replace the older list/get reads and the by-hand revision bookkeepin
 
 **`describe_commands`** — `{ family: 'task' | 'project' | 'link' | 'planning' | 'duty' | 'reminder' | 'preference' }`. Returns that family's command schemas, one valid example envelope and the error codes to expect.
 
-**Loose intent for `preview_changes`.** Instead of a strict envelope, send `{ intent: true, contractVersion: 2, commands: [...] }` where each command is its strict form without `expectedRevision`, `expectedStructuralRevision`, creation IDs or `successor`. `commandId` (minted if omitted), `actor` (default `"llm"`) and `reason` are optional. A creation command may carry a `clientRef`; later commands refer to it as `"@clientRef"` in `id`, `from`, `to` and `project`. The server reads current state, mints IDs, fills every guard and previews the result. The response is the usual preview plus `pinnedEnvelope`: the strict envelope to pass to `apply_changes` unchanged. Patches to `*.content.set` and `task.legacy-schedule.set` merge into current values because those commands replace whole field groups. A completion gets a minted `successor` only when the task has a recurrence. If anything changes between preview and apply, `apply_changes` returns `revision_conflict` as for any stale guard. Retrying a lost apply with the same envelope replays the receipt. Strict envelopes are still accepted and return no `pinnedEnvelope`.
+**Loose intent for `preview_changes`.** Instead of a strict envelope, send `{ intent: true, contractVersion: 2, commands: [...] }` where each command is its strict form without `expectedRevision`, `expectedStructuralRevision`, creation IDs or `successor`. `commandId` (minted if omitted), `actor` (default `"llm"`) and `reason` are optional. A creation command may carry a `clientRef`; later commands refer to it as `"@clientRef"` in `id`, `from`, `to` and `project`. The server reads current state, mints IDs, fills every guard and previews the result. The response is the usual preview plus `pinnedEnvelope`: the strict envelope to pass to `apply_changes` unchanged. Patches to `*.content.set` and `task.due.set` merge into current values because those commands replace whole field groups. A completion always pins `successor: null`. If anything changes between preview and apply, `apply_changes` returns `revision_conflict` as for any stale guard. Retrying a lost apply with the same envelope replays the receipt. Strict envelopes are still accepted and return no `pinnedEnvelope`.
 
 ## Task CRUD
 
@@ -47,7 +47,7 @@ These tools replace the older list/get reads and the by-hand revision bookkeepin
 | `commandId` | `string` | A `c_…` ID. Retrying with the same ID and the same arguments returns the first call's response verbatim (same minted task ID, same `action_log_entry`) and writes nothing, even if the task has changed since. The same ID with different arguments returns `command_id_conflict`. Without it, every call is a new command. |
 | `expectedRevision` | `integer` | Not on `add_task`. Refuse with `revision_conflict` if the task is no longer at this revision (read it with `get_context`). A pinned revision is never retried. |
 
-Without `expectedRevision` a verb reads the current state itself. If another write lands between that read and the commit, it re-reads, rebuilds its commands (re-merging a partial `update_task` patch against the new values) and tries again, up to three attempts, before returning the conflict. IDs for tasks the call creates (`add_task`, a recurring `complete_task`'s successor) derive from the command ID, so two identical requests racing each other plan the same identities and the loser replays the winner.
+Without `expectedRevision` a verb reads the current state itself. The read, the planning and the commit run in one synchronous `WorkspaceDO` transaction, so no other write can land in between and there is no retry loop. IDs for tasks the call creates (`add_task`) derive from the command ID, so a retried request plans the same identity and replays the first result.
 
 The response and the action-log row are written in the same atomic batch as the change. A refused call writes neither. A call that changes nothing (`update_task` with only `status: "pending"` on a pending task, or an empty patch) still records its command ID and writes its action-log entry once. Refusals are structured tool errors with a code and a recovery hint, not bare JSON-RPC errors. Where these verbs differ from the old handlers is listed in [the parity matrix](plans/mcp-parity-matrix.md).
 
@@ -150,27 +150,6 @@ Put a non-deferred pending task front-of-mind for a bounded time window. Deferre
 
 ---
 
-## Display (MCP App Widgets)
-
-These tools return a `ui` field that Claude renders as an inline widget using the MCP Apps spec. The widget communicates back to Claude via postMessage JSON-RPC to perform mutations (complete, reopen).
-
-### `show_tasks`
-
-Render a task list widget inline in Claude. Checkboxes in the widget call `complete_task`, or `preview_changes` and `apply_changes` with `task.reopen`, without additional user prompting.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|---|---|---|---|
-| `task_ids` | `string[]` | one of | Tasks to display. |
-| `project_id` | `string` | one of | A project to display with its pending tasks. |
-
-Give exactly one of the two.
-
-**Returns:** for `task_ids`, `{ tasks: Task[], projects: Record<projectId, projectTitle> }`; for `project_id`, `{ project: Project, tasks: Task[] }`. Both carry MCP App widget metadata.
-
----
-
 ## Task Object Shape
 
 ```ts
@@ -196,7 +175,7 @@ Give exactly one of the two.
 
 ## Temporal foundation (v2)
 
-`get_capabilities`, `resolve_time`, and `preview_legacy_dates` are read-only
+`get_capabilities` and `resolve_time` are read-only
 structured tools. Their inputs/results match the [v2 REST foundation](api.md#v2-temporal-foundation).
 Resolve before creating time intent; inspect capability gates before assuming
 hierarchy, reminders, command replay or new sync is available. An omitted zone
@@ -208,19 +187,14 @@ an exclusive next-date boundary; elapsed and calendar offsets have distinct
 variants. Invalid input and temporal errors return `isError: true` plus
 `structuredContent.error` with code/path/recovery details.
 
-Legacy preview reports targets and ambiguity without writing. Follow
-`nextCursor` via `after`; pages explicitly do not promise snapshot consistency.
 See [temporal contracts](shared/temporal-foundation.md) for examples and limits.
 
 ## Atomic plan capacity
 
-On the D1 backend (`STORAGE_BACKEND="d1"`), the executor accepts at most 100
-generated SQL statements per logical plan, counting guards/logs/side effects.
-Oversized work returns structured `capacity_exceeded` diagnostics
-(`requiredStatements`, `limit`, `retryable: false`) without applying any part of
-the plan. On Durable Objects (`STORAGE_BACKEND="do"`), plans run in one
-synchronous SQLite transaction without a statement-count limit (`limits.atomicStatements: null`;
-receipts remain bounded at 10,000 change entries).
+Plans run in one synchronous SQLite transaction in `WorkspaceDO` without a
+statement-count limit (`limits.atomicStatements: null`). Receipts remain bounded
+at 10,000 change entries; beyond that a plan returns structured `capacity_exceeded`
+diagnostics without applying any part of it.
 
 ## Reliable planning settings (initial v2 command family)
 
@@ -293,11 +267,10 @@ return `invalid_transition` with `currentEntity`. See
 
 
 `task.complete` completes a pending task through the same protocol, with both
-entity and workspace structural revisions. Required `successor` is null for
-one-off tasks; legacy recurring tasks require an unused stable successor ID,
-optionally with a clientRef. Preview/apply return the completed image and,
-when recurring, a successor creation image together. Receipt replay returns
-both original images and creates no additional successor. See
+entity and workspace structural revisions. `successor` may be omitted and must
+be null: completion never creates a successor, including for an old task that
+still stores a `recurrence`. Preview/apply return the completed image; receipt
+replay returns the original image. See
 [reliable completion](shared/reliable-completion.md) for full inputs, preservation
 and compatibility boundaries.
 
@@ -306,8 +279,7 @@ and compatibility boundaries.
 required `project` is null to detach or `{id,expectedRevision}` to assign.
 `task.type.set` replaces action/plan. `task.due.set` replaces the target with required
 `values: {dueDate,dueAllDay}`, with explicit classification and no hard-deadline meaning; it never
-touches recurrence (repeating work is a duty, `duty.create`). `task.legacy-schedule.set` still exists
-for old records and also carries `recurrence`, but new work should not use it.
+touches recurrence (repeating work is a duty, `duty.create`).
 `task.dates.set` replaces `values: {availableFrom, deadline}`, each a point
 (`{kind:'date',date,timezone}` or `{kind:'instant',at,timezone}`) or null. A
 date deadline allows completion throughout that local day, a timed one until the
@@ -336,10 +308,8 @@ atomic apply and exact replay. See
 `task.delete` / `project.delete` require numeric entity and structural revisions.
 Task deletion includes incident-link tombstones; project deletion includes every
 detached member task while preserving context/state/links. Duty ownership blocks
-project deletion. On D1 (`STORAGE_BACKEND="d1"`), oversized atomic effects return versioned
-`capacity_exceeded` with exact `requiredStatements` and `limit: 100`; on
-Durable Objects (`STORAGE_BACKEND="do"`), deletes are uncapped (up to the
-10,000-entry receipt schema limit); no split writes occur. See
+project deletion. Deletes are uncapped (up to the 10,000-entry receipt schema
+limit); no split writes occur. See
 [reliable deletion](shared/reliable-deletion.md) for capacity, replay and conflicts.
 
 
@@ -347,9 +317,9 @@ Mixed `preview_changes`/`apply_changes` accept 2–100 supported non-lifecycle
 commands, including completion/deletion, with an envelope `expectedStructuralRevision`. Graph commands share
 that base revision; create referenced entities earlier. Several commands may write one task or project; they compose into one net change (see the bounded-batches note). Results add `batch: true` and all scoped refs. Final dependency graphs
 are validated atomically, allowing edge replacement in either add/remove order.
-On D1, the complete generated SQL must fit 100 statements (uncapped on Durable Objects); settings remain standalone.
+Settings remain standalone.
 New mixed results include `changeGroups`, one image count per command, covering
-every successor/cascade/detachment image and enforcing each standalone contract, or `commandChanges` when commands were composed. See [bounded mixed batches](shared/reliable-batches.md).
+every cascade/detachment image and enforcing each standalone contract, or `commandChanges` when commands were composed. See [bounded mixed batches](shared/reliable-batches.md).
 
 ### `get_workspace_snapshot`
 
@@ -386,8 +356,6 @@ Accepts `{contractVersion:2, mode, expectedCursor, document}` and replaces the
 whole workspace from a version 2 export. Always run `mode:"preflight"` first (no
 writes), then repeat identical input with `mode:"apply"`. Apply is one atomic batch
 guarded by `expectedCursor`, advances the sync epoch so clients must re-bootstrap,
-and fails with `restore_cursor_conflict` (409) or `capacity_exceeded` (413, on D1
-`STORAGE_BACKEND="d1"` when exceeding 100 SQL statements; uncapped on Durable
-Objects `STORAGE_BACKEND="do"`) without changing data. Incoming `command_audit`
+and fails with `restore_cursor_conflict` (409) without changing data. Incoming `command_audit`
 is validated but not restored. Destructive; see
 [workspace portability](shared/workspace-portability.md#restoring-a-version-2-export).

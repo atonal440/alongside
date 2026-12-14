@@ -206,9 +206,9 @@ Typing in the search bar (Today) or the filter box (All tasks) and pressing Ente
 (`pwa/src/quickadd/capture.ts`):
 
 1. The task is queued **as typed**, at once, exactly like before, so capture is instant and survives a reload or going offline.
-2. `parseQuickAdd` (`pwa/src/quickadd/parse.ts`) reads the date and time out of the text with the Android app's parser,
-   written once in Kotlin (`quickadd/`, plan in `docs/plans/shared-quickadd-parser.md`) and compiled to JavaScript. It
-   loads on first use as its own 46 KB (gzip) chunk, resolved at the `quickadd-kotlin` alias (`pwa/quickadd-alias.ts`).
+2. `parse` (`shared/quickadd/parser.ts`) reads the date and time out of the text. It is plain TypeScript, synchronous
+   and bundled with the app; the Android app's Kotlin `QuickAddParser` runs the same spec table
+   (`shared/quickadd/quickadd-parse-cases.json`), so both clients read a phrase the same way.
 3. What the parser left over goes to `POST /api/v2/quick-add/interpret` ([worker doc](worker/quick-add.md); Gemma 4 on
    Workers AI), which returns a title, notes and task type. It has a 3 second budget; any failure keeps the parser's reading.
 4. The result is applied to the new task as an ordinary edit (title, notes, type, due date), except for any field you changed meanwhile (those stay yours) or
@@ -217,6 +217,5 @@ Typing in the search bar (Today) or the filter box (All tasks) and pressing Ente
 Text with "every ..." is not turned into a repeat yet (that needs the Routines screen, `docs/plans/pwa-duties-screen.md`);
 the task keeps its full text and a toast says so. With the parser unavailable or the model off, the typed text stays the title.
 
-Build and tests: `npm run build:quickadd` (JDK 17+) compiles the parser. Without it the PWA still runs (the alias points at a
-stub, capture keeps typed text) and the parser tests skip; CI, `npm run verify` and the deploy set `REQUIRE_QUICKADD=1` so a
-missing build fails instead of shipping the stub. The deploy workflow installs a JDK for this.
+Tests: `pwa/test/shared/quickaddParser.test.ts` runs the shared spec table against the TypeScript parser; the Android
+unit tests run it against the Kotlin one. Change both parsers together and add a case for every phrasing you fix.

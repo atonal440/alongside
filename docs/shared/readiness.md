@@ -1,6 +1,6 @@
 # shared/readiness.ts
 
-Shared predicate and scoring functions for task readiness. Used by the worker (in JS post-processing where SQL isn't convenient) and by the PWA (sidebar badge, suggest queue, status filter chips, readiness score bars). The worker also has a paired SQL fragment in `worker/src/db.ts` (`notDeferredCondition`) that mirrors `isDeferred` for D1 queries.
+Shared predicate and scoring functions for task readiness. Used by the worker (`worker/src/reads.ts` sorts and filters with them) and by the PWA (sidebar badge, suggest queue, status filter chips, readiness score bars).
 
 A task is **ready** when it is pending, not deferred, already available (its own `available_from`, and every ancestor's, has opened), not blocked by an unfinished task (its own prerequisites and those of any ancestor), and has no finished ancestor.
 
@@ -45,7 +45,6 @@ The target and the hard deadline do not add: the larger of the two bumps applies
 ## See Also
 
 - [[schema]] — `Task` and `TaskLink` types consumed by these functions
-- [[db|worker/db.ts]] — `notDeferredCondition` SQL fragment that mirrors `isDeferred`; imports `isFocused` and `readinessScore`
 - [[design|pwa/src/utils/design.ts]] — re-exports `readinessScore` with a backward-compatible signature; imports `isFocused` and `hasActiveBlocker`
 - [[suggestQueue]] — imports `isReady` and `readinessScore` directly for queue ordering
 - [[taskFlow]] — `design.readinessScore` populates the `readiness` field on `TaskFlow` objects

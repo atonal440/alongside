@@ -22,7 +22,6 @@ feature gates, and legacy compatibility.
 | `GET /api/v2/capabilities` | Optional `timezone` query | Server time, interpreted zone/source, setup requirement, implemented features/limits and delivery configuration |
 | `POST /api/v2/resolve-time` | Tagged structured input below | UTC minute `at`, interpreted zone/source, server time, inclusive/exclusive comparison |
 | `POST /api/v2/quick-add/interpret` | `{ "rest": "..." }`: quick-add text with dates, times and repeats already cut out (max 500 chars) | `{ title, notes, task_type, model, millis }`; see [quick-add interpretation](worker/quick-add.md) |
-| `POST /api/v2/legacy-dates/preview` | Optional `timezone`, `after` task ID, `limit` (1–500, default 100) | Dry-run target candidates preserving originals/provenance, unresolved rows and next cursor |
 
 Resolve examples:
 
@@ -139,35 +138,9 @@ recoveryHint, ...}}`. Validation errors may also include `details`, an array of 
 
 ---
 
-## UI Routes
-
-These routes serve the embedded iframe widget. Auth uses URL-embedded HMAC signatures (`?t=<timestamp>&sig=<hmac>`) rather than bearer tokens, so the iframe can be embedded without exposing credentials.
-
-### `GET /ui/active`
-
-Returns an HTML page showing the current active tasks. Dark-themed, auto-refreshes via polling every 10 seconds.
-
-### `GET /ui/tasks`
-
-JSON polling endpoint used by the iframe. Returns active tasks.
-
-**Response:** `Task[]`
-
-### `POST /ui/complete/:id`
-
-Complete a task from within the iframe widget.
-
-**Response:** `{ completed: Task, next?: Task }`
-
 ## Atomic capacity errors
 
-When running on the legacy D1 backend (`STORAGE_BACKEND="d1"`), mutation plans (`POST /api/v2/changes`, `POST /api/v2/changes/preview`, `POST /api/v2/restore`) are bounded at **100 generated SQL statements**, including guards, logs, and wipe effects (`limits.atomicStatements: 100`). An oversized plan returns HTTP 413 before any write:
-
-```json
-{"contractVersion":2,"error":{"code":"capacity_exceeded","path":["document"],"message":"Atomic restore requires 101 SQL statements; the limit is 100.","retryable":false,"requiredStatements":101,"limit":100,"recoveryHint":"Reduce the atomic scope; replacement imports cannot be split into independent wipes."}}
-```
-
-When running on Durable Objects (`STORAGE_BACKEND="do"`), plans execute inside a single synchronous SQLite transaction without a statement-count ceiling, and `GET /api/v2/capabilities` / `POST /api/v2/restore` report `limit: null` (`limits.atomicStatements: null`). Receipt/change arrays are still capped at 10,000 change entries (`capacity_exceeded` 413 if exceeded).
+Plans execute inside a single synchronous SQLite transaction in `WorkspaceDO` without a statement-count ceiling, and `GET /api/v2/capabilities` / `POST /api/v2/restore` report `limit: null` (`limits.atomicStatements: null`). Receipt/change arrays are still capped at 10,000 change entries (`capacity_exceeded` 413 if exceeded).
 
 ## V2 planning settings and reliable commands
 
@@ -201,12 +174,11 @@ validation and atomic capacity. Supported families:
 - `task.focus.set`, `task.defer.set`, `task.reopen`, `project.archive` or
   `project.reopen` for existing state transitions;
   see [guarded state](shared/reliable-state.md) for required fields and effects.
-- `task.complete` with required structural revision and `successor` (null for
-  one-off tasks, a stable ID for legacy recurrence); see
+- `task.complete` with required structural revision; `successor` may be omitted and
+  must be null (completion never creates a successor); see
   [reliable completion](shared/reliable-completion.md).
 - `task.project.set`, `task.type.set` and `task.due.set` for
-  membership, task type and the due-date target (`task.legacy-schedule.set` remains for old
-  records that also carry a recurrence); see
+  membership, task type and the due-date target; see
   [guarded task fields](shared/reliable-task-fields.md). Membership requires
   a structural revision and selected-project revision. Due-date values
   explicitly include classification; they never create a hard deadline.
@@ -342,42 +314,21 @@ strict row/reference validation.
 expectedCursor:{epoch,sequence}, document}` with a version 2 export as `document`.
 Preflight validates and reports counts without writing; apply atomically replaces all
 user data, advances the sync epoch and returns `resultingCursor`. A cursor that no
-longer matches returns 409 `restore_cursor_conflict`; on D1 (`STORAGE_BACKEND="d1"`),
-a document needing more than 100 SQL statements returns 413 `capacity_exceeded` (on DO
-`STORAGE_BACKEND="do"`, `limit` is `null` and restores are uncapped); semantic problems
-return 400. Destructive: see
+longer matches returns 409 `restore_cursor_conflict`; restores are uncapped (`limit` is
+`null`); semantic problems return 400. Destructive: see
 [workspace portability](shared/workspace-portability.md#restoring-a-version-2-export).
 
 ---
 
-## Web Push (reminder notifications)
-
-Durable Object backend only; details in [reminders](worker/reminders.md#web-push-stage-3-workerworkspacepushdeliveryts-workersrcpushts).
-
-- `GET /api/v2/push/config` → `{ enabled, publicKey }` (the VAPID public key the browser subscribes with).
-- `GET /api/v2/push/subscriptions` → `{ subscriptions }`, without their keys.
-- `POST /api/v2/push/subscriptions` `{ subscription: { endpoint, keys: { p256dh, auth } }, label? }` enrolls a browser (HTTPS endpoint only).
-- `DELETE /api/v2/push/subscriptions` `{ endpoint }` turns one off.
-- `POST /api/v2/push/status` `{ endpoint }` → `{ enrolled, disabled_reason }`.
-- `POST /api/v2/push/test` `{ endpoint }` → `{ result: 'sent' | 'gone' | 'failed', status }`.
-- `POST /api/v2/push/actions` `{ firingId, action: 'done' | 'snooze', token }` is the notification
-  buttons' route. It takes no bearer token: the per-notification `token` from the push allows
-  only these two actions on that firing.
+## Reminder alarms (Android)
 
 - `GET /api/v2/reminders/upcoming?hours=168` → `{ generatedAt, items }`: firings due within the horizon (and due ones not yet expired that notify), for the Android app's alarms.
 - `POST /api/v2/reminders/actions` `{ reminderId, dueAt, action: 'done' | 'snooze' }`: the Android notification buttons. Answers `{ result, reason?, next? }`; after a snooze, `next` is the snoozed firing in the upcoming-list shape.
 
-These routes need the owner `AUTH_TOKEN` (except `push/actions`) and are not behind the client write gate.
+These routes need the owner `AUTH_TOKEN` and are not behind the client write gate.
 
-## Admin Migration & Maintenance Freeze
-
-### `POST /api/admin/migrate-d1-to-do`
-
-Owner-only endpoint (`Authorization: Bearer {AUTH_TOKEN}`, bypassing `MAINTENANCE_READ_ONLY` and browser client gates; missing, invalid, or non-owner tokens are rejected at auth with `401` `{"error":"Unauthorized"}`). Accepts an optional strict JSON body `{ dryRun?: boolean, workspaceKey?: string }` (default `{ dryRun: false, workspaceKey: "owner:default" }`; any other `workspaceKey` returns `400` because requests only read the default workspace; unknown keys or malformed JSON return `400`, non-POST methods return `405`, using `{ ok: false, error: { code, message, ... } }`).
-
-- **Dry-run (`dryRun: true`):** Batches a read snapshot of all 16 workspace tables from D1, checks for mid-dump sync-cursor changes (`409` `d1_changed_during_dump`), and returns `200` with `{ ok: true, dryRun: true, workspaceKey, source: { tableCounts, snapshotChecksum, cursor: { epoch, sequence, retentionFloor } } }`.
-- **Live apply (`dryRun: false`):** Refuses with `409` unless `STORAGE_BACKEND !== "do"` (`already_on_do`) and `MAINTENANCE_READ_ONLY === "true"` (`maintenance_mode_required`), and rejects mid-dump writes with `409` `d1_changed_during_dump`. Copies raw rows, tombstones, `command_receipts`, `command_audit`, `sqlite_sequence`, and sync cursors atomically into `WorkspaceDO`, verifies 16-table row counts + `{ epoch, sequence, retentionFloor }` cursor + `sqlite_sequence` bounds + canonical SHA-256 `snapshotChecksum` (`500` `verification_mismatch` or `migration_failed` on failure), and returns `200` with `{ ok: true, dryRun: false, verified: true, workspaceKey, source, target }`.
+## Maintenance Freeze
 
 ### Maintenance freeze (`MAINTENANCE_READ_ONLY="true"`)
 
-When `MAINTENANCE_READ_ONLY` is `"true"`, mutating REST/UI routes (`POST /api/v2/changes`, `POST /api/v2/restore` including `mode: "preflight"`, `POST /ui/complete/:id`) return HTTP `503` with `Retry-After: 5` and top-level `{ contractVersion: 2, error: { code: "maintenance_read_only", path: [], message, retryable: true, recoveryHint } }`. Mutating MCP tools (`apply_changes`, `restore_workspace`, `add_task`, `complete_task`, `defer_task`, `update_task`, `focus_task`) return HTTP `503` with `Retry-After: 5` and a JSON-RPC 2.0 `result: { isError: true, content: [...], structuredContent: { contractVersion: 2, error: { code: "maintenance_read_only", ... } } }` payload. Read paths (`GET /api/v2/capabilities`, `GET /api/v2/sync/snapshot`, `POST /api/v2/sync/delta`, read-only MCP tools `find`/`show_tasks`/`get_workspace_snapshot`) stay available and skip lazy duty materialization so sync cursors remain frozen during migration; cron duty materialization and DO alarms are likewise skipped while OAuth cleanup still runs.
+When `MAINTENANCE_READ_ONLY` is `"true"`, mutating REST routes (`POST /api/v2/changes`, `POST /api/v2/restore` including `mode: "preflight"`) return HTTP `503` with `Retry-After: 5` and top-level `{ contractVersion: 2, error: { code: "maintenance_read_only", path: [], message, retryable: true, recoveryHint } }`. Mutating MCP tools (`apply_changes`, `restore_workspace`, `add_task`, `complete_task`, `defer_task`, `update_task`, `focus_task`) return HTTP `503` with `Retry-After: 5` and a JSON-RPC 2.0 `result: { isError: true, content: [...], structuredContent: { contractVersion: 2, error: { code: "maintenance_read_only", ... } } }` payload. Read paths (`GET /api/v2/capabilities`, `GET /api/v2/sync/snapshot`, `POST /api/v2/sync/delta`, read-only MCP tools `find`/`get_context`/`get_workspace_snapshot`) stay available and skip lazy duty materialization so sync cursors remain frozen; `POST /api/v2/reminders/actions` returns 503 `maintenance_read_only` as well. Cron housekeeping (duty materialization, reminder dispatch, retention pruning including expired OAuth rows) and DO alarms are likewise skipped.

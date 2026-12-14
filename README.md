@@ -1,6 +1,6 @@
 # Alongside
 
-A lightweight task manager built around conversational workflow. Tasks live in a Cloudflare Worker backed by D1, exposed through MCP tools for assistant clients and through a REST API for an offline-first PWA.
+A lightweight task manager built around conversational workflow. Tasks live in a Cloudflare Worker backed by a SQLite Durable Object, exposed through MCP tools for assistant clients and through a REST API for an offline-first PWA.
 
 ## Features
 
@@ -29,13 +29,10 @@ Assistant client / MCP        PWA / browser, Android app
         src/index.ts  routing/auth/CORS
         src/oauth.ts  OAuth 2.1 + PKCE
         src/mcp.ts    MCP tools
-        src/api.ts    REST API
-        src/db.ts     D1 operations
-        src/ui.ts     iframe widget
-        src/app-ui.ts MCP App widgets
+        src/commands.ts REST API
                       |
                       v
-                    D1 DB
+          WorkspaceDO (SQLite Durable Object)
 ```
 
 ## Quick Start
@@ -57,7 +54,6 @@ Use Node.js 22 or newer for local installs and Cloudflare tooling.
 ```sh
 cd worker
 npm install
-npm run db:init
 npm run dev
 ```
 
@@ -92,17 +88,15 @@ Reload the PWA after setting those keys.
 
 ```text
 shared/
-  schema.ts        Drizzle ORM table definitions
+  schema.ts        Canonical row types
   types.ts         Shared row and input types
+  quickadd/        Quick-add parser and its spec table
 
 worker/
   src/index.ts     Entry point: routing, auth, CORS dispatch
   src/mcp.ts       MCP protocol handler and tools
-  src/api.ts       REST endpoints for the PWA
-  src/db.ts        D1 operations, recurrence, readiness scoring
-  src/ui.ts        Iframe widget served at /ui/active
-  src/app-ui.ts    MCP App widgets
-  schema.sql       Reference/local D1 schema
+  src/commands.ts  v2 REST endpoints for the PWA and Android app
+  src/workspace/   WorkspaceDO: SQLite migrations, planner, sync, reminders, OAuth storage
   wrangler.toml    Cloudflare Worker config
 
 pwa/
@@ -130,9 +124,9 @@ docs/              Per-file and architecture docs
 | Where | Command | What it does |
 |---|---|---|
 | `worker/` | `npm run dev` | Start local worker on port 8787 |
-| `worker/` | `npm run db:init` | Apply `schema.sql` to the local D1 database |
-| `worker/` | `npm run db:generate` | Generate a Drizzle migration from schema diff |
 | `worker/` | `npm run typecheck` | Type-check the worker |
+| `worker/` | `npm run test` | Unit tests (node:sqlite) |
+| `worker/` | `npm run test:workers` | Durable Object tests in workerd |
 | `worker/` | `wrangler deploy --dry-run` | Bundle-check worker without publishing |
 | `worker/` | `npm run deploy` | Deploy worker to Cloudflare |
 | `pwa/` | `npm run dev` | Start Vite dev server |
@@ -152,12 +146,6 @@ curl -X POST http://127.0.0.1:8787/mcp \
   -H "Authorization: Bearer dev-token-change-me" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-Widget route:
-
-```text
-http://127.0.0.1:8787/ui/active
 ```
 
 ## Agent Notes
