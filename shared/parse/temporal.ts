@@ -10,7 +10,6 @@ export type PositiveMinutes = Brand<number, 'PositiveMinutes'>;
 export type SignedMinutes = Brand<number, 'SignedMinutes'>;
 export type SignedDays = Brand<number, 'SignedDays'>;
 export type Revision = Brand<number, 'Revision'>;
-export type SortKey = Brand<string, 'SortKey'>;
 
 // Avoid Date.UTC's 1900 adjustment for years 00–99 and host-local constructors.
 export function calendarDateUtc(value: string): Date {
@@ -26,7 +25,6 @@ export function isLocalDate(value: string): boolean {
 }
 
 function isSupportedInstant(value: string, event = false): boolean {
-  // The existing validator intentionally restricts legacy ISO dates to >=100.
   // Validate the new contract independently so all four-digit AD years work.
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match || !isLocalDate(match[1] ?? '') || (event && (match[5]?.length ?? 0) > 4)) return false;
@@ -45,9 +43,6 @@ export const PositiveMinutesSchema = v.pipe(v.number(), v.safeInteger(), v.minVa
 export const SignedMinutesSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(-525_600), v.maxValue(525_600), v.transform(value => value as SignedMinutes));
 export const SignedDaysSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(-3_660), v.maxValue(3_660), v.transform(value => value as SignedDays));
 export const RevisionSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.transform(value => value as Revision));
-// ASCII lexical fractional keys. Equal keys are ordered by entity ID. Rebalance
-// and between-key generation belong to the hierarchy slice; no numeric casts.
-export const SortKeySchema = v.pipe(v.string(), v.regex(/^[0-9A-Za-z]{1,64}$/), v.transform(value => value as SortKey));
 
 export const parseLocalDate = (input: unknown) => parseSchema(LocalDateSchema, input);
 export const parseLocalTime = (input: unknown) => parseSchema(LocalTimeSchema, input);
@@ -57,4 +52,3 @@ export const parsePositiveMinutes = (input: unknown) => parseSchema(PositiveMinu
 export const parseSignedMinutes = (input: unknown) => parseSchema(SignedMinutesSchema, input);
 export const parseSignedDays = (input: unknown) => parseSchema(SignedDaysSchema, input);
 export const parseRevision = (input: unknown) => parseSchema(RevisionSchema, input);
-export const parseSortKey = (input: unknown) => parseSchema(SortKeySchema, input);

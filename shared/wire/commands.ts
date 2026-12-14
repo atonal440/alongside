@@ -1,13 +1,15 @@
 import * as v from 'valibot';
-import { PREFERENCE_KEYS, DutyIdSchema, ReminderIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RruleSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, boundedStringSchema, nonEmptyStringSchema, parseSchema, parseIsoDate, parseRrule, nextOccurrence } from '../parse';
+import { PREFERENCE_KEYS, DutyIdSchema, ReminderIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
 import { TemporalPointSchema } from '../temporal';
 import { PlanningSettingsSchema } from './planning';
-import { DutyRowSchema, ProjectRowSchema, REMINDER_NOTES_MAX, REMINDER_TITLE_MAX, ReminderRowSchema, TaskRowSchema, TaskLinkRowSchema } from './rows';
+import {
+  DUTY_CATCH_UP, DUTY_STATUSES, DutyRowSchema, ProjectRowSchema,
+  REMINDER_NOTES_MAX, REMINDER_TITLE_MAX, ReminderRowSchema,
+  TASK_KICKOFF_MAX, TASK_NOTES_MAX, TASK_SESSION_LOG_MAX, TASK_TITLE_MAX,
+  TaskRowSchema, TaskLinkRowSchema,
+} from './rows';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, ReminderTriggerSchema } from '../reminders';
 
-// Standalone and bounded mixed families share replay receipts. Offline command
-// storage joins this protocol in subsequent Slice 2 steps.
-/** Commands per envelope. The real ceiling is the 100-statement atomic plan, checked at plan time. */
 export const MAX_BATCH_COMMANDS = 100;
 export const PlanningValuesSchema = v.pipe(v.strictObject({
   timezone: PlanningSettingsSchema.entries.timezone,
@@ -21,7 +23,7 @@ export type PlanningValues = v.InferOutput<typeof PlanningValuesSchema>;
 export const ClientRefSchema = v.pipe(v.string(), v.regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
   v.check(value => !['constructor', 'prototype', '__proto__'].includes(value), 'Client reference uses a reserved object key.'));
 export const ProjectCreateValuesSchema = v.strictObject({
-  title: nonEmptyStringSchema(200), notes: v.nullable(boundedStringSchema(10_000)), kickoffNote: v.nullable(boundedStringSchema(2_000)),
+  title: nonEmptyStringSchema(TASK_TITLE_MAX), notes: v.nullable(boundedStringSchema(TASK_NOTES_MAX)), kickoffNote: v.nullable(boundedStringSchema(TASK_KICKOFF_MAX)),
 });
 export const TaskCreateValuesSchema = v.strictObject({
   ...ProjectCreateValuesSchema.entries, taskType: TaskTypeSchema,
@@ -31,7 +33,7 @@ export const TaskCreateValuesSchema = v.strictObject({
 export const DutyScheduleSchema = v.strictObject({ rrule: SeriesRruleSchema, dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema) });
 /** The template every occurrence copies, plus how a long absence is caught up. */
 export const DutyContentValuesSchema = v.strictObject({
-  ...TaskCreateValuesSchema.entries, catchUp: v.picklist(['next', 'all']),
+  ...TaskCreateValuesSchema.entries, catchUp: v.picklist(DUTY_CATCH_UP),
 });
 export const PlanningCommandSchema = v.strictObject({
   kind: v.literal('planning.set'), expectedRevision: v.nullable(RevisionSchema), values: PlanningValuesSchema,
@@ -58,9 +60,9 @@ export const DutyContentCommandSchema = v.strictObject({
   kind: v.literal('duty.content.set'), id: DutyIdSchema, expectedRevision: RevisionSchema, values: DutyContentValuesSchema,
 });
 export const DutyStatusCommandSchema = v.strictObject({
-  kind: v.literal('duty.status.set'), id: DutyIdSchema, expectedRevision: RevisionSchema, status: v.picklist(['active', 'paused', 'ended']),
+  kind: v.literal('duty.status.set'), id: DutyIdSchema, expectedRevision: RevisionSchema, status: v.picklist(DUTY_STATUSES),
 });
-/** A reminder's text. A null title shows the task's title (an older reminder without a task needs one). */
+/** A reminder's text. A null title shows the task's title. */
 export const ReminderContentValuesSchema = v.strictObject({
   title: v.nullable(nonEmptyStringSchema(REMINDER_TITLE_MAX)), notes: v.nullable(boundedStringSchema(REMINDER_NOTES_MAX)),
 });
@@ -95,11 +97,8 @@ export const ProjectContentCommandSchema = v.strictObject({
 });
 export const TaskContentCommandSchema = v.strictObject({
   kind: v.literal('task.content.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
-  values: v.strictObject({ ...ProjectCreateValuesSchema.entries, sessionLog: v.nullable(boundedStringSchema(10_000)) }),
+  values: v.strictObject({ ...ProjectCreateValuesSchema.entries, sessionLog: v.nullable(boundedStringSchema(TASK_SESSION_LOG_MAX)) }),
 });
-// These transitions still store in the legacy task row codec, whose supported
-// UTC years start at 0100. Keep the accepted command range aligned until those
-// columns migrate to the complete temporal contract.
 export const TaskSchedulingInstantSchema = v.pipe(MinuteInstantSchema,
   v.check(value => Number(value.slice(0, 4)) >= 100, 'Task scheduling instants require normalized UTC years 0100–9999.'));
 export const DeferValuesSchema = v.variant('kind', [
@@ -120,7 +119,7 @@ export const ProjectReopenCommandSchema = v.strictObject({ kind: v.literal('proj
 export const TaskCompleteCommandSchema = v.strictObject({
   kind: v.literal('task.complete'), id: TaskIdSchema, expectedRevision: RevisionSchema,
   expectedStructuralRevision: RevisionSchema,
-  successor: v.nullable(v.strictObject({ id: TaskIdSchema, clientRef: v.optional(ClientRefSchema) })),
+  successor: v.optional(v.null(), null),
 });
 export const TaskProjectCommandSchema = v.strictObject({
   kind: v.literal('task.project.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
@@ -136,18 +135,11 @@ export const TaskParentCommandSchema = v.strictObject({
 export const TaskTypeCommandSchema = v.strictObject({
   kind: v.literal('task.type.set'), id: TaskIdSchema, expectedRevision: RevisionSchema, taskType: TaskTypeSchema,
 });
-const LegacyDueInstantSchema = v.pipe(DueDateTimeSchema,
-  v.check(value => Number(value.slice(0, 4)) >= 100, 'Legacy task dates require normalized UTC years 0100–9999.'));
-export const LegacyScheduleValuesSchema = v.pipe(v.strictObject({
-  dueDate: v.nullable(LegacyDueInstantSchema), dueAllDay: v.nullable(v.boolean()), recurrence: v.nullable(RruleSchema),
-}), v.check(value => value.dueDate !== null || (value.dueAllDay === null && value.recurrence === null), 'Clearing dueDate requires dueAllDay and recurrence to be null.'),
-v.check(value => value.recurrence === null || value.dueAllDay !== false, 'Legacy recurrence requires an all-day or legacy-ambiguous due date.'));
-export const TaskLegacyScheduleCommandSchema = v.strictObject({
-  kind: v.literal('task.legacy-schedule.set'), id: TaskIdSchema, expectedRevision: RevisionSchema, values: LegacyScheduleValuesSchema,
-});
-/** The soft target only: due_date and due_all_day. It never touches recurrence (repeating work is a duty). Clearing the date needs dueAllDay null. */
+const TaskDueInstantSchema = v.pipe(DueDateTimeSchema,
+  v.check(value => Number(value.slice(0, 4)) >= 100, 'Task due dates require normalized UTC years 0100–9999.'));
+/** The soft target only: due_date and due_all_day. Clearing the date needs dueAllDay null. */
 export const TaskDueValuesSchema = v.pipe(v.strictObject({
-  dueDate: v.nullable(LegacyDueInstantSchema), dueAllDay: v.nullable(v.boolean()),
+  dueDate: v.nullable(TaskDueInstantSchema), dueAllDay: v.nullable(v.boolean()),
 }), v.check(value => value.dueDate !== null || value.dueAllDay === null, 'Clearing dueDate requires dueAllDay to be null.'));
 export const TaskDueCommandSchema = v.strictObject({
   kind: v.literal('task.due.set'), id: TaskIdSchema, expectedRevision: RevisionSchema, values: TaskDueValuesSchema,
@@ -170,11 +162,11 @@ export const CommandEnvelopeSchema = v.pipe(v.strictObject({
   actor: v.picklist(['user', 'llm', 'import']),
   reason: v.optional(v.pipe(v.string(), v.maxLength(1_000))),
   expectedStructuralRevision: v.optional(RevisionSchema),
-  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskLegacyScheduleCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
+  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
 }), v.check(value => value.commands.length === 1 ? value.expectedStructuralRevision === undefined
   : value.expectedStructuralRevision !== undefined && value.commands.every(command => command.kind !== 'planning.set' && command.kind !== 'preference.set' && !command.kind.startsWith('duty.') && !command.kind.startsWith('reminder.')),
 'Mixed batches require an envelope structural revision; settings, duties and reminders remain standalone.'),
-v.check(value => { const refs=value.commands.flatMap(command => 'clientRef' in command && command.clientRef !== undefined ? [command.clientRef] : command.kind === 'task.complete' && command.successor?.clientRef !== undefined ? [command.successor.clientRef] : []); return new Set(refs).size === refs.length; }, 'Client references must be unique within a batch.'));
+v.check(value => { const refs = value.commands.flatMap(command => 'clientRef' in command && command.clientRef !== undefined ? [command.clientRef] : []); return new Set(refs).size === refs.length; }, 'Client references must be unique within a batch.'));
 export type CommandEnvelope = v.InferOutput<typeof CommandEnvelopeSchema>;
 export const parseCommandEnvelope = (input: unknown) => parseSchema(CommandEnvelopeSchema, input);
 export const PayloadHashSchema = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
@@ -186,14 +178,6 @@ export const PreferenceDiffSchema = v.strictObject({
   entity: v.literal('preference'), id: v.picklist(PREFERENCE_KEYS),
   before: v.nullable(v.strictObject({ revision: RevisionSchema, value: v.string() })),
   after: v.strictObject({ revision: RevisionSchema, value: v.string() }),
-});
-export const ProjectCreateDiffSchema = v.strictObject({
-  entity: v.literal('project'), id: ProjectIdSchema, before: v.null(),
-  after: v.strictObject({ revision: RevisionSchema, row: ProjectRowSchema }),
-});
-export const TaskCreateDiffSchema = v.strictObject({
-  entity: v.literal('task'), id: TaskIdSchema, before: v.null(),
-  after: v.strictObject({ revision: RevisionSchema, row: TaskRowSchema }),
 });
 export const ProjectChangeDiffSchema = v.strictObject({
   entity: v.literal('project'), id: ProjectIdSchema,
@@ -223,33 +207,14 @@ export const LinkChangeDiffSchema = v.strictObject({
 export const ChangeDiffSchema = v.variant('entity', [PlanningDiffSchema, PreferenceDiffSchema, ProjectChangeDiffSchema, TaskChangeDiffSchema, DutyChangeDiffSchema, ReminderChangeDiffSchema, LinkChangeDiffSchema]);
 type ChangeDiff = v.InferOutput<typeof ChangeDiffSchema>;
 
-// Group boundaries identify standalone completion effects. Check the entire
-// transition, including inherited successor fields, before accepting a receipt
-// as canonical state. The date-only recurrence helper is shared with the planner.
 function validCompletion(changes: ChangeDiff[], serverNow: string): boolean {
-  const [root, successor] = changes;
+  if (changes.length !== 1) return false;
+  const [root] = changes;
   if (root?.entity !== 'task' || root.before?.row.status !== 'pending' || !('row' in root.after)) return false;
   const before = root.before.row;
   const completed = { ...before, status: 'done', defer_kind: 'none', defer_until: null, focused_until: null, updated_at: serverNow };
   const completedRow = root.after.row;
-  if (!Object.entries(completed).every(([field, stored]) => completedRow[field as keyof typeof completed] === stored)) return false;
-  if (before.recurrence === null) return changes.length === 1;
-  if (changes.length !== 2 || successor?.entity !== 'task' || successor.before !== null || !('row' in successor.after)
-    || before.due_date === null || before.due_all_day === false) return false;
-  const rule = parseRrule(before.recurrence);
-  const anchor = parseIsoDate(before.due_date.slice(0, 10));
-  if (!rule.ok || !anchor.ok) return false;
-  try {
-    const expected = { ...before, id: successor.id, status: 'pending',
-      due_date: `${nextOccurrence(rule.value.parts, anchor.value)}T12:00:00Z`, due_all_day: true,
-      created_at: serverNow, updated_at: serverNow, defer_kind: 'none', defer_until: null, focused_until: null,
-      kickoff_note: before.session_log ?? before.kickoff_note, session_log: null, duty_id: null, occurrence_at: null,
-      available_from: null, deadline: null, parent_id: null, position: null };
-    const after = successor.after.row;
-    return Object.entries(expected).every(([field, stored]) => after[field as keyof typeof after] === stored);
-  } catch {
-    return false;
-  }
+  return Object.entries(completed).every(([field, stored]) => completedRow[field as keyof typeof completed] === stored);
 }
 function validDiffIdentity(value: { serverNow: string; batch?: true | undefined; changeGroups?: number[] | undefined; commandChanges?: number[][] | undefined; changes: v.InferOutput<typeof ChangeDiffSchema>[]; refs: Record<string, string> }): boolean {
   if (value.changes.length === 0) return false;

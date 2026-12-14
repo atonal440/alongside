@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { parseCommandId, parseEventInstant, parseLocalDate, parseLocalTime, parseMinuteInstant, parsePositiveMinutes, parseRevision, parseSignedDays, parseSortKey, parseTimezone } from '@shared/parse';
+import { parseCommandId, parseEventInstant, parseLocalDate, parseLocalTime, parseMinuteInstant, parsePositiveMinutes, parseRevision, parseSignedDays, parseTimezone } from '@shared/parse';
 import { parseSchema } from '@shared/parse';
 import { localParts, resolveDateBoundary, resolveOffset, resolveWallTime, zonedDateInterval, TemporalPointSchema, TimeIntervalSchema } from '@shared/temporal';
 import { ResolveTimeInputSchema, parsePlanningSettings } from '@shared/wire/planning';
@@ -30,8 +30,6 @@ describe('temporal boundary parsers', () => {
     expect(parsePositiveMinutes(525601).ok).toBe(false);
     expect(parseRevision(Number.MAX_SAFE_INTEGER + 1).ok).toBe(false);
     expect(parseRevision('1').ok).toBe(false);
-    expect(parseSortKey('A0z').ok).toBe(true);
-    expect(parseSortKey(' A0z').ok).toBe(false);
     expect(parseCommandId('c_abc123').ok).toBe(true);
     expect(parseCommandId('t_abc123').ok).toBe(false);
   });

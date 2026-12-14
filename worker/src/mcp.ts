@@ -1,22 +1,24 @@
-import { callFoundationTool, FOUNDATION_TOOLS, FoundationInputError } from './foundation';
-import { callCommandTool, COMMAND_TOOLS } from './commands';
+import * as v from 'valibot';
+import { COMMAND_TOOLS } from './commands';
 import { CommandError } from './domain/commands';
-import { DB, DomainOperationError } from './db';
-import type { Env } from './index';
-import { getAppHtml, getActionLogHtml } from './app-ui';
-import { runTool } from './adapters/runner';
-import { addTask, completeTask, deferTask, focusTask, updateTask } from './adapters/taskVerbs';
-import { callReadTool, READ_TOOLS, READ_TOOL_NAMES } from './reads';
-import { ADMIN_TOOL_NAMES, annotate } from './toolSurface';
+import { DomainOperationError } from './domain/errors';
+import { FOUNDATION_TOOLS, FoundationInputError } from './foundation';
 import { presentDateRoles } from './present';
-import { isWorkspaceBackend, type WorkspaceBackend } from './workspace/backend';
+import { READ_TOOLS } from './reads';
+import { ADMIN_TOOL_NAMES, annotate } from './toolSurface';
+import type { WorkspaceClient } from './workspace/doBackend';
 
-interface McpRequest {
-  jsonrpc: '2.0';
-  id: string | number;
-  method: string;
-  params?: Record<string, unknown>;
-}
+const JsonRpcIdSchema = v.optional(v.union([v.string(), v.number(), v.null()]));
+const McpRequestSchema = v.object({
+  jsonrpc: v.literal('2.0'),
+  id: JsonRpcIdSchema,
+  method: v.pipe(v.string(), v.minLength(1)),
+  params: v.optional(v.record(v.string(), v.unknown())),
+});
+const ToolCallParamsSchema = v.object({
+  name: v.pipe(v.string(), v.minLength(1)),
+  arguments: v.optional(v.record(v.string(), v.unknown())),
+});
 
 const PORTABLE_TOOLS = new Set(['export_workspace', 'restore_workspace', 'get_workspace_snapshot', 'get_workspace_delta']);
 export const MUTATING_MCP_TOOLS = new Set([
@@ -29,27 +31,17 @@ export const MUTATING_MCP_TOOLS = new Set([
   'focus_task',
 ]);
 
-function mcpResponse(id: string | number, result: unknown) {
-  return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), {
+function mcpResponse(id: string | number | null | undefined, result: unknown) {
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, result }), {
     headers: { 'Content-Type': 'application/json' },
   });
 }
 
-function mcpError(id: string | number, code: number, message: string) {
-  return new Response(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }), {
+function mcpError(id: string | number | null | undefined, code: number, message: string, status = 200) {
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }), {
+    status,
     headers: { 'Content-Type': 'application/json' },
   });
-}
-
-const TASK_DASHBOARD_URI = 'ui://alongside/task-dashboard';
-const ACTION_LOG_URI = 'ui://alongside/action-log';
-
-// Helper: build _meta with both modern and legacy keys (SDK compat)
-function uiMeta(resourceUri: string, extra?: Record<string, unknown>) {
-  return {
-    'ui/resourceUri': resourceUri,
-    ui: { resourceUri, ...extra },
-  };
 }
 
 const SERVER_INSTRUCTIONS = `
@@ -64,18 +56,6 @@ const TOOL_DEFS = [
   ...FOUNDATION_TOOLS,
   ...COMMAND_TOOLS,
   ...READ_TOOLS,
-  {
-    name: 'show_tasks',
-    description: 'Renders tasks in the inline widget: the given task IDs, or a project and its pending tasks. Give exactly one of task_ids or project_id. Does not change task state.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        task_ids: { type: 'array', items: { type: 'string' }, description: 'Task IDs to display.' },
-        project_id: { type: 'string', description: 'A project to display with its pending tasks.' },
-      },
-    },
-    _meta: uiMeta(TASK_DASHBOARD_URI),
-  },
   {
     name: 'add_task',
     description: 'Creates a one-off task in pending status. For repeating work, create a duty with preview_changes / apply_changes (command duty.create; see describe_commands family "duty") instead of a task. Set task_type "plan" for tasks needing a planning conversation.',
@@ -97,7 +77,6 @@ const TOOL_DEFS = [
       },
       required: ['title'],
     },
-    _meta: uiMeta(ACTION_LOG_URI),
   },
   {
     name: 'complete_task',
@@ -111,7 +90,6 @@ const TOOL_DEFS = [
       },
       required: ['task_id'],
     },
-    _meta: uiMeta(ACTION_LOG_URI),
   },
   {
     name: 'defer_task',
@@ -127,7 +105,6 @@ const TOOL_DEFS = [
       },
       required: ['task_id', 'kind'],
     },
-    _meta: uiMeta(ACTION_LOG_URI),
   },
   {
     name: 'update_task',
@@ -155,7 +132,6 @@ const TOOL_DEFS = [
       },
       required: ['task_id'],
     },
-    _meta: uiMeta(ACTION_LOG_URI),
   },
   {
     name: 'focus_task',
@@ -170,7 +146,6 @@ const TOOL_DEFS = [
       },
       required: ['task_id'],
     },
-    _meta: uiMeta(ACTION_LOG_URI),
   },
 ];
 
@@ -193,75 +168,15 @@ export const ADMIN_TOOLS = ADMIN_TOOL_NAMES.map(name => {
 
 export type McpSurface = 'default' | 'admin';
 
-const UI_RESOURCES = [
-  {
-    uri: TASK_DASHBOARD_URI,
-    name: 'Task Dashboard',
-    description: 'Interactive task list with checkboxes for completing tasks.',
-    mimeType: 'text/html;profile=mcp-app',
-  },
-  {
-    uri: ACTION_LOG_URI,
-    name: 'Action Log',
-    description: 'Compact one-line feedback for task mutations.',
-    mimeType: 'text/html;profile=mcp-app',
-  },
-];
-
-export async function callMcpToolOnDb(
-  name: string,
-  args: Record<string, unknown>,
-  db: DB,
-  options: { readOnly?: boolean } = {},
-) {
-  if (FOUNDATION_TOOLS.some(tool => tool.name === name)) return callFoundationTool(name, args, db);
-  if (COMMAND_TOOLS.some(tool => tool.name === name)) return callCommandTool(name, args, db, { source: 'mcp', readOnly: options.readOnly });
-  if (READ_TOOL_NAMES.includes(name)) return callReadTool(name, args, db, options);
-  switch (name) {
-    case 'add_task': return runTool('add_task', args, db, addTask);
-    case 'complete_task': return runTool('complete_task', args, db, completeTask);
-    case 'defer_task': return runTool('defer_task', args, db, deferTask);
-    case 'update_task': return runTool('update_task', args, db, updateTask);
-    case 'focus_task': return runTool('focus_task', args, db, focusTask);
-    case 'show_tasks': {
-      if (!options.readOnly) await db.materializeDueDuties();
-      const projectId = args.project_id as string | undefined;
-      const taskIds = args.task_ids as string[] | undefined;
-      if ((projectId === undefined) === (taskIds === undefined)) throw new Error('Give exactly one of task_ids or project_id.');
-      if (projectId !== undefined && typeof projectId !== 'string') throw new Error('project_id must be a string.');
-      if (taskIds !== undefined && (!Array.isArray(taskIds) || taskIds.some(id => typeof id !== 'string'))) throw new Error('task_ids must be an array of strings.');
-      if (projectId !== undefined) {
-        const project = await db.getProject(projectId);
-        if (!project) throw new Error('Project not found');
-        const tasks = (await db.listAllTasks(['pending'])).filter(t => t.project_id === projectId);
-        return { project, tasks };
-      }
-      const tasks = (await Promise.all(taskIds!.map(id => db.getTask(id)))).filter((t): t is NonNullable<typeof t> => t !== null);
-      // Include project names so the widget can show them without extra fetches
-      const projectIds = [...new Set(tasks.filter(t => t.project_id).map(t => t.project_id as string))];
-      const projectEntries = await Promise.all(
-        projectIds.map(async id => [id, (await db.getProject(id))?.title ?? null])
-      );
-      const projects: Record<string, string> = Object.fromEntries(projectEntries.filter(([, v]) => v));
-      return { tasks, projects };
-    }
-
-    default:
-      throw new Error(`Unknown tool: ${name}`);
-  }
-}
-
 export async function handleMcpRequest(
   request: Request,
-  db: DB | WorkspaceBackend,
-  env: Env,
+  workspace: WorkspaceClient,
   surface: McpSurface = 'default',
   options: { readOnly?: boolean } = {},
 ): Promise<Response> {
   const admin = surface === 'admin';
   const endpoint = admin ? '/mcp/admin' : '/mcp';
   if (request.method === 'GET') {
-    // Streamable HTTP: GET opens an SSE stream for server-initiated messages.
     return new Response(`event: endpoint\ndata: ${endpoint}\n\n`, {
       headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
     });
@@ -273,7 +188,20 @@ export async function handleMcpRequest(
     return new Response('Method not allowed', { status: 405 });
   }
 
-  const body = await request.json<McpRequest>();
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return mcpError(null, -32700, 'Parse error: body must be valid JSON.');
+  }
+  const parsedBody = v.safeParse(McpRequestSchema, rawBody);
+  if (!parsedBody.success) {
+    const id = rawBody !== null && typeof rawBody === 'object' && ('id' in rawBody)
+      ? (rawBody as { id?: string | number | null }).id
+      : null;
+    return mcpError(id, -32600, 'Invalid Request: expected JSON-RPC 2.0 object with string method.');
+  }
+  const body = parsedBody.output;
 
   switch (body.method) {
     case 'initialize':
@@ -281,12 +209,6 @@ export async function handleMcpRequest(
         protocolVersion: '2024-11-05',
         capabilities: {
           tools: {},
-          resources: {},
-          extensions: {
-            'io.modelcontextprotocol/ui': {
-              mimeTypes: ['text/html;profile=mcp-app'],
-            },
-          },
         },
         serverInfo: { name: admin ? 'alongside-admin' : 'alongside', version: '1.0.0' },
         ...(admin ? {} : { instructions: SERVER_INSTRUCTIONS }),
@@ -295,37 +217,12 @@ export async function handleMcpRequest(
     case 'tools/list':
       return mcpResponse(body.id, { tools: admin ? ADMIN_TOOLS : TOOLS });
 
-    case 'resources/list':
-      return mcpResponse(body.id, { resources: admin ? [] : UI_RESOURCES });
-
-    case 'resources/read': {
-      const params = body.params as { uri: string };
-      if (admin) return mcpError(body.id, -32602, `Unknown resource: ${params.uri}`);
-      if (params.uri === TASK_DASHBOARD_URI) {
-        return mcpResponse(body.id, {
-          contents: [{
-            uri: TASK_DASHBOARD_URI,
-            mimeType: 'text/html;profile=mcp-app',
-            text: getAppHtml(),
-            _meta: { ui: { prefersBorder: true } },
-          }],
-        });
-      }
-      if (params.uri === ACTION_LOG_URI) {
-        return mcpResponse(body.id, {
-          contents: [{
-            uri: ACTION_LOG_URI,
-            mimeType: 'text/html;profile=mcp-app',
-            text: getActionLogHtml(),
-            _meta: { ui: { prefersBorder: false } },
-          }],
-        });
-      }
-      return mcpError(body.id, -32602, `Unknown resource: ${params.uri}`);
-    }
-
     case 'tools/call': {
-      const params = body.params as { name: string; arguments?: Record<string, unknown> };
+      const parsedParams = v.safeParse(ToolCallParamsSchema, body.params);
+      if (!parsedParams.success) {
+        return mcpError(body.id, -32602, 'Invalid params: expected { name: string, arguments?: object }.');
+      }
+      const params = parsedParams.output;
       try {
         const listed = admin ? ADMIN_TOOLS : TOOLS;
         if (!listed.some(tool => tool.name === params.name)) throw new Error(`Unknown tool: ${params.name}`);
@@ -333,7 +230,7 @@ export async function handleMcpRequest(
           return new Response(
             JSON.stringify({
               jsonrpc: '2.0',
-              id: body.id,
+              id: body.id ?? null,
               result: {
                 isError: true,
                 content: [{ type: 'text', text: 'Workspace is temporarily read-only for storage maintenance. Retry shortly.' }],
@@ -358,17 +255,12 @@ export async function handleMcpRequest(
             },
           );
         }
-        const raw = isWorkspaceBackend(db)
-          ? await db.callMcpTool(params.name, params.arguments || {}, options)
-          : await callMcpToolOnDb(params.name, params.arguments || {}, db, options);
+        const raw = await workspace.callMcpTool(params.name, params.arguments ?? {}, options);
         // Portable documents and the sync feed keep the stored spelling so they restore exactly.
         const result = PORTABLE_TOOLS.has(params.name) ? raw : presentDateRoles(raw);
-        const toolDef = listed.find(t => t.name === params.name) as { _meta?: Record<string, unknown> } | undefined;
-        const meta = toolDef?._meta ? { _meta: toolDef._meta } : {};
         return mcpResponse(body.id, {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
           structuredContent: result,
-          ...meta,
         });
       } catch (e) {
         if (e instanceof DomainOperationError && e.appError.kind === 'capacity_exceeded') {
@@ -384,9 +276,7 @@ export async function handleMcpRequest(
 
     case 'notifications/initialized':
     case 'notifications/cancelled':
-      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: {} }), {
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return mcpResponse(body.id, {});
 
     default:
       return mcpError(body.id, -32601, `Method not found: ${body.method}`);

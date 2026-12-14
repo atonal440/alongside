@@ -1,6 +1,6 @@
 import type { SqlDriver } from '../sqlDriver';
 
-/** Workspace tables in forward foreign-key dependency order (excludes Edge OAuth tables). */
+/** All tables created by workspace SQLite migrations inside WorkspaceDO. */
 export const WORKSPACE_TABLES = [
   'projects',
   'duties',
@@ -22,18 +22,28 @@ export const WORKSPACE_TABLES = [
   'sync_metadata',
   'sync_aux_versions',
   'sync_feed',
+  'oauth_clients',
+  'oauth_codes',
+  'oauth_tokens',
+  'quick_add_quota',
 ] as const;
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
-/** Tables that only the Durable Object backend has (reminders and their delivery). */
-const DO_ONLY_TABLES: ReadonlySet<string> = new Set(['reminders', 'reminder_firings', 'push_subscriptions', 'push_deliveries']);
-
-/** Tables that also exist in D1. Reminders are Durable Object only, so a D1 dump reads them as empty. */
-export const D1_WORKSPACE_TABLES = WORKSPACE_TABLES.filter(table => !DO_ONLY_TABLES.has(table));
-
-/** Workspace tables in reverse FK dependency order for trigger-free wipes. */
-export const WORKSPACE_TABLES_REVERSE = [...WORKSPACE_TABLES].reverse() as readonly WorkspaceTableName[];
+export const PROJECT_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'status', 'created_at', 'updated_at'] as const;
+export const TASK_COLUMNS = [
+  'id', 'title', 'notes', 'status', 'due_date', 'due_all_day', 'recurrence', 'created_at', 'updated_at',
+  'defer_until', 'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until',
+  'duty_id', 'occurrence_at', 'available_from', 'deadline', 'parent_id', 'position',
+] as const;
+export const DUTY_COLUMNS = [
+  'id', 'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'rrule', 'dtstart', 'timezone',
+  'status', 'catch_up', 'last_spawned_at', 'next_occurrence_at', 'created_at', 'updated_at',
+] as const;
+export const REMINDER_COLUMNS = [
+  'id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
+  'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
+] as const;
 
 const TASK_ROW_JSON =
   "json_object('id',id,'title',title,'notes',notes,'status',status,'due_date',due_date,'due_all_day',CASE due_all_day WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE due_all_day END,'recurrence',recurrence,'created_at',created_at,'updated_at',updated_at,'defer_until',defer_until,'defer_kind',defer_kind,'task_type',task_type,'project_id',project_id,'kickoff_note',kickoff_note,'session_log',session_log,'focused_until',focused_until,'duty_id',duty_id,'occurrence_at',occurrence_at,'available_from',available_from,'deadline',deadline,'parent_id',parent_id,'position',position)";
@@ -353,7 +363,7 @@ function syncEntityTriggers(
       BEGIN
         SELECT RAISE(ABORT,'Sync metadata missing or live source row missing.')
         WHERE NOT EXISTS(SELECT 1 FROM sync_metadata WHERE id=1)
-          OR (NEW.deleted_at IS NULL AND (SELECT ${rowJsonExpr} FROM ${table} WHERE ${keyExpr}=NEW.entity_key) IS NULL);
+          OR (NEW.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM ${table} WHERE ${keyExpr}=NEW.entity_key));
         INSERT INTO sync_feed(epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at)
         VALUES((SELECT epoch FROM sync_metadata WHERE id=1),NEW.entity,NEW.entity_key,NEW.revision,
           CASE WHEN NEW.deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,
@@ -533,6 +543,44 @@ const REMINDERS_MIGRATION: readonly string[] = [
   ...WORKSPACE_TRIGGER_STATEMENTS,
 ];
 
+const OAUTH_AND_QUOTA_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id     TEXT PRIMARY KEY,
+    client_name   TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL CHECK (json_valid(redirect_uris)),
+    created_at    INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS oauth_codes (
+    code           TEXT PRIMARY KEY,
+    client_id      TEXT NOT NULL,
+    redirect_uri   TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    expires_at     INTEGER NOT NULL,
+    scope          TEXT NOT NULL DEFAULT 'mcp'
+  )`,
+  `CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    kind       TEXT NOT NULL CHECK (kind IN ('access','refresh')),
+    client_id  TEXT NOT NULL,
+    scope      TEXT NOT NULL,
+    family_id  TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER
+  )`,
+  'CREATE INDEX IF NOT EXISTS oauth_tokens_family ON oauth_tokens(family_id)',
+  'CREATE INDEX IF NOT EXISTS oauth_tokens_expires ON oauth_tokens(expires_at)',
+  `CREATE TABLE IF NOT EXISTS quick_add_quota (
+    id   INTEGER PRIMARY KEY CHECK (id = 1),
+    day  TEXT NOT NULL,
+    used INTEGER NOT NULL
+  )`,
+];
+
+const RECREATE_TRIGGERS: readonly string[] = [
+  ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  ...WORKSPACE_TRIGGER_STATEMENTS,
+];
+
 export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   {
     id: '001_workspace_baseline',
@@ -541,6 +589,8 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '002_reminders', statements: REMINDERS_MIGRATION },
   { id: '003_reminder_firings', statements: [REMINDER_FIRINGS_TABLE, 'CREATE INDEX IF NOT EXISTS reminder_firings_due ON reminder_firings(due_at)'] },
   { id: '004_push', statements: PUSH_STATEMENTS },
+  { id: '005_oauth_and_quota', statements: OAUTH_AND_QUOTA_STATEMENTS },
+  { id: '006_perf_triggers', statements: RECREATE_TRIGGERS },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

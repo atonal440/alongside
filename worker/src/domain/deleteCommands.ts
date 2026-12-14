@@ -2,7 +2,7 @@ import { parseRevision, type EventInstant } from '@shared/parse';
 import { entityStorageKey } from '@shared/wire/versions';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import type { Plan } from './Op';
-import type { DeleteContext } from '../storage/deletion';
+import type { DeleteContext } from '../workspace/readers';
 import { CommandError, entityCommandConflict, type ChildState } from './commands';
 import { taskFromRow } from './task';
 
@@ -17,7 +17,6 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
   if (current.structuralRevision !== command.expectedStructuralRevision) throw new CommandError({code:'structural_conflict',path:['commands','0','expectedStructuralRevision'],message:'Workspace changed since deletion planning.',retryable:false,currentEntity:current,expectedStructuralRevision:command.expectedStructuralRevision,recoveryHint:'Retain deletion intent; inspect the complete affected graph and explicitly rebase with a new command ID.'});
   if (command.kind === 'task.delete' && children.length > 0) throw new CommandError({code:'invalid_transition',path:['commands','0'],message:`This task has ${children.length} subtask${children.length === 1 ? '' : 's'}.`,retryable:false,currentEntity:current,recoveryHint:'Retain intent; delete or detach the subtasks first (task.parent.set with parent null).'});
   if (context.hasDutyReferences) throw new CommandError({code:'invalid_transition',path:['commands','0'],message:'This project still owns duties.',retryable:false,currentEntity:current,recoveryHint:'Retain intent; inspect duty ownership. Reliable duty reassignment is required before project deletion.'});
-  // Count every guard, mutation and feed image before expanding an atomic plan.
   const requiredStatements = 7 + context.affectedCount * (command.kind === 'task.delete' ? 1 : 3);
   if (options.maxStatements !== null && options.maxStatements !== undefined && requiredStatements > options.maxStatements) throw new CommandError({code:'capacity_exceeded',path:['commands'],message:`Atomic deletion requires ${requiredStatements} SQL statements; the limit is ${options.maxStatements}.`,retryable:false,requiredStatements,limit:options.maxStatements,recoveryHint:'Retain deletion intent. Inspect the affected graph and explicitly reduce the scope before resubmitting; this command cannot be split silently.'},413);
   if (context.affectedCount !== context.links.length + context.members.length) throw new Error('Incomplete bounded deletion context.');
@@ -58,5 +57,5 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
     }, 413);
   }
   const result:ChangesResult = {contractVersion:2,commandId:input.commandId,payloadHash:hash,serverNow:now,applied:true,changes,warnings:[],refs:{}};
-  return {result,plan:{assertions:[{kind:'entity.revision',key:current.entity === 'task' ? {entity:'task',id:current.id} : {entity:'project',id:current.id},expected:command.expectedRevision},{kind:'workspace.structural_revision',expected:command.expectedStructuralRevision}],ops:[{kind:'receipt.insert',result},...mutations,{kind:'command.audit',commandId:input.commandId,actor:input.actor,reason:input.reason??null,result},{kind:'command.feed',result}]}};
+  return {result,plan:{assertions:[{kind:'entity.revision',key:current.entity === 'task' ? {entity:'task',id:current.id} : {entity:'project',id:current.id},expected:command.expectedRevision},{kind:'workspace.structural_revision',expected:command.expectedStructuralRevision}],ops:[{kind:'receipt.insert',result},...mutations,{kind:'command.audit',commandId:input.commandId,actor:input.actor,reason:input.reason??null,result}]}};
 }

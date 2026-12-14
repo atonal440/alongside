@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { handleApiRequest } from '../src/api';
-import { DB } from '../src/db';
-import { sqliteD1 } from './helpers/sqliteD1';
+import worker from '../src/index';
+import { createTestWorkspace } from './helpers/testWorkspace';
 
 function request(method: string, path: string, body?: unknown): Request {
   const init: RequestInit = {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: 'Bearer owner-token',
+      'Content-Type': 'application/json',
+    },
   };
   if (body !== undefined) init.body = JSON.stringify(body);
   return new Request(`http://127.0.0.1:8787${path}`, init);
@@ -33,39 +35,31 @@ describe('REST API routing', () => {
     ['GET', '/api/action-log'],
     ['GET', '/api/export'],
     ['POST', '/api/import', { version: 1 }],
-  ] as const)('returns 404 for retired v1 route %s %s without touching DB', async (method, path, body) => {
-    const db = {} as DB;
-    const response = await handleApiRequest(
-      request(method, path, body),
-      new URL(`http://127.0.0.1:8787${path}`),
-      db,
-    );
-    expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toEqual({ error: 'Not found' });
+    ['POST', '/api/v2/legacy-dates/preview', {}],
+    ['GET', '/api/v2/push/config'],
+  ] as const)('returns 404 for retired route %s %s', async (method, path, body) => {
+    const ws = createTestWorkspace();
+    try {
+      const response = await worker.fetch(request(method, path, body), ws.env);
+      expect(response.status).toBe(404);
+      await expect(response.json()).resolves.toEqual({ error: 'Not found' });
+    } finally {
+      ws.close();
+    }
   });
 
   it('routes live v2 foundation, sync, and command endpoints', async () => {
-    const { sql, d1 } = sqliteD1();
+    const ws = createTestWorkspace();
     try {
-      const db = new DB(d1);
-
-      const caps = await handleApiRequest(
-        request('GET', '/api/v2/capabilities'),
-        new URL('http://127.0.0.1:8787/api/v2/capabilities'),
-        db,
-      );
+      const caps = await worker.fetch(request('GET', '/api/v2/capabilities'), ws.env);
       expect(caps.status).toBe(200);
       await expect(caps.json()).resolves.toMatchObject({ contractVersion: 2 });
 
-      const snap = await handleApiRequest(
-        request('GET', '/api/v2/sync/snapshot'),
-        new URL('http://127.0.0.1:8787/api/v2/sync/snapshot'),
-        db,
-      );
+      const snap = await worker.fetch(request('GET', '/api/v2/sync/snapshot'), ws.env);
       expect(snap.status).toBe(200);
-      const snapBody = await snap.json() as { structuralRevision: number };
+      const snapBody = (await snap.json()) as { structuralRevision: number };
 
-      const create = await handleApiRequest(
+      const create = await worker.fetch(
         request('POST', '/api/v2/changes', {
           contractVersion: 2,
           commandId: 'c_api001',
@@ -78,8 +72,7 @@ describe('REST API routing', () => {
             values: { title: 'Routed via v2', notes: null, kickoffNote: null, taskType: 'action', project: null },
           }],
         }),
-        new URL('http://127.0.0.1:8787/api/v2/changes'),
-        db,
+        ws.env,
       );
       expect(create.status).toBe(200);
       await expect(create.json()).resolves.toMatchObject({
@@ -87,7 +80,7 @@ describe('REST API routing', () => {
         changes: [{ entity: 'task', id: 't_api001' }],
       });
     } finally {
-      sql.close();
+      ws.close();
     }
   });
 });

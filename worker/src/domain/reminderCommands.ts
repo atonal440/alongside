@@ -43,7 +43,7 @@ export function planReminderCommand(
   const command = input.commands[0]!;
   if (!isReminderCommand(command) || current.entity !== 'reminder' || current.id !== command.id) throw new Error('Reminder snapshot identity mismatch.');
   const bookkeeping = (result: ChangesResult): Plan['ops'] => [
-    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }];
+    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }];
   const key = { entity: 'reminder' as const, id: current.id };
 
   if (command.kind === 'reminder.create') {

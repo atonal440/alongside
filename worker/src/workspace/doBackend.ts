@@ -1,16 +1,26 @@
 import type { IsoDateTime } from '@shared/parse';
-import type { Task } from '@shared/types';
-import type { WorkspaceSnapshot } from '@shared/wire/sync';
-import type { MaterializeSummary } from '../duties';
 import type { Env } from '../index';
-import type { WorkspaceBackend } from './backend';
-import type { MigrationVerification, RawWorkspaceDump } from './exportRestore';
-import type { WorkspaceTableName } from './migrations';
-import { unwrapRpcJson } from './rpc';
+import type { QuickAddQuota } from '../quickAdd';
+import type { MaterializeSummary } from './dutyScheduler';
+import type {
+  OAuthAccessCheckRow,
+  OAuthClientRow,
+  OAuthCodeRow,
+  OAuthRefreshRow,
+  OAuthStore,
+} from './oauthStore';
+import { unwrapRpc } from './rpc';
 import type { WorkspaceDO } from './WorkspaceDO';
 
 export const DEFAULT_WORKSPACE_NAME = 'owner:default';
 export const DEFAULT_LOCATION_HINT = 'wnam' as const;
+
+export interface WorkspaceClient {
+  callFoundationTool(name: string, args: unknown, now?: string): Promise<unknown>;
+  callCommandTool(name: string, args: unknown, options?: { readOnly?: boolean }): Promise<unknown>;
+  callMcpTool(name: string, args: Record<string, unknown>, options?: { readOnly?: boolean }): Promise<unknown>;
+  materializeDueDuties(at?: IsoDateTime): Promise<MaterializeSummary>;
+}
 
 export function resolveWorkspaceStub(
   env: Pick<Env, 'WORKSPACES'>,
@@ -23,23 +33,19 @@ export function resolveWorkspaceStub(
   return env.WORKSPACES.get(id, { locationHint: DEFAULT_LOCATION_HINT });
 }
 
-export class DoWorkspaceBackend implements WorkspaceBackend {
-  readonly kind = 'do' as const;
-
+export class DoWorkspaceBackend implements WorkspaceClient {
   constructor(readonly stub: DurableObjectStub<WorkspaceDO>) {}
 
   async callFoundationTool(name: string, args: unknown, now?: string): Promise<unknown> {
-    return unwrapRpcJson(await this.stub.rpcFoundationTool(name, JSON.stringify({ args }), now));
+    return unwrapRpc(await this.stub.rpcFoundationTool(name, args, now));
   }
 
   async callCommandTool(
     name: string,
     args: unknown,
-    options: { source?: 'mcp' | 'rest'; readOnly?: boolean } = {},
+    options: { readOnly?: boolean } = {},
   ): Promise<unknown> {
-    return unwrapRpcJson(
-      await this.stub.rpcCommandTool(name, JSON.stringify({ args }), options.source ?? 'rest', options.readOnly ?? false),
-    );
+    return unwrapRpc(await this.stub.rpcCommandTool(name, args, options.readOnly ?? false));
   }
 
   async callMcpTool(
@@ -47,28 +53,33 @@ export class DoWorkspaceBackend implements WorkspaceBackend {
     args: Record<string, unknown>,
     options: { readOnly?: boolean } = {},
   ): Promise<unknown> {
-    return unwrapRpcJson(await this.stub.rpcMcpTool(name, JSON.stringify({ args }), options.readOnly ?? false));
-  }
-
-  async getUiFocusedTasks(): Promise<Task[]> {
-    return unwrapRpcJson(await this.stub.rpcUiFocusedTasks());
-  }
-
-  async completeUiTask(id: string): Promise<{ completed: Task; next?: Task } | null> {
-    return unwrapRpcJson(await this.stub.rpcUiCompleteTask(id));
+    return unwrapRpc(await this.stub.rpcMcpTool(name, args, options.readOnly ?? false));
   }
 
   async materializeDueDuties(at?: IsoDateTime): Promise<MaterializeSummary> {
-    return unwrapRpcJson(await this.stub.rpcMaterializeDueDuties(at));
+    return unwrapRpc(await this.stub.rpcMaterializeDueDuties(at)) as MaterializeSummary;
   }
 
-  async importRawD1Dump(
-    dump: RawWorkspaceDump,
-  ): Promise<{ snapshot: WorkspaceSnapshot; tableCounts: Record<WorkspaceTableName, number>; cursor: WorkspaceSnapshot['cursor'] }> {
-    return unwrapRpcJson(await this.stub.rpcImportRawD1Dump(JSON.stringify(dump)));
+  oauthStore(): OAuthStore {
+    const call = async <T>(req: Parameters<WorkspaceDO['rpcOAuth']>[0]): Promise<T> =>
+      unwrapRpc(await this.stub.rpcOAuth(req)) as T;
+    return {
+      getClient: clientId => call<OAuthClientRow | null>({ op: 'getClient', clientId }),
+      registerClient: input => call<boolean>({ op: 'registerClient', input }),
+      insertCode: async input => { await call({ op: 'insertCode', input }); },
+      consumeCode: code => call<OAuthCodeRow | null>({ op: 'consumeCode', code }),
+      issueTokens: input => call<boolean>({ op: 'issueTokens', input }),
+      getRefreshToken: tokenHash => call<OAuthRefreshRow | null>({ op: 'getRefreshToken', tokenHash }),
+      revokeFamily: async familyId => { await call({ op: 'revokeFamily', familyId }); },
+      revokeToken: async (tokenHash, clientId) => { await call({ op: 'revokeToken', tokenHash, clientId }); },
+      checkAccessToken: (tokenHash, now) => call<OAuthAccessCheckRow | null>({ op: 'checkAccessToken', tokenHash, now }),
+      purgeExpired: async (now, usedRefreshRetentionMs) => { await call({ op: 'purgeExpired', now, usedRefreshRetentionMs }); },
+    };
   }
 
-  async getMigrationVerification(): Promise<MigrationVerification> {
-    return unwrapRpcJson(await this.stub.rpcGetMigrationVerification());
+  quickAddQuota(): QuickAddQuota {
+    return {
+      take: async (day, limit) => unwrapRpc(await this.stub.rpcTakeQuickAddQuota(day, limit)),
+    };
   }
 }

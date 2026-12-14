@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 import { hierarchyProblems } from '../hierarchy';
-import { CommandIdSchema, DutyIdSchema, ReminderIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
+import { CommandIdSchema, DutyIdSchema, PREFERENCE_KEYS, ReminderIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
   ProjectIdSchema, RevisionSchema, TaskIdSchema, TimezoneSchema, ActionNameSchema, boundedStringSchema, parseSchema } from '../parse';
 import { DutyRowSchema, ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
 export { DutyRowSchema, ReminderRowSchema };
@@ -56,7 +56,7 @@ export const SyncEntitySchema = v.pipe(v.variant('entity', [
   v.strictObject({ ...version, entity: v.literal('link'), key: linkKey, row: v.nullable(TaskLinkRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('duty'), key: DutyIdSchema, row: v.nullable(DutyRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('reminder'), key: ReminderIdSchema, row: v.nullable(ReminderRowSchema) }),
-  v.strictObject({ ...version, entity: v.literal('preference'), key: v.picklist(['sort_by', 'urgency_visibility', 'kickoff_nudge', 'session_log', 'interruption_style', 'planning_prompt', 'last_session_at']), row: v.nullable(PreferenceRowSchema) }),
+  v.strictObject({ ...version, entity: v.literal('preference'), key: v.picklist(PREFERENCE_KEYS), row: v.nullable(PreferenceRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('planning_settings'), key: v.literal('workspace'), row: v.nullable(SyncPlanningRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('action_log'), key: logKey, row: v.nullable(SyncActionLogRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('command_audit'), key: CommandIdSchema, row: v.nullable(SyncAuditRowSchema) }),

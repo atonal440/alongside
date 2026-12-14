@@ -2,70 +2,24 @@ import type { Duty } from '@shared/types';
 import { parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
 import { nanoid } from 'nanoid';
 import { dutyFromRow } from '../domain/duty';
-import { adoptLegacyTaskPlan, materializeDutyPlan } from '../domain/ops/duty';
-import { DUTIES_PER_RUN, INSTANCES_PER_DUTY, type MaterializeSummary } from '../duties';
-import { TASK_COLUMNS } from '../storage/entity';
+import { materializeDutyPlan } from '../domain/ops/duty';
 import { applyPlanSync } from './planExecutor';
-import { normalizeTaskRow } from './queryService';
 import type { SqlDriver } from './sqlDriver';
 
+export const DUTIES_PER_RUN = 50;
+export const INSTANCES_PER_DUTY = 30;
 const MAX_PAGES = 5;
-const ADOPTIONS_PER_PAGE = 50;
-const ADOPTION_PAGES = 5;
-const TASK_SELECT = TASK_COLUMNS.join(', ');
-const warned = new Set<string>();
+
+export interface MaterializeSummary {
+  duties: number;
+  instances: number;
+  failed: number;
+}
 
 function minuteNow(): IsoDateTime {
   const parsed = parseIsoDateTimeMinute(new Date().toISOString());
   if (!parsed.ok) throw new Error('System clock produced an invalid timestamp.');
   return parsed.value;
-}
-
-function warnOnce(id: string, message: string): void {
-  if (warned.has(id)) return;
-  warned.add(id);
-  console.warn(message);
-}
-
-export function adoptLegacyRecurrenceSync(driver: SqlDriver, now: IsoDateTime, summary: MaterializeSummary): void {
-  let after = '';
-  for (let page = 0; page < ADOPTION_PAGES; page += 1) {
-    const legacy = driver.exec(
-      `SELECT ${TASK_SELECT} FROM tasks WHERE status='pending' AND recurrence IS NOT NULL AND duty_id IS NULL AND id > ? ORDER BY id LIMIT ?`,
-      after,
-      ADOPTIONS_PER_PAGE,
-    );
-    let lastId: string | undefined;
-    for (const raw of legacy) {
-      if (typeof raw.id === 'string') lastId = raw.id;
-      try {
-        const task = normalizeTaskRow(raw);
-        lastId = task.id;
-        const adoption = adoptLegacyTaskPlan(task, now);
-        if (!adoption.ok) {
-          warnOnce(task.id, `legacy recurring task ${task.id} stays on the completion path: ${adoption.error}`);
-          continue;
-        }
-        const applied = applyPlanSync(driver, adoption.value.plan);
-        if (!applied.ok) {
-          summary.failed += 1;
-          console.error(`legacy recurring task ${task.id} was not adopted: ${applied.error.kind}`);
-          continue;
-        }
-        summary.adopted += 1;
-        if (adoption.value.offCalendar) {
-          console.warn(
-            `legacy recurring task ${task.id} was off its calendar; kept as a one-off and the series starts at its next occurrence`,
-          );
-        }
-      } catch (cause) {
-        summary.failed += 1;
-        console.error(`legacy recurring task ${String(raw.id ?? '?')} threw while being adopted`, cause);
-      }
-    }
-    if (legacy.length < ADOPTIONS_PER_PAGE || lastId === undefined) break;
-    after = lastId;
-  }
 }
 
 function materializeOneSync(driver: SqlDriver, row: Duty, now: IsoDateTime, summary: MaterializeSummary): void {
@@ -107,10 +61,9 @@ function materializeOneSync(driver: SqlDriver, row: Duty, now: IsoDateTime, summ
 }
 
 export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): MaterializeSummary {
-  const summary: MaterializeSummary = { duties: 0, instances: 0, failed: 0, adopted: 0 };
+  const summary: MaterializeSummary = { duties: 0, instances: 0, failed: 0 };
   try {
     const now = at ?? minuteNow();
-    adoptLegacyRecurrenceSync(driver, now, summary);
     const gate = driver.first(
       "SELECT 1 AS due FROM duties WHERE status='active' AND next_occurrence_at IS NOT NULL AND next_occurrence_at <= ? LIMIT 1",
       now,

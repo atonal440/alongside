@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  D1_WORKSPACE_TABLES,
   WORKSPACE_TABLE_STATEMENTS,
   WORKSPACE_TABLES,
   WORKSPACE_TRIGGER_NAMES,
@@ -8,16 +7,22 @@ import {
   applyWorkspaceMigrations,
 } from '../../src/workspace/migrations';
 import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
-import { sqliteD1 } from '../helpers/sqliteD1';
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 20 tables, 66 triggers, and singletons', () => {
+  it('is idempotent and creates all 24 tables, 66 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
 
     const applied = driver.exec<{ id: string }>('SELECT id FROM _schema_migrations ORDER BY id');
-    expect(applied.map(r => r.id)).toEqual(['001_workspace_baseline', '002_reminders', '003_reminder_firings', '004_push']);
+    expect(applied.map(r => r.id)).toEqual([
+      '001_workspace_baseline',
+      '002_reminders',
+      '003_reminder_firings',
+      '004_push',
+      '005_oauth_and_quota',
+      '006_perf_triggers',
+    ]);
 
     const tables = driver
       .exec<{ name: string }>(
@@ -44,33 +49,6 @@ describe('workspace SQLite migrations', () => {
       watermark: 0,
       retention_floor: 0,
     });
-  });
-
-  it('matches worker/schema.sql columns and triggers for every table D1 also has', async () => {
-    const driver = new NodeSqlDriver();
-    applyWorkspaceMigrations(driver);
-
-    const { d1 } = sqliteD1('fresh');
-
-    const d1Triggers = (
-      await d1.prepare("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name").all<{ name: string }>()
-    ).results.map(r => r.name);
-    const doTriggers = driver
-      .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name")
-      .map(r => r.name)
-      // Reminders exist only in the Durable Object workspace.
-      .filter(name => !name.startsWith('reminders_') && !name.startsWith('sync_reminder_'));
-    expect(doTriggers).toEqual(d1Triggers);
-
-    for (const table of D1_WORKSPACE_TABLES) {
-      const d1Cols = (await d1.prepare(`PRAGMA table_info(${table})`).all<{ name: string; type: string }>()).results.map(
-        c => `${c.name}:${c.type}`,
-      );
-      const doCols = driver
-        .exec<{ name: string; type: string }>(`PRAGMA table_info(${table})`)
-        .map(c => `${c.name}:${c.type}`);
-      expect(doCols, `column mismatch on table ${table}`).toEqual(d1Cols);
-    }
   });
 
   it('upgrades a pre-reminder workspace, keeping versions, the feed and its sequence', () => {

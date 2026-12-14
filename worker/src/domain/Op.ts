@@ -40,12 +40,6 @@ export type Op =
   | { kind: 'task.update'; id: TaskId; patch: TaskRowPatch }
   | { kind: 'task.delete'; id: TaskId }
   | { kind: 'duty.insert'; row: DutyRow }
-  /**
-   * Adopts a legacy completion-recurring task into a new duty in one guarded step: the duty is inserted and
-   * the task's recurrence cleared (and, when `occurrenceAt` is set, the task bound to the duty as that
-   * occurrence) only while the task is still the pending, unbound row with this recurrence and due date.
-   */
-  | { kind: 'duty.adopt_task'; duty: DutyRow; taskId: TaskId; dueDate: string; recurrence: string; occurrenceAt: IsoDateTime | null; updatedAt: IsoDateTime }
   /** `ifStatus` makes the update a no-op unless the duty is still in that status. */
   | { kind: 'duty.update'; id: Duty['id']; patch: DutyRowPatch; ifStatus?: Duty['status'] }
   | { kind: 'reminder.insert'; row: ReminderRow }
@@ -55,19 +49,15 @@ export type Op =
   | { kind: 'project.update'; id: ProjectId; patch: ProjectRowPatch }
   | { kind: 'project.delete'; id: ProjectId }
   | { kind: 'project.delete_empty'; id: ProjectId }
-  | { kind: 'link.upsert'; row: TaskLinkRow }
   | { kind: 'link.insert'; row: TaskLinkRow }
   | { kind: 'link.delete'; from: TaskId; to: TaskId; linkType: LinkType }
   | { kind: 'pref.upsert'; entry: PreferenceEntry }
-  | { kind: 'log.insert'; entry: ActionLogRow }
   | { kind: 'planning.replace'; settings: PlanningSettings; now: EventInstant }
   | { kind: 'receipt.insert'; result: ChangesResult; stored?: { tool: ReceiptTool; response: unknown } }
   /** A no-op tool call: records the command ID and the response, with no entity change. */
   | { kind: 'receipt.insert_noop'; commandId: CommandId; payloadHash: string; serverNow: EventInstant; tool: ReceiptTool; response: unknown }
   | { kind: 'command.audit'; commandId: CommandId; actor: 'user' | 'llm' | 'import'; reason: string | null; result: ChangesResult }
-  | { kind: 'command.feed'; result: ChangesResult }
   | { kind: 'graph.assert_acyclic'; from: TaskId; to: TaskId }
-  | { kind: 'wipe' }
   // Version 2 restore: whole-workspace replacement that preserves every portable column.
   | { kind: 'sync.epoch_advance' }
   | { kind: 'workspace.wipe' }

@@ -1,10 +1,7 @@
-import { DurableObject } from 'cloudflare:workers';
-
 /**
- * Quick-add interpretation: the parser (shared Kotlin, run on the client) has already cut the dates, times and
- * repeats out of the text; this turns what is left into a title, notes and a task type with Workers AI. The
- * prompt and the lenient reply reader are the Android app's (QuickAddPrompt and ModelReply in OnDeviceQuickAdd.kt),
- * so the same entry reads the same way on either client.
+ * Quick-add interpretation: the client parser has already cut dates, times and repeats out of the text;
+ * this turns what is left into a title, notes and a task type with Workers AI. The prompt and the lenient
+ * reply reader match Android's OnDeviceQuickAdd.kt so the same entry reads the same way on either client.
  */
 
 export const QUICK_ADD_MODEL = '@cf/google/gemma-4-26b-a4b-it';
@@ -22,7 +19,6 @@ export interface QuickAddQuota {
 
 export interface QuickAddEnv {
   AI?: QuickAddAi;
-  QUICK_ADD_QUOTA?: DurableObjectNamespace<QuickAddQuotaDO>;
   QUICK_ADD_DAILY_LIMIT?: string;
 }
 
@@ -89,12 +85,6 @@ function failure(status: number, code: string, message: string, headers?: Record
   return json(status, { error: { code, message, retryable: status !== 400 } }, headers);
 }
 
-export function resolveQuota(env: QuickAddEnv): QuickAddQuota | null {
-  const ns = env.QUICK_ADD_QUOTA;
-  if (!ns) return null;
-  return ns.get(ns.idFromName('global'));
-}
-
 /**
  * POST /api/v2/quick-add/interpret  { "rest": "..." }
  * -> { title, notes, task_type, model, millis }. Any failure is meant to fall back to the parser's own result:
@@ -103,6 +93,7 @@ export function resolveQuota(env: QuickAddEnv): QuickAddQuota | null {
 export async function handleQuickAddInterpret(
   request: Request,
   env: QuickAddEnv,
+  quota: QuickAddQuota | null,
   now: Date = new Date(),
 ): Promise<Response> {
   if (request.method !== 'POST') return failure(405, 'method_not_allowed', 'Use POST.', { Allow: 'POST' });
@@ -117,7 +108,6 @@ export async function handleQuickAddInterpret(
   if (!rest) return failure(400, 'invalid_request', '"rest" must be a non-empty string.');
   if (rest.length > MAX_INPUT_CHARS) return failure(400, 'too_long', `"rest" is limited to ${MAX_INPUT_CHARS} characters.`);
 
-  const quota = resolveQuota(env);
   if (!env.AI || !quota) return failure(503, 'quick_add_unavailable', 'Quick-add interpretation is not configured.');
 
   const limit = Number.parseInt(env.QUICK_ADD_DAILY_LIMIT ?? '', 10) || DEFAULT_DAILY_LIMIT;
@@ -150,15 +140,4 @@ export async function handleQuickAddInterpret(
     return failure(503, 'quick_add_model_error', 'The model call failed.');
   }
   return failure(503, 'quick_add_unparseable', 'The model did not reply with the expected JSON.');
-}
-
-/** Counts interpretations per UTC day. One instance, named "global"; old days are dropped as new ones arrive. */
-export class QuickAddQuotaDO extends DurableObject {
-  async take(day: string, limit: number): Promise<{ allowed: boolean; used: number }> {
-    const stored = (await this.ctx.storage.get<{ day: string; used: number }>('usage')) ?? { day, used: 0 };
-    const used = stored.day === day ? stored.used : 0;
-    if (used >= limit) return { allowed: false, used };
-    await this.ctx.storage.put('usage', { day, used: used + 1 });
-    return { allowed: true, used: used + 1 };
-  }
 }

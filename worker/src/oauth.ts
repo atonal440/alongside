@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import type { Env } from './index';
+import type { OAuthStore } from './workspace/oauthStore';
 import { OAuthClientIdSchema, OAuthTokenBodySchema } from './wire';
 
 // Single-owner OAuth 2.1 authorization server for MCP connectors.
@@ -8,11 +8,9 @@ import { OAuthClientIdSchema, OAuthTokenBodySchema } from './wire';
 // of AUTH_TOKEN itself. Only SHA-256 hashes of issued tokens are stored.
 //
 // Two kinds of client:
-//  - dynamic (RFC 7591): self-registered, stored in D1, public, PKCE required.
+//  - dynamic (RFC 7591): self-registered, stored in WorkspaceDO SQLite, public, PKCE required.
 //  - pre-registered: the OAUTH_CLIENTS secret, for clients like Gemini that
 //    cannot register themselves. Confidential: authenticated by secret.
-// Auth codes live in D1, not memory, because Workers requests may hit
-// different isolates.
 
 const CODE_EXPIRY_MS = 60_000;
 const ACCESS_TOKEN_TTL_S = 3600;
@@ -23,6 +21,11 @@ const SCOPE_MCP = 'mcp';
 const SCOPE_ADMIN = 'mcp:admin';
 const SUPPORTED_SCOPES = [SCOPE_MCP, SCOPE_ADMIN] as const;
 const encoder = new TextEncoder();
+
+export interface OAuthEnv {
+  AUTH_TOKEN: string;
+  OAUTH_CLIENTS?: string;
+}
 
 interface OAuthClient {
   clientId: string;
@@ -89,7 +92,7 @@ function escapeAttr(s: string): string {
 
 // ── Clients ──
 
-function staticClients(env: Env): OAuthClient[] {
+function staticClients(env: OAuthEnv): OAuthClient[] {
   if (!env.OAUTH_CLIENTS) return [];
   try {
     const parsed = v.safeParse(StaticClientsSchema, JSON.parse(env.OAUTH_CLIENTS));
@@ -105,12 +108,11 @@ function staticClients(env: Env): OAuthClient[] {
   }
 }
 
-async function findClient(env: Env, clientId: string): Promise<OAuthClient | null> {
+async function findClient(env: OAuthEnv, store: OAuthStore, clientId: string): Promise<OAuthClient | null> {
   if (!clientId) return null;
   const fixed = staticClients(env).find(c => c.clientId === clientId);
   if (fixed) return fixed;
-  const row = await env.DB.prepare('SELECT client_id, client_name, redirect_uris FROM oauth_clients WHERE client_id = ?')
-    .bind(clientId).first<{ client_id: string; client_name: string; redirect_uris: string }>();
+  const row = await store.getClient(clientId);
   if (!row) return null;
   return { clientId: row.client_id, name: row.client_name, redirectUris: JSON.parse(row.redirect_uris) as string[], secretSha256: null, scopes: [...SUPPORTED_SCOPES] };
 }
@@ -128,7 +130,7 @@ function isAllowedRedirect(value: unknown): value is string {
   }
 }
 
-async function registerClient(request: Request, env: Env): Promise<Response> {
+async function registerClient(request: Request, store: OAuthStore): Promise<Response> {
   let body: Record<string, unknown>;
   try {
     body = await request.json<Record<string, unknown>>();
@@ -140,17 +142,16 @@ async function registerClient(request: Request, env: Env): Promise<Response> {
     return oauthError('invalid_redirect_uri', 'redirect_uris must be 1-10 https URLs (or loopback http URLs).');
   }
   const name = (typeof body.client_name === 'string' ? body.client_name : '').slice(0, 100) || 'Unnamed client';
-  // Registration is unauthenticated, so the table is bounded. Room is made by dropping the oldest clients
-  // nobody ever got a token with; an approved client is never evicted, or anyone could disconnect the owner.
-  await env.DB.prepare(
-    'DELETE FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_clients WHERE client_id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY created_at, rowid LIMIT MAX(0, (SELECT COUNT(*) FROM oauth_clients) - ? + 1))',
-  ).bind(MAX_DYNAMIC_CLIENTS).run();
-  const { n } = (await env.DB.prepare('SELECT COUNT(*) AS n FROM oauth_clients').first<{ n: number }>())!;
-  if (n >= MAX_DYNAMIC_CLIENTS) return oauthError('temporarily_unavailable', 'Too many registered clients.', 429);
   const clientId = `c_${randomString(12)}`;
   const issuedAt = Date.now();
-  await env.DB.prepare('INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)')
-    .bind(clientId, name, JSON.stringify(uris), issuedAt).run();
+  const created = await store.registerClient({
+    clientId,
+    name,
+    redirectUrisJson: JSON.stringify(uris),
+    issuedAt,
+    maxClients: MAX_DYNAMIC_CLIENTS,
+  });
+  if (!created) return oauthError('temporarily_unavailable', 'Too many registered clients.', 429);
   return tokenJson({
     client_id: clientId,
     client_id_issued_at: Math.floor(issuedAt / 1000),
@@ -240,8 +241,8 @@ function resolveScope(client: OAuthClient, requested: string): string | null {
   return granted.every(scope => client.scopes.includes(scope)) ? granted.join(' ') : null;
 }
 
-async function validateAuthorize(env: Env, get: (name: string) => string): Promise<Validated> {
-  const client = await findClient(env, get('client_id'));
+async function validateAuthorize(env: OAuthEnv, store: OAuthStore, get: (name: string) => string): Promise<Validated> {
+  const client = await findClient(env, store, get('client_id'));
   const redirectUri = get('redirect_uri');
   // Never redirect to an unverified URI: show the problem instead.
   if (!client || !client.redirectUris.includes(redirectUri)) {
@@ -304,9 +305,9 @@ function authorizePage(req: AuthorizeRequest, error = ''): string {
   </form>`);
 }
 
-async function handleAuthorize(request: Request, url: URL, env: Env): Promise<Response> {
+async function handleAuthorize(request: Request, url: URL, env: OAuthEnv, store: OAuthStore): Promise<Response> {
   if (request.method === 'GET') {
-    const checked = await validateAuthorize(env, name => url.searchParams.get(name) || '');
+    const checked = await validateAuthorize(env, store, name => url.searchParams.get(name) || '');
     return checked.ok ? htmlResponse(authorizePage(checked.request)) : checked.response;
   }
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
@@ -314,7 +315,7 @@ async function handleAuthorize(request: Request, url: URL, env: Env): Promise<Re
   const form = await request.formData();
   const field = (name: string) => (typeof form.get(name) === 'string' ? (form.get(name) as string) : '');
   // Everything was echoed through hidden fields, so check it all again.
-  const checked = await validateAuthorize(env, field);
+  const checked = await validateAuthorize(env, store, field);
   if (!checked.ok) return checked.response;
   const req = checked.request;
 
@@ -323,8 +324,14 @@ async function handleAuthorize(request: Request, url: URL, env: Env): Promise<Re
   }
 
   const code = randomString(16);
-  await env.DB.prepare('INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(code, req.client.clientId, req.redirectUri, req.codeChallenge, Date.now() + CODE_EXPIRY_MS, req.scope).run();
+  await store.insertCode({
+    code,
+    clientId: req.client.clientId,
+    redirectUri: req.redirectUri,
+    codeChallenge: req.codeChallenge,
+    expiresAt: Date.now() + CODE_EXPIRY_MS,
+    scope: req.scope,
+  });
 
   const target = new URL(req.redirectUri);
   target.searchParams.set('code', code);
@@ -348,7 +355,12 @@ async function readParams(request: Request): Promise<Record<string, string> | nu
 }
 
 /** Accepts client_secret_basic and client_secret_post. Public clients only need to be known. */
-async function authenticateClient(request: Request, env: Env, params: Record<string, string>): Promise<{ client: OAuthClient } | { error: Response }> {
+async function authenticateClient(
+  request: Request,
+  env: OAuthEnv,
+  store: OAuthStore,
+  params: Record<string, string>,
+): Promise<{ client: OAuthClient } | { error: Response }> {
   let clientId = params.client_id || '';
   let secret = params.client_secret || '';
   const authorization = request.headers.get('authorization') || '';
@@ -362,7 +374,7 @@ async function authenticateClient(request: Request, env: Env, params: Record<str
       return { error: oauthError('invalid_client', 'Malformed Basic credentials.', 401, { 'WWW-Authenticate': 'Basic realm="alongside"' }) };
     }
   }
-  const client = await findClient(env, clientId);
+  const client = await findClient(env, store, clientId);
   const failure = { error: oauthError('invalid_client', 'Client authentication failed.', 401, { 'WWW-Authenticate': 'Basic realm="alongside"' }) };
   if (!client) return failure;
   if (client.secretSha256 && !(secret && await timingSafeEqual(await sha256Hex(secret), client.secretSha256))) return failure;
@@ -374,23 +386,29 @@ async function authenticateClient(request: Request, env: Env, params: Record<str
  * transaction, and the new pair is only inserted if that claim took effect, so a concurrent replay or revoke cannot
  * be undone by a request that was already in flight. Returns null when the claim failed.
  */
-async function issueTokens(env: Env, clientId: string, familyId: string, scope: string, claimHash?: string): Promise<Response | null> {
+async function issueTokens(
+  store: OAuthStore,
+  clientId: string,
+  familyId: string,
+  scope: string,
+  claimHash?: string,
+): Promise<Response | null> {
   const access = `alo_at_${randomString(32)}`;
   const refresh = `alo_rt_${randomString(32)}`;
-  const accessHash = await sha256Hex(access);
+  const [accessHash, refreshHash] = await Promise.all([sha256Hex(access), sha256Hex(refresh)]);
   const now = Date.now();
-  // changes() is the claim's row count for the first insert, then the first insert's for the second.
-  const insert = `INSERT INTO oauth_tokens (token_hash, kind, client_id, scope, family_id, expires_at) SELECT ?, ?, ?, ?, ?, ?${claimHash ? ' WHERE changes() > 0' : ''}`;
-  const statements = [
-    env.DB.prepare(insert).bind(accessHash, 'access', clientId, scope, familyId, now + ACCESS_TOKEN_TTL_S * 1000),
-    env.DB.prepare(insert).bind(await sha256Hex(refresh), 'refresh', clientId, scope, familyId, now + REFRESH_TOKEN_TTL_S * 1000),
-  ];
-  if (claimHash) {
-    statements.unshift(env.DB.prepare('UPDATE oauth_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').bind(now, claimHash));
-    statements.push(env.DB.prepare("DELETE FROM oauth_tokens WHERE family_id = ? AND kind = 'access' AND token_hash != ?").bind(familyId, accessHash));
-  }
-  const results = await env.DB.batch(statements);
-  if (claimHash && results[0]!.meta.changes !== 1) return null;
+  const ok = await store.issueTokens({
+    accessHash,
+    refreshHash,
+    clientId,
+    familyId,
+    scope,
+    now,
+    accessExpiresAt: now + ACCESS_TOKEN_TTL_S * 1000,
+    refreshExpiresAt: now + REFRESH_TOKEN_TTL_S * 1000,
+    claimHash,
+  });
+  if (!ok) return null;
   return tokenJson({
     access_token: access,
     token_type: 'Bearer',
@@ -400,7 +418,7 @@ async function issueTokens(env: Env, clientId: string, familyId: string, scope: 
   });
 }
 
-async function handleToken(request: Request, env: Env): Promise<Response> {
+async function handleToken(request: Request, env: OAuthEnv, store: OAuthStore): Promise<Response> {
   const params = await readParams(request);
   if (!params) return oauthError('invalid_request', 'Could not read the request body.');
   if (params.grant_type !== 'authorization_code' && params.grant_type !== 'refresh_token') {
@@ -409,15 +427,14 @@ async function handleToken(request: Request, env: Env): Promise<Response> {
   const body = v.safeParse(OAuthTokenBodySchema, params);
   if (!body.success) return oauthError('invalid_request', 'Missing or malformed parameters.');
 
-  const authenticated = await authenticateClient(request, env, params);
+  const authenticated = await authenticateClient(request, env, store, params);
   if ('error' in authenticated) return authenticated.error;
   const { client } = authenticated;
   const grant = body.output;
 
   if (grant.grant_type === 'authorization_code') {
     // Deleting returns the row, so a code can be redeemed exactly once.
-    const stored = await env.DB.prepare('DELETE FROM oauth_codes WHERE code = ? RETURNING client_id, redirect_uri, code_challenge, expires_at, scope')
-      .bind(grant.code).first<{ client_id: string; redirect_uri: string; code_challenge: string; expires_at: number; scope: string }>();
+    const stored = await store.consumeCode(grant.code);
     const invalid = (description: string) => oauthError('invalid_grant', description);
     if (!stored || stored.client_id !== client.clientId) return invalid('Unknown or expired code');
     if (Date.now() > stored.expires_at) return invalid('Code expired');
@@ -426,37 +443,34 @@ async function handleToken(request: Request, env: Env): Promise<Response> {
       const expected = base64Url(await sha256(grant.code_verifier ?? ''));
       if (!grant.code_verifier || !await timingSafeEqual(expected, stored.code_challenge)) return invalid('PKCE verification failed');
     }
-    return (await issueTokens(env, client.clientId, randomString(8), stored.scope))!;
+    return (await issueTokens(store, client.clientId, randomString(8), stored.scope))!;
   }
 
   // refresh_token: single use. Presenting a used one means it leaked, so end the whole chain.
   const hash = await sha256Hex(grant.refresh_token);
-  const row = await env.DB.prepare("SELECT client_id, family_id, scope, expires_at, used_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'")
-    .bind(hash).first<{ client_id: string; family_id: string; scope: string; expires_at: number; used_at: number | null }>();
+  const row = await store.getRefreshToken(hash);
   if (!row || row.client_id !== client.clientId) return oauthError('invalid_grant', 'Unknown refresh token');
-  const revokeFamily = () => env.DB.prepare('DELETE FROM oauth_tokens WHERE family_id = ?').bind(row.family_id).run();
   if (row.used_at !== null) {
-    await revokeFamily();
+    await store.revokeFamily(row.family_id);
     return oauthError('invalid_grant', 'Refresh token was already used');
   }
   if (Date.now() > row.expires_at) return oauthError('invalid_grant', 'Refresh token expired');
   if (!row.scope.split(' ').every(scope => client.scopes.includes(scope))) return oauthError('invalid_grant', 'This client is no longer allowed the scope it was granted');
-  const issued = await issueTokens(env, client.clientId, row.family_id, row.scope, hash);
+  const issued = await issueTokens(store, client.clientId, row.family_id, row.scope, hash);
   if (issued) return issued;
   // Lost the race for this refresh token: someone else redeemed or revoked it first.
-  await revokeFamily();
+  await store.revokeFamily(row.family_id);
   return oauthError('invalid_grant', 'Refresh token was already used');
 }
 
 /** RFC 7009: revoking either token of a pair ends the whole chain. Always answers 200. */
-async function handleRevoke(request: Request, env: Env): Promise<Response> {
+async function handleRevoke(request: Request, env: OAuthEnv, store: OAuthStore): Promise<Response> {
   const params = await readParams(request);
   if (!params) return oauthError('invalid_request', 'Could not read the request body.');
-  const authenticated = await authenticateClient(request, env, params);
+  const authenticated = await authenticateClient(request, env, store, params);
   if ('error' in authenticated) return authenticated.error;
   if (params.token) {
-    await env.DB.prepare('DELETE FROM oauth_tokens WHERE family_id IN (SELECT family_id FROM oauth_tokens WHERE token_hash = ? AND client_id = ?)')
-      .bind(await sha256Hex(params.token), authenticated.client.clientId).run();
+    await store.revokeToken(await sha256Hex(params.token), authenticated.client.clientId);
   }
   return tokenJson({});
 }
@@ -472,12 +486,10 @@ export type AccessCheck = 'ok' | 'invalid' | 'insufficient_scope';
 
 /**
  * Checks an OAuth access token for a path under /mcp: live, its client still registered, and carrying `requiredScope`
- * (`mcp:admin` also satisfies `mcp`). Revoking a client (removing it from OAUTH_CLIENTS or D1) cuts it off at once.
+ * (`mcp:admin` also satisfies `mcp`). Revoking a client cuts it off at once.
  */
-export async function checkAccessToken(env: Env, token: string, requiredScope: string): Promise<AccessCheck> {
-  const row = await env.DB.prepare(
-    "SELECT t.client_id, t.scope, c.client_id AS dynamic_client FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ?",
-  ).bind(await sha256Hex(token), Date.now()).first<{ client_id: string; scope: string; dynamic_client: string | null }>();
+export async function checkAccessToken(env: OAuthEnv, store: OAuthStore, token: string, requiredScope: string): Promise<AccessCheck> {
+  const row = await store.checkAccessToken(await sha256Hex(token), Date.now());
   if (!row) return 'invalid';
   const fixed = staticClients(env).find(c => c.clientId === row.client_id);
   if (row.dynamic_client === null && !fixed) return 'invalid';
@@ -495,19 +507,16 @@ export function bearerChallenge(url: URL, insufficientScope = false): string {
 }
 
 /** Compares the presented AUTH_TOKEN without leaking timing. */
-export function isOwnerToken(env: Env, token: string | undefined): Promise<boolean> {
+export function isOwnerToken(env: OAuthEnv, token: string | undefined): Promise<boolean> {
   return token ? timingSafeEqual(token, env.AUTH_TOKEN) : Promise.resolve(false);
 }
 
 /** Cron housekeeping: drops expired codes and tokens, and used refresh tokens once the replay-detection window has passed. */
-export async function purgeExpiredOAuth(db: D1Database, now = Date.now()): Promise<void> {
-  await db.batch([
-    db.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(now),
-    db.prepare('DELETE FROM oauth_tokens WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)').bind(now, now - USED_REFRESH_RETENTION_MS),
-  ]);
+export async function purgeExpiredOAuth(store: OAuthStore, now = Date.now()): Promise<void> {
+  await store.purgeExpired(now, USED_REFRESH_RETENTION_MS);
 }
 
-export async function handleOAuthRequest(request: Request, url: URL, env: Env): Promise<Response | null> {
+export async function handleOAuthRequest(request: Request, url: URL, env: OAuthEnv, store: OAuthStore): Promise<Response | null> {
   const path = url.pathname;
 
   if (path === '/.well-known/oauth-protected-resource') return protectedResourceMetadata(url, '/mcp');
@@ -515,10 +524,10 @@ export async function handleOAuthRequest(request: Request, url: URL, env: Env): 
   if (path === '/.well-known/oauth-protected-resource/mcp/admin') return protectedResourceMetadata(url, '/mcp/admin');
   if (path === '/.well-known/oauth-authorization-server') return authorizationServerMetadata(url);
 
-  if (path === '/oauth/register' && request.method === 'POST') return registerClient(request, env);
-  if (path === '/oauth/authorize') return handleAuthorize(request, url, env);
-  if (path === '/oauth/token' && request.method === 'POST') return handleToken(request, env);
-  if (path === '/oauth/revoke' && request.method === 'POST') return handleRevoke(request, env);
+  if (path === '/oauth/register' && request.method === 'POST') return registerClient(request, store);
+  if (path === '/oauth/authorize') return handleAuthorize(request, url, env, store);
+  if (path === '/oauth/token' && request.method === 'POST') return handleToken(request, env, store);
+  if (path === '/oauth/revoke' && request.method === 'POST') return handleRevoke(request, env, store);
 
   return null; // Not an OAuth route
 }

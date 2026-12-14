@@ -16,12 +16,26 @@ import {
 } from '@shared/wire/versions';
 import { CommandError, type PreferenceState } from '../domain/commands';
 import type { ChildState } from '../domain/commands';
-import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from '../storage/entity';
+import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from './migrations';
 import type { Task } from '@shared/types';
 import type { Timezone } from '@shared/parse';
-import type { DeleteContext } from '../storage/deletion';
-import type { LinkPlanningContext } from '../storage/link';
 import type { SqlDriver } from './sqlDriver';
+
+export interface DeleteContext {
+  current: EntitySnapshot;
+  affectedCount: number;
+  members: EntitySnapshot[];
+  links: LinkSnapshot[];
+  hasDutyReferences: boolean;
+}
+
+export interface LinkPlanningContext {
+  current: LinkSnapshot;
+  reverse: LinkSnapshot | null;
+  fromExists: boolean;
+  toExists: boolean;
+  wouldCycle: boolean;
+}
 
 export function readEntityVersionSync(driver: SqlDriver, key: EntityKey): EntityVersionResponse {
   const row = driver.first<{ structural_revision: number; revision: number | null; deleted_at: string | null }>(

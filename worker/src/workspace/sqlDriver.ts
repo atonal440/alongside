@@ -5,11 +5,11 @@
  * Workers-safe: must never import `node:*` modules.
  */
 export interface SqlDriver {
-  exec<Row extends Record<string, unknown> = Record<string, unknown>>(
+  exec<Row extends object = Record<string, unknown>>(
     query: string,
     ...params: unknown[]
   ): Row[];
-  first<Row extends Record<string, unknown> = Record<string, unknown>>(
+  first<Row extends object = Record<string, unknown>>(
     query: string,
     ...params: unknown[]
   ): Row | null;
@@ -25,14 +25,14 @@ export function bindParams(params: unknown[]): unknown[] {
 export class DoSqlDriver implements SqlDriver {
   constructor(private readonly storage: DurableObjectStorage) {}
 
-  exec<Row extends Record<string, unknown> = Record<string, unknown>>(
+  exec<Row extends object = Record<string, unknown>>(
     query: string,
     ...params: unknown[]
   ): Row[] {
     return this.storage.sql.exec(query, ...bindParams(params)).toArray() as Row[];
   }
 
-  first<Row extends Record<string, unknown> = Record<string, unknown>>(
+  first<Row extends object = Record<string, unknown>>(
     query: string,
     ...params: unknown[]
   ): Row | null {

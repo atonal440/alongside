@@ -2,8 +2,6 @@
   "compilerOptions": {
     "paths": {
       "@shared/*": ["../shared/*"],
-      "drizzle-orm": ["./node_modules/drizzle-orm"],
-      "drizzle-orm/*": ["./node_modules/drizzle-orm/*"],
       "rrule": ["./node_modules/rrule"],
       "rrule/*": ["./node_modules/rrule/*"],
       "rrule-internals/*": ["./node_modules/rrule/dist/esm/*"],
@@ -15,6 +13,7 @@
     "lib": ["ES2022"],
     "types": ["@cloudflare/workers-types"],
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,

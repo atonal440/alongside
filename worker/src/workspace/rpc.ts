@@ -1,7 +1,6 @@
 import type { FoundationErrorDetail } from '@shared/wire/planning';
-import { DomainOperationError } from '../db';
 import { CommandError } from '../domain/commands';
-import type { AppError } from '../domain/errors';
+import { DomainOperationError, type AppError } from '../domain/errors';
 import type { FoundationError } from '../domain/temporalFoundation';
 import { FoundationInputError } from '../foundation';
 
@@ -26,10 +25,14 @@ function sanitizeAppError(appError: AppError): AppError {
   return appError;
 }
 
-export async function captureRpcJson<T>(fn: () => Promise<T> | T): Promise<string> {
+/**
+ * Captures domain/command/foundation errors across Cloudflare Workers RPC boundaries
+ * using native structured clone instead of JSON stringify/parse on every call.
+ */
+export async function captureRpc<T>(fn: () => Promise<T> | T): Promise<WorkspaceRpcEnvelope<T>> {
   try {
     const value = await fn();
-    return JSON.stringify({ ok: true, value } satisfies WorkspaceRpcEnvelope<T>);
+    return { ok: true, value };
   } catch (error) {
     let rpcError: WorkspaceRpcError;
     if (error instanceof CommandError) {
@@ -41,12 +44,11 @@ export async function captureRpcJson<T>(fn: () => Promise<T> | T): Promise<strin
     } else {
       rpcError = { kind: 'error', message: error instanceof Error ? error.message : String(error) };
     }
-    return JSON.stringify({ ok: false, error: rpcError } satisfies WorkspaceRpcEnvelope<never>);
+    return { ok: false, error: rpcError };
   }
 }
 
-export function unwrapRpcJson<T>(raw: string): T {
-  const envelope = JSON.parse(raw) as WorkspaceRpcEnvelope<T>;
+export function unwrapRpc<T>(envelope: WorkspaceRpcEnvelope<T>): T {
   if (envelope.ok) return envelope.value;
   switch (envelope.error.kind) {
     case 'command':

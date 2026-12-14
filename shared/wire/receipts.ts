@@ -20,11 +20,11 @@ export const RECEIPT_TOOLS = [
 ] as const;
 export type ReceiptTool = (typeof RECEIPT_TOOLS)[number];
 
-/** The projection of an `action_log` row that tools return to the widget. */
+/** Legacy projection of an `action_log` row kept optional so older stored receipts remain readable. */
 export const ActionLogEntrySchema = v.strictObject({
   tool_name: v.string(), title: v.string(), detail: v.nullable(v.string()),
 });
-const entry = { action_log_entry: ActionLogEntrySchema };
+const entry = { action_log_entry: v.optional(ActionLogEntrySchema) };
 const taskWithEntry = v.strictObject({ ...taskRowEntries, ...entry });
 const projectWithEntry = v.strictObject({ ...projectRowEntries, ...entry });
 

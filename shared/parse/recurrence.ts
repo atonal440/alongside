@@ -4,12 +4,9 @@ import { unsafeBrand } from '../brand';
 import type { Brand } from '../brand';
 import { err, ok, type Result } from '../result';
 import {
-  IsoDateSchema,
   parseIsoDateTimeMinute,
-  parseSchema,
   truncateToMinuteUtc,
   validationError,
-  type IsoDate,
   type IsoDateTime,
   type PositiveInt,
   type ValidationError,
@@ -18,28 +15,21 @@ import type { Timezone } from './time';
 import { floatingCandidates, SeriesSearchBudget } from './seriesIterator';
 export { SERIES_SEARCH_WORK_CAP, SeriesSearchLimitError } from './seriesIterator';
 
-export type Rrule = Brand<string, 'Rrule'>;
-export type RruleFreq = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 export type SeriesRrule = Brand<string, 'SeriesRrule'>;
-export type SeriesRruleFreq = RruleFreq | 'HOURLY' | 'MINUTELY';
+export type SeriesRruleFreq = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'HOURLY' | 'MINUTELY';
 export type RruleWeekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
 
-export interface RruleParts {
-  source: Rrule;
-  freq: RruleFreq;
-  interval: PositiveInt<999>;
-}
-
-export interface SeriesRruleParts extends Omit<RruleParts, 'source' | 'freq'> {
+export interface SeriesRruleParts {
   source: SeriesRrule;
   freq: SeriesRruleFreq;
+  interval: PositiveInt<999>;
   count?: PositiveInt<10_000>;
   until?: IsoDateTime;
 }
 
 export const SERIES_OCCURRENCE_CAP = 10_000;
 
-const SUPPORTED_KEYS = new Set([
+const SERIES_SUPPORTED_KEYS = new Set([
   'FREQ',
   'INTERVAL',
   'BYDAY',
@@ -49,29 +39,22 @@ const SUPPORTED_KEYS = new Set([
   'BYMONTH',
   'BYSETPOS',
   'WKST',
-]);
-const SERIES_SUPPORTED_KEYS = new Set([
-  ...SUPPORTED_KEYS,
   'COUNT',
   'UNTIL',
   'BYHOUR',
   'BYMINUTE',
 ]);
-const SUPPORTED_FREQS = new Set<RruleFreq>(['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY']);
 const SERIES_SUPPORTED_FREQS = new Set<SeriesRruleFreq>([
-  ...SUPPORTED_FREQS,
+  'DAILY',
+  'WEEKLY',
+  'MONTHLY',
+  'YEARLY',
   'HOURLY',
   'MINUTELY',
 ]);
 const WEEKDAYS = new Set<RruleWeekday>(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']);
 const DATE_FILTER_KEYS = ['BYDAY', 'BYMONTHDAY', 'BYYEARDAY', 'BYWEEKNO', 'BYMONTH'] as const;
 const PROFILE_PROBE_DATE = new Date(Date.UTC(2000, 0, 1));
-
-export const RruleSchema = v.pipe(
-  v.string(),
-  v.check(value => parseRrule(value).ok, 'Expected a supported RRULE.'),
-  v.transform(value => value as Rrule),
-);
 
 export const SeriesRruleSchema = v.pipe(
   v.string(),
@@ -82,7 +65,6 @@ export const SeriesRruleSchema = v.pipe(
 function parsePositiveInterval(value: string | undefined): PositiveInt<999> | null {
   if (value === undefined) return unsafeBrand<number, 'PositiveInt:999'>(1);
   if (!/^\d+$/.test(value)) return null;
-
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 999) return null;
   return unsafeBrand<number, 'PositiveInt:999'>(parsed);
@@ -90,7 +72,6 @@ function parsePositiveInterval(value: string | undefined): PositiveInt<999> | nu
 
 function parseBoundedInt(value: string, maxAbs: number): number | null {
   if (!/^[+-]?\d+$/.test(value)) return null;
-
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed === 0 || Math.abs(parsed) > maxAbs) return null;
   return parsed;
@@ -98,28 +79,12 @@ function parseBoundedInt(value: string, maxAbs: number): number | null {
 
 function parseIntegerList(value: string | undefined, maxAbs: number): readonly number[] | null | undefined {
   if (value === undefined) return undefined;
-
   const parsed: number[] = [];
   for (const item of value.split(',')) {
     const next = parseBoundedInt(item, maxAbs);
     if (next === null) return null;
     parsed.push(next);
   }
-
-  return parsed.length > 0 ? parsed : null;
-}
-
-function parseMonthList(value: string | undefined): readonly number[] | null | undefined {
-  if (value === undefined) return undefined;
-
-  const parsed: number[] = [];
-  for (const item of value.split(',')) {
-    if (!/^\d+$/.test(item)) return null;
-    const next = Number(item);
-    if (!Number.isInteger(next) || next < 1 || next > 12) return null;
-    parsed.push(next);
-  }
-
   return parsed.length > 0 ? parsed : null;
 }
 
@@ -129,7 +94,6 @@ function parseUnsignedIntegerList(
   max: number,
 ): readonly number[] | null | undefined {
   if (value === undefined) return undefined;
-
   const parsed: number[] = [];
   for (const item of value.split(',')) {
     if (!/^\d+$/.test(item)) return null;
@@ -137,7 +101,6 @@ function parseUnsignedIntegerList(
     if (!Number.isInteger(next) || next < min || next > max) return null;
     parsed.push(next);
   }
-
   return parsed.length > 0 ? parsed : null;
 }
 
@@ -148,101 +111,60 @@ function parseWeekday(value: string | undefined): RruleWeekday | null | undefine
 
 function parseByDay(value: string | undefined): readonly { weekday: RruleWeekday; ordinal: number | null }[] | null | undefined {
   if (value === undefined) return undefined;
-
   const parsed: { weekday: RruleWeekday; ordinal: number | null }[] = [];
   for (const item of value.split(',')) {
     const match = /^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$/.exec(item);
     if (!match) return null;
-
     const ordinal = match[1] === undefined ? null : parseBoundedInt(match[1], 53);
     if (match[1] !== undefined && ordinal === null) return null;
-
     parsed.push({ weekday: match[2] as RruleWeekday, ordinal });
   }
-
   return parsed.length > 0 ? parsed : null;
 }
 
-function parseFields(input: string, supportedKeys = SUPPORTED_KEYS): Map<string, string> | null {
+function parseFields(input: string): Map<string, string> | null {
   const fields = new Map<string, string>();
-
   for (const rawPart of input.split(';')) {
     const [key, value, ...rest] = rawPart.split('=');
-    if (!key || value === undefined || value === '' || rest.length > 0 || !supportedKeys.has(key) || fields.has(key)) {
+    if (!key || value === undefined || value === '' || rest.length > 0 || !SERIES_SUPPORTED_KEYS.has(key) || fields.has(key)) {
       return null;
     }
     fields.set(key, value);
   }
-
   return fields;
-}
-
-function hasAnyDateFilter(fields: Map<string, string>): boolean {
-  return DATE_FILTER_KEYS.some(key => fields.has(key));
-}
-
-function isDateOnlyProfile(fields: Map<string, string>, freq: RruleFreq): boolean {
-  const byday = parseByDay(fields.get('BYDAY'));
-  if (byday === null) return false;
-
-  if (parseIntegerList(fields.get('BYMONTHDAY'), 31) === null) return false;
-  if (parseIntegerList(fields.get('BYYEARDAY'), 366) === null) return false;
-  if (parseIntegerList(fields.get('BYWEEKNO'), 53) === null) return false;
-  if (parseIntegerList(fields.get('BYSETPOS'), 366) === null) return false;
-  if (parseMonthList(fields.get('BYMONTH')) === null) return false;
-  if (parseWeekday(fields.get('WKST')) === null) return false;
-
-  if (fields.has('BYSETPOS') && !hasAnyDateFilter(fields)) return false;
-  if (freq === 'WEEKLY' && fields.has('BYMONTHDAY')) return false;
-  if (freq !== 'YEARLY' && (fields.has('BYYEARDAY') || fields.has('BYWEEKNO'))) return false;
-
-  const hasOrdinalByDay = byday?.some(day => day.ordinal !== null) ?? false;
-  if (hasOrdinalByDay) {
-    if (freq !== 'MONTHLY' && freq !== 'YEARLY') return false;
-    if (freq === 'MONTHLY' && !byday?.every(day => day.ordinal === null || Math.abs(day.ordinal) <= 5)) return false;
-    if (freq === 'YEARLY' && fields.has('BYWEEKNO')) return false;
-  }
-
-  return true;
 }
 
 function isSeriesProfile(fields: Map<string, string>, freq: SeriesRruleFreq): boolean {
   if (freq === 'HOURLY' || freq === 'MINUTELY') {
-    return [...fields.keys()].every(key => ['FREQ', 'INTERVAL', 'COUNT', 'UNTIL'].includes(key));
+    return [...fields.keys()].every(key => key === 'FREQ' || key === 'INTERVAL' || key === 'COUNT' || key === 'UNTIL');
   }
   const byday = parseByDay(fields.get('BYDAY'));
   if (byday === null) return false;
-
   if (parseIntegerList(fields.get('BYMONTHDAY'), 31) === null) return false;
   if (parseIntegerList(fields.get('BYYEARDAY'), 366) === null) return false;
   if (parseIntegerList(fields.get('BYWEEKNO'), 53) === null) return false;
   if (parseIntegerList(fields.get('BYSETPOS'), 366) === null) return false;
-  if (parseMonthList(fields.get('BYMONTH')) === null) return false;
+  if (parseUnsignedIntegerList(fields.get('BYMONTH'), 1, 12) === null) return false;
   if (parseWeekday(fields.get('WKST')) === null) return false;
   if (parseUnsignedIntegerList(fields.get('BYHOUR'), 0, 23) === null) return false;
   if (parseUnsignedIntegerList(fields.get('BYMINUTE'), 0, 59) === null) return false;
 
-  const hasAnyFilter = hasAnyDateFilter(fields)
-    || fields.has('BYHOUR')
-    || fields.has('BYMINUTE');
+  const hasAnyFilter = DATE_FILTER_KEYS.some(key => fields.has(key)) || fields.has('BYHOUR') || fields.has('BYMINUTE');
   if (fields.has('BYSETPOS') && !hasAnyFilter) return false;
   if (freq === 'WEEKLY' && fields.has('BYMONTHDAY')) return false;
   if (freq !== 'YEARLY' && (fields.has('BYYEARDAY') || fields.has('BYWEEKNO'))) return false;
 
-  const hasOrdinalByDay = byday?.some(day => day.ordinal !== null) ?? false;
-  if (hasOrdinalByDay) {
+  if (byday?.some(day => day.ordinal !== null)) {
     if (freq !== 'MONTHLY' && freq !== 'YEARLY') return false;
-    if (freq === 'MONTHLY' && !byday?.every(day => day.ordinal === null || Math.abs(day.ordinal) <= 5)) return false;
+    if (freq === 'MONTHLY' && !byday.every(day => day.ordinal === null || Math.abs(day.ordinal) <= 5)) return false;
     if (freq === 'YEARLY' && fields.has('BYWEEKNO')) return false;
   }
-
   return true;
 }
 
 function parseSeriesCount(value: string | undefined): PositiveInt<10_000> | null | undefined {
   if (value === undefined) return undefined;
   if (!/^\d+$/.test(value)) return null;
-
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > SERIES_OCCURRENCE_CAP) return null;
   return unsafeBrand<number, 'PositiveInt:10000'>(parsed);
@@ -250,10 +172,8 @@ function parseSeriesCount(value: string | undefined): PositiveInt<10_000> | null
 
 function parseSeriesUntil(value: string | undefined): IsoDateTime | null | undefined {
   if (value === undefined) return undefined;
-
   const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(value);
   if (!match) return null;
-
   const [, year, month, day, hour, minute, second] = match;
   const parsed = parseIsoDateTimeMinute(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`);
   return parsed.ok ? parsed.value : null;
@@ -267,39 +187,9 @@ function isValidSeriesRuleShape(input: string): boolean {
   }
 }
 
-function isNonEmptyInfiniteRule(input: string): boolean {
-  try {
-    const parsed = rrulestr(input, { dtstart: PROFILE_PROBE_DATE, cache: false });
-    if (!(parsed instanceof RRule)) return false;
-    return parsed.after(PROFILE_PROBE_DATE, false) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function parseRruleParts(input: string): RruleParts | null {
-  const fields = parseFields(input);
-  if (!fields) return null;
-
-  const freq = fields.get('FREQ');
-  if (!freq || !SUPPORTED_FREQS.has(freq as RruleFreq)) return null;
-
-  const interval = parsePositiveInterval(fields.get('INTERVAL'));
-  if (!interval) return null;
-
-  if (!isDateOnlyProfile(fields, freq as RruleFreq)) return null;
-  if (!isNonEmptyInfiniteRule(input)) return null;
-
-  return {
-    source: input as Rrule,
-    freq: freq as RruleFreq,
-    interval,
-  };
-}
-
 function parseSeriesRruleParts(input: string): SeriesRruleParts | null {
   if (input.length > 4096) return null;
-  const fields = parseFields(input, SERIES_SUPPORTED_KEYS);
+  const fields = parseFields(input);
   if (!fields) return null;
 
   const freq = fields.get('FREQ');
@@ -327,63 +217,17 @@ function parseSeriesRruleParts(input: string): SeriesRruleParts | null {
   };
 }
 
-export function parseRrule(input: unknown): Result<{ rrule: Rrule; parts: RruleParts }, ValidationError[]> {
-  if (typeof input !== 'string') {
-    return err([validationError('type', 'Expected an RRULE string.')]);
-  }
-
-  const parts = parseRruleParts(input);
-  if (!parts) {
-    return err([validationError('rrule', 'Expected an infinite date-only RRULE.')]);
-  }
-
-  return ok({ rrule: input as Rrule, parts });
-}
-
 export function parseSeriesRrule(
   input: unknown,
 ): Result<{ rrule: SeriesRrule; parts: SeriesRruleParts }, ValidationError[]> {
   if (typeof input !== 'string') {
     return err([validationError('type', 'Expected an RRULE string.')]);
   }
-
   const parts = parseSeriesRruleParts(input);
   if (!parts) {
     return err([validationError('rrule', 'Expected a supported series RRULE.')]);
   }
-
   return ok({ rrule: input as SeriesRrule, parts });
-}
-
-function dateParts(date: IsoDate): { year: number; month: number; day: number } {
-  const [year = 0, month = 0, day = 0] = date.split('-').map(Number);
-  return { year, month, day };
-}
-
-function dateFromIso(date: IsoDate): Date {
-  const { year, month, day } = dateParts(date);
-  return new Date(Date.UTC(year, month - 1, day));
-}
-
-function isoDateFromUtc(date: Date): IsoDate {
-  return unsafeBrand<string, 'IsoDate'>(date.toISOString().slice(0, 10));
-}
-
-export function nextOccurrence(parts: RruleParts, from: IsoDate): IsoDate {
-  parseSchema(IsoDateSchema, from);
-
-  const fromDate = dateFromIso(from);
-  const rule = rrulestr(parts.source, { dtstart: fromDate, cache: false });
-  if (!(rule instanceof RRule)) {
-    throw new Error('Expected RRULE parser to return a single recurrence rule.');
-  }
-
-  const next = rule.after(fromDate, false);
-  if (!next) {
-    throw new Error('Infinite date-only RRULE produced no next occurrence.');
-  }
-
-  return isoDateFromUtc(next);
 }
 
 export class SeriesExpansionLimitError extends RangeError {
@@ -419,7 +263,6 @@ function canonicalTimezone(timezone: Timezone | null): Timezone | null {
 function zoneFormatter(timezone: Timezone): Intl.DateTimeFormat {
   const cached = zoneFormatters.get(timezone);
   if (cached) return cached;
-
   const formatter = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn', {
     timeZone: timezone,
     year: 'numeric',
@@ -430,26 +273,29 @@ function zoneFormatter(timezone: Timezone): Intl.DateTimeFormat {
     second: '2-digit',
     hourCycle: 'h23',
   });
+  if (zoneFormatters.size >= 128) zoneFormatters.clear();
   zoneFormatters.set(timezone, formatter);
   return formatter;
 }
 
 function wallClockParts(instant: Date, timezone: Timezone): WallClockParts {
-  const values = Object.fromEntries(
-    zoneFormatter(timezone)
-      .formatToParts(instant)
-      .filter(part => part.type !== 'literal')
-      .map(part => [part.type, part.value]),
-  );
-
-  return {
-    year: Number(values['year']),
-    month: Number(values['month']),
-    day: Number(values['day']),
-    hour: Number(values['hour']),
-    minute: Number(values['minute']),
-    second: Number(values['second']),
-  };
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const part of zoneFormatter(timezone).formatToParts(instant)) {
+    switch (part.type) {
+      case 'year': year = Number(part.value); break;
+      case 'month': month = Number(part.value); break;
+      case 'day': day = Number(part.value); break;
+      case 'hour': hour = Number(part.value); break;
+      case 'minute': minute = Number(part.value); break;
+      case 'second': second = Number(part.value); break;
+    }
+  }
+  return { year, month, day, hour, minute, second };
 }
 
 function utcParts(instant: Date): WallClockParts {
@@ -464,14 +310,7 @@ function utcParts(instant: Date): WallClockParts {
 }
 
 function floatingDate(parts: WallClockParts): Date {
-  return new Date(Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour,
-    parts.minute,
-    parts.second,
-  ));
+  return new Date(Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second));
 }
 
 function floatingFromInstant(instant: Date, timezone: Timezone | null): Date {
@@ -538,7 +377,6 @@ function instantFromFloating(wall: Date, timezone: Timezone): Date | null {
     .map(offset => new Date(wallMs - offset))
     .filter(candidate => sameWallClock(wallClockParts(candidate, timezone), wanted))
     .sort((left, right) => left.getTime() - right.getTime());
-
   return matches[0] ?? null;
 }
 
@@ -551,7 +389,6 @@ function expansionContext(
   if (!Number.isFinite(anchorInstant.getTime())) {
     throw new RangeError('Invalid series DTSTART.');
   }
-
   const timezone = canonicalTimezone(timezoneInput);
   return {
     parts,
@@ -582,8 +419,6 @@ function floatingRule(context: ExpansionContext): RRule {
 }
 
 function resolveCandidate(context: ExpansionContext, candidate: Date): Date | null {
-  // Preserve the exact stored anchor, including the rare case where it is the
-  // second occurrence of an ambiguous fall-fold wall time.
   if (candidate.getTime() === context.anchorWall.getTime()) {
     return new Date(context.anchorInstant.getTime());
   }
@@ -600,13 +435,27 @@ function canonicalInstant(instant: Date): IsoDateTime {
   return unsafeBrand<string, 'IsoDateTime'>(truncateToMinuteUtc(instant.toISOString()));
 }
 
+function searchStartFor(context: ExpansionContext, afterMs: number | null): Date {
+  const lowerInstant = new Date(Math.max(context.anchorInstant.getTime(), afterMs ?? context.anchorInstant.getTime()));
+  const lowerWall = floatingFromInstant(lowerInstant, context.timezone);
+  return new Date(Math.max(context.anchorWall.getTime(), lowerWall.getTime()));
+}
+
+function upperWallFor(context: ExpansionContext, boundMs: number | null): Date | null {
+  if (boundMs === null) return null;
+  const boundInstant = new Date(boundMs);
+  return new Date(
+    floatingFromInstant(boundInstant, context.timezone).getTime()
+    + wallOrderCushion(boundInstant, context.timezone),
+  );
+}
+
 function visitCountOccurrences(
   context: ExpansionContext,
   visitor: (occurrence: Date) => boolean,
 ): void {
   const count = context.parts.count;
   if (count === undefined) return;
-
   const rule = floatingRule(context);
   const seen = new Set<number>();
   let validCount = 0;
@@ -676,22 +525,8 @@ export function occurrencesBetween(
   if (parts.count !== undefined) {
     visitCountOccurrences(context, visit);
   } else {
-    const lowerInstant = new Date(Math.max(
-      context.anchorInstant.getTime(),
-      afterMs ?? context.anchorInstant.getTime(),
-    ));
-    const lowerWall = floatingFromInstant(lowerInstant, context.timezone);
-    const searchStart = new Date(Math.max(
-      context.anchorWall.getTime(),
-      lowerWall.getTime(),
-    ));
-    const throughInstant = new Date(effectiveThrough);
-    const upperWall = new Date(
-      floatingFromInstant(throughInstant, context.timezone).getTime()
-      + wallOrderCushion(throughInstant, context.timezone),
-    );
     const rule = floatingRule(context);
-    for (const candidate of floatingCandidates(rule, searchStart, 1, upperWall, new SeriesSearchBudget())) {
+    for (const candidate of floatingCandidates(rule, searchStartFor(context, afterMs), 1, upperWallFor(context, effectiveThrough), new SeriesSearchBudget())) {
       const resolved = resolveCandidate(context, candidate);
       if (resolved && !visit(resolved)) break;
     }
@@ -724,22 +559,8 @@ export function nextOccurrenceAfter(
   }
   if (finiteUntil !== null && afterMs !== null && afterMs >= finiteUntil) return null;
 
-  const lowerInstant = new Date(Math.max(
-    context.anchorInstant.getTime(),
-    afterMs ?? context.anchorInstant.getTime(),
-  ));
-  const lowerWall = floatingFromInstant(lowerInstant, context.timezone);
-  const searchStart = new Date(Math.max(
-    context.anchorWall.getTime(),
-    lowerWall.getTime(),
-  ));
   const rule = floatingRule(context);
-  const untilInstant = finiteUntil === null ? null : new Date(finiteUntil);
-  const upperWall = untilInstant === null ? null : new Date(
-    floatingFromInstant(untilInstant, context.timezone).getTime()
-    + wallOrderCushion(untilInstant, context.timezone),
-  );
-  for (const candidate of floatingCandidates(rule, searchStart, 1, upperWall, new SeriesSearchBudget())) {
+  for (const candidate of floatingCandidates(rule, searchStartFor(context, afterMs), 1, upperWallFor(context, finiteUntil), new SeriesSearchBudget())) {
     const resolved = resolveCandidate(context, candidate);
     if (resolved) {
       const instant = resolved.getTime();
@@ -749,7 +570,6 @@ export function nextOccurrenceAfter(
       }
     }
   }
-
   return null;
 }
 
@@ -776,12 +596,8 @@ export function latestOccurrenceAtOrBefore(
     return latest ? canonicalInstant(latest) : null;
   }
 
-  const targetInstant = new Date(targetMs);
-  const targetWall = floatingFromInstant(targetInstant, context.timezone);
-  const orderCushion = wallOrderCushion(targetInstant, context.timezone);
-  const searchUpper = new Date(targetWall.getTime() + orderCushion);
   const rule = floatingRule(context);
-  for (const candidate of floatingCandidates(rule, searchUpper, -1, context.anchorWall, new SeriesSearchBudget())) {
+  for (const candidate of floatingCandidates(rule, upperWallFor(context, targetMs)!, -1, context.anchorWall, new SeriesSearchBudget())) {
     const resolved = resolveCandidate(context, candidate);
     if (resolved) {
       const resolvedMs = resolved.getTime();
@@ -790,7 +606,6 @@ export function latestOccurrenceAtOrBefore(
       }
     }
   }
-
   return null;
 }
 
