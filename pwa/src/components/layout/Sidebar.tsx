@@ -35,7 +35,7 @@ function clearCredentials() {
   localStorage.setItem('alongside_logged_out', 'true');
 }
 
-export function Sidebar() {
+export function Sidebar({ onShowHelp }: { onShowHelp?: () => void } = {}) {
   const { state, dispatch } = useAppState();
   const isConfigured = Boolean(state.apiBase && state.authToken);
   const now = useNow();
@@ -125,6 +125,13 @@ export function Sidebar() {
       </div>
 
       <RetainedOps />
+
+      {onShowHelp && (
+        <button className="sidebar-item sidebar-shortcuts-button" onClick={onShowHelp}>
+          <span>Keyboard shortcuts</span>
+          <span className="kbd" aria-hidden="true">?</span>
+        </button>
+      )}
 
       <div className={`sidebar-footer ${isConfigured ? state.syncStatus : 'logged-out'}`}>
         <div className="sidebar-footer-status">

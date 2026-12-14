@@ -9,6 +9,7 @@ import type { DeferInput } from '../../domain/taskMutations';
 import { captureTask } from '../../quickadd/capture';
 import { completeTaskAction, deferTaskAction, focusTaskAction, unfocusTaskAction, reopenTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
+import { useShortcuts } from '../../hooks/useShortcuts';
 import { StepList } from '../task/StepList';
 import { currentStep, stepsOf } from '../../utils/steps';
 import { deriveTaskFlow, type TaskFlowActionId } from '../../utils/taskFlow';
@@ -118,6 +119,29 @@ export function SuggestView() {
       case 'delete': break;
     }
   }
+
+  function moveSelection(delta: number) {
+    if (queue.length === 0) return;
+    const index = Math.max(0, queue.findIndex(t => t.id === task?.id));
+    const next = queue[Math.min(queue.length - 1, Math.max(0, index + delta))];
+    if (next) setSelectedTaskId(next.id);
+  }
+
+  useShortcuts(task ? [
+    { keys: 'j', run: () => moveSelection(1) },
+    { keys: 'k', run: () => moveSelection(-1) },
+    { keys: 'x', run: () => (step ? void handleDone(step.id) : handleTaskAction(flow?.mode === 'done' ? 'reopen' : 'complete')) },
+    { keys: 'f', run: () => handleTaskAction(focused ? 'unfocus' : 'focus') },
+    { keys: 'd', run: () => handleTaskAction('defer') },
+    { keys: 'e', run: () => handleTaskAction('edit') },
+    { keys: 'o', run: () => handleOpenTask(task.id) },
+  ] : [], !deferOpenForTaskId);
+
+  // "/" or "c" jumps to the add box (the global search bar that used to own these keys is gone).
+  useShortcuts([
+    { keys: '/', run: () => document.querySelector<HTMLInputElement>('.focus-view .search-input')?.focus() },
+    { keys: 'c', run: () => document.querySelector<HTMLInputElement>('.focus-view .search-input')?.focus() },
+  ]);
 
   const quickAdd = (
     <form className="search-wrap" onSubmit={submitAdd}>

@@ -1,13 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { buildBlocksMap } from '../../utils/linkMaps';
 import {
   completeTaskAction,
+  deferTaskAction,
+  focusTaskAction,
   reopenTaskAction,
+  unfocusTaskAction,
 } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
+import { useShortcuts } from '../../hooks/useShortcuts';
+import { currentStep, stepsOf } from '../../utils/steps';
+import { DeferMenu } from '../task/DeferMenu';
+import type { DeferInput } from '../../domain/taskMutations';
 import {
   isBlocked,
   isDeferred,
@@ -26,6 +33,9 @@ export function AllView() {
   const { state, dispatch } = useAppState();
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('readiness');
+  // The keyboard cursor (j/k); it starts on the first ready task and follows the task last opened.
+  const [cursorId, setCursorId] = useState<string | null>(null);
+  const [deferTargetId, setDeferTargetId] = useState<string | null>(null);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const selectedProject = state.selectedProjectId
     ? state.projects.find(project => project.id === state.selectedProjectId)
@@ -81,6 +91,9 @@ export function AllView() {
     return { readyTasks: ready, blockedTasks: blocked };
   }, [sortedTasks, state.statusFilter, index]);
 
+  const navigable = useMemo(() => [...readyTasks, ...blockedTasks], [readyTasks, blockedTasks]);
+  const selectedTask = navigable.find(t => t.id === cursorId) ?? navigable[0];
+
   function handleAdd(text: string): boolean {
     return captureTask(text, config, dispatch).accepted;
   }
@@ -91,6 +104,7 @@ export function AllView() {
   }
 
   function handleSelect(id: string) {
+    setCursorId(id);
     dispatch({ type: 'SET_DETAIL', id });
     pushNav({ view: state.currentView, detailId: id, editId: null });
   }
@@ -99,6 +113,57 @@ export function AllView() {
     if (task.status === 'done') await reopenTaskAction(task.id, config, dispatch);
     else await handleComplete(task.id);
   }
+
+  async function handleFocus(id: string) {
+    await focusTaskAction(id, config, dispatch);
+    dispatch({ type: 'SET_PROJECT_FILTER', id: null });
+    dispatch({ type: 'SET_VIEW', view: 'suggest' });
+    pushNav({ view: 'suggest', detailId: null, editId: null });
+  }
+
+  async function handleDefer(id: string, choice: DeferInput) {
+    await deferTaskAction(id, choice, config, dispatch);
+    setDeferTargetId(null);
+  }
+
+  function handleEdit(id: string) {
+    dispatch({ type: 'SET_EDITING', id });
+    pushNav({ view: state.currentView, detailId: id, editId: id });
+  }
+
+  function moveSelection(delta: number) {
+    if (navigable.length === 0) return;
+    const at = Math.max(0, navigable.findIndex(t => t.id === selectedTask?.id));
+    const next = navigable[Math.min(navigable.length - 1, Math.max(0, at + delta))];
+    if (next) setCursorId(next.id);
+  }
+
+  const selectedStep = selectedTask ? currentStep(stepsOf(selectedTask, state.tasks)) : undefined;
+
+  useShortcuts(selectedTask ? [
+    { keys: 'j', run: () => moveSelection(1) },
+    { keys: 'k', run: () => moveSelection(-1) },
+    { keys: 'x', run: () => (selectedStep ? void handleComplete(selectedStep.id) : void handleToggle(selectedTask)) },
+    { keys: 'f', run: () => (selectedTask.focused_until && selectedTask.focused_until > new Date().toISOString()
+      ? void unfocusTaskAction(selectedTask.id, config, dispatch)
+      : void handleFocus(selectedTask.id)) },
+    { keys: 'd', run: () => setDeferTargetId(selectedTask.id) },
+    { keys: 'e', run: () => handleEdit(selectedTask.id) },
+    { keys: 'o', run: () => handleSelect(selectedTask.id) },
+  ] : [], !deferTargetId);
+
+  useShortcuts([
+    { keys: '/', run: () => document.querySelector<HTMLInputElement>('.list-search-input')?.focus() },
+    { keys: 'c', run: () => document.querySelector<HTMLInputElement>('.list-search-input')?.focus() },
+  ]);
+
+  const deferTarget = deferTargetId ? state.tasks.find(t => t.id === deferTargetId) : undefined;
+  const listRef = useRef<HTMLDivElement>(null);
+  const selectedTaskId = selectedTask?.id;
+  useEffect(() => {
+    if (!selectedTaskId) return;
+    listRef.current?.querySelector(`[data-task-id="${selectedTaskId}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedTaskId]);
 
   return (
     <div className="all-view">
@@ -145,12 +210,20 @@ export function AllView() {
           </div>
         </div>
 
-        <div className="list-scroll">
+        {deferTargetId && (
+          <DeferMenu
+            {...(deferTarget ? { taskTitle: deferTarget.title } : {})}
+            onChoose={(choice) => { void handleDefer(deferTargetId, choice); }}
+            onCancel={() => setDeferTargetId(null)}
+          />
+        )}
+        <div className="list-scroll" ref={listRef}>
           {state.statusFilter === 'ready' ? (
             <>
               <TaskGroup
                 label="Ready"
                 tasks={readyTasks}
+                selectedId={selectedTaskId}
                 projects={state.projects}
                 links={state.links}
                 allTasks={state.tasks}
@@ -162,6 +235,7 @@ export function AllView() {
               <TaskGroup
                 label="Blocked"
                 tasks={blockedTasks}
+                selectedId={selectedTaskId}
                 projects={state.projects}
                 links={state.links}
                 allTasks={state.tasks}
@@ -175,6 +249,7 @@ export function AllView() {
             <TaskGroup
               label={STATUS_FILTER_LABELS[state.statusFilter] ?? state.statusFilter}
               tasks={readyTasks}
+              selectedId={selectedTaskId}
               projects={state.projects}
               links={state.links}
               allTasks={state.tasks}
@@ -197,9 +272,10 @@ const STATUS_FILTER_LABELS: Record<StatusFilter, string> = {
   done: 'Done',
 };
 
-function TaskGroup({ label, tasks, projects, links, allTasks, index, blocksMap, onSelect, onToggle }: {
+function TaskGroup({ label, tasks, selectedId, projects, links, allTasks, index, blocksMap, onSelect, onToggle }: {
   label: string;
   tasks: Task[];
+  selectedId?: string | undefined;
   projects: Project[];
   links: TaskLink[];
   allTasks: Task[];
@@ -219,7 +295,7 @@ function TaskGroup({ label, tasks, projects, links, allTasks, index, blocksMap, 
           links,
           tasks: allTasks,
           surface: 'list',
-          selected: false,
+          selected: selectedId === task.id,
         });
         const blocks = blocksMap[task.id]?.size ?? 0;
         const blocked = isBlocked(task, index);
@@ -228,7 +304,7 @@ function TaskGroup({ label, tasks, projects, links, allTasks, index, blocksMap, 
           <div
             key={task.id}
             data-task-id={task.id}
-            className={`list-row${blocked ? ' blocked-item' : ''}`}
+            className={`list-row${selectedId === task.id ? ' selected' : ''}${blocked ? ' blocked-item' : ''}`}
           >
             {/* A task with open steps can't be checked: its current step owns the check. */}
             <button

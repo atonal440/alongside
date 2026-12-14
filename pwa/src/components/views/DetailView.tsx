@@ -3,6 +3,7 @@ import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
+import { useShortcuts } from '../../hooks/useShortcuts';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, localDateOf, projectColor } from '../../utils/design';
 import { ruleLabel } from '../../domain/routines';
@@ -90,6 +91,13 @@ function DetailBody({ task }: { task: Task }) {
     dispatch({ type: 'SET_DETAIL', id });
     pushNav({ view: state.currentView, detailId: id, editId: null });
   }
+
+  // The same task keys as Today and All tasks, since this view replaces them while a task is open.
+  useShortcuts([
+    { keys: 'x', run: () => (step ? void handleStepDone(step.id) : task.status === 'pending' ? void handleDone() : undefined) },
+    { keys: 'f', run: () => { if (!focused && task.status === 'pending') void handleStart(); } },
+    { keys: 'e', run: handleEdit },
+  ]);
 
   return (
     <section className="detail-panel detail-standalone">
