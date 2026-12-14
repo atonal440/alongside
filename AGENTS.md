@@ -10,13 +10,13 @@ Alongside is a lightweight task manager built around conversational workflow. It
 - A React + Vite + TypeScript PWA that is offline-first and syncs through the worker REST API.
 - A Kotlin + Jetpack Compose Android app in `app/` with Glance home-screen widgets, also offline-first over the worker REST API. See `docs/android/overview.md`.
 
-`shared/schema.ts` is the source of truth for database schema and shared row types.
+`shared/schema.ts` holds the shared row types; the runtime SQLite DDL lives in `worker/src/workspace/migrations/index.ts`.
 
 ## Project Layout
 
 ```text
 shared/
-  schema.ts        Drizzle ORM reference table definitions (SQLite / WorkspaceDO)
+  schema.ts        Canonical row interfaces (DDL lives in worker/src/workspace/migrations/)
   types.ts         Shared domain types (Task, Project, Duty, Reminder, TaskLink, ActionLog)
   palettes.json    Canonical source for the 7 weekday palettes (`npm run themes:generate` -> `shared/theme.ts` & Android)
   quickadd/        Pure-TypeScript natural-language parser and cross-platform parity fixture
@@ -190,7 +190,7 @@ Output directory: `pwa/dist`.
 
 - Use the existing React + reducer pattern in `pwa/src/context/`.
 - Keep IndexedDB access in `pwa/src/idb/` as pure async modules, not hooks.
-- Keep shared data types in `shared/types.ts` and schema in `shared/schema.ts`.
+- Keep shared data types in `shared/types.ts`, row types in `shared/schema.ts`, and SQLite DDL in `worker/src/workspace/migrations/`.
 - Preserve the PWA local-first behavior: write locally first, then flush pending operations to the worker.
 - Prefer existing task-flow helpers in `pwa/src/utils/taskFlow.ts` for task-card action logic.
 - Prefer existing design helpers in `pwa/src/utils/design.ts` for labels, colors, and sorting.

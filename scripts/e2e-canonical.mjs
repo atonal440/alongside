@@ -335,7 +335,7 @@ try {
   await waitFor('task done once its steps are', async () => (await getTask(stepsParent.id)).status === 'done');
   step('x completes the current step, then the task once every step is done');
 
-  // 7. Quick-add reads the date and time out of what is typed (the shared TypeScript parser, `shared/quickadd`).
+  // 7. Quick-add reads the date and time out of what is typed (the shared TypeScript parser in shared/quickadd/parser.ts).
   //    The local worker has no AI binding, so the parser's reading is the whole result. A repeat is not created yet and stays in the title.
   await open();
   await add(`${name('capture')} tomorrow at 5pm`);

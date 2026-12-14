@@ -1,10 +1,10 @@
 # shared/schema.ts
 
-Canonical row types (plain TypeScript interfaces) shared by the worker, the PWA and the sync wire contracts. The runtime SQLite DDL lives in `worker/src/workspace/migrations/index.ts` and is applied inside each `WorkspaceDO`; the sections below describe the rows those tables hold.
+Canonical row interfaces (`Project`, `Duty`, `Task`, `TaskLink`, `ActionLog`, `Reminder`) shared by the worker, the PWA and the sync wire contracts. The runtime SQLite DDL lives in `worker/src/workspace/migrations/index.ts` (applied by `WorkspaceDO` on startup); the table notes below describe those columns.
 
-Imported in the worker via the `@shared/schema` path alias. The PWA never imports schema directly; it uses the re-exported types from `shared/types.ts`.
+The PWA never imports schema directly; it uses the re-exported types from `shared/types.ts`.
 
-## Rows
+## Tables
 
 **`projects`** — Project rows. Columns: `id` (text PK, nanoid prefixed `p_`), `title`, `notes`, `kickoff_note`, `status` (`active | archived`), `created_at`, `updated_at`.
 
@@ -12,7 +12,7 @@ Imported in the worker via the `@shared/schema` path alias. The PWA never import
 
 **`due_date` is a UTC datetime, not a date.** As of the duties migration (`docs/plans/duties/02-timestamp-model.md`, Decision 4), every scheduling timestamp in the app — `due_date` included — is minute-resolution UTC (`YYYY-MM-DDTHH:MM:00Z`); there are no date-only fields. A bare calendar date is still accepted on write (REST, MCP, the task edit form) and anchored to **noon UTC**. Rendering a `due_date` as a plain date means reading its date part back in the *viewer's* local zone (`pwa/src/utils/design.ts` `localDateOf`), not slicing the stored UTC string. `defer_until`/`focused_until` are unaffected in shape (already datetime) but new writes now also truncate to minute resolution.
 
-**`due_all_day` is an explicit marker, not inferred.** A `due_date` set from a bare calendar date is all-day intent (`due_all_day: true`); one set from a full instant is a genuine timed deadline (`due_all_day: false`). This can only be derived from the *as-submitted* input shape (`shared/parse/primitives.ts` `parseDueDateParts`, used by the worker's due-date write paths such as `worker/src/workspace/toolVerbs.ts`) — once `due_date` is stored as an instant, a timed value that happens to normalize to noon UTC is indistinguishable from an all-day one, so nothing downstream may re-derive `due_all_day` from `due_date` after the fact. `null` on legacy rows (predates the column) and treated as all-day everywhere it's read. This replaced an earlier noon-UTC-instant heuristic that had exactly that false-positive; see `docs/plans/duties-implementation-todo.md` "Notes / deviations" for the history.
+**`due_all_day` is an explicit marker, not inferred.** A `due_date` set from a bare calendar date is all-day intent (`due_all_day: true`); one set from a full instant is a genuine timed deadline (`due_all_day: false`). This can only be derived from the *as-submitted* input shape (`shared/parse/primitives.ts` `parseDueDateParts`, used by `worker/src/db.ts`'s `resolveDueDate` — the single choke point both REST and MCP funnel through) — once `due_date` is stored as an instant, a timed value that happens to normalize to noon UTC is indistinguishable from an all-day one, so nothing downstream may re-derive `due_all_day` from `due_date` after the fact. `null` on legacy rows (predates the column) and treated as all-day everywhere it's read. This replaced an earlier noon-UTC-instant heuristic that had exactly that false-positive; see `docs/plans/duties-implementation-todo.md` "Notes / deviations" for the history.
 
 **Date roles.** `due_date` is the task's *target* — when to aim to finish. Migration 015 adds the other two roles from `docs/plans/power-user-todo.md`: `available_from` (earliest permitted start, independent of deferral) and `deadline` (hard completion boundary). Each column holds one canonical `TemporalPoint` JSON object, `{"kind":"date","date":"YYYY-MM-DD","timezone":"<IANA>"}` or `{"kind":"instant","at":"YYYY-MM-DDTHH:MM:00Z","timezone":"<IANA>"}`, with that exact key order (`temporalPointText` in `shared/temporal`; a row whose text is not the canonical spelling fails `TaskRowSchema`). A date keeps its zone so "Friday in Los Angeles" stays Friday elsewhere: a date `available_from` opens at the start of that local day, a date `deadline` allows completion until the start of the next. Null means unset. Existing rows keep both null, legacy writers cannot touch them, and a legacy recurring completion's successor starts without them. The roadmap sketched a separate `task_dates` table; two columns on the task row reach the same behavior without a new synced entity, and the plan notes the choice.
 
@@ -24,15 +24,19 @@ Imported in the worker via the `@shared/schema` path alias. The PWA never import
 
 **`actionLog`** — Append-only audit log. Columns: `id` (integer autoincrement PK), `tool_name`, `task_id`, `duty_id` (nullable — not yet written; lands with duty mutations), `title`, `detail`, `created_at`.
 
-OAuth codes, clients and tokens are stored in the workspace's own SQLite tables (`worker/src/workspace/oauthStore.ts`) and have no shared row type.
+**`oauthCodes`** — Pending OAuth authorization codes (one minute, single use). Columns: `code` (text PK), `client_id`, `redirect_uri`, `code_challenge` (empty for confidential clients that skipped PKCE), `expires_at` (integer Unix ms), `scope` (default `mcp`).
+
+**`oauthClients`** — Clients that registered themselves through `/oauth/register`. Columns: `client_id` (text PK), `client_name`, `redirect_uris` (JSON array of strings), `created_at` (Unix ms). Pre-registered clients are not stored here; they come from the `OAUTH_CLIENTS` secret.
+
+**`oauthTokens`** — Issued access and refresh tokens, stored only as SHA-256 hashes. Columns: `token_hash` (text PK), `kind` (`access` | `refresh`), `client_id`, `scope`, `family_id` (ties a refresh chain together), `expires_at` (Unix ms), `used_at` (set when a refresh token has been redeemed). Indexed on `family_id` and `expires_at`.
 
 ## Exported types
 
-`Project`, `Duty`, `Task`, `TaskLink`, `ActionLog` and `Reminder` — one interface per row shape above (`Reminder` is the stored reminder row).
+Plain interfaces, one per row shape: **`Project`**, **`Duty`**, **`Task`**, **`TaskLink`**, **`ActionLog`** and **`Reminder`**. They are written by hand to match the migration DDL; `shared/wire/rows.ts` holds the valibot schemas that parse them at every boundary.
 
 ## See Also
 
 - [[types|shared/types.ts]] — re-exported row types and `PendingOp` used by the PWA
-- `worker/src/workspace/migrations/index.ts` — the WorkspaceDO SQLite schema these types mirror
+- `worker/src/workspace/migrations/index.ts` — the SQLite DDL these rows come from
 - [[readiness]] — predicates that operate on `Task` and `TaskLink` rows
-- [[idb-db|pwa/src/idb/db.ts]] — client-side IDB schema; mirrors this structure
+- [[idb-db|pwa/src/idb/db.ts]] — client-side IDB stores (canonical images, queued, landed and retained ops)

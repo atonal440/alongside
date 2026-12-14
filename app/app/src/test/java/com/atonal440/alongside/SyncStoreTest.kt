@@ -27,6 +27,31 @@ class SyncStoreTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test
+    fun `FileSyncStore reads intents saved by an older build as their current equivalents`() {
+        File(temp.root, "sync_state.json").writeText(
+            """
+            {"source":"https://example.com","nextId":4,
+             "queue":[
+               {"id":1,"commandId":"c_aaaaa","intent":{"type":"link.block","taskId":"t_1","blockerId":"t_2"},"base":null,"createdAt":"t"},
+               {"id":2,"commandId":"c_bbbbb","intent":{"type":"task.availability","taskId":"t_1","date":"2026-10-25","timezone":"Europe/Paris"},"base":3,"createdAt":"t"}
+             ],
+             "retained":[
+               {"id":3,"op":{"id":3,"commandId":"c_ccccc","intent":{"type":"task.availability","taskId":"t_1","date":null,"timezone":"UTC"},"base":2,"createdAt":"t"},
+                "reason":{"type":"rejected","status":422,"message":"No."}}
+             ]}
+            """.trimIndent(),
+        )
+        val state = FileSyncStore(temp.root).loadState()!!
+        assertEquals(Intent.AddLink("t_1", fromId = "t_2", toId = "t_1", linkType = "blocks"), state.queue[0].intent)
+        assertEquals(
+            Intent.SetDates("t_1", setAvailableFrom = true, availableFrom = """{"kind":"date","date":"2026-10-25","timezone":"Europe/Paris"}"""),
+            state.queue[1].intent,
+        )
+        assertEquals(Intent.SetDates("t_1", setAvailableFrom = true, availableFrom = null), state.retained.single().op.intent)
+        assertFalse(File(temp.root, "sync_state.json.unreadable").exists())
+    }
+
+    @Test
     fun `FileSyncStore round-trips state and canonical files atomically`() {
         val store = FileSyncStore(temp.root)
         assertNull(store.loadState())

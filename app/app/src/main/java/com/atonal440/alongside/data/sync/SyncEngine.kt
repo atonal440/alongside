@@ -323,10 +323,8 @@ class SyncEngine(
             when (intent.entity) {
                 "duty" -> {
                     val duty = AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), image.row)
-                    // A content edit guards the template's project at the server's current revision, which a cached
-                    // copy can be behind, so that one reads the project fresh.
-                    if (intent is Intent.SetDutyContent && duty.project_id != null) return null
-                    BuildContext(null, structuralRevision = 0L, projectRevision = null, duty = duty)
+                    val projectRevision = duty.project_id?.let { pid -> ws.images[identity("project", pid)]?.revision ?: return null }
+                    BuildContext(null, structuralRevision = 0L, projectRevision = projectRevision, duty = duty)
                 }
                 else -> {
                     val task = AlongsideApi.json.decodeFromJsonElement(Task.serializer(), image.row)
@@ -351,7 +349,8 @@ class SyncEngine(
             is Intent.SetDutyContent -> target.duty?.project_id
             else -> null
         }
-        // A series names its project too: the worker checks it at the project's current revision, so read it fresh.
+        // Ask the server, not the local cache: a project edited on another device since the last pull
+        // would otherwise fail this command's project guard with a revision conflict.
         val projectRevision = projectId?.let { EntityRead.parse(api.entity("project", it)).revision }
         return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty))
     }
