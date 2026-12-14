@@ -17,11 +17,14 @@ device; they do not sync.
 
 ## Where the palettes live
 
-- `shared/theme.ts` is the PWA's source: every palette's colors for light and dark, the launcher icon colors, and
-  `DEFAULT_WEEK`. Palette values are fully spelled out (including derived ones like `surfaceHigh`), so nothing is
-  computed at runtime.
-- `app/.../ui/theme/Palettes.kt` is the Android copy, as `AlongsideColors` sets. `pwa/test/domain/theme.test.ts`
-  reads this file and fails if any color or the default week drifts from `shared/theme.ts`. Change both together.
+- `shared/palettes.json` is the single source of truth: every palette's colors for light and dark, the launcher icon
+  colors, and `DEFAULT_WEEK`. Palette values are fully spelled out (including derived ones like `surfaceHigh`), so
+  nothing is computed at runtime.
+- `npm run themes:generate` (`scripts/generate-themes.mjs`) generates both `shared/theme.ts` (PWA/shared) and
+  `app/.../ui/theme/Palettes.kt` (Android `AlongsideColors`). Edit `shared/palettes.json` and run the generator; never
+  hand-edit the generated files.
+- `npm run themes:check` and `pwa/test/domain/theme.test.ts` fail if either generated file drifts from
+  `shared/palettes.json`.
 - `scrim` is `#RRGGBBAA` in the PWA and an ARGB `Color` in Kotlin; the PWA-only `danger` color has no Android twin.
 
 ## PWA

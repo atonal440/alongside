@@ -1,8 +1,7 @@
 # pwa/src/components/views/RoutinesView.tsx
 
-The Routines view (`g o`): the PWA's screen for duties, the repeating series the worker turns into a task each time an
-occurrence comes due ([duties](../../../worker/duties.md)). Same word as the Android Routines tab. Plan and decisions:
-[`docs/plans/pwa-duties-screen.md`](../../../plans/pwa-duties-screen.md).
+The Routines view: the PWA's screen for duties, the repeating series the worker turns into a task each time an
+occurrence comes due ([duties](../../../worker/duties.md)). Same word as the Android Routines tab.
 
 ## Layout
 

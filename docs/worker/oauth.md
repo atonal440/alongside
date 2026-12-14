@@ -5,7 +5,7 @@ A single-owner OAuth 2.1 authorization server, so external MCP connectors (Claud
 ## Handshake
 
 1. The client sends the owner's browser to `GET /oauth/authorize` with `client_id`, an exact `redirect_uri`, `state`, and a PKCE `code_challenge` (S256).
-2. The owner enters `AUTH_TOKEN` (compared in constant time). The server stores a one-minute, single-use code in D1 and redirects to `redirect_uri` with `code` and `state`.
+2. The owner enters `AUTH_TOKEN` (compared in constant time). The server stores a one-minute, single-use code in `WorkspaceDO` SQLite and redirects to `redirect_uri` with `code` and `state`.
 3. The client calls `POST /oauth/token` with the code, the redirect URI, its PKCE verifier and its client credentials, and gets a one-hour access token plus a 90-day refresh token.
 4. The client sends `Authorization: Bearer <access token>` to `/mcp` (or `/mcp/admin`).
 5. When the access token expires the client posts the refresh token to `/oauth/token` (`grant_type=refresh_token`) and gets a new pair. Refresh tokens are single use; presenting a used one ends the whole chain. Claiming the old token and inserting the new pair happen in one batch, so a concurrent replay or revoke cannot be undone by a request already in flight.
@@ -54,10 +54,10 @@ Authorization URL `https://<worker>/oauth/authorize`, Token URL `https://<worker
 
 ## Resource side
 
-- **`checkAccessToken(env, token, scope)`** — `ok`, `invalid` or `insufficient_scope` for a live access token whose client is still registered. Used by `index.ts` for `/mcp*` only; OAuth tokens never open `/api` or `/ui`. `requiredScopeFor(path)` and `bearerChallenge(url)` supply the scope and the `WWW-Authenticate` value.
+- **`checkAccessToken(env, token, scope)`** — `ok`, `invalid` or `insufficient_scope` for a live access token whose client is still registered. Used by `index.ts` for `/mcp*` only; OAuth tokens never open `/api`. `requiredScopeFor(path)` and `bearerChallenge(url)` supply the scope and the `WWW-Authenticate` value.
 - **`isOwnerToken(env, token)`** — constant-time `AUTH_TOKEN` check.
 - **`protectedResourceMetadataUrl(url)`** — the `resource_metadata` URL for a 401's `WWW-Authenticate` header.
-- **`purgeExpiredOAuth(db)`** — run from the cron: removes expired codes and tokens, and used refresh tokens after a seven-day replay-detection window.
+- **`purgeExpiredOAuth(db)`** — run via `WorkspaceDO` bounded retention pruning (`pruneRetentionSync` on cron): removes expired codes and tokens, and used refresh tokens after a seven-day replay-detection window.
 
 ## Scopes
 
@@ -76,5 +76,5 @@ No throttle on the authorize password (rely on a long random `AUTH_TOKEN`, or ad
 
 - [[index|worker/src/index.ts]] — routes `/oauth/*` to `handleOAuthRequest` and applies the bearer check
 - [wire schemas](wire/oauth.md) — token request schemas
-- [[schema]] — `oauthCodes`, `oauthClients`, `oauthTokens`
+- `worker/src/workspace/migrations/index.ts` & `worker/src/workspace/oauthStore.ts` — `oauth_clients`, `oauth_codes`, `oauth_tokens` in `WorkspaceDO` SQLite
 - [[mcp-tools]] — what callers reach after connecting
