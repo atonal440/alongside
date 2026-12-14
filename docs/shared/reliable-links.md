@@ -1,5 +1,7 @@
 # Reliable dependency and related links
 
+> **Historical.** This note records the D1-era rollout (numbered `worker/migrations/` files, Drizzle snapshots, legacy writers). D1 and Drizzle are gone: the workspace now lives in one `WorkspaceDO`, whose DDL, including the revision ledger tables and triggers, is in `worker/src/workspace/migrations/index.ts`. The revision and receipt semantics described here still hold.
+
 V2 `link.add` and `link.remove` use the same strict command envelope,
 side-effect-free preview and receipt-first apply protocol as task commands.
 They protect a planned edge from stale graph writes and return its original

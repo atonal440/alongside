@@ -32,7 +32,7 @@ The pre-006 `snoozed_until` normalization lives in `worker/src/wire/importPayloa
 
 ## Assignability guarantee
 
-The schema output types are structurally assignable to the Drizzle row types (`Task`, `Project`, `TaskLink`). This is enforced at two points:
+The schema output types are structurally assignable to the row interfaces in `shared/schema.ts` (`Task`, `Project`, `TaskLink`). This is enforced at two points:
 
 1. The `v.transform((row): T => ({ ...row }))` annotation in each schema — TypeScript rejects the annotation if branded field types aren't assignable to the row's unbranded fields.
 2. Exported compile-time assertions (`AssertTaskRowAssignable` etc.) document the guarantee explicitly; a failing assertion surfaces as a type error on the assertion itself.

@@ -1,6 +1,6 @@
 # shared/types.ts
 
-Thin re-export layer consumed by both the worker and the PWA via the `@shared/types` path alias. Core entity types (`Task`, `Project`, `TaskLink`, `ActionLog`) are derived from the Drizzle schema in `shared/schema.ts` using `$inferSelect`, so they stay automatically in sync with the database schema.
+Thin re-export layer consumed by both the worker and the PWA via the `@shared/types` path alias. The row types (`Task`, `Project`, `TaskLink`, `ActionLog`, `Duty`, `Reminder`) are re-exported from `shared/schema.ts`, where they are plain hand-written interfaces matching the `WorkspaceDO` DDL in `worker/src/workspace/migrations/index.ts`; `shared/wire/rows.ts` parses them at every boundary. This file adds the input shapes below.
 
 ## Types
 
@@ -12,7 +12,7 @@ Thin re-export layer consumed by both the worker and the PWA via the `@shared/ty
 
 **`ActionLog`** — Re-exported from `shared/schema.ts`. A single action log row.
 
-**`PendingOp`** — PWA-only concept (no DB table). A write operation queued in IndexedDB for later sync when the app is offline. Fields: `id`, `method` (HTTP verb), `path`, `body`, `local_id`, `created_at`.
+**`Duty`**, **`Reminder`** — Re-exported from `shared/schema.ts`. A routine template and a stored reminder row.
 
 **`TaskCreate`** — Input shape for creating a task. `title` required; `notes`, `due_date`, `recurrence`, `task_type`, `project_id`, `kickoff_note` optional.
 
