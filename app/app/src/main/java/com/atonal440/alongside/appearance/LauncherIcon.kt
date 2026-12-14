@@ -29,7 +29,7 @@ object LauncherIcon {
     /** [sync] off the main thread: it makes several package-manager calls. */
     fun syncInBackground(context: Context) {
         val app = context.applicationContext
-        Thread { sync(app) }.start()
+        iconScope.launch { runCatching { sync(app) } }
     }
 
     /** Shows the icon for [today] under the saved theme choices, then arranges to do it again at midnight. */
@@ -69,11 +69,17 @@ object LauncherIcon {
 class IconRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val pending = goAsync()
-        runCatching { LauncherIcon.sync(context) }
-        // The widgets take the day's palette too, so they redraw when the day rolls over (or the clock changes).
         val app = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            try { AlongsideWidgets.updateAll(app) } finally { pending.finish() }
+        iconScope.launch {
+            try {
+                runCatching { LauncherIcon.sync(app) }
+                // The widgets take the day's palette too, so they redraw when the day rolls over (or the clock changes).
+                AlongsideWidgets.updateAll(app)
+            } finally {
+                pending.finish()
+            }
         }
     }
 }
+
+private val iconScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

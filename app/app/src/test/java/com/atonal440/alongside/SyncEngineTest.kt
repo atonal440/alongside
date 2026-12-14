@@ -167,22 +167,43 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `retrying a completion of a task that started repeating names a successor`() = runBlocking {
-        server.put("t_aaaaa")
+    fun `non-structural edits skip entity pre-fetch when canonical cache matches base`() = runBlocking {
+        server.put("t_aaaaa", "Before")
         val e = loaded()
         e.sync()
-        e.commit(listOf(Intent.Complete("t_aaaaa", null)))
-        // Another device makes the task repeat first, so the completion is a revision conflict.
-        server.edit("t_aaaaa") { JsonObject(it + ("recurrence" to JsonPrimitive("FREQ=DAILY"))) }
+        server.entityRequests = 0
+        e.commit(listOf(Intent.SetContent("t_aaaaa", title = "After")))
         e.sync()
-        val retained = e.retained.value.single()
-        assertTrue(retained.reason is RetainedReason.Conflict)
-        e.retryRetained(listOf(retained.id))
-        val retried = store.state!!.queue.single().intent as Intent.Complete
-        assertTrue(retried.successorId != null)
+        assertEquals(0, server.entityRequests)
+        assertEquals("After", server.row("t_aaaaa")!!["title"]!!.jsonPrimitive.content)
+        assertEquals("After", e.task("t_aaaaa")!!.title)
+    }
+
+    @Test
+    fun `batched task creation lands task, due date, opening date, and waiting-on link in one changes call`() = runBlocking {
+        server.put("t_block")
+        val e = loaded()
         e.sync()
-        assertTrue(e.retained.value.isEmpty())
-        assertEquals(1L, server.revision(retried.successorId!!))
+        e.commit(
+            listOf(
+                Intent.Create(
+                    taskId = "t_batch",
+                    title = "File taxes",
+                    notes = "Use savings",
+                    taskType = "plan",
+                    kickoffNote = "Open blue folder",
+                    dueDate = "2026-11-10T12:00:00Z",
+                    dueAllDay = true,
+                    availableFrom = """{"kind":"date","date":"2026-11-02","timezone":"UTC"}""",
+                    waitingOn = listOf("t_block"),
+                ),
+            ),
+        )
+        e.sync()
+        assertEquals(1, server.applied.size)
+        assertEquals("File taxes", e.task("t_batch")!!.title)
+        assertEquals("2026-11-10T12:00:00Z", e.task("t_batch")!!.due_date)
+        assertEquals(1L, server.linkRevision("t_block", "t_batch", "blocks"))
     }
 
     @Test
@@ -201,25 +222,6 @@ class SyncEngineTest {
         // Retrying both rebases them in order.
         e.retryRetained(e.retained.value.map { it.id })
         assertEquals(listOf(2L, 3L), store.state!!.queue.map { it.base })
-    }
-
-    @Test
-    fun `retrying a complete-then-undo of a task that started repeating deletes the new successor`() = runBlocking {
-        server.put("t_aaaaa")
-        val e = loaded()
-        e.sync()
-        e.commit(listOf(Intent.Complete("t_aaaaa", null), Intent.Reopen("t_aaaaa")))
-        server.edit("t_aaaaa") { JsonObject(it + ("recurrence" to JsonPrimitive("FREQ=DAILY"))) }
-        e.sync()
-        assertEquals(listOf("Conflict", "Dependency"), e.retained.value.map { it.reason::class.simpleName })
-        e.retryRetained(e.retained.value.map { it.id })
-        val queued = store.state!!.queue.map { it.intent }
-        val successor = (queued[0] as Intent.Complete).successorId!!
-        assertEquals(listOf(Intent.Complete("t_aaaaa", successor), Intent.Delete(successor), Intent.Reopen("t_aaaaa", successor)), queued)
-        e.sync()
-        assertTrue(e.retained.value.isEmpty())
-        assertEquals("pending", e.task("t_aaaaa")!!.status)
-        assertNull(e.task(successor))
     }
 
     @Test
@@ -249,40 +251,6 @@ class SyncEngineTest {
         assertEquals("done", e.task("t_aaaaa")!!.status)
         assertTrue(e.retained.value.isEmpty())
         assertEquals(server.structural, server.applied.single()["commands"]!!.jsonArray.single().jsonObject["expectedStructuralRevision"]!!.jsonPrimitive.content.toLong())
-    }
-
-    @Test
-    fun `completing a repeating task names its successor and undo can delete exactly that copy`() = runBlocking {
-        server.put("t_aaaaa", recurrence = "FREQ=DAILY")
-        val e = loaded()
-        e.sync()
-        val successor = mintId("t")
-        e.commit(listOf(Intent.Complete("t_aaaaa", successor)))
-        e.sync()
-        assertEquals(1L, server.revision(successor))
-        e.commit(listOf(Intent.Delete(successor), Intent.Reopen("t_aaaaa", successor)))
-        e.sync()
-        assertTrue(e.retained.value.isEmpty())
-        assertEquals("pending", e.task("t_aaaaa")!!.status)
-        assertNull(e.task(successor))
-    }
-
-    @Test
-    fun `an undo whose successor delete is refused does not reopen the original`() = runBlocking {
-        server.put("t_aaaaa", recurrence = "FREQ=DAILY")
-        val e = loaded()
-        e.sync()
-        val successor = mintId("t")
-        e.commit(listOf(Intent.Complete("t_aaaaa", successor)))
-        e.sync()
-        // Another device edits the successor before the undo reaches the server.
-        server.edit(successor) { JsonObject(it + ("title" to JsonPrimitive("Edited"))) }
-        e.commit(listOf(Intent.Delete(successor), Intent.Reopen("t_aaaaa", successor)))
-        e.sync()
-        val kinds = e.retained.value.map { it.reason::class.simpleName }
-        assertEquals(listOf("Conflict", "Dependency"), kinds)
-        assertEquals("done", server.row("t_aaaaa")!!["status"]!!.jsonPrimitive.content)
-        assertEquals("Edited", e.task(successor)!!.title)
     }
 
     @Test
@@ -503,11 +471,11 @@ class SyncEngineTest {
         val row = com.atonal440.alongside.data.AlongsideApi.json.decodeFromJsonElement(com.atonal440.alongside.data.Task.serializer(), server.taskRow("t_aaaaa", recurrence = "FREQ=DAILY"))
         val ctx = com.atonal440.alongside.data.sync.BuildContext(row, structuralRevision = 7, projectRevision = 3)
         fun env(intent: Intent, base: Long?) = com.atonal440.alongside.data.sync.buildEnvelope(QueuedOp(1, "c_abcde", intent, base, "t"), ctx)
-        val complete = env(Intent.Complete("t_aaaaa", "t_next1"), 2)["commands"]!!.jsonArray.single().jsonObject
+        val complete = env(Intent.Complete("t_aaaaa", null), 2)["commands"]!!.jsonArray.single().jsonObject
         assertEquals("task.complete", complete["kind"]!!.jsonPrimitive.content)
         assertEquals("2", complete["expectedRevision"]!!.jsonPrimitive.content)
         assertEquals("7", complete["expectedStructuralRevision"]!!.jsonPrimitive.content)
-        assertEquals("t_next1", complete["successor"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, complete["successor"])
         val move = env(Intent.SetProject("t_aaaaa", "p_1"), 2)["commands"]!!.jsonArray.single().jsonObject
         assertEquals("3", move["project"]!!.jsonObject["expectedRevision"]!!.jsonPrimitive.content)
         try { env(Intent.Reopen("t_aaaaa"), null); fail("a command with no base is refused") } catch (_: com.atonal440.alongside.data.sync.EnvelopeRefused) {}

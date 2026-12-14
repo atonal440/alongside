@@ -13,8 +13,9 @@ import com.atonal440.alongside.domain.TaskEditDraft
 import com.atonal440.alongside.domain.buildEditIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.temporalPointFor
 import com.atonal440.alongside.domain.toWire
-import com.atonal440.alongside.domain.workerZoneId
+import com.atonal440.alongside.domain.toWireJson
 import com.atonal440.alongside.reminders.ReminderAlarms
 import com.atonal440.alongside.widget.AlongsideWidgets
 import kotlinx.coroutines.CoroutineScope
@@ -134,18 +135,17 @@ class Repository private constructor(private val context: Context) {
         scope.launch { engine.sync() }
     }
 
-    /** Marks a task done. Returns the id its next occurrence will have when it repeats. */
+    /** Marks a task done. */
     suspend fun complete(id: String): String? {
         ensureLoaded()
         val ws = workspace.value
-        val task = ws.task(id) ?: return null
+        ws.task(id) ?: return null
         if (ws.tasks.any { it.parent_id == id && it.status == "pending" }) {
             extraMessages.tryEmit(OPEN_SUBTASKS_BLOCK_COMPLETE)
             return null
         }
-        val successorId = if (task.recurrence != null) mintId("t") else null
-        write(Intent.Complete(id, successorId))
-        return successorId
+        write(Intent.Complete(id, null))
+        return null
     }
 
     /** Undo for [complete]: reopen the task and drop the successor it spawned, if any. */
@@ -204,19 +204,23 @@ class Repository private constructor(private val context: Context) {
             return null
         }
         val id = mintId("t")
-        // Project and due date are their own commands, each guarded by the revision the create gives the task.
-        // A time makes the due date a local instant instead of an all-day date.
+        val schedule = due?.let { dueSchedule(it, dueTime, Clock.zone) }
+        val openJson = availableFrom?.let { day ->
+            temporalPointFor(day, null, Clock.zone, Clock.now()).toWireJson()
+        }
         write(
-            *listOfNotNull<Intent>(
-                Intent.Create(id, title, notes, if (plan) "plan" else "action", kickoffNote),
-                projectId?.let { Intent.SetProject(id, it) },
-                due?.let {
-                    val s = dueSchedule(it, dueTime, Clock.zone)
-                    Intent.SetDue(id, s.dueDate, dueAllDay = s.allDay)
-                },
-                availableFrom?.let { Intent.SetAvailableFrom(id, it.toString(), workerZoneId(Clock.zone, Instant.now())) },
-                *waitingOn.distinct().map { Intent.Block(id, it) }.toTypedArray(),
-            ).toTypedArray(),
+            Intent.Create(
+                taskId = id,
+                title = title,
+                notes = notes,
+                taskType = if (plan) "plan" else "action",
+                kickoffNote = kickoffNote,
+                projectId = projectId,
+                dueDate = schedule?.dueDate,
+                dueAllDay = schedule?.allDay,
+                availableFrom = openJson,
+                waitingOn = waitingOn.distinct(),
+            ),
         )
         return id
     }

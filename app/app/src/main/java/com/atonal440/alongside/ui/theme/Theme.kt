@@ -193,9 +193,9 @@ private val ExpressiveShapes = Shapes(
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun alongsideTypography(): Typography {
+private val AlongsideTypography: Typography by lazy {
     val base = Typography()
-    return Typography(
+    Typography(
         displayLarge = base.displayLarge.copy(fontFamily = Bricolage, fontWeight = FontWeight.Bold, letterSpacing = (-1.0).sp),
         displayMedium = base.displayMedium.copy(fontFamily = Bricolage, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
         displaySmall = Type.display,
@@ -239,86 +239,90 @@ fun AlongsideTheme(
     paletteOverride: AlongsideColors? = null,
     content: @Composable () -> Unit,
 ) {
-    val palette = paletteOverride?.copy(isDark = darkTheme) ?: themePalette.colors(darkTheme)
-    val scheme = if (darkTheme) {
-        darkColorScheme(
-            primary = palette.peach,
-            onPrimary = palette.onPeach,
-            primaryContainer = palette.peachContainer,
-            onPrimaryContainer = palette.onPeachContainer,
-            secondary = palette.focusAccent,
-            onSecondary = Color(0xFF1C1736),
-            secondaryContainer = palette.lavender,
-            onSecondaryContainer = palette.ink,
-            tertiary = palette.lime,
-            onTertiary = Color(0xFF1A2900),
-            tertiaryContainer = palette.limeContainer,
-            onTertiaryContainer = palette.onLimeContainer,
-            error = Color(0xFFFFB4A8),
-            onError = Color(0xFF5E1610),
-            errorContainer = palette.urgentBg,
-            onErrorContainer = palette.urgentFg,
-            background = palette.ground,
-            onBackground = palette.ink,
-            surface = palette.surface,
-            onSurface = palette.ink,
-            surfaceVariant = palette.soft,
-            onSurfaceVariant = palette.muted,
-            surfaceContainerLowest = palette.ground,
-            surfaceContainerLow = palette.surface,
-            surfaceContainer = palette.card,
-            surfaceContainerHigh = palette.soft,
-            surfaceContainerHighest = palette.surfaceHigh,
-            inverseSurface = palette.ink,
-            inverseOnSurface = palette.ground,
-            inversePrimary = palette.lime,
-            outline = palette.line,
-            outlineVariant = palette.divider,
-            scrim = palette.scrim,
-        )
-    } else {
-        lightColorScheme(
-            primary = palette.peach,
-            onPrimary = palette.onPeach,
-            primaryContainer = palette.peachContainer,
-            onPrimaryContainer = palette.onPeachContainer,
-            secondary = palette.focusAccent,
-            onSecondary = Color(0xFFFFFFFF),
-            secondaryContainer = palette.lavender,
-            onSecondaryContainer = palette.ink,
-            tertiary = lerp(palette.lime, palette.ink, 0.55f),
-            onTertiary = Color(0xFFFFFFFF),
-            tertiaryContainer = palette.limeContainer,
-            onTertiaryContainer = palette.onLimeContainer,
-            error = palette.urgentFg,
-            onError = Color(0xFFFFFFFF),
-            errorContainer = palette.urgentBg,
-            onErrorContainer = palette.urgentFg,
-            background = palette.ground,
-            onBackground = palette.ink,
-            surface = palette.surface,
-            onSurface = palette.ink,
-            surfaceVariant = palette.soft,
-            onSurfaceVariant = palette.muted,
-            surfaceContainerLowest = palette.card,
-            surfaceContainerLow = palette.surface,
-            surfaceContainer = palette.soft,
-            surfaceContainerHigh = palette.surfaceHigh,
-            surfaceContainerHighest = palette.lavender,
-            inverseSurface = palette.ink,
-            inverseOnSurface = palette.surface,
-            inversePrimary = palette.lime,
-            outline = palette.line,
-            outlineVariant = palette.divider,
-            scrim = palette.scrim,
-        )
+    val palette = androidx.compose.runtime.remember(darkTheme, themePalette, paletteOverride) {
+        paletteOverride?.copy(isDark = darkTheme) ?: themePalette.colors(darkTheme)
     }
-    val typography = alongsideTypography()
+    val onSecondaryDark = themePalette.light.ink
+    val scheme = androidx.compose.runtime.remember(darkTheme, palette, onSecondaryDark) {
+        if (darkTheme) {
+            darkColorScheme(
+                primary = palette.peach,
+                onPrimary = palette.onPeach,
+                primaryContainer = palette.peachContainer,
+                onPrimaryContainer = palette.onPeachContainer,
+                secondary = palette.focusAccent,
+                onSecondary = onSecondaryDark,
+                secondaryContainer = palette.lavender,
+                onSecondaryContainer = palette.ink,
+                tertiary = palette.lime,
+                onTertiary = Color(0xFF1A2900),
+                tertiaryContainer = palette.limeContainer,
+                onTertiaryContainer = palette.onLimeContainer,
+                error = Color(0xFFFFB4A8),
+                onError = Color(0xFF5E1610),
+                errorContainer = palette.urgentBg,
+                onErrorContainer = palette.urgentFg,
+                background = palette.ground,
+                onBackground = palette.ink,
+                surface = palette.surface,
+                onSurface = palette.ink,
+                surfaceVariant = palette.soft,
+                onSurfaceVariant = palette.muted,
+                surfaceContainerLowest = palette.ground,
+                surfaceContainerLow = palette.surface,
+                surfaceContainer = palette.card,
+                surfaceContainerHigh = palette.soft,
+                surfaceContainerHighest = palette.surfaceHigh,
+                inverseSurface = palette.ink,
+                inverseOnSurface = palette.ground,
+                inversePrimary = palette.lime,
+                outline = palette.line,
+                outlineVariant = palette.divider,
+                scrim = palette.scrim,
+            )
+        } else {
+            lightColorScheme(
+                primary = palette.peach,
+                onPrimary = palette.onPeach,
+                primaryContainer = palette.peachContainer,
+                onPrimaryContainer = palette.onPeachContainer,
+                secondary = palette.focusAccent,
+                onSecondary = Color(0xFFFFFFFF),
+                secondaryContainer = palette.lavender,
+                onSecondaryContainer = palette.ink,
+                tertiary = lerp(palette.lime, palette.ink, 0.55f),
+                onTertiary = Color(0xFFFFFFFF),
+                tertiaryContainer = palette.limeContainer,
+                onTertiaryContainer = palette.onLimeContainer,
+                error = palette.urgentFg,
+                onError = Color(0xFFFFFFFF),
+                errorContainer = palette.urgentBg,
+                onErrorContainer = palette.urgentFg,
+                background = palette.ground,
+                onBackground = palette.ink,
+                surface = palette.surface,
+                onSurface = palette.ink,
+                surfaceVariant = palette.soft,
+                onSurfaceVariant = palette.muted,
+                surfaceContainerLowest = palette.card,
+                surfaceContainerLow = palette.surface,
+                surfaceContainer = palette.soft,
+                surfaceContainerHigh = palette.surfaceHigh,
+                surfaceContainerHighest = palette.lavender,
+                inverseSurface = palette.ink,
+                inverseOnSurface = palette.surface,
+                inversePrimary = palette.lime,
+                outline = palette.line,
+                outlineVariant = palette.divider,
+                scrim = palette.scrim,
+            )
+        }
+    }
     CompositionLocalProvider(LocalColors provides palette, LocalThemePalette provides themePalette) {
         if (expressive) {
             MaterialExpressiveTheme(
                 colorScheme = scheme,
-                typography = typography,
+                typography = AlongsideTypography,
                 shapes = ExpressiveShapes,
                 motionScheme = MotionScheme.expressive(),
                 content = content,
@@ -326,7 +330,7 @@ fun AlongsideTheme(
         } else {
             MaterialTheme(
                 colorScheme = scheme,
-                typography = typography,
+                typography = AlongsideTypography,
                 shapes = ExpressiveShapes,
                 content = content,
             )

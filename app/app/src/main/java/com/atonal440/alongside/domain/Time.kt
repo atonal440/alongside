@@ -157,6 +157,10 @@ fun temporalPointFor(
     }
 }
 
+/** Calendar day of a task's due_date: all-day targets are stored as noon UTC so their day is UTC, not the phone's zone. */
+fun dueDayOf(instant: Instant, allDay: Boolean, zone: ZoneId = Clock.zone): LocalDate =
+    instant.atZone(if (allDay) ZoneOffset.UTC else zone).toLocalDate()
+
 object Clock {
     val zone: ZoneId get() = ZoneId.systemDefault()
     fun now(): Instant = Instant.now()
@@ -166,13 +170,13 @@ object Clock {
 
 private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
 private val clockTime = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+private val clockHourOnly = DateTimeFormatter.ofPattern("h a", Locale.getDefault())
 
 fun weekdayShort(date: LocalDate): String = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
 fun weekdayLong(date: LocalDate): String = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
 
-/** "Today", "Tomorrow", "Thu", "Thu 15" or "21 Oct", from the viewer's today. */
-fun friendlyDay(date: LocalDate, withDayNumber: Boolean = false): String {
-    val today = Clock.today()
+/** "Today", "Tomorrow", "Thu", "Thu 15" or "21 Oct", from [today] (the viewer's today by default). */
+fun friendlyDay(date: LocalDate, withDayNumber: Boolean = false, today: LocalDate = Clock.today()): String {
     val days = ChronoUnit.DAYS.between(today, date)
     return when {
         days == 0L -> "Today"
@@ -183,16 +187,15 @@ fun friendlyDay(date: LocalDate, withDayNumber: Boolean = false): String {
     }
 }
 
-/** "5 pm" or "5:30 pm", in [zone] (the phone's by default; a date-role point passes its own). */
-fun friendlyTime(at: Instant, zone: ZoneId = Clock.zone): String {
-    val local = at.atZone(zone).toLocalTime()
-    val text = if (local.minute == 0) {
-        DateTimeFormatter.ofPattern("h a", Locale.getDefault()).format(local)
-    } else {
-        clockTime.format(local)
-    }
+/** "5 pm" or "5:30 pm" for a [LocalTime]. */
+fun friendlyLocalTime(local: LocalTime): String {
+    val text = if (local.minute == 0) clockHourOnly.format(local) else clockTime.format(local)
     return text.lowercase(Locale.getDefault()).replace(".", "")
 }
+
+/** "5 pm" or "5:30 pm", in [zone] (the phone's by default; a date-role point passes its own). */
+fun friendlyTime(at: Instant, zone: ZoneId = Clock.zone): String =
+    friendlyLocalTime(at.atZone(zone).toLocalTime())
 
 fun longDate(date: LocalDate): String =
     "${weekdayLong(date)}, ${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.FULL, Locale.getDefault())}"

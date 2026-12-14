@@ -92,7 +92,14 @@ class CanonicalWorkspace(
 
 class Snapshot(val cursor: SyncCursor, val images: List<SyncImage>, internal val view: CanonicalView? = null)
 
-class DeltaPage(val from: SyncCursor, val cursor: SyncCursor, val watermark: SyncCursor, val hasMore: Boolean, val changes: List<SyncImage>)
+class DeltaPage(
+    val from: SyncCursor,
+    val cursor: SyncCursor,
+    val watermark: SyncCursor,
+    val hasMore: Boolean,
+    val changes: List<SyncImage>,
+    internal val decoded: Map<String, Any?> = emptyMap(),
+)
 
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 internal fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
@@ -181,17 +188,20 @@ object SyncWire {
         }
         var previous = from.sequence
         val images = ArrayList<SyncImage>()
+        val decoded = HashMap<String, Any?>()
         for (change in changes) {
             val obj = change as? JsonObject ?: bad("A delta change is not an object.")
             val sequence = obj.long("sequence") ?: bad("A delta change has no sequence.")
             if (sequence <= previous || sequence > cursor.sequence) bad("Delta sequences are out of order.")
             previous = sequence
-            image(obj["entity"] ?: bad("A delta change has no entity."))?.let(images::add)
+            val pair = imageWithDecoded(obj["entity"] ?: bad("A delta change has no entity.")) ?: continue
+            images += pair.first
+            decoded[pair.first.id] = pair.second
         }
         val consistent = if (hasMore) changes.isNotEmpty() && previous == cursor.sequence && cursor.sequence < watermark.sequence
         else cursor.sequence == watermark.sequence
         if (!consistent) bad("The delta's continuation does not agree with its cursors.")
-        return DeltaPage(from, cursor, watermark, hasMore, images)
+        return DeltaPage(from, cursor, watermark, hasMore, images, decoded)
     }
 }
 
@@ -239,6 +249,7 @@ fun applyStagedPull(base: CanonicalWorkspace, pages: List<DeltaPage>): Canonical
     }
     val images = HashMap(base.images)
     val changedIds = LinkedHashSet<String>()
+    val decoded = HashMap<String, Any?>()
     for (page in pages) {
         if (page.from != cursor) bad("Delta pages must continue exactly from the previous cursor.")
         if (page.watermark != first.watermark) bad("The fixed watermark changed during the pull.")
@@ -247,12 +258,13 @@ fun applyStagedPull(base: CanonicalWorkspace, pages: List<DeltaPage>): Canonical
             if (known != null && image.revision <= known.revision) bad("${image.id} arrived at revision ${image.revision}, not above ${known.revision}.")
             images[image.id] = image
             changedIds += image.id
+            if (image.id in page.decoded) decoded[image.id] = page.decoded[image.id]
         }
         cursor = page.cursor
     }
     findDanglingReference(images.values)?.let { bad(it) }
     val nextView = base.existingViewOrNull()?.let { baseView ->
-        updateCanonicalView(baseView, changedIds, images)
+        updateCanonicalView(baseView, changedIds, images, decoded)
     }
     return CanonicalWorkspace(cursor, images, nextView)
 }
@@ -261,6 +273,7 @@ private fun updateCanonicalView(
     baseView: CanonicalView,
     changedIds: Set<String>,
     images: Map<String, SyncImage>,
+    decoded: Map<String, Any?>,
 ): CanonicalView {
     val tasks = LinkedHashMap<String, Task>(baseView.tasks.size)
     baseView.tasks.forEach { tasks[it.id] = it }
@@ -274,11 +287,12 @@ private fun updateCanonicalView(
     for (id in changedIds) {
         val image = images[id] ?: continue
         val row = image.row
+        val ready = decoded[id]
         when (image.entity) {
-            "task" -> if (row == null) tasks.remove(image.key) else tasks[image.key] = AlongsideApi.json.decodeFromJsonElement(Task.serializer(), row)
-            "project" -> if (row == null) projects.remove(image.key) else projects[image.key] = AlongsideApi.json.decodeFromJsonElement(Project.serializer(), row)
-            "duty" -> if (row == null) duties.remove(image.key) else duties[image.key] = AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), row)
-            "link" -> if (row == null) links.remove(image.key) else links[image.key] = AlongsideApi.json.decodeFromJsonElement(TaskLink.serializer(), row)
+            "task" -> if (row == null) tasks.remove(image.key) else tasks[image.key] = (ready as? Task) ?: AlongsideApi.json.decodeFromJsonElement(Task.serializer(), row)
+            "project" -> if (row == null) projects.remove(image.key) else projects[image.key] = (ready as? Project) ?: AlongsideApi.json.decodeFromJsonElement(Project.serializer(), row)
+            "duty" -> if (row == null) duties.remove(image.key) else duties[image.key] = (ready as? Duty) ?: AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), row)
+            "link" -> if (row == null) links.remove(image.key) else links[image.key] = (ready as? TaskLink) ?: AlongsideApi.json.decodeFromJsonElement(TaskLink.serializer(), row)
         }
     }
     return CanonicalView(tasks.values.toList(), projects.values.toList(), links.values.toList(), duties.values.toList())

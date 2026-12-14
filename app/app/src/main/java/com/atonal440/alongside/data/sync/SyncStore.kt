@@ -25,11 +25,6 @@ class FileSyncStore(private val dir: File) : SyncStore {
     private val stateFile = File(dir, "sync_state.json")
     private val canonicalFile = File(dir, "canonical.json")
 
-    init {
-        // Files from the legacy-endpoint queue this store replaced; nothing reads them any more.
-        listOf("workspace.json", "pending_ops.json", "set_aside_ops.json").forEach { File(dir, it).delete() }
-    }
-
     override fun loadState(): SyncState? = read(stateFile) { AlongsideApi.json.decodeFromString<SyncState>(it) }
 
     override fun saveState(state: SyncState) = writeAtomically(stateFile, AlongsideApi.json.encodeToString(SyncState.serializer(), state))

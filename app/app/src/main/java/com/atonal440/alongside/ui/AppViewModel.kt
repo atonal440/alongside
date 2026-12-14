@@ -48,7 +48,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTheme(prefs: ThemePrefs) {
         ThemeStore.update(getApplication(), prefs)
-        LauncherIcon.sync(getApplication())
+        LauncherIcon.syncInBackground(getApplication())
     }
     val needsAttention = repo.needsAttention
     val sync = repo.sync
@@ -67,7 +67,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
     }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.board.value)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.board.value)
 
     private val _filters = MutableStateFlow(Filters())
     val filters: StateFlow<Filters> = _filters.asStateFlow()

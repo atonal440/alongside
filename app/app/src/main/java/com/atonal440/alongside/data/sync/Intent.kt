@@ -27,6 +27,9 @@ sealed interface Intent {
     /** Does this intent create [taskId]? A create has no base revision. */
     val creates: Boolean get() = false
 
+    /** True when the server command requires a live structuralRevision guard (cannot skip /api/v2/entity). */
+    val isStructural: Boolean get() = false
+
     /** Identities this intent writes, the first being the one its `base` guards. */
     val writes: List<String> get() = listOf(identity(entity, taskId))
 
@@ -42,8 +45,19 @@ sealed interface Intent {
         val notes: String?,
         val taskType: String,
         val kickoffNote: String? = null,
+        val projectId: String? = null,
+        val dueDate: String? = null,
+        val dueAllDay: Boolean? = null,
+        val availableFrom: String? = null,
+        val waitingOn: List<String> = emptyList(),
     ) : Intent {
         override val creates get() = true
+        override val isStructural get() = true
+        override val writes: List<String>
+            get() = buildList {
+                add(taskIdentity(taskId))
+                waitingOn.distinct().forEach { add(identity("link", linkKey(it, taskId, "blocks"))) }
+            }
         override fun describe() = "Create “$title”"
     }
 
@@ -66,6 +80,7 @@ sealed interface Intent {
     ) : Intent {
         override val entity get() = "duty"
         override val creates get() = true
+        override val isStructural get() = true
         override fun describe() = "Repeat “$title”"
     }
 
@@ -134,6 +149,7 @@ sealed interface Intent {
 
     @Serializable @SerialName("task.project")
     data class SetProject(override val taskId: String, val projectId: String?) : Intent {
+        override val isStructural get() = true
         override fun apply(task: Task, at: String) = task.copy(project_id = projectId, updated_at = at)
         override fun describe() = "Move task to a project"
     }
@@ -169,30 +185,6 @@ sealed interface Intent {
         }
     }
 
-    /**
-     * Sets (or clears, when [date] is null) the day the task opens: a local calendar date in [timezone], the
-     * worker's `task.dates.set`. That command replaces availability and deadline together, so the envelope
-     * carries the server's current deadline through unchanged.
-     */
-    @Serializable @SerialName("task.availability")
-    data class SetAvailableFrom(override val taskId: String, val date: String?, val timezone: String) : Intent {
-        override fun apply(task: Task, at: String) = task.copy(
-            available_from = date?.let { """{"kind":"date","date":"$it","timezone":"$timezone"}""" }, updated_at = at,
-        )
-        override fun describe() = "Change when a task opens"
-    }
-
-    /**
-     * Makes [blockerId] a prerequisite of [taskId] (`blocks` runs from the blocker to the task it holds back).
-     * It writes the link's own identity, so its base is the link's revision: null for a link never seen, a
-     * tombstone's revision for one that was removed.
-     */
-    @Serializable @SerialName("link.block")
-    data class Block(override val taskId: String, val blockerId: String) : Intent {
-        override val writes get() = listOf(identity("link", linkKey(blockerId, taskId, "blocks")))
-        override fun describe() = "Mark a task as waiting on another"
-    }
-
     @Serializable @SerialName("link.add")
     data class AddLink(
         override val taskId: String,
@@ -200,6 +192,7 @@ sealed interface Intent {
         val toId: String,
         val linkType: String,
     ) : Intent {
+        override val isStructural get() = true
         val canonicalFrom get() = if (linkType == "related" && fromId > toId) toId else fromId
         val canonicalTo get() = if (linkType == "related" && fromId > toId) fromId else toId
         override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
@@ -213,6 +206,7 @@ sealed interface Intent {
         val toId: String,
         val linkType: String,
     ) : Intent {
+        override val isStructural get() = true
         val canonicalFrom get() = if (linkType == "related" && fromId > toId) toId else fromId
         val canonicalTo get() = if (linkType == "related" && fromId > toId) fromId else toId
         override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
@@ -243,23 +237,15 @@ sealed interface Intent {
         override fun describe() = if (focusedUntil != null) "Focus a task" else "Unfocus a task"
     }
 
-    /**
-     * [spawnedId] is the successor an undo deletes first: the reopen is sent only if that delete
-     * was accepted, so a refused delete never leaves both occurrences pending.
-     */
     @Serializable @SerialName("task.reopen")
     data class Reopen(override val taskId: String, val spawnedId: String? = null) : Intent {
         override fun apply(task: Task, at: String) = task.copy(status = "pending", updated_at = at)
         override fun describe() = "Reopen a task"
     }
 
-    /**
-     * [successorId] is minted when the person taps complete and used only if the server's row
-     * turns out to repeat, so an undo queued behind it can name exactly the copy to delete and a
-     * retry after a lost response replays the same successor.
-     */
     @Serializable @SerialName("task.complete")
-    data class Complete(override val taskId: String, val successorId: String?) : Intent {
+    data class Complete(override val taskId: String, val successorId: String? = null) : Intent {
+        override val isStructural get() = true
         override val writes get() = listOfNotNull(taskIdentity(taskId), successorId?.let(::taskIdentity))
         override fun apply(task: Task, at: String) =
             task.copy(status = "done", defer_kind = "none", defer_until = null, focused_until = null, updated_at = at)
@@ -268,15 +254,16 @@ sealed interface Intent {
 
     @Serializable @SerialName("task.delete")
     data class Delete(override val taskId: String) : Intent {
+        override val isStructural get() = true
         override fun describe() = "Delete a task"
     }
 }
 
-/** Does this intent touch [taskId] (as its target, or as the successor it will create)? */
+/** Does this intent touch [taskId] (as its target, or as a linked/successor task)? */
 fun Intent.references(taskId: String): Boolean =
     this.taskId == taskId ||
+        (this is Intent.Create && taskId in waitingOn) ||
         (this is Intent.Complete && successorId == taskId) ||
-        (this is Intent.Block && blockerId == taskId) ||
         (this is Intent.AddLink && (fromId == taskId || toId == taskId)) ||
         (this is Intent.RemoveLink && (fromId == taskId || toId == taskId))
 

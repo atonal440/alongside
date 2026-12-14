@@ -49,6 +49,7 @@ data class UpcomingReminder(
 object ReminderAlarms {
     private const val PREFS = "alongside_reminders"
     private const val KEY_UPCOMING = "upcoming"
+    private const val KEY_HAS_UPCOMING = "has_upcoming"
     private const val KEY_SCHEDULED = "scheduled_codes"
     private const val KEY_SHOWN = "shown_firings"
     const val HORIZON_HOURS = 168
@@ -118,7 +119,11 @@ object ReminderAlarms {
     }
 
     /** Whether any reminder is waiting to fire on this phone (the app asks for notification permission then). */
-    fun hasUpcoming(context: Context): Boolean = load(context).isNotEmpty()
+    fun hasUpcoming(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.contains(KEY_HAS_UPCOMING)) return prefs.getBoolean(KEY_HAS_UPCOMING, false)
+        return load(context).isNotEmpty()
+    }
 
     /** Cancel every alarm and forget the list (disconnected, sample mode or signed out). */
     suspend fun clear(context: Context): Unit = withContext(Dispatchers.IO) {
@@ -138,6 +143,11 @@ object ReminderAlarms {
      */
     private fun schedule(context: Context) {
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val settings = Settings.load(context)
+        if (!settings.isConnected || settings.sampleMode) {
+            clearLocked(context)
+            return
+        }
         val now = Instant.now()
         val shown = shownKeys(context)
         val ringing = load(context).filter { item ->
@@ -203,6 +213,7 @@ object ReminderAlarms {
         val keys = items.map { it.key }.toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_UPCOMING, AlongsideApi.json.encodeToString(listSerializer, items))
+            .putBoolean(KEY_HAS_UPCOMING, items.isNotEmpty())
             .putStringSet(KEY_SHOWN, shownKeys(context).intersect(keys))
             .apply()
     }

@@ -517,28 +517,17 @@ fun EditTaskScreen(
             DateRoleTarget.Deadline -> draft.deadlineDate
             DateRoleTarget.Opens -> draft.availableFromDate
         }
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = (currentDate ?: Clock.today()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        )
-        DatePickerDialog(
-            onDismissRequest = { pickingDateFor = null },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        state.selectedDateMillis?.let { ms ->
-                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-                            draft = when (target) {
-                                DateRoleTarget.AimingFor -> draft.copy(dueDate = picked)
-                                DateRoleTarget.Deadline -> draft.copy(deadlineDate = picked)
-                                DateRoleTarget.Opens -> draft.copy(availableFromDate = picked)
-                            }
-                        }
-                        pickingDateFor = null
-                    },
-                ) { Text("Set day") }
+        com.atonal440.alongside.ui.components.DatePickerModal(
+            initialDate = currentDate,
+            onConfirm = { picked ->
+                draft = when (target) {
+                    DateRoleTarget.AimingFor -> draft.copy(dueDate = picked)
+                    DateRoleTarget.Deadline -> draft.copy(deadlineDate = picked)
+                    DateRoleTarget.Opens -> draft.copy(availableFromDate = picked)
+                }
             },
-            dismissButton = { TextButton(onClick = { pickingDateFor = null }) { Text("Cancel") } },
-        ) { DatePicker(state) }
+            onDismiss = { pickingDateFor = null },
+        )
     }
 
     pickingTimeFor?.let { target ->
@@ -547,41 +536,23 @@ fun EditTaskScreen(
             DateRoleTarget.Deadline -> draft.deadlineTime
             DateRoleTarget.Opens -> draft.availableFromTime
         }
-        val start = currentTime ?: LocalTime.of(9, 0)
-        val state = rememberTimePickerState(start.hour, start.minute, DateFormat.is24HourFormat(LocalContext.current))
-        AlertDialog(
-            onDismissRequest = { pickingTimeFor = null },
-            text = { TimePicker(state) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val picked = LocalTime.of(state.hour, state.minute)
-                        draft = when (target) {
-                            DateRoleTarget.AimingFor -> draft.copy(dueTime = picked)
-                            DateRoleTarget.Deadline -> draft.copy(deadlineTime = picked)
-                            DateRoleTarget.Opens -> draft.copy(availableFromTime = picked)
-                        }
-                        pickingTimeFor = null
-                    },
-                ) { Text("Set time") }
-            },
-            dismissButton = {
-                Row {
-                    if (currentTime != null) {
-                        TextButton(
-                            onClick = {
-                                draft = when (target) {
-                                    DateRoleTarget.AimingFor -> draft.copy(dueTime = null)
-                                    DateRoleTarget.Deadline -> draft.copy(deadlineTime = null)
-                                    DateRoleTarget.Opens -> draft.copy(availableFromTime = null)
-                                }
-                                pickingTimeFor = null
-                            },
-                        ) { Text("No time") }
-                    }
-                    TextButton(onClick = { pickingTimeFor = null }) { Text("Cancel") }
+        com.atonal440.alongside.ui.components.TimePickerModal(
+            initialTime = currentTime,
+            onConfirm = { picked ->
+                draft = when (target) {
+                    DateRoleTarget.AimingFor -> draft.copy(dueTime = picked)
+                    DateRoleTarget.Deadline -> draft.copy(deadlineTime = picked)
+                    DateRoleTarget.Opens -> draft.copy(availableFromTime = picked)
                 }
             },
+            onClear = {
+                draft = when (target) {
+                    DateRoleTarget.AimingFor -> draft.copy(dueTime = null)
+                    DateRoleTarget.Deadline -> draft.copy(deadlineTime = null)
+                    DateRoleTarget.Opens -> draft.copy(availableFromTime = null)
+                }
+            },
+            onDismiss = { pickingTimeFor = null },
         )
     }
 
