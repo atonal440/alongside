@@ -116,20 +116,13 @@ describe('applyComplete', () => {
     expect(result.value.task.updated_at).toBe(NOW);
   });
 
-  test('reports wasRecurring=true for recurring task', () => {
+  test('completes a legacy recurring task like any other, leaving its stored recurrence alone', () => {
     const task = makeTask({ recurrence: 'FREQ=DAILY', due_date: '2026-07-01' });
     const result = applyComplete(task, NOW);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.wasRecurring).toBe(true);
-  });
-
-  test('reports wasRecurring=false for one-shot task', () => {
-    const task = makeTask({ recurrence: null });
-    const result = applyComplete(task, NOW);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.wasRecurring).toBe(false);
+    expect(result.value.task.status).toBe('done');
+    expect(result.value.task.recurrence).toBe('FREQ=DAILY');
   });
 
   test('clears focused_until so done row passes IDB cross-field check', () => {

@@ -59,7 +59,7 @@ export function planBatchCommandSync(input: CommandEnvelope, reader: SyncCommand
       const found = new Map(reader.children(ids).map(child => [child.id, child]));
       for (const task of entities.values()) {
         if (task.entity !== 'task') continue;
-        if (task.row !== null && task.row.parent_id != null && wanted.has(task.row.parent_id)) found.set(task.id, { id: task.id, status: task.row.status, parent_id: task.row.parent_id });
+        if (task.row !== null && task.row.parent_id !== null && task.row.parent_id !== undefined && wanted.has(task.row.parent_id)) found.set(task.id, { id: task.id, status: task.row.status, parent_id: task.row.parent_id });
         else found.delete(task.id);
       }
       return [...found.values()];

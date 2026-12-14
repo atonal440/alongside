@@ -123,7 +123,6 @@ function DetailBody({ task }: { task: Task }) {
             {projectLabel}
             {statusLabel && <span>- {statusLabel}</span>}
             {task.due_date && <span>- Due {dueDateLabel(task)}</span>}
-            {task.recurrence && !task.duty_id && <span>- Recurring</span>}
             {task.duty_id && (
               <button className="routine-chip routine-link" onClick={openRoutine} title="Open the routine that made this task">
                 {routine ? `Routine · ${ruleLabel(routine.rrule)}` : 'Routine'}

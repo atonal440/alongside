@@ -179,9 +179,10 @@ async function completeTaskNow(
     dispatch({ type: 'SET_TOAST', message: mutation.error.message });
     return null;
   }
-  await commit([{ kind: 'task.complete', id, successorId: task.recurrence !== null ? genId('t') : null }], config, dispatch);
-  // The server creates the next occurrence; it arrives with the next sync.
-  return mutation.value.wasRecurring ? 'Done! The next occurrence will appear after syncing.' : null;
+  // Legacy task recurrence is retired: the server completes the task and never creates a successor.
+  // Repeating work is a duty, whose next occurrence arrives with sync on its own schedule.
+  await commit([{ kind: 'task.complete', id, successorId: null }], config, dispatch);
+  return null;
 }
 
 export async function deferTaskAction(

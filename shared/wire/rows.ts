@@ -130,7 +130,7 @@ export const ReminderRowSchema = v.pipe(v.strictObject({
   expires_after_minutes: v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(REMINDER_MAX_EXPIRY_MINUTES)),
   snoozed_until: v.nullable(MinuteInstantSchema), snoozed_fire_at: v.nullable(MinuteInstantSchema),
   created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
-}), v.check(row => row.task_id !== null || (row.title !== null && row.trigger_json.includes('"kind":"at"')),
+}), v.check(row => row.task_id !== null || (row.title !== null && row.trigger_json.startsWith('{"kind":"at",')),
   'A reminder without a task needs a title and a fixed time.'),
 v.check(row => (row.snoozed_until === null) === (row.snoozed_fire_at === null), 'A snooze names both its time and the firing it delays.'));
 export type ParsedReminderRow = InferOutput<typeof ReminderRowSchema>;

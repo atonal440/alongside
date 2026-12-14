@@ -141,7 +141,8 @@ export function runOAuthOpSync(driver: SqlDriver, req: OAuthRpcRequest): unknown
             now,
             claimHash,
           );
-          if (claimed.rowsWritten !== 1) return false;
+          // rowsWritten also counts index and trigger writes on Durable Objects, so test for none.
+          if (claimed.rowsWritten === 0) return false;
         }
         driver.run(
           'INSERT INTO oauth_tokens (token_hash, kind, client_id, scope, family_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)',

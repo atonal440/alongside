@@ -104,15 +104,14 @@ export function applyUpdate(
   return ok({ task: updated, body });
 }
 
-// Marks task done. Does NOT mint the next recurring occurrence — that is the server's job.
+// Marks task done. A legacy `recurrence` is left as stored; completing never creates a successor.
 export function applyComplete(
   task: Task,
   nowIso: IsoDateTime,
-): Result<TaskWrite & { wasRecurring: boolean }, LocalMutationError> {
+): Result<TaskWrite, LocalMutationError> {
   if (task.status === 'done') {
     return err({ code: 'already_done', message: 'Task is already complete.' });
   }
-  const wasRecurring = task.recurrence !== null;
   // Clear focus/defer: done tasks cannot be deferred or focused (mirrors server invariant).
   const updated: Task = {
     ...task,
@@ -124,7 +123,7 @@ export function applyComplete(
   };
   // complete endpoint takes no body; body field is unused by the action creator.
   const body: TaskUpdateBody = {};
-  return ok({ task: updated, body, wasRecurring });
+  return ok({ task: updated, body });
 }
 
 // Atomic defer: kind='until' sets both fields; 'someday' nulls defer_until.

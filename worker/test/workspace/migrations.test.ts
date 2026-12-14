@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  WORKSPACE_MIGRATIONS,
   WORKSPACE_TABLE_STATEMENTS,
   WORKSPACE_TABLES,
   WORKSPACE_TRIGGER_NAMES,
   WORKSPACE_TRIGGER_STATEMENTS,
   applyWorkspaceMigrations,
 } from '../../src/workspace/migrations';
+import { WorkspaceEngine } from '../../src/workspace/WorkspaceEngine';
 import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 24 tables, 66 triggers, and singletons', () => {
+  it('is idempotent and creates all 22 tables, 66 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
@@ -22,6 +24,7 @@ describe('workspace SQLite migrations', () => {
       '004_push',
       '005_oauth_and_quota',
       '006_perf_triggers',
+      '007_drop_push',
     ]);
 
     const tables = driver
@@ -79,6 +82,29 @@ describe('workspace SQLite migrations', () => {
     expect(latest).toEqual({ seq: 3, entity: 'reminder', entity_key: 'r_new001' });
     driver.run("UPDATE tasks SET title='Oldest' WHERE id='t_old001'");
     expect(driver.first<{ revision: number }>("SELECT revision FROM entity_versions WHERE entity='task' AND entity_key='t_old001'")).toEqual({ revision: 3 });
+  });
+
+  it('drops the retired push tables so old reminder firings can be pruned', () => {
+    const driver = new NodeSqlDriver();
+    // A workspace deployed while Web Push existed: every migration before 007, with a delivered push.
+    driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const migration of WORKSPACE_MIGRATIONS.filter(m => m.id < '007')) {
+      for (const sql of migration.statements) driver.run(sql);
+      driver.run('INSERT INTO _schema_migrations VALUES (?, ?)', migration.id, '2026-01-01T00:00:00Z');
+    }
+    driver.run(`INSERT INTO reminder_firings (id, reminder_id, task_id, title, fire_at, due_at, outcome, created_at)
+      VALUES (1, 'r_old001', NULL, 'Call', '2026-01-01T09:00:00Z', '2026-01-01T09:00:00Z', 'notify', '2026-01-01T09:00:00Z')`);
+    driver.run(`INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, api_base, created_at, updated_at)
+      VALUES ('s_old001', 'https://push.example/1', 'p', 'a', 'https://api.example', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`);
+    driver.run(`INSERT INTO push_deliveries (firing_id, subscription_id, status, expires_at, updated_at)
+      VALUES (1, 's_old001', 'sent', '2026-01-02T00:00:00Z', '2026-01-01T09:00:00Z')`);
+
+    applyWorkspaceMigrations(driver);
+
+    const pushTables = driver.exec("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'push_%'");
+    expect(pushTables).toEqual([]);
+    const pruned = new WorkspaceEngine(driver).pruneRetention(Date.parse('2026-12-01T00:00:00Z'));
+    expect(pruned.reminderFirings).toBe(1);
   });
 
   it('enforces foreign keys on workspace tables', () => {

@@ -311,6 +311,35 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     expect(await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())).toBe(future);
   });
 
+  it('dispatches and lists more reminders than one statement can bind parameters for', async () => {
+    const stub = resolveWorkspaceStub(makeEnv(), 'test:do-many-reminders');
+    const backend = new DoWorkspaceBackend(stub);
+    const count = 120; // Durable Object SQLite allows at most 100 bound parameters per statement.
+    const dueAt = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 300_000).toISOString().slice(0, 16) + ':00Z';
+    await runInDurableObject(stub, async (_instance, state) => {
+      for (let i = 0; i < count; i++) {
+        const n = String(i).padStart(3, '0');
+        state.storage.sql.exec(
+          "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?, ?, 'pending', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+          `t_bulk${n}`, `Task ${n}`,
+        );
+        state.storage.sql.exec(
+          `INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at)
+           VALUES (?, NULL, ?, ?, 'active', 'send_now', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+          `r_bulk${n}`, `t_bulk${n}`, JSON.stringify({ kind: 'at', at: dueAt }),
+        );
+      }
+    });
+
+    const reminders = (await backend.callMcpTool('find', { entity: 'reminder', limit: 200 }, { readOnly: true })) as { items: Array<{ resolution: { state: string } }> };
+    expect(reminders.items).toHaveLength(count);
+    expect(reminders.items.every(item => item.resolution.state === 'scheduled')).toBe(true);
+
+    await backend.materializeDueDuties(); // The cron backstop also dispatches due reminders.
+    const inbox = (await backend.callMcpTool('find', { entity: 'inbox', limit: 200 }, { readOnly: true })) as { items: unknown[] };
+    expect(inbox.items).toHaveLength(count);
+  });
+
   it('serves OAuth registration and v2 capabilities end-to-end with zero D1 bindings', async () => {
     const doEnv = makeEnv();
     const capRes = await worker.fetch(
