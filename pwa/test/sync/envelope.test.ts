@@ -46,10 +46,10 @@ describe('buildEnvelope', () => {
     expect(command({ kind: 'task.delete', id: 't_abc001' })).toMatchObject({ kind: 'task.delete', expectedStructuralRevision: 12 });
   });
 
-  it('completion carries a successor only when the task recurs', () => {
+  it('completion always carries successor: null', () => {
     expect(command({ kind: 'task.complete', id: 't_abc001', successorId: 't_next01' })).toMatchObject({ kind: 'task.complete', successor: null });
-    const recurring = ctx({ row: parsedRow({ due_date: '2026-10-05T12:00:00Z', due_all_day: true, recurrence: 'FREQ=DAILY' }) });
-    expect(command({ kind: 'task.complete', id: 't_abc001', successorId: 't_next01' }, 3, recurring)).toMatchObject({ successor: { id: 't_next01' } });
+    const legacy = ctx({ row: parsedRow({ due_date: '2026-10-05T12:00:00Z', due_all_day: true, recurrence: 'FREQ=DAILY' }) });
+    expect(command({ kind: 'task.complete', id: 't_abc001', successorId: 't_next01' }, 3, legacy)).toMatchObject({ kind: 'task.complete', successor: null });
   });
 
   it('links use the aggregate guard, and related links are written in ascending order', () => {

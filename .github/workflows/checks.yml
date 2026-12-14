@@ -45,30 +45,12 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: |
-            worker/package-lock.json
-            pwa/package-lock.json
-      - name: Install Worker dependencies for shared type resolution
-        run: npm ci --prefix worker
+          cache-dependency-path: pwa/package-lock.json
       - run: npm ci --prefix pwa
-      # The PWA reads quick-add text with the Kotlin parser compiled to JavaScript (quickadd/), so build it first.
-      # REQUIRE_QUICKADD makes a missing build fail the PWA build and its tests instead of shipping a stub.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          # Cache Gradle's plugins and dependencies so a Maven or plugin-portal blip doesn't fail the build.
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - run: npm --prefix pwa run build:quickadd
+      - run: npm run themes:check
       - run: npm --prefix pwa run typecheck
       - run: npm --prefix pwa test
-        env:
-          REQUIRE_QUICKADD: '1'
       - run: npm --prefix pwa run build
-        env:
-          REQUIRE_QUICKADD: '1'
 
   # Browser sync e2e. A separate job so it runs in parallel with the others and only the
   # check itself (not the Worker/PWA jobs) is as slow as it is.
@@ -90,16 +72,6 @@ jobs:
             pwa/package-lock.json
       - run: npm ci --prefix worker
       - run: npm ci --prefix pwa
-      # The e2e quick-add check needs the real Kotlin parser, not the stub.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          # Cache Gradle's plugins and dependencies so a Maven or plugin-portal blip doesn't fail the build.
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - run: npm --prefix pwa run build:quickadd
       - name: Cache Playwright browsers
         id: pw-cache
         uses: actions/cache@v4
@@ -118,53 +90,18 @@ jobs:
             "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
           fi
       - name: Prepare the local Worker
-        run: |
-          cp worker/.dev.vars.example worker/.dev.vars
-          npm --prefix worker run db:init
-      - name: Run sync e2e (D1)
+        run: cp worker/.dev.vars.example worker/.dev.vars
+      - name: Run sync e2e
         run: npm run e2e:stack
         env:
-          # wrangler.toml now defaults to the Durable Object backend, so ask for D1 explicitly.
-          STORAGE_BACKEND: d1
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
           E2E_SHOT: ${{ runner.temp }}/e2e-logs/failure.png
-      - name: Run sync e2e (Durable Object)
-        run: npm run e2e:stack
-        env:
-          STORAGE_BACKEND: do
-          E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs/do
-          E2E_SHOT: ${{ runner.temp }}/e2e-logs/do/failure.png
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-logs
           path: ${{ runner.temp }}/e2e-logs
-
-  quickadd:
-    name: Quick-add parser (Kotlin, JVM + JS)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          # Cache Gradle's plugins and dependencies so a Maven or plugin-portal blip doesn't fail the build.
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Spec on the JVM
-        run: ./gradlew --no-daemon jvmTest
-        working-directory: quickadd
-      - name: Compile to JavaScript and run the spec under Node
-        run: |
-          ./gradlew --no-daemon jsNodeProductionLibraryDistribution
-          node scripts/spec.mjs
-        working-directory: quickadd
 
   android:
     name: Android
@@ -178,11 +115,11 @@ jobs:
         id: changes
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- app/ .github/workflows/checks.yml)"
+            CHANGED="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- app/ shared/quickadd/ shared/readiness-parity-cases.json shared/palettes.json .github/workflows/checks.yml)"
           elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
             CHANGED="initial"
           else
-            CHANGED="$(git diff --name-only "${{ github.event.before }}...${{ github.sha }}" -- app/ .github/workflows/checks.yml)"
+            CHANGED="$(git diff --name-only "${{ github.event.before }}...${{ github.sha }}" -- app/ shared/quickadd/ .github/workflows/checks.yml)"
           fi
           if [ -n "$CHANGED" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -202,7 +139,18 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # Robolectric fetches its android-all jars at test time, outside Gradle's cache; Maven Central
+      # sometimes refuses those downloads (429), so cache them and fetch from Google's mirror.
+      - name: Cache Robolectric runtime jars
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('app/gradle/libs.versions.toml') }}
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Run Android unit tests and build debug APK
         if: steps.changes.outputs.run == 'true'
         working-directory: app
+        env:
+          ROBOLECTRIC_DEPENDENCY_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2/
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug

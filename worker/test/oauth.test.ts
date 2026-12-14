@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import worker, { type Env } from '../src/index';
 import { purgeExpiredOAuth } from '../src/oauth';
-import { sqliteD1 } from './helpers/sqliteD1';
+import { createTestWorkspace, type TestWorkspace } from './helpers/testWorkspace';
 
 const ORIGIN = 'https://alongside.test';
 const OWNER = 'owner-token';
@@ -10,15 +10,14 @@ const REDIRECT = 'https://client.example/callback';
 const GEMINI_REDIRECT = 'https://vertexaisearch.cloud.google.com/oauth-redirect';
 const GEMINI_SECRET = 'gemini-secret';
 
-const worlds: ReturnType<typeof sqliteD1>[] = [];
-afterEach(() => { for (const world of worlds.splice(0)) world.sql.close(); });
+const worlds: TestWorkspace[] = [];
+afterEach(() => { for (const world of worlds.splice(0)) world.close(); });
 
 function setup(extra: Partial<Env> = {}) {
-  const world = sqliteD1();
+  const world = createTestWorkspace({ authToken: OWNER, extraEnv: extra });
   worlds.push(world);
-  const env: Env = { DB: world.d1, AUTH_TOKEN: OWNER, ...extra };
-  const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`${ORIGIN}${path}`, init), env);
-  return { env, sql: world.sql, call };
+  const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`${ORIGIN}${path}`, init), world.env);
+  return { env: world.env, sql: world.sql, oauth: world.oauth, driver: world.driver, call };
 }
 
 const pkce = () => {
@@ -331,13 +330,16 @@ describe('token endpoint', () => {
   it('does not recreate tokens for a chain revoked while a refresh was in flight', async () => {
     const { call, sql, env } = setup();
     const { clientId, tokens } = await connect(call);
-    // Revoke lands between the lookup and the issuance batch.
-    const realBatch = env.DB.batch.bind(env.DB);
-    env.DB.batch = (async (statements: any) => {
-      env.DB.batch = realBatch;
-      await call('/oauth/revoke', form({ token: tokens.refresh_token, client_id: clientId }));
-      return realBatch(statements);
-    }) as typeof env.DB.batch;
+    // Revoke lands between the lookup and the issuance transaction.
+    const stub = env.WORKSPACES.get(env.WORKSPACES.idFromName('owner:default'));
+    const realRpc = stub.rpcOAuth.bind(stub);
+    (stub as unknown as { rpcOAuth: typeof stub.rpcOAuth }).rpcOAuth = async req => {
+      if (req.op === 'issueTokens') {
+        (stub as unknown as { rpcOAuth: typeof stub.rpcOAuth }).rpcOAuth = realRpc;
+        await call('/oauth/revoke', form({ token: tokens.refresh_token, client_id: clientId }));
+      }
+      return realRpc(req);
+    };
     const response = await call('/oauth/token', form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId }));
     expect(response.status).toBe(400);
     expect(sql.prepare('SELECT COUNT(*) AS n FROM oauth_tokens').get()).toEqual({ n: 0 });
@@ -426,16 +428,16 @@ describe('revocation and cleanup', () => {
   });
 
   it('purges expired codes and tokens, and used refresh tokens past the replay window', async () => {
-    const { call, env, sql } = setup();
+    const { call, oauth, sql } = setup();
     const { clientId, tokens } = await connect(call);
     await call('/oauth/token', form({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId }));
     sql.prepare('INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)').run('old', 'c', REDIRECT, '', 1);
 
-    await purgeExpiredOAuth(env.DB);
+    await purgeExpiredOAuth(oauth);
     expect(sql.prepare('SELECT COUNT(*) AS n FROM oauth_codes').get()).toEqual({ n: 0 });
     expect(sql.prepare('SELECT COUNT(*) AS n FROM oauth_tokens').get()).toEqual({ n: 3 }); // used refresh kept for replay detection
 
-    await purgeExpiredOAuth(env.DB, Date.now() + 8 * 24 * 3600 * 1000);
+    await purgeExpiredOAuth(oauth, Date.now() + 8 * 24 * 3600 * 1000);
     expect(sql.prepare('SELECT COUNT(*) AS n FROM oauth_tokens').get()).toEqual({ n: 1 }); // the used refresh and the 1h access token went; the live refresh stays
   });
 });

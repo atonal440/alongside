@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { marked } from 'marked';
 
 const ALLOWED_TAGS = new Set([
@@ -74,6 +75,6 @@ function sanitizeHtml(html: string): string {
 }
 
 export function Markdown({ src }: { src: string }) {
-  const html = sanitizeHtml(marked.parse(escapeRawHtml(src), { breaks: true, async: false }));
+  const html = useMemo(() => sanitizeHtml(marked.parse(escapeRawHtml(src), { breaks: true, async: false })), [src]);
   return <div className="detail-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }

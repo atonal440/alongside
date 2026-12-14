@@ -1,57 +1,23 @@
-# pwa/src/api/sync.ts + pwa/src/api/syncPolicy.ts
+# PWA Sync Policy (`pwa/src/api/sync.ts`)
 
-Two-phase sync between IndexedDB and the Cloudflare Worker. Called by `useSync` on a 30-second interval and on service worker background sync messages.
+Every mutation in the PWA queues a command intent (`sync/intent.ts`) into IndexedDB (`idb/pendingOps.ts`) and triggers a single-flight flush (`flushPendingOps`) in `useSync.ts`.
 
-## Failure Policy
+## Building & Sending Commands
 
-Every write attempt lands in one of five outcome categories. The policy applied to each is uniform — no call site makes a queue-vs-drop decision independently:
+- **Context resolution (`localBuildContext`):** Non-structural task and duty edits (`task.content`, `task.type`, `task.schedule`, `task.dates`, `task.defer`, `task.focus`, `task.reopen`, `duty.content`, `duty.status`) check the locally cached canonical workspace first. When the entity exists at `op.base`, the envelope is built locally without a `POST /api/v2/entity` round-trip. The exception is `duty.content` on a routine that belongs to a project: the command is checked against the project's current revision, which the cached copy can be behind (a rename on another device), so it takes the server path. Structural commands (`*.create`, `task.delete`, `task.complete`, `task.project`, `link.*`) and cache misses read current revisions from `POST /api/v2/entity`.
+- **Persisted envelopes & replay:** Before the first send, the built `CommandEnvelope` is persisted on `op.sent`. Retries after a dropped network/gateway response re-send the exact payload with the same `commandId` so the Worker replays its receipt instead of applying twice. A single `structural_conflict` clears `op.sent` and rebuilds once from the server; a second treats the graph as busy (transient).
 
-| `ApiResult` kind | Cause | Policy |
-|---|---|---|
-| `ok` | Server accepted the write | Delete op, run reconciliation if `task.create` |
-| `contract` | 2xx but body failed schema | Drop op (server applied it; retry would duplicate); rebind IDs best-effort |
-| `http` 4xx | Server rejected the write permanently | Drop op, collect rejection message for toast |
-| `http` 5xx | Server error | Increment `attempts`, stop flush (transient) |
-| `network` / `unconfigured` | Can't reach server | Increment `attempts`, stop flush (transient) |
+## Failure Classification (`api/result.ts`)
 
-**Durable vs transient:** 4xx and `contract` are durable (retrying cannot succeed). 5xx, network, and unconfigured are transient (may succeed on retry). `unconfigured` (no API base/token set) behaves like offline — op is queued, not rejected.
+| Outcome | Engine Behavior | User / Queue Effect |
+| --- | --- | --- |
+| **`2xx ok`** | Record written revisions in `landedOps` (`idbLandOp`) | Removed from pending queue; stays in UI overlay until a pull advances past those revisions |
+| **`2xx contract`** | Server applied write, reply failed validation | Removed from queue, sets `_unreconciled = true` so next cycle pulls even if a later op halts |
+| **Durable `4xx`** (other than `401`/`403`/`408`/`426`/`429`, or local invalid build) | Move op to `retainedOps` (`conflict` with `currentRevision` or `rejected` with server message) | Toast notice + **Needs attention** card in `Sidebar` (`RetainedOps.tsx`) with **Retry** (fresh `commandId` & predicted `base`) or **Discard**. Refused creates retain dependent ops; refused writes hold later commands touching the same identity as `dependency` |
+| **Transient** (network error, `5xx`, `401`, `403`, `408`, `426`, `429`, double `structural_conflict`) | Increment `op.attempts`, return `halted: true`, preserve queue order | At `ATTEMPTS_CAP = 25`, surfaces a one-time notice per session. `useSync` skips `refreshFromCanonical` while `halted && !unrecorded` and renders `localView` |
 
-## Types
+## Background Polling (`hooks/useSync.ts`)
 
-**`FlushSummary`** — `{ flushed: number; rejected: string[]; halted: boolean }`. `flushed` counts ops processed (ok + contract + 4xx). `rejected` collects human-readable messages from durable 4xx rejections for `useSync` to toast after the subsequent refresh (the refused op is also retained for review). `halted` is true when the flush stopped at a transient failure.
-
-**`WriteOutcome`** (`syncPolicy.ts`) — `'applied' | 'queued' | { kind: 'rejected'; message: string }`. Internal classification used by flush and action creators.
-
-## Functions
-
-**`flushPendingOps(config)`** → `FlushSummary`
-
-Reads all `PendingOp`s from IndexedDB in FIFO order and replays them:
-
-- On success (`ok`): delete the op. For `task.create`, parse the server row and rebind all subsequent ops in the current cycle's array (so dependent ops are sent with the real server ID in the same flush, not the next one) and in IDB (for ops not yet reached in this cycle).
-- On durable failure (4xx): retain the op with its status and message (`idbRetainOp`), remove it from the queue and add the message to `rejected`. For `task.create`, additionally retain all queued ops that reference its `localId` as dependency failures (they target an ID that will never exist).
-- On transient failure: increment `attempts`, persist, and `break`. The flush stops here to preserve op ordering. If `attempts ≥ 25` (the cap), fires a "changes aren't syncing" notice once per app session.
-
-`flushPendingOps` is single-flight: overlapping callers share one run, so a queued create is never sent twice.
-
-Reading is no longer in this module: see `refreshFromCanonical` in [canonical workspace](../sync/canonical-workspace.md).
-
-**`_resetStuckNotice()`** — Test helper that resets the per-session stuck-sync flag.
-
-## Rollback for Optimistic Writes
-
-The PWA has no per-op inverse operations. Rollback is replay: a refused op leaves the queue (it is retained), so the next canonical-plus-queue view simply no longer includes it, and `useSync` toasts the reason.
-
-## syncPolicy.ts helpers
-
-- **`messageFromResult(result)`** — extracts a human-readable string from a durable `ApiResult`: `error: first-details-message` for 4xx with details, just `error` for plain 4xx, generic "version mismatch" for `contract`.
-- **`referencesTaskId(op, taskId)`** — total function over the `PendingOp` union; returns true if the op targets `taskId` in any payload slot.
-- **`ATTEMPTS_CAP`** — `25` (approximately 12 minutes at 30-second intervals before the stuck notice fires).
-
-## See Also
-
-- [[useSync|pwa/src/hooks/useSync.ts]] — registers the resync callback, wires `FlushSummary` toasts
-- [[pendingOps|pwa/src/idb/pendingOps.ts]] — IDB store `flushPendingOps` drains
-- [[actions|pwa/src/context/actions.ts]] — action creators that call `registerSyncCallback` target
-- [[client|pwa/src/api/client.ts]] — `apiRequest` backing `toRequest`
-- [[result|pwa/src/api/result.ts]] — `isDurableFailure` / `isTransientFailure` classifiers
+- Flushes + pulls on startup and on a `30s` interval while the tab is visible (`!document.hidden`).
+- Pauses timer ticks while hidden, then runs `doSync()` immediately when `visibilitychange` returns to visible or the browser fires `online`.
+- `426 upgrade_required` sets the upgrade notice flag while keeping queued offline work intact.

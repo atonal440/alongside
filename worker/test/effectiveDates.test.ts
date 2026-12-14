@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DB } from '../src/db';
-import { callCommandTool } from '../src/commands';
 import { callReadTool } from '../src/reads';
-import { sqliteD1 } from './helpers/sqliteD1';
+import { createTestWorkspace } from './helpers/testWorkspace';
 import { effectiveDates, hasActiveBlocker, hasDoneAncestor, isAvailable, isReady, readiness, readinessScore } from '@shared/readiness';
 import type { Task, TaskLink } from '@shared/schema';
 
@@ -78,22 +76,23 @@ describe('effective dates', () => {
 
 describe('readiness in reads', () => {
   it('get_context explains a blocked subtask and ready tasks follow inherited gates', async () => {
-    const { sql, d1 } = sqliteD1(); const db = new DB(d1);
+    const ws = createTestWorkspace();
+    const { engine } = ws;
     try {
-      const gate = await db.addTask({ title: 'Gate' });
-      const parent = await db.addTask({ title: 'Parent' });
-      const child = await db.addTask({ title: 'Child' });
-      const structural = async (id: string) => (await db.getEntitySnapshot({ entity: 'task', id } as never)).structuralRevision;
-      await callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_eff00001', actor: 'llm', commands: [
+      const gate = (await engine.callMcpTool('add_task', { title: 'Gate' })) as { id: string };
+      const parent = (await engine.callMcpTool('add_task', { title: 'Parent' })) as { id: string };
+      const child = (await engine.callMcpTool('add_task', { title: 'Child' })) as { id: string };
+      const structural = async (id: string) => (await engine.getEntitySnapshot({ entity: 'task', id } as never)).structuralRevision;
+      await engine.callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_eff00001', actor: 'llm', commands: [
         { kind: 'task.parent.set', id: child.id, expectedRevision: 1, expectedStructuralRevision: await structural(child.id), parent: { id: parent.id, expectedRevision: 1 }, position: null },
-      ] }, db);
-      await callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_eff00002', actor: 'llm', commands: [
+      ] });
+      await engine.callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_eff00002', actor: 'llm', commands: [
         { kind: 'link.add', from: gate.id, to: parent.id, linkType: 'blocks', expectedRevision: null, expectedStructuralRevision: await structural(parent.id) },
-      ] }, db);
-      const context = await callReadTool('get_context', { entity: 'task', id: child.id }, db) as any;
+      ] });
+      const context = await callReadTool('get_context', { entity: 'task', id: child.id }, engine) as any;
       expect(context.context.readiness.ready).toBe(false);
       expect(context.context.readiness.reasons).toEqual([{ code: 'blocked_by', taskId: gate.id, via: parent.id }]);
-      expect((await db.listReadyTasks()).map(row => row.title).sort()).toEqual(['Gate']);
-    } finally { sql.close(); }
+      expect((await engine.listReadyTasks()).map(row => row.title).sort()).toEqual(['Gate']);
+    } finally { ws.close(); }
   });
 });

@@ -6,7 +6,6 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
     rows: [
       { keys: ['g', 't'], label: 'Today' },
       { keys: ['g', 'a'], label: 'All tasks' },
-      { keys: ['g', 'r'], label: 'Review' },
       { keys: ['g', 'o'], label: 'Routines' },
     ],
   },
@@ -23,11 +22,15 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
     ],
   },
   {
+    title: 'Today and All tasks',
+    rows: [
+      { keys: ['/'], label: 'Add a task (filter, in All tasks)' },
+      { keys: ['c'], label: 'Add a task' },
+    ],
+  },
+  {
     title: 'Anywhere',
     rows: [
-      { keys: ['Ctrl', 'K'], label: 'Search and commands' },
-      { keys: ['/'], label: 'Search (or filter, in All tasks)' },
-      { keys: ['c'], label: 'Add a task' },
       { keys: ['?'], label: 'This help' },
       { keys: ['Esc'], label: 'Close or go back' },
     ],

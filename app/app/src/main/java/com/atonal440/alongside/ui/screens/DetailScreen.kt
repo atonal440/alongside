@@ -783,7 +783,7 @@ private data class DetailFact(
 )
 
 private fun dayAndTime(at: Instant, allDay: Boolean): String {
-    val day = friendlyDay(at.atZone(Clock.zone).toLocalDate(), withDayNumber = true)
+    val day = friendlyDay(com.atonal440.alongside.domain.dueDayOf(at, allDay, Clock.zone), withDayNumber = true)
     return if (allDay) day else "$day, ${friendlyTime(at)}"
 }
 

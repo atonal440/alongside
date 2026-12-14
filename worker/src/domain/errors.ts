@@ -45,3 +45,10 @@ export function appErrorMessage(error: AppError): string {
       return error.message;
   }
 }
+
+export class DomainOperationError extends Error {
+  constructor(public readonly appError: AppError) {
+    super(appErrorMessage(appError));
+    this.name = 'DomainOperationError';
+  }
+}

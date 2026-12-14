@@ -2,13 +2,14 @@ import type { Duty, Project, Task, TaskLink } from '../types';
 import type { ApiConfig } from '../api/client';
 import { idbClearLandedOps, idbGetLandedOps } from '../idb/landedOps';
 import { isAbsorbed, opsAhead } from './ledger';
-import { currentWorkspace } from './pull';
+import { currentWorkspace, pullWorkspace } from './pull';
 import { markReconciled } from '../api/sync';
-import { pullWorkspace } from './pull';
 import { overlayPendingOps } from './overlay';
 
 export interface RefreshResult {
   online: boolean;
+  /** True when canonical did not change and no pending/landed ops remain — UI can skip SET_DATA. */
+  unchanged?: boolean;
   tasks?: Task[];
   projects?: Project[];
   links?: TaskLink[];
@@ -24,14 +25,16 @@ export async function refreshFromCanonical(config: ApiConfig): Promise<RefreshRe
   // Ledger entries are tidied one pull late: only those the canonical copy as it stood *before* this pull
   // already showed. A reader holding an older canonical read then still finds the entry it needs.
   const before = await currentWorkspace(config.apiBase);
-  const tidy = (await idbGetLandedOps()).filter(entry => isAbsorbed(entry, before)).flatMap(({ op }) => (op.id === undefined ? [] : [op.id]));
+  const tidy = (await idbGetLandedOps()).filter(entry => isAbsorbed(entry, before)).map(({ op }) => op.id);
   const outcome = await pullWorkspace(config, { fresh: true });
   if (outcome.kind === 'failed') return { online: false };
   markReconciled();
   try {
     await idbClearLandedOps(tidy);
-    const view = overlayPendingOps(outcome.workspace, await opsAhead(outcome.workspace));
-    return { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties };
+    const ahead = await opsAhead(outcome.workspace);
+    const unchanged = outcome.kind === 'unchanged' && ahead.length === 0 && tidy.length === 0;
+    const view = overlayPendingOps(outcome.workspace, ahead);
+    return { online: true, unchanged, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties };
   } catch (error) {
     console.warn('[sync] could not build the canonical view', error);
     return { online: false };

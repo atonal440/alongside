@@ -1,16 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
 import { suggestQueue } from '../../utils/suggestQueue';
 import { EmptyState } from '../common/EmptyState';
-import { SearchBar } from '../common/SearchBar';
 import { TaskCard } from '../task/TaskCard';
 import { DeferMenu } from '../task/DeferMenu';
 import type { DeferInput } from '../../domain/taskMutations';
 import { captureTask } from '../../quickadd/capture';
 import { completeTaskAction, deferTaskAction, focusTaskAction, unfocusTaskAction, reopenTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
-import { StepList } from '../task/StepList';
 import { useShortcuts } from '../../hooks/useShortcuts';
+import { StepList } from '../task/StepList';
 import { currentStep, stepsOf } from '../../utils/steps';
 import { deriveTaskFlow, type TaskFlowActionId } from '../../utils/taskFlow';
 import { localDateOf } from '../../utils/design';
@@ -20,41 +20,39 @@ export function SuggestView() {
   const { state, dispatch } = useAppState();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [deferOpenForTaskId, setDeferOpenForTaskId] = useState<string | null>(null);
-  const nowIso = new Date().toISOString();
-  const queue = suggestQueue(state.tasks, state.links);
+  const [draft, setDraft] = useState('');
   const config = { apiBase: state.apiBase, authToken: state.authToken };
+  const nowIso = useNow();
+
+  const { queue, dueTodayCount, doneToday } = useMemo(() => {
+    const todayLocal = localDateOf(nowIso);
+    const q = suggestQueue(state.tasks, state.links, nowIso);
+    let due = 0;
+    let done = 0;
+    for (const t of state.tasks) {
+      if (t.status === 'done') {
+        if (localDateOf(t.updated_at) === todayLocal) done += 1;
+      } else if (t.due_date && localDateOf(t.due_date) === todayLocal) {
+        due += 1;
+      }
+    }
+    return { queue: q, dueTodayCount: due, doneToday: done };
+  }, [state.tasks, state.links, nowIso]);
+
   const selectedTask = selectedTaskId ? queue.find(t => t.id === selectedTaskId) : null;
   const task = selectedTask ?? queue[0];
-  const deferTargetTask = deferOpenForTaskId ? state.tasks.find(t => t.id === deferOpenForTaskId) ?? null : null;
-  const flow = task ? deriveTaskFlow(task, {
+  const flow = useMemo(() => task ? deriveTaskFlow(task, {
     projects: state.projects,
     links: state.links,
     tasks: state.tasks,
     surface: 'focus',
     selected: true,
-  }) : null;
+  }) : null, [task, state.projects, state.links, state.tasks]);
   const focused = flow?.mode === 'focused';
 
-  const steps = task ? stepsOf(task, state.tasks) : [];
+  const steps = useMemo(() => task ? stepsOf(task, state.tasks) : [], [task, state.tasks]);
   const step = currentStep(steps);
   const stepAction = step ? { label: `Step ${steps.indexOf(step) + 1} done`, onClick: () => { void handleDone(step.id); } } : undefined;
-
-  function moveSelection(delta: number) {
-    if (queue.length === 0) return;
-    const index = Math.max(0, queue.findIndex(t => t.id === task?.id));
-    const next = queue[Math.min(queue.length - 1, Math.max(0, index + delta))];
-    if (next) setSelectedTaskId(next.id);
-  }
-
-  useShortcuts(task ? [
-    { keys: 'j', run: () => moveSelection(1) },
-    { keys: 'k', run: () => moveSelection(-1) },
-    { keys: 'x', run: () => (step ? void handleDone(step.id) : handleTaskAction(flow?.mode === 'done' ? 'reopen' : 'complete')) },
-    { keys: 'f', run: () => handleTaskAction(focused ? 'unfocus' : 'focus') },
-    { keys: 'd', run: () => handleTaskAction('defer') },
-    { keys: 'e', run: () => handleTaskAction('edit') },
-    { keys: 'o', run: () => handleOpenTask(task.id) },
-  ] : [], !deferOpenForTaskId);
 
   useEffect(() => {
     if (selectedTaskId && !queue.some(t => t.id === selectedTaskId)) {
@@ -62,9 +60,11 @@ export function SuggestView() {
     }
   }, [queue, selectedTaskId]);
 
-  function handleAdd(text: string): boolean {
-    // Queued as typed before this returns; the date, time and the model's title follow as an edit.
-    return captureTask(text, config, dispatch).accepted;
+  function submitAdd(e: React.FormEvent) {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    if (captureTask(text, config, dispatch).accepted) setDraft('');
   }
 
   async function handleDone(id: string) {
@@ -107,98 +107,65 @@ export function SuggestView() {
     pushNav({ view: state.currentView, detailId: id, editId: null });
   }
 
-  function handleOpenProject(id: string) {
-    dispatch({ type: 'SET_PROJECT_FILTER', id });
-    dispatch({ type: 'SET_VIEW', view: 'all' });
-    pushNav({ view: 'all', detailId: null, editId: null });
-  }
-
-  function handleCommandAction(id: string, action: TaskFlowActionId) {
-    switch (action) {
-      case 'focus':
-        void handleStart(id);
-        break;
-      case 'complete':
-        void handleDone(id);
-        break;
-      case 'defer':
-        setSelectedTaskId(id);
-        setDeferOpenForTaskId(id);
-        break;
-      case 'reopen':
-        void handleReopen(id);
-        break;
-      case 'edit':
-        handleEdit(id);
-        break;
-      case 'unfocus':
-        void handleUnfocus(id);
-        break;
-      case 'delete':
-        break;
-    }
-  }
-
   function handleTaskAction(action: TaskFlowActionId) {
     if (!task) return;
     switch (action) {
-      case 'defer':
-        setDeferOpenForTaskId(task.id);
-        break;
-      case 'reopen':
-        void handleReopen(task.id);
-        break;
-      case 'focus':
-        void handleStart(task.id);
-        break;
-      case 'complete':
-        void handleDone(task.id);
-        break;
-      case 'unfocus':
-        void handleUnfocus(task.id);
-        break;
-      case 'edit':
-        handleEdit(task.id);
-        break;
-      case 'delete':
-        break;
+      case 'defer': setDeferOpenForTaskId(task.id); break;
+      case 'reopen': void handleReopen(task.id); break;
+      case 'focus': void handleStart(task.id); break;
+      case 'complete': void handleDone(task.id); break;
+      case 'unfocus': void handleUnfocus(task.id); break;
+      case 'edit': handleEdit(task.id); break;
+      case 'delete': break;
     }
   }
 
-  function renderCommandDeferMenu(currentTaskId: string | null) {
-    if (!deferTargetTask || deferTargetTask.id === currentTaskId) return null;
-
-    return (
-      <div className="command-defer-panel">
-        <DeferMenu
-          taskTitle={deferTargetTask.title}
-          onChoose={(choice) => handleDefer(deferTargetTask.id, choice)}
-          onCancel={() => setDeferOpenForTaskId(null)}
-        />
-      </div>
-    );
+  function moveSelection(delta: number) {
+    if (queue.length === 0) return;
+    const index = Math.max(0, queue.findIndex(t => t.id === task?.id));
+    const next = queue[Math.min(queue.length - 1, Math.max(0, index + delta))];
+    if (next) setSelectedTaskId(next.id);
   }
 
-  const searchBar = (
-    <SearchBar
-      tasks={state.tasks}
-      projects={state.projects}
-      onCreateTask={handleAdd}
-      onOpenTask={handleOpenTask}
-      onOpenProject={handleOpenProject}
-      onTaskAction={handleCommandAction}
-    />
+  useShortcuts(task ? [
+    { keys: 'j', run: () => moveSelection(1) },
+    { keys: 'k', run: () => moveSelection(-1) },
+    { keys: 'x', run: () => (step ? void handleDone(step.id) : handleTaskAction(flow?.mode === 'done' ? 'reopen' : 'complete')) },
+    { keys: 'f', run: () => handleTaskAction(focused ? 'unfocus' : 'focus') },
+    { keys: 'd', run: () => handleTaskAction('defer') },
+    { keys: 'e', run: () => handleTaskAction('edit') },
+    { keys: 'o', run: () => handleOpenTask(task.id) },
+  ] : [], !deferOpenForTaskId);
+
+  // "/" or "c" jumps to the add box (the global search bar that used to own these keys is gone).
+  useShortcuts([
+    { keys: '/', run: () => document.querySelector<HTMLInputElement>('.focus-view .search-input')?.focus() },
+    { keys: 'c', run: () => document.querySelector<HTMLInputElement>('.focus-view .search-input')?.focus() },
+  ], !deferOpenForTaskId);
+
+  const quickAdd = (
+    <form className="search-wrap" onSubmit={submitAdd}>
+      <div className="search-bar">
+        <span className="search-icon" aria-hidden="true">+</span>
+        <input
+          className="search-input"
+          type="text"
+          value={draft}
+          onChange={e => setDraft(e.target.value)}
+          placeholder="Add a task..."
+          aria-label="Add a task"
+        />
+      </div>
+    </form>
   );
-  const dueTodayCount = state.tasks.filter(t => t.status !== 'done' && t.due_date && localDateOf(t.due_date) === localDateOf(nowIso)).length;
 
   if (!task || !flow) {
     return (
       <div className="focus-view">
         <section className="today-col">
           <TodayHeader focused={false} queueCount={0} dueTodayCount={dueTodayCount} />
-          {searchBar}
-          {renderCommandDeferMenu(null)}
-          <EmptyState message="All clear. Add something with search." />
+          {quickAdd}
+          <EmptyState message="All clear. Add a task above." />
         </section>
       </div>
     );
@@ -208,8 +175,7 @@ export function SuggestView() {
     <div className={`focus-view${focused ? ' focused-mode' : ''}`}>
       <section className="today-col">
         <TodayHeader focused={focused} queueCount={queue.length} dueTodayCount={dueTodayCount} />
-        {searchBar}
-        {renderCommandDeferMenu(task.id)}
+        {quickAdd}
         <div className={`focus-card-wrap ${focused ? 'promoted' : 'docked'}`}>
           <TaskCard
             flow={flow}
@@ -231,7 +197,7 @@ export function SuggestView() {
           projects={state.projects}
           links={state.links}
           tasks={state.tasks}
-          doneToday={state.tasks.filter(t => t.status === 'done' && t.updated_at.startsWith(nowIso.slice(0, 10))).length}
+          doneToday={doneToday}
           focused={focused}
           onPick={handlePickQueueTask}
         />

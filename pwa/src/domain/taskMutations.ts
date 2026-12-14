@@ -3,10 +3,23 @@ import type {
   BoundedString,
   IsoDateTime,
   NonEmptyString,
-  Rrule,
 } from '@shared/parse';
 import { ok, err, type Result } from '@shared/result';
-import type { TaskUpdateBody } from '../api/endpoints';
+
+export type TaskUpdateBody = Partial<{
+  title: string;
+  notes: string | null;
+  due_date: string | null;
+  due_all_day: boolean;
+  task_type: string;
+  project_id: string | null;
+  kickoff_note: string | null;
+  session_log: string | null;
+  status: string;
+  defer_until: string | null;
+  defer_kind: string;
+  focused_until: string | null;
+}>;
 
 export type LocalMutationError = { code: string; message: string };
 
@@ -29,7 +42,6 @@ export interface TaskUpdatePatch {
   notes?: BoundedString<10000> | null;
   due_date?: IsoDateTime | null;
   due_all_day?: boolean;
-  recurrence?: Rrule | null;
   task_type?: string;
   project_id?: string | null;
   kickoff_note?: BoundedString<2000> | null;
@@ -78,19 +90,13 @@ export function subtasksOf(tasks: readonly Task[], id: string): Task[] {
   return tasks.filter(task => task.parent_id === id);
 }
 
-// General-purpose content update. Enforces recurrence ↔ due-date invariant and
-// done-task cross-field invariants (mirrors taskFromRow in worker/src/domain/task.ts).
+// General-purpose content update. Enforces done-task cross-field invariants
+// (mirrors taskFromRow in worker/src/domain/task.ts).
 export function applyUpdate(
   task: Task,
   patch: TaskUpdatePatch,
   nowIso: IsoDateTime,
 ): Result<TaskWrite, LocalMutationError> {
-  const effectiveDueDate = 'due_date' in patch ? patch.due_date : task.due_date;
-  const effectiveRecurrence = 'recurrence' in patch ? patch.recurrence : task.recurrence;
-  if (effectiveRecurrence !== null && effectiveRecurrence !== undefined && effectiveDueDate === null) {
-    return err({ code: 'recurrence_requires_due_date', message: 'Recurrence requires a due date.' });
-  }
-
   const updated: Task = { ...task, ...patch, updated_at: nowIso } as Task;
 
   // Guard done-task invariants so the IDB decoder never quarantines an
@@ -112,15 +118,14 @@ export function applyUpdate(
   return ok({ task: updated, body });
 }
 
-// Marks task done. Does NOT mint the next recurring occurrence — that is the server's job.
+// Marks task done. A legacy `recurrence` is left as stored; completing never creates a successor.
 export function applyComplete(
   task: Task,
   nowIso: IsoDateTime,
-): Result<TaskWrite & { wasRecurring: boolean }, LocalMutationError> {
+): Result<TaskWrite, LocalMutationError> {
   if (task.status === 'done') {
     return err({ code: 'already_done', message: 'Task is already complete.' });
   }
-  const wasRecurring = task.recurrence !== null;
   // Clear focus/defer: done tasks cannot be deferred or focused (mirrors server invariant).
   const updated: Task = {
     ...task,
@@ -132,7 +137,7 @@ export function applyComplete(
   };
   // complete endpoint takes no body; body field is unused by the action creator.
   const body: TaskUpdateBody = {};
-  return ok({ task: updated, body, wasRecurring });
+  return ok({ task: updated, body });
 }
 
 // Atomic defer: kind='until' sets both fields; 'someday' nulls defer_until.

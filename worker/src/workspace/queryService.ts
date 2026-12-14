@@ -1,9 +1,8 @@
 import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
-import { isReady, readinessScore } from '@shared/readiness';
+import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { parseIsoDateTime, type IsoDateTime } from '@shared/parse';
-import type { LegacyDueRow } from '../domain/temporalFoundation';
-import { TASK_COLUMNS } from '../storage/entity';
-import type { SqlDriver } from './sqlDriver';
+import { TASK_COLUMNS } from './migrations';
+import { chunkedIn, type SqlDriver } from './sqlDriver';
 
 const TASK_SELECT = TASK_COLUMNS.join(', ');
 
@@ -72,10 +71,9 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
   const found = new Map<string, Task>();
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
-    const placeholders = wanted.map(() => '?').join(',');
-    const rows = driver
-      .exec(`SELECT ${TASK_SELECT} FROM tasks WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...wanted)
-      .map(normalizeTaskRow);
+    const rows = chunkedIn(wanted, (chunk, placeholders) =>
+      driver.exec(`SELECT ${TASK_SELECT} FROM tasks WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
+    ).map(normalizeTaskRow);
     for (const task of rows) found.set(task.id, task);
     wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
   }
@@ -90,21 +88,6 @@ export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
       a.created_at.localeCompare(b.created_at) ||
       a.id.localeCompare(b.id),
   );
-}
-
-export function listFocusedTasksSync(driver: SqlDriver): Task[] {
-  const ts = nowIso();
-  return driver
-    .exec(
-      `SELECT ${TASK_SELECT} FROM tasks
-       WHERE focused_until > ?
-         AND status != 'done'
-         AND (defer_kind = 'none' OR (defer_kind = 'until' AND defer_until <= ?))
-       ORDER BY focused_until ASC`,
-      ts,
-      ts,
-    )
-    .map(normalizeTaskRow);
 }
 
 export function listAllLinksSync(driver: SqlDriver): TaskLink[] {
@@ -123,9 +106,10 @@ export function listReadyTasksSync(driver: SqlDriver, projectId?: string): Task[
   const ts = nowIso();
   const tasks = listAllTasksSync(driver);
   const links = listAllLinksSync(driver);
+  const index = createReadinessIndex(tasks, links);
   const scored = tasks
-    .filter(task => (!projectId || task.project_id === projectId) && isReady(task, links, tasks, ts))
-    .map(task => ({ task, score: readinessScore(task, ts, links, tasks) }));
+    .filter(task => (!projectId || task.project_id === projectId) && isReadyIndexed(task, index, ts))
+    .map(task => ({ task, score: readinessScoreIndexed(task, ts, index) }));
   return scored
     .sort((a, b) => b.score - a.score || a.task.created_at.localeCompare(b.task.created_at) || a.task.id.localeCompare(b.task.id))
     .map(entry => entry.task);
@@ -148,6 +132,20 @@ export function listProjectsSync(driver: SqlDriver, status?: Project['status']):
   return driver.exec<Project>(
     'SELECT id, title, notes, kickoff_note, status, created_at, updated_at FROM projects ORDER BY created_at ASC',
   );
+}
+
+export function countProjectTasksSync(driver: SqlDriver, projectId: string): { pending: number; done: number } {
+  const rows = driver.exec<{ status: string; n: number }>(
+    'SELECT status, COUNT(*) AS n FROM tasks WHERE project_id = ? GROUP BY status',
+    projectId,
+  );
+  let pending = 0;
+  let done = 0;
+  for (const row of rows) {
+    if (row.status === 'pending') pending = row.n;
+    else if (row.status === 'done') done = row.n;
+  }
+  return { pending, done };
 }
 
 export function listDutiesSync(driver: SqlDriver): Duty[] {
@@ -191,22 +189,4 @@ export function listCommandAuditSync(
     'SELECT command_id, actor, reason, changes_json, created_at FROM command_audit ORDER BY created_at DESC, command_id DESC LIMIT ?',
     limit,
   );
-}
-
-export function listLegacyDueDatesSync(
-  driver: SqlDriver,
-  after: string | undefined,
-  limit: number,
-): LegacyDueRow[] {
-  const rows = driver.exec<{ id: string; due_date: string | null; due_all_day: number | null }>(
-    'SELECT id, due_date, due_all_day FROM tasks WHERE due_date IS NOT NULL AND id > ? ORDER BY id LIMIT ?',
-    after ?? '',
-    limit,
-  );
-  return rows.map(row => {
-    if (row.due_all_day !== null && row.due_all_day !== 0 && row.due_all_day !== 1) {
-      throw new Error('Invalid stored due_all_day marker.');
-    }
-    return { ...row, due_all_day: row.due_all_day === null ? null : row.due_all_day === 1 };
-  });
 }

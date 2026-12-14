@@ -62,6 +62,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider as GlanceColorProvider
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import com.atonal440.alongside.MainActivity
 import com.atonal440.alongside.R
 import com.atonal440.alongside.appearance.ThemeStore
@@ -75,6 +76,7 @@ import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -82,10 +84,20 @@ import kotlin.math.sin
 object AlongsideWidgets {
     suspend fun updateAll(context: Context) {
         runCatching {
-            ReadyWidget().updateAll(context)
-            FocusWidget().updateAll(context)
-            TodayWidget().updateAll(context)
+            val manager = GlanceAppWidgetManager(context)
+            if (manager.getGlanceIds(ReadyWidget::class.java).isNotEmpty()) ReadyWidget().updateAll(context)
+            if (manager.getGlanceIds(FocusWidget::class.java).isNotEmpty()) FocusWidget().updateAll(context)
+            if (manager.getGlanceIds(TodayWidget::class.java).isNotEmpty()) TodayWidget().updateAll(context)
         }
+    }
+}
+
+@Composable
+private fun rememberWidgetBoard(repo: Repository): Board {
+    val board by repo.board.collectAsState()
+    val today = Clock.today()
+    return remember(board, today) {
+        if (board.now.atZone(Clock.zone).toLocalDate() == today) board else Board(board.ws)
     }
 }
 
@@ -226,9 +238,7 @@ class ReadyWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
-            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
-            val ws by repo.workspace.collectAsState()
-            val board = remember(ws) { Board(ws) }
+            val board = rememberWidgetBoard(repo)
             Themed { ReadyContent(board) }
         }
     }
@@ -576,9 +586,7 @@ class FocusWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
-            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
-            val ws by repo.workspace.collectAsState()
-            val board = remember(ws) { Board(ws) }
+            val board = rememberWidgetBoard(repo)
             Themed { FocusContent(board) }
         }
     }
@@ -723,9 +731,7 @@ class TodayWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = loadedRepo(context)
         provideContent {
-            // A fresh Board each time Glance composes, so overdue, nap and today state is never older than the redraw.
-            val ws by repo.workspace.collectAsState()
-            val board = remember(ws) { Board(ws) }
+            val board = rememberWidgetBoard(repo)
             Themed { TodayContent(board) }
         }
     }
@@ -735,6 +741,9 @@ class TodayWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TodayWidget()
 }
 
+private data class RingCacheKey(val done: Int, val left: Int, val ink: Int, val px: Int)
+private val lastRingBitmap = AtomicReference<Pair<RingCacheKey, Bitmap>?>(null)
+
 @Composable
 private fun TodayContent(board: Board) {
     val context = LocalContext.current
@@ -742,7 +751,7 @@ private fun TodayContent(board: Board) {
     val total = done + left
     val description = if (left == 0) "All clear today, $done done" else "$done done, $left left today"
     val inkArgb = LocalWidgetColors.current.palette.light.ink.toArgb()
-    val ring = remember(done, left, inkArgb) { wavyRingBitmap(context, done, left, inkArgb) }
+    val ring = remember(done, left, inkArgb) { cachedWavyRingBitmap(context, done, left, inkArgb) }
 
     Column(
         GlanceModifier.fillMaxSize()
@@ -799,14 +808,19 @@ private fun loadDisplayTypeface(context: Context, fontRes: Int, weight: Int): Ty
         }
     }
 
+private fun cachedWavyRingBitmap(context: Context, done: Int, left: Int, ink: Int): Bitmap {
+    val px = (106 * context.resources.displayMetrics.density).toInt().coerceIn(140, 640)
+    val key = RingCacheKey(done, left, ink, px)
+    lastRingBitmap.get()?.takeIf { it.first == key && !it.second.isRecycled }?.let { return it.second }
+    return wavyRingBitmap(context, done, left, ink, px).also { lastRingBitmap.set(key to it) }
+}
+
 /**
  * Renders an expressive Material 3 wavy circular progress ring into a bitmap at the screen's density, so it is as
  * sharp as the vector icons around it. Even at density 4 that is about 424px square (~720KB), well inside what
  * RemoteViews accepts; the bound only guards against odd density values.
  */
-private fun wavyRingBitmap(context: Context, done: Int, left: Int, ink: Int): Bitmap {
-    val density = context.resources.displayMetrics.density
-    val px = (106 * density).toInt().coerceIn(140, 640)
+private fun wavyRingBitmap(context: Context, done: Int, left: Int, ink: Int, px: Int): Bitmap {
     val scale = px / 106f
     val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)

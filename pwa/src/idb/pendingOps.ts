@@ -1,15 +1,10 @@
-import { type PendingOp, type PendingOpPayload, parsePendingOp } from '../api/pendingOps';
-import { getDB } from './db';
+import { type PendingOp, type PendingOpPayload, type StoredPendingOp, parseStoredPendingOp } from '../api/pendingOps';
+import { idbTx } from './db';
 
-export async function idbGetPendingOps(): Promise<PendingOp[]> {
-  const db = await getDB();
-  const raw = await new Promise<unknown[]>((resolve, reject) => {
-    const req = db.transaction('pending_ops', 'readonly').objectStore('pending_ops').getAll();
-    req.onsuccess = () => resolve(req.result as unknown[]);
-    req.onerror = () => reject(req.error);
-  });
+export async function idbGetPendingOps(): Promise<StoredPendingOp[]> {
+  const raw = await idbTx<unknown[]>('pending_ops', 'readonly', store => store.getAll());
   return raw.flatMap(item => {
-    const parsed = parsePendingOp(item);
+    const parsed = parseStoredPendingOp(item);
     if (!parsed.ok) {
       console.warn('[idb] malformed pending op skipped', item, parsed.error);
       return [];
@@ -19,46 +14,29 @@ export async function idbGetPendingOps(): Promise<PendingOp[]> {
 }
 
 export async function idbQueueOp(payload: PendingOpPayload): Promise<void> {
-  const op: PendingOp = {
-    ...payload,
-    created_at: new Date().toISOString(),
-    attempts: 0,
-  };
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('pending_ops', 'readwrite');
-    tx.objectStore('pending_ops').put(op);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  await idbQueueOps([payload]);
+}
+
+/** Queue one or more commands atomically in a single IndexedDB transaction. */
+export async function idbQueueOps(payloads: readonly PendingOpPayload[]): Promise<void> {
+  if (payloads.length === 0) return;
+  const now = new Date().toISOString();
+  await idbTx('pending_ops', 'readwrite', store => {
+    for (const payload of payloads) {
+      const op: PendingOp = { ...payload, created_at: now, attempts: 0 };
+      store.put(op);
+    }
   });
 }
 
 export async function idbPutPendingOp(op: PendingOp): Promise<void> {
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('pending_ops', 'readwrite');
-    tx.objectStore('pending_ops').put(op);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await idbTx('pending_ops', 'readwrite', store => store.put(op));
 }
 
 export async function idbDeletePendingOp(id: number): Promise<void> {
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('pending_ops', 'readwrite');
-    tx.objectStore('pending_ops').delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await idbTx('pending_ops', 'readwrite', store => store.delete(id));
 }
 
 export async function idbClearPendingOps(): Promise<void> {
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('pending_ops', 'readwrite');
-    tx.objectStore('pending_ops').clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await idbTx('pending_ops', 'readwrite', store => store.clear());
 }

@@ -13,10 +13,15 @@ import com.atonal440.alongside.domain.Show
 import com.atonal440.alongside.domain.TemporalPoint
 import com.atonal440.alongside.domain.deadlineBoundary
 import com.atonal440.alongside.domain.displayDate
+import com.atonal440.alongside.domain.dueDayOf
 import com.atonal440.alongside.domain.friendlyTime
 import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.parseTemporalPoint
 import com.atonal440.alongside.domain.recurrenceLabel
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,9 +30,10 @@ import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 class TaskLogicTest {
-    private val now = Instant.now()
+    private val now = Instant.parse("2026-06-09T12:00:00Z")
     private fun task(id: String, block: Task.() -> Task = { this }) =
         Task(id = id, title = id, created_at = "2026-01-01T00:00:00Z", updated_at = "2026-01-01T00:00:00Z").block()
 
@@ -77,7 +83,7 @@ class TaskLogicTest {
             ),
             links = listOf(TaskLink("ready", "blocked", "blocks")),
         )
-        val board = Board(ws, now)
+        val board = Board(ws, now, ZoneOffset.UTC)
         fun ids(show: Show) = board.filtered(Filters(show = setOf(show))).map { it.task.id }.toSet()
         assertEquals(setOf("ready", "focused", "woke"), ids(Show.Ready))
         assertEquals(setOf("focused"), ids(Show.Focus))
@@ -94,7 +100,7 @@ class TaskLogicTest {
             tasks = listOf(task("first") { copy(status = "done") }, task("second")),
             links = listOf(TaskLink("first", "second", "blocks")),
         )
-        assertFalse(Board(ws, now).facts("second")!!.isWaiting)
+        assertFalse(Board(ws, now, ZoneOffset.UTC).facts("second")!!.isWaiting)
     }
 
     @Test
@@ -107,13 +113,13 @@ class TaskLogicTest {
                 task("focus") { copy(focused_until = now.plusSeconds(3600).toString()) },
             ),
         )
-        assertEquals(listOf("focus", "soon", "later", "undated"), Board(ws, now).filtered(Filters()).map { it.task.id })
+        assertEquals(listOf("focus", "soon", "later", "undated"), Board(ws, now, ZoneOffset.UTC).filtered(Filters()).map { it.task.id })
     }
 
     @Test
     fun `project filter treats no project as the inbox`() {
         val ws = Workspace(tasks = listOf(task("a") { copy(project_id = "p_1") }, task("b")))
-        val inbox = Board(ws, now).filtered(Filters(projects = setOf(INBOX))).map { it.task.id }
+        val inbox = Board(ws, now, ZoneOffset.UTC).filtered(Filters(projects = setOf(INBOX))).map { it.task.id }
         assertEquals(listOf("b"), inbox)
     }
 
@@ -136,7 +142,7 @@ class TaskLogicTest {
                 task("child") { copy(parent_id = "parent", deadline = """{"kind":"date","date":"2026-02-01","timezone":"UTC"}""") },
             ),
         )
-        val child = Board(ws, now).facts("child")!!
+        val child = Board(ws, now, ZoneOffset.UTC).facts("child")!!
         assertEquals(opens, child.opensAt)
         assertTrue(child.isWaiting)
         assertEquals(Instant.parse("2026-01-11T00:00:00Z"), child.deadline)
@@ -148,7 +154,7 @@ class TaskLogicTest {
             tasks = listOf(task("first"), task("parent"), task("child") { copy(parent_id = "parent") }),
             links = listOf(TaskLink("first", "parent", "blocks")),
         )
-        val child = Board(ws, now).facts("child")!!
+        val child = Board(ws, now, ZoneOffset.UTC).facts("child")!!
         assertTrue(child.isBlocked)
         assertTrue(child.isWaiting)
     }
@@ -159,6 +165,68 @@ class TaskLogicTest {
         assertEquals(LocalDate.of(2026, 10, 24), point.displayDate())
         // Some locales put a narrow no-break space before am/pm.
         assertEquals("6 pm", friendlyTime(point.at, point.zone).replace(' ', ' '))
+    }
+
+    @Test
+    fun `all-day noon-UTC due dates keep their UTC calendar day across extreme timezones`() {
+        val noonUtc = Instant.parse("2026-06-09T12:00:00Z")
+        val auckland = ZoneId.of("Pacific/Auckland") // UTC+12/+13: noon UTC is next day locally
+        val honolulu = ZoneId.of("Pacific/Honolulu") // UTC-10
+        assertEquals(LocalDate.of(2026, 6, 9), dueDayOf(noonUtc, allDay = true, zone = auckland))
+        assertEquals(LocalDate.of(2026, 6, 9), dueDayOf(noonUtc, allDay = true, zone = honolulu))
+        assertEquals(LocalDate.of(2026, 6, 10), dueDayOf(noonUtc, allDay = false, zone = auckland))
+
+        val ws = Workspace(tasks = listOf(task("t_allday") { copy(due_date = "2026-06-09T12:00:00Z", due_all_day = true) }))
+        // On June 9 morning in Auckland (June 8 22:00Z), June 9 all-day is TODAY, not tomorrow!
+        val aucklandMorning = Instant.parse("2026-06-08T22:00:00Z")
+        val facts = Board(ws, aucklandMorning, auckland).facts("t_allday")!!
+        assertEquals(LocalDate.of(2026, 6, 9), facts.targetDay)
+        assertFalse(facts.isOverdue)
+    }
+
+    @Test
+    fun `readiness matches shared parity fixture across all cases`() {
+        val stream = javaClass.classLoader!!.getResourceAsStream("readiness-parity-cases.json")
+            ?: error("readiness-parity-cases.json missing from test resources")
+        val root = AlongsideApi.json.parseToJsonElement(stream.bufferedReader().readText()).jsonObject
+        val fixtureNow = Instant.parse(root["now"]!!.jsonPrimitive.content)
+        val cases = root["cases"]!!.jsonArray
+        assertTrue(cases.size >= 8)
+
+        for (element in cases) {
+            val c = element.jsonObject
+            val name = c["name"]!!.jsonPrimitive.content
+            val tasks = c["tasks"]!!.jsonArray.map { raw ->
+                val obj = raw.jsonObject
+                Task(
+                    id = obj["id"]!!.jsonPrimitive.content,
+                    title = obj["id"]!!.jsonPrimitive.content,
+                    status = obj["status"]?.jsonPrimitive?.content ?: "pending",
+                    parent_id = obj["parent_id"]?.jsonPrimitive?.content,
+                    defer_kind = obj["defer_kind"]?.jsonPrimitive?.content ?: "none",
+                    defer_until = obj["defer_until"]?.jsonPrimitive?.content,
+                    available_from = obj["available_from"]?.jsonPrimitive?.content,
+                    deadline = obj["deadline"]?.jsonPrimitive?.content,
+                    focused_until = obj["focused_until"]?.jsonPrimitive?.content,
+                    kickoff_note = obj["kickoff_note"]?.jsonPrimitive?.content,
+                    session_log = obj["session_log"]?.jsonPrimitive?.content,
+                    updated_at = obj["updated_at"]?.jsonPrimitive?.content ?: "2025-01-01T00:00:00Z",
+                )
+            }
+            val links = c["links"]!!.jsonArray.map { raw ->
+                val obj = raw.jsonObject
+                TaskLink(
+                    from_task_id = obj["from_task_id"]!!.jsonPrimitive.content,
+                    to_task_id = obj["to_task_id"]!!.jsonPrimitive.content,
+                    link_type = obj["link_type"]!!.jsonPrimitive.content,
+                )
+            }
+            val targetId = c["target"]!!.jsonPrimitive.content
+            val expectedReady = c["ready"]!!.jsonPrimitive.boolean
+            val board = Board(Workspace(tasks = tasks, links = links), fixtureNow, ZoneOffset.UTC)
+            val facts = board.facts(targetId)!!
+            assertEquals("Parity case failed: $name", expectedReady, facts.isReady)
+        }
     }
 
     @Test
@@ -224,7 +292,7 @@ class TaskLogicTest {
         val links = (0 until 100).map { i ->
             TaskLink("t_${100 + i}", "t_${200 + i}", "blocks")
         }
-        val board = Board(Workspace(tasks = tasks, links = links), now)
+        val board = Board(Workspace(tasks = tasks, links = links), now, ZoneOffset.UTC)
         assertEquals(300, board.facts.size)
         assertEquals(150, board.counts.ready)
         assertEquals(100, board.counts.waiting)
@@ -261,7 +329,7 @@ class TaskLogicTest {
         assertEquals(listOf("peer"), ws.relatedTo("child").map { it.id })
         assertEquals(listOf("child"), ws.relatedTo("peer").map { it.id })
 
-        val facts = Board(ws, Instant.parse("2026-10-05T12:00:00Z")).facts("child")!!
+        val facts = Board(ws, Instant.parse("2026-10-05T12:00:00Z"), ZoneOffset.UTC).facts("child")!!
         assertNull(facts.ownDeadlinePoint)
         assertNull(facts.ownOpensPoint)
         assertTrue(facts.deadlineInherited)

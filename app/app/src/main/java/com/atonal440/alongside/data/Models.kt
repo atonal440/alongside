@@ -1,5 +1,6 @@
 package com.atonal440.alongside.data
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.intOrNull
  * Wire shapes for the worker's REST API (docs/api.md). Field names match the
  * D1 columns in shared/schema.ts so rows round-trip without mapping.
  */
+@Immutable
 @Serializable
 data class Task(
     val id: String,
@@ -48,6 +50,7 @@ data class Task(
     val isPlan get() = task_type == "plan"
 }
 
+@Immutable
 @Serializable
 data class Project(
     val id: String,
@@ -65,6 +68,7 @@ data class Project(
  * A recurring series (`DutyRowSchema` in shared/wire/rows.ts). [rrule], [dtstart] and [timezone] are its calendar and never
  * change after creation. The worker turns an occurrence into a task only once it is due, so a series can exist with no task yet.
  */
+@Immutable
 @Serializable
 data class Duty(
     val id: String,
@@ -89,6 +93,7 @@ data class Duty(
     val isPaused get() = status == "paused"
 }
 
+@Immutable
 @Serializable
 data class TaskLink(
     val from_task_id: String,
@@ -108,6 +113,7 @@ object TaskLimits {
 }
 
 /** Everything the app shows, as last read from the worker (or the sample set). */
+@Immutable
 @Serializable
 data class Workspace(
     val tasks: List<Task> = emptyList(),
@@ -161,10 +167,6 @@ data class Workspace(
     /** True when all workspace entities match, ignoring metadata such as [syncedAtMillis]. */
     fun sameContentAs(other: Workspace): Boolean =
         tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties
-
-    fun replace(task: Task) = copy(tasks = tasks.map { if (it.id == task.id) task else it })
-    fun upsert(task: Task) = if (task(task.id) != null) replace(task) else copy(tasks = tasks + task)
-    fun remove(id: String) = copy(tasks = tasks.filterNot { it.id == id })
 }
 
 /** due_all_day is a boolean column, but older D1 reads can surface it as 0/1. */

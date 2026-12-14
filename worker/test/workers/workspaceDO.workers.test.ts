@@ -1,28 +1,16 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { DB, DomainOperationError } from '../../src/db';
 import { CommandError } from '../../src/domain/commands';
 import { FoundationInputError } from '../../src/foundation';
 import worker, { type Env } from '../../src/index';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from '../../src/workspace/doBackend';
-import { WORKSPACE_TABLE_STATEMENTS, WORKSPACE_TRIGGER_STATEMENTS } from '../../src/workspace/migrations';
 
 const AUTH_TOKEN = 'workers-test-token';
-
-async function initD1Schema(d1: D1Database): Promise<void> {
-  for (const stmt of WORKSPACE_TABLE_STATEMENTS) {
-    await d1.prepare(stmt).run();
-  }
-  for (const stmt of WORKSPACE_TRIGGER_STATEMENTS) {
-    await d1.prepare(stmt).run();
-  }
-}
 
 function makeEnv(overrides: Partial<Env> = {}): Env {
   return {
     ...(env as unknown as Env),
     AUTH_TOKEN,
-    STORAGE_BACKEND: 'do',
     MAINTENANCE_READ_ONLY: 'false',
     ...overrides,
   };
@@ -88,7 +76,6 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     const replayed = await backend.callCommandTool('apply_changes', createParent);
     expect(replayed).toEqual(applied);
 
-    // undefined args survive DO RPC without SyntaxError and match D1's FoundationInputError
     await expect(backend.callFoundationTool('get_capabilities', undefined)).rejects.toBeInstanceOf(
       FoundationInputError,
     );
@@ -96,7 +83,6 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
       detail: { code: 'invalid_input' },
     });
 
-    // CommandError (409 command_id_conflict) survives DO RPC
     await expect(
       backend.callCommandTool('apply_changes', {
         contractVersion: 2,
@@ -114,14 +100,13 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
       }),
     ).rejects.toMatchObject({ status: 409, detail: { code: 'command_id_conflict' } });
 
-    // FoundationInputError survives DO RPC with exact detail.code
     await expect(backend.callFoundationTool('resolve_time', { kind: 'wall_time' })).rejects.toMatchObject({
       detail: { code: 'invalid_input' },
     });
 
-    // DomainOperationError survives DO RPC with exact appError.kind when completing parent with open child
-    await expect(backend.completeUiTask('t_doParent1')).rejects.toMatchObject({
-      appError: { kind: 'invalid_transition' },
+    // Completing parent with open child fails with CommandError across DO RPC
+    await expect(backend.callMcpTool('complete_task', { task_id: 't_doParent1' })).rejects.toMatchObject({
+      detail: { code: 'invalid_transition' },
     });
   });
 
@@ -273,18 +258,15 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     const ran = await runDurableObjectAlarm(stub);
     expect(ran).toBe(true);
 
-    // readOnly=true guarantees `find` does NOT lazily materialize; the spawned instance must come from alarm().
     const found = (await backend.callMcpTool('find', { entity: 'task' }, { readOnly: true })) as {
       items: Array<{ title: string; duty_id: string | null }>;
     };
     expect(found.items.some(t => t.title === 'Alarmed duty' && t.duty_id === 'd_alarm01')).toBe(true);
 
-    // Alarm was rescheduled into the future for tomorrow's occurrence
     const nextAlarm = await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm());
     expect(nextAlarm).not.toBeNull();
     expect(nextAlarm!).toBeGreaterThan(Date.now());
 
-    // Ending the duty clears the scheduled alarm
     await backend.callCommandTool('apply_changes', {
       contractVersion: 2,
       commandId: 'c_doDutyEnd1',
@@ -329,68 +311,37 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     expect(await runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())).toBe(future);
   });
 
-  it('migrates populated D1 -> DO via /api/admin/migrate-d1-to-do and serves subsequent traffic on DO', async () => {
-    const d1 = (env as unknown as Env).DB;
-    await initD1Schema(d1);
+  it('dispatches and lists more reminders than one statement can bind parameters for', async () => {
+    const stub = resolveWorkspaceStub(makeEnv(), 'test:do-many-reminders');
+    const backend = new DoWorkspaceBackend(stub);
+    const count = 120; // Durable Object SQLite allows at most 100 bound parameters per statement.
+    const dueAt = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 300_000).toISOString().slice(0, 16) + ':00Z';
+    await runInDurableObject(stub, async (_instance, state) => {
+      for (let i = 0; i < count; i++) {
+        const n = String(i).padStart(3, '0');
+        state.storage.sql.exec(
+          "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?, ?, 'pending', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+          `t_bulk${n}`, `Task ${n}`,
+        );
+        state.storage.sql.exec(
+          `INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at)
+           VALUES (?, NULL, ?, ?, 'active', 'send_now', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+          `r_bulk${n}`, `t_bulk${n}`, JSON.stringify({ kind: 'at', at: dueAt }),
+        );
+      }
+    });
 
-    const d1Db = new DB(d1);
-    const seedEnvelope = {
-      contractVersion: 2,
-      commandId: 'c_e2eMig01',
-      actor: 'user',
-      expectedStructuralRevision: 0,
-      commands: [
-        {
-          kind: 'project.create',
-          id: 'p_e2e01',
-          expectedRevision: null,
-          expectedStructuralRevision: 0,
-          values: { title: 'Cutover Project', notes: null, kickoffNote: null },
-        },
-        {
-          kind: 'task.create',
-          id: 't_e2e01',
-          expectedRevision: null,
-          expectedStructuralRevision: 0,
-          values: {
-            title: 'Cutover Task',
-            notes: null,
-            kickoffNote: null,
-            taskType: 'action',
-            project: { id: 'p_e2e01', expectedRevision: 1 },
-          },
-        },
-      ],
-    };
-    const d1SeedResult = await d1Db.applyChanges(seedEnvelope as never);
+    const reminders = (await backend.callMcpTool('find', { entity: 'reminder', limit: 200 }, { readOnly: true })) as { items: Array<{ resolution: { state: string } }> };
+    expect(reminders.items).toHaveLength(count);
+    expect(reminders.items.every(item => item.resolution.state === 'scheduled')).toBe(true);
 
-    // Run live migration while STORAGE_BACKEND=d1 & MAINTENANCE_READ_ONLY=true
-    const migrateRes = await worker.fetch(
-      new Request('https://alongside.example/api/admin/migrate-d1-to-do', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${AUTH_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ dryRun: false }),
-      }),
-      makeEnv({ STORAGE_BACKEND: 'd1', MAINTENANCE_READ_ONLY: 'true' }),
-    );
-    expect(migrateRes.status).toBe(200);
-    const migrateBody = await migrateRes.json<{
-      ok: boolean;
-      verified: boolean;
-      source: { tableCounts: Record<string, number>; snapshotChecksum: string };
-      target: { tableCounts: Record<string, number>; snapshotChecksum: string };
-    }>();
-    expect(migrateBody.ok).toBe(true);
-    expect(migrateBody.verified).toBe(true);
-    expect(migrateBody.target.tableCounts).toEqual(migrateBody.source.tableCounts);
-    expect(migrateBody.target.snapshotChecksum).toBe(migrateBody.source.snapshotChecksum);
+    await backend.materializeDueDuties(); // The cron backstop also dispatches due reminders.
+    const inbox = (await backend.callMcpTool('find', { entity: 'inbox', limit: 200 }, { readOnly: true })) as { items: unknown[] };
+    expect(inbox.items).toHaveLength(count);
+  });
 
-    // Cutover Edge router to DO and exit maintenance mode
-    const doEnv = makeEnv({ STORAGE_BACKEND: 'do', MAINTENANCE_READ_ONLY: 'false' });
-
+  it('serves OAuth registration and v2 capabilities end-to-end with zero D1 bindings', async () => {
+    const doEnv = makeEnv();
     const capRes = await worker.fetch(
       new Request('https://alongside.example/api/v2/capabilities', {
         headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
@@ -400,19 +351,15 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     expect(capRes.status).toBe(200);
     expect((await capRes.json<{ limits: { atomicStatements: number | null } }>()).limits.atomicStatements).toBeNull();
 
-    // Idempotent replay of original D1 command works seamlessly on DO
-    const replayRes = await worker.fetch(
-      new Request('https://alongside.example/api/v2/changes', {
+    const regRes = await worker.fetch(
+      new Request('https://alongside.example/oauth/register', {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${AUTH_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(seedEnvelope),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Workers Pool Client', redirect_uris: ['https://client.example/cb'] }),
       }),
       doEnv,
     );
-    expect(replayRes.status).toBe(200);
-    expect(await replayRes.json()).toEqual(d1SeedResult);
+    expect(regRes.status).toBe(201);
+    expect((await regRes.json<{ client_id: string }>()).client_id).toMatch(/^c_/);
   });
 });

@@ -1,7 +1,9 @@
+import { useMemo } from 'react';
+import { createReadinessIndex, isReadyIndexed } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
 import { pushNav } from '../../hooks/useHistory';
 import { projectColor } from '../../utils/design';
-import { isReady } from '@shared/readiness';
 import type { AppState } from '../../context/reducer';
 import { idbClearPendingOps } from '../../idb/pendingOps';
 import { idbClearLandedOps } from '../../idb/landedOps';
@@ -13,7 +15,6 @@ import { resetPullCache } from '../../sync/pull';
 const VIEWS: { id: AppState['currentView']; label: string }[] = [
   { id: 'suggest', label: 'Today' },
   { id: 'all', label: 'All Tasks' },
-  { id: 'review', label: 'Review' },
   { id: 'routines', label: 'Routines' },
   { id: 'settings', label: 'Settings' },
 ];
@@ -36,15 +37,20 @@ function clearCredentials() {
 
 export function Sidebar({ onShowHelp }: { onShowHelp?: () => void } = {}) {
   const { state, dispatch } = useAppState();
-  const now = new Date().toISOString();
-  const readyTasks = state.tasks.filter(t => isReady(t, state.links, state.tasks, now));
-  const readyCount = readyTasks.length;
-  const projectCounts = new Map<string, number>();
   const isConfigured = Boolean(state.apiBase && state.authToken);
+  const now = useNow();
 
-  for (const task of readyTasks) {
-    if (task.project_id) projectCounts.set(task.project_id, (projectCounts.get(task.project_id) ?? 0) + 1);
-  }
+  const { readyCount, projectCounts } = useMemo(() => {
+    const index = createReadinessIndex(state.tasks, state.links);
+    const counts = new Map<string, number>();
+    let ready = 0;
+    for (const task of state.tasks) {
+      if (!isReadyIndexed(task, index, now)) continue;
+      ready += 1;
+      if (task.project_id) counts.set(task.project_id, (counts.get(task.project_id) ?? 0) + 1);
+    }
+    return { readyCount: ready, projectCounts: counts };
+  }, [state.tasks, state.links, now]);
 
   function navigate(view: AppState['currentView']) {
     dispatch({ type: 'SET_PROJECT_FILTER', id: null });
@@ -60,7 +66,6 @@ export function Sidebar({ onShowHelp }: { onShowHelp?: () => void } = {}) {
 
   function footerText(): string {
     if (!isConfigured) return 'Logged out';
-
     switch (state.syncStatus) {
       case 'offline': return 'Worker unreachable - changes saved locally';
       case 'syncing': return 'Syncing...';
@@ -172,7 +177,6 @@ export function CompactNavigation() {
       focusInput();
       return;
     }
-    // Detail, edit, review, routines and settings have no capture box: capture lives on Today.
     dispatch({ type: 'SET_DETAIL', id: null });
     dispatch({ type: 'SET_EDITING', id: null });
     navigate('suggest');

@@ -14,7 +14,6 @@ const DEFAULT_STATE: AppState = {
   detailTaskId: null,
   selectedRoutineId: null,
   statusFilter: 'ready',
-  showDone: false,
   syncStatus: 'idle',
   toastMessage: null,
   apiBase: 'http://test.example',

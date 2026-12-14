@@ -1,11 +1,20 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, test, expect } from 'vitest';
 import fc from 'fast-check';
 import {
   isDeferred,
   isFocused,
   hasActiveBlocker,
+  hasDoneAncestor,
+  effectiveDates,
+  createReadinessIndex,
+  readiness,
+  readinessIndexed,
   isReady,
+  isReadyIndexed,
   readinessScore,
+  readinessScoreIndexed,
 } from '@shared/readiness';
 import { makeTask, makeLink } from '../helpers/fixtures';
 
@@ -87,6 +96,38 @@ describe('hasActiveBlocker', () => {
   });
 });
 
+describe('hasDoneAncestor & effectiveDates', () => {
+  test('hasDoneAncestor detects completed parent or grandparent', () => {
+    const grand = makeTask({ id: 't_grand', status: 'done' });
+    const parent = makeTask({ id: 't_parent', parent_id: 't_grand', status: 'pending' });
+    const child = makeTask({ id: 't_child', parent_id: 't_parent', status: 'pending' });
+    const all = [grand, parent, child];
+    const index = createReadinessIndex(all);
+    expect(hasDoneAncestor(grand, all)).toBe(false);
+    expect(hasDoneAncestor(parent, all)).toBe(true);
+    expect(hasDoneAncestor(child, all)).toBe(true);
+    expect(hasDoneAncestor(child, index)).toBe(true);
+  });
+
+  test('effectiveDates inherits latest available_from, earliest deadline, and flags empty windows', () => {
+    const parent = makeTask({
+      id: 't_parent',
+      available_from: '{"kind":"instant","at":"2026-06-20T09:00:00Z","timezone":"UTC"}',
+      deadline: '{"kind":"instant","at":"2026-06-15T17:00:00Z","timezone":"UTC"}',
+    });
+    const child = makeTask({
+      id: 't_child',
+      parent_id: 't_parent',
+      available_from: '{"kind":"instant","at":"2026-06-10T09:00:00Z","timezone":"UTC"}',
+      deadline: '{"kind":"instant","at":"2026-06-25T17:00:00Z","timezone":"UTC"}',
+    });
+    const eff = effectiveDates(child, [parent, child]);
+    expect(eff.availableFrom).toEqual({ at: '2026-06-20T09:00:00Z', sourceId: 't_parent' });
+    expect(eff.deadline).toEqual({ at: '2026-06-15T17:00:00Z', sourceId: 't_parent' });
+    expect(eff.windowEmpty).toBe(true);
+  });
+});
+
 describe('isReady', () => {
   test('pending, not deferred, not blocked → true', () => {
     const task = makeTask();
@@ -122,7 +163,6 @@ describe('readinessScore', () => {
   });
 
   test('kickoff_note adds 20 to base', () => {
-    // base: 10, kickoff: +20
     const old = '2025-01-01T00:00:00.000Z';
     const base = readinessScore(makeTask({ updated_at: old }), NOW);
     const withKickoff = readinessScore(makeTask({ kickoff_note: 'kick', updated_at: old }), NOW);
@@ -172,7 +212,8 @@ describe('readinessScore', () => {
     expect(soon - base).toBe(3);
   });
 
-  test('score is always ≥ 0 and ≤ 75', () => {
+  test('score is always ≥ 0 and ≤ 77 (including overdue deadline)', () => {
+    const recent = '2026-06-09T10:00:00.000Z';
     const old = '2025-01-01T00:00:00.000Z';
     fc.assert(
       fc.property(
@@ -183,14 +224,56 @@ describe('readinessScore', () => {
             fc.constantFrom('2026-06-01T12:00:00Z', DUE_SOON, '2026-06-15T12:00:00Z', '2026-12-31T12:00:00Z'),
             { nil: null },
           ),
+          deadline: fc.option(
+            fc.constantFrom(
+              '{"kind":"instant","at":"2026-06-01T12:00:00Z","timezone":"UTC"}',
+              '{"kind":"instant","at":"2026-06-09T18:00:00Z","timezone":"UTC"}',
+            ),
+            { nil: null },
+          ),
           focused_until: fc.option(fc.constantFrom(FUTURE, PAST), { nil: null }),
+          updated_at: fc.constantFrom(recent, old),
         }),
         (fields) => {
-          const task = makeTask({ ...fields, status: 'pending', updated_at: old });
+          const task = makeTask({ ...fields, status: 'pending' });
           const score = readinessScore(task, NOW);
-          return score >= 0 && score <= 75;
+          return score >= 0 && score <= 77;
         },
       ),
     );
+  });
+});
+
+interface ParityCase {
+  name: string;
+  tasks: Array<Partial<ReturnType<typeof makeTask>> & { id: string }>;
+  links: Array<{ from_task_id: string; to_task_id: string; link_type: 'blocks' | 'related' }>;
+  target: string;
+  ready: boolean;
+  reasons: string[];
+  score: number;
+}
+const paritySpec = JSON.parse(
+  readFileSync(path.resolve(__dirname, '../../../shared/readiness-parity-cases.json'), 'utf8'),
+) as { now: string; cases: ParityCase[] };
+
+describe('shared readiness parity cases (also indexed)', () => {
+  test.each(paritySpec.cases.map(c => [c.name, c] as const))('%s', (_name, c) => {
+    const tasks = c.tasks.map(t => makeTask(t));
+    const links = c.links.map(l => makeLink(l));
+    const target = tasks.find(t => t.id === c.target)!;
+    const index = createReadinessIndex(tasks, links);
+
+    const r = readiness(target, links, tasks, paritySpec.now);
+    const ri = readinessIndexed(target, index, paritySpec.now);
+    expect(ri).toEqual(r);
+    expect(r.ready).toBe(c.ready);
+    expect(isReadyIndexed(target, index, paritySpec.now)).toBe(c.ready);
+    expect(r.reasons.map(reason => reason.code)).toEqual(c.reasons);
+
+    const score = readinessScore(target, paritySpec.now, links, tasks);
+    const indexedScore = readinessScoreIndexed(target, paritySpec.now, index);
+    expect(indexedScore).toBe(score);
+    expect(score).toBe(c.score);
   });
 });

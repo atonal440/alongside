@@ -43,7 +43,7 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
   const command = input.commands[0]!;
   if (!isDutyCommand(command) || current.entity !== 'duty' || current.id !== command.id) throw new Error('Duty snapshot identity mismatch.');
   const bookkeeping = (result: ChangesResult): Plan['ops'] => [{ kind: 'receipt.insert', result },
-    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }];
+    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }];
   const key = { entity: 'duty' as const, id: current.id };
 
   if (command.kind === 'duty.create') {

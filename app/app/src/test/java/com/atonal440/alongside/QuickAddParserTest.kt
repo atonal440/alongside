@@ -15,7 +15,7 @@ import org.junit.Test
 import java.time.LocalDateTime
 
 /**
- * Runs the spec table (`src/test/resources/quickadd-parse-cases.json`): each row is an input, the clock it is parsed
+ * Runs the spec table (`shared/quickadd/quickadd-parse-cases.json`): each row is an input, the clock it is parsed
  * at, and the expected date, time, repeat and leftover text. The lab (`scripts/llm-lab`) reads the same file.
  */
 class QuickAddParserTest {

@@ -1,10 +1,9 @@
-import { parseDueDateParts } from '@shared/parse';
+import { parseDueDateParts, parseRevision, parseTaskId } from '@shared/parse';
 import { parseTemporalPoint, parseTemporalPointText } from '@shared/temporal';
 import type { ChangesResult } from '@shared/wire/commands';
 import type { PlanningSettings } from '@shared/wire/planning';
 import type { ReceiptTool } from '@shared/wire/receipts';
 import { parseEntityKey, type EntitySnapshot, type LinkSnapshot } from '@shared/wire/versions';
-import type { ToolLogDraft } from '../db';
 import { CommandError } from '../domain/commands';
 import type { PreCheck } from '../domain/Op';
 import { parsePositiveFinite } from '../parse';
@@ -12,8 +11,8 @@ import { parsePositiveFinite } from '../parse';
 export type Json = Record<string, unknown>;
 
 export type SyncDraft =
-  | { kind: 'commands'; commands: Json[]; respond: (result: ChangesResult) => { response: unknown; log: ToolLogDraft | null } }
-  | { kind: 'noop'; guards: PreCheck[]; response: unknown; log: ToolLogDraft | null };
+  | { kind: 'commands'; commands: Json[]; respond: (result: ChangesResult) => unknown }
+  | { kind: 'noop'; guards: PreCheck[]; response: unknown };
 
 export interface SyncVerbCtx {
   tool: ReceiptTool;
@@ -50,12 +49,19 @@ export const notFoundVerb = (message: string): CommandError =>
     404,
   );
 
+function refuseRecurrence(args: Json): void {
+  if (args.recurrence !== undefined && args.recurrence !== null) {
+    throw refuseVerb(
+      'Repeating work is a duty, not a task recurrence. Create a duty with preview_changes / apply_changes (command duty.create).',
+      ['recurrence'],
+    );
+  }
+}
+
 const str = (args: Json, key: string): string => {
   if (typeof args[key] !== 'string') throw refuseVerb(`${key} must be a string.`, [key]);
   return args[key] as string;
 };
-
-const entry = (log: ToolLogDraft) => ({ tool_name: log.tool_name, title: log.title, detail: log.detail });
 
 function liveTask(ctx: SyncVerbCtx, id: string) {
   if (!parseEntityKey({ entity: 'task', id }).ok) throw notFoundVerb('Task not found');
@@ -136,6 +142,7 @@ function taskRowOf(result: ChangesResult, id: string) {
 }
 
 export const addTaskSync: SyncCompiler = (ctx, args) => {
+  refuseRecurrence(args);
   const id = ctx.derivedTaskId;
   const project = args.project_id === undefined ? null : projectRef(ctx, args.project_id, ['project_id']);
   const commands: Json[] = [{
@@ -145,10 +152,9 @@ export const addTaskSync: SyncCompiler = (ctx, args) => {
     expectedStructuralRevision: ctx.structural,
     values: { title: args.title, notes: args.notes ?? null, kickoffNote: args.kickoff_note ?? null, taskType: args.task_type ?? 'action', project },
   }];
-  const recurrence = args.recurrence ?? null;
-  if ((args.due_date ?? null) !== null || recurrence !== null) {
-    const due = args.due_date === undefined || args.due_date === null ? { dueDate: null, dueAllDay: null } : dueParts(args.due_date);
-    commands.push({ kind: 'task.legacy-schedule.set', id, expectedRevision: 1, values: { ...due, recurrence } });
+  if ((args.due_date ?? null) !== null) {
+    const due = dueParts(args.due_date);
+    commands.push({ kind: 'task.due.set', id, expectedRevision: 1, values: due });
   }
   const dates = dateRoleCommand(ctx, args, id, { available_from: null, deadline: null }, 1);
   const parent = args.parent_id === undefined ? null : parentRef(ctx, args.parent_id, ['parent_id']);
@@ -157,27 +163,17 @@ export const addTaskSync: SyncCompiler = (ctx, args) => {
   return {
     kind: 'commands',
     commands,
-    respond: result => {
-      const row = taskRowOf(result, id);
-      const log: ToolLogDraft = { tool_name: 'add_task', task_id: id, title: row.title, detail: row.due_date ?? null };
-      return { response: { ...row, action_log_entry: entry(log) }, log };
-    },
+    respond: result => taskRowOf(result, id),
   };
 };
 
 export const completeTaskSync: SyncCompiler = (ctx, args) => {
   const id = str(args, 'task_id');
-  const { row, revision } = liveTask(ctx, id);
-  const successor = row.recurrence !== null ? { id: ctx.derivedTaskId } : null;
+  const { revision } = liveTask(ctx, id);
   return {
     kind: 'commands',
-    commands: [{ kind: 'task.complete', id, expectedRevision: ctx.expectedRevision ?? revision, expectedStructuralRevision: ctx.structural, successor }],
-    respond: result => {
-      const completed = taskRowOf(result, id);
-      const next = successor ? taskRowOf(result, successor.id) : undefined;
-      const log: ToolLogDraft = { tool_name: 'complete_task', task_id: id, title: completed.title, detail: next ? `→ recurs ${next.due_date}` : null };
-      return { response: { completed, ...(next ? { next } : {}), action_log_entry: entry(log) }, log };
-    },
+    commands: [{ kind: 'task.complete', id, expectedRevision: ctx.expectedRevision ?? revision, expectedStructuralRevision: ctx.structural, successor: null }],
+    respond: result => ({ completed: taskRowOf(result, id) }),
   };
 };
 
@@ -193,11 +189,7 @@ export const deferTaskSync: SyncCompiler = (ctx, args) => {
   return {
     kind: 'commands',
     commands: [{ kind: 'task.defer.set', id, expectedRevision: ctx.expectedRevision ?? revision, defer }],
-    respond: result => {
-      const row = taskRowOf(result, id);
-      const log: ToolLogDraft = { tool_name: 'defer_task', task_id: id, title: row.title, detail: kind === 'someday' ? 'someday' : (until ?? '') };
-      return { response: { ...row, action_log_entry: entry(log) }, log };
-    },
+    respond: result => taskRowOf(result, id),
   };
 };
 
@@ -216,15 +208,12 @@ export const focusTaskSync: SyncCompiler = (ctx, args) => {
   return {
     kind: 'commands',
     commands: [{ kind: 'task.focus.set', id, expectedRevision: ctx.expectedRevision ?? revision, focusedUntil }],
-    respond: result => {
-      const row = taskRowOf(result, id);
-      const log: ToolLogDraft = { tool_name: 'focus_task', task_id: id, title: row.title, detail: `${hours}h` };
-      return { response: { ...row, action_log_entry: entry(log) }, log };
-    },
+    respond: result => taskRowOf(result, id),
   };
 };
 
 export const updateTaskSync: SyncCompiler = (ctx, args) => {
+  refuseRecurrence(args);
   const { task_id: _taskId, ...patch } = args;
   const id = str(args, 'task_id');
   if (patch.status === 'done') throw refuseVerb('Use complete_task to mark a task done.', ['status']);
@@ -246,7 +235,7 @@ export const updateTaskSync: SyncCompiler = (ctx, args) => {
     });
   }
 
-  if (patch.due_date !== undefined || patch.due_all_day !== undefined || patch.recurrence !== undefined) {
+  if (patch.due_date !== undefined || patch.due_all_day !== undefined) {
     let dueDate: string | null;
     let dueAllDay: boolean | null;
     if (patch.due_date !== undefined) {
@@ -257,10 +246,10 @@ export const updateTaskSync: SyncCompiler = (ctx, args) => {
       dueAllDay = patch.due_all_day !== undefined ? (patch.due_all_day as boolean | null) : row.due_all_day;
     }
     commands.push({
-      kind: 'task.legacy-schedule.set',
+      kind: 'task.due.set',
       id,
       expectedRevision: guard(),
-      values: { dueDate, dueAllDay, recurrence: patch.recurrence !== undefined ? patch.recurrence : row.recurrence },
+      values: { dueDate, dueAllDay },
     });
   }
 
@@ -309,34 +298,31 @@ export const updateTaskSync: SyncCompiler = (ctx, args) => {
     }
   }
 
-  const titleOf = (title: string): ToolLogDraft => ({ tool_name: 'update_task', task_id: id, title, detail: null });
   if (commands.length === 0) {
+    const parsedRev = parseRevision(revision);
+    const parsedExpected = ctx.expectedRevision !== undefined && ctx.expectedRevision !== null ? parseRevision(ctx.expectedRevision) : null;
     if (typeof ctx.expectedRevision === 'number' && ctx.expectedRevision !== revision) {
       throw new CommandError({
         code: 'revision_conflict',
         path: ['expectedRevision'],
         message: `Task ${id} is at revision ${revision}, not ${ctx.expectedRevision}.`,
         retryable: false,
-        expectedRevision: ctx.expectedRevision as never,
+        ...(parsedExpected?.ok ? { expectedRevision: parsedExpected.value } : {}),
         recoveryHint: 'Read the task with get_context and repeat the call against its current revision.',
       });
     }
-    const log = titleOf(row.title);
+    const parsedId = parseTaskId(id);
+    if (!parsedId.ok || !parsedRev.ok) throw new Error('Invalid task identity.');
     return {
       kind: 'noop',
-      guards: [{ kind: 'entity.revision', key: { entity: 'task', id } as never, expected: revision as never }],
-      response: { ...row, action_log_entry: entry(log) },
-      log,
+      guards: [{ kind: 'entity.revision', key: { entity: 'task', id: parsedId.value }, expected: parsedRev.value }],
+      response: row,
     };
   }
   return {
     kind: 'commands',
     commands,
-    respond: result => {
-      const updated = taskRowOf(result, id);
-      const log = titleOf(updated.title);
-      return { response: { ...updated, action_log_entry: entry(log) }, log };
-    },
+    respond: result => taskRowOf(result, id),
   };
 };
 

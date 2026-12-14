@@ -58,20 +58,18 @@ describe('palettes', () => {
     expect(vars['--ground']).toBe('#F4F2FB');
   });
 
-  it('matches the Android copy', () => {
-    const kotlin = readFileSync(new URL('../../../app/app/src/main/java/com/atonal440/alongside/ui/theme/Palettes.kt', import.meta.url), 'utf8');
-    const argb = (hex: string) => (hex.length === 9 ? `0x${hex.slice(7)}${hex.slice(1, 7)}` : `0xFF${hex.slice(1)}`);
-    for (const p of THEME_PALETTES) {
-      const start = kotlin.indexOf(`val ${p.id} = ThemePalette(`);
-      expect(start, `${p.id} is in Palettes.kt`).toBeGreaterThanOrEqual(0);
-      const block = kotlin.slice(start, kotlin.indexOf('\n    )\n', start));
-      const compared = (c: Record<string, string>) => Object.entries(c).filter(([key]) => key !== 'danger').map(([, v]) => v);
-      for (const color of [...compared(p.light), ...compared(p.dark), ...Object.values(p.icon)]) {
-        // The PWA's danger color has no Android twin (the Material error role is set separately there).
-        expect(block, `${p.id} ${color}`).toContain(argb(color));
-      }
-    }
-    expect(kotlin).toContain(`listOf(${DEFAULT_WEEK.map(id => `"${id}"`).join(', ')})`);
+  it('matches generated output from shared/palettes.json (TS and Android)', async () => {
+    const genUrl = new URL('../../../scripts/generate-themes.mjs', import.meta.url).href;
+    const { loadPalettesSpec, renderThemeTs, renderPalettesKt } = await import(/* @vite-ignore */ genUrl) as {
+      loadPalettesSpec: () => unknown;
+      renderThemeTs: (spec: unknown) => string;
+      renderPalettesKt: (spec: unknown) => string;
+    };
+    const spec = loadPalettesSpec();
+    const tsFile = readFileSync(new URL('../../../shared/theme.ts', import.meta.url), 'utf8');
+    const ktFile = readFileSync(new URL('../../../app/app/src/main/java/com/atonal440/alongside/ui/theme/Palettes.kt', import.meta.url), 'utf8');
+    expect(tsFile).toBe(renderThemeTs(spec));
+    expect(ktFile).toBe(renderPalettesKt(spec));
   });
 });
 

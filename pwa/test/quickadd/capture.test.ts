@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { describeCapture, dueFromParse, planCapture, type CaptureDeps } from '../../src/quickadd/capture';
-import type { QuickAddParse } from '../../src/quickadd/parse';
+import type { QuickAddParse } from '@shared/quickadd/parser';
 
 const NOW = new Date(2026, 11, 5, 21, 46); // Sat 5 Dec 2026, 9:46 PM in whatever zone the test runs in
 
 const parsed = (over: Partial<QuickAddParse>): QuickAddParse => ({ date: null, time: null, recurrence: null, approx: false, rest: '', spans: [], ...over });
 
 function deps(over: { parse?: QuickAddParse | Error; interpret?: CaptureDeps['interpret'] } = {}): CaptureDeps & { parseSpy: ReturnType<typeof vi.fn>; interpretSpy: ReturnType<typeof vi.fn> } {
-  const parseSpy = vi.fn(async (_text: string, _now: string) => {
+  const parseSpy = vi.fn((_text: string, _now: string) => {
     if (over.parse instanceof Error) throw over.parse;
     return over.parse ?? parsed({});
   });
@@ -95,7 +95,7 @@ describe('planCapture', () => {
     const r = await planCapture('water plants every sunday', d, NOW);
     expect(r.ok && r.value).toMatchObject({ title: 'water plants every sunday', dueDate: null, repeatIgnored: true });
     expect(d.interpretSpy).not.toHaveBeenCalled();
-    expect(describeCapture((r as { ok: true; value: Parameters<typeof describeCapture>[0] }).value)).toMatch(/not in the web app yet/);
+    expect(describeCapture((r as { ok: true; value: Parameters<typeof describeCapture>[0] }).value)).toMatch(/created in Routines/);
   });
 
   it('text that is only a date has no title to extract, so it is kept as typed', async () => {

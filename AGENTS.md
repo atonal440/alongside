@@ -6,48 +6,56 @@ This file is the canonical agent instruction file for Alongside. `CLAUDE.md` int
 
 Alongside is a lightweight task manager built around conversational workflow. It has three main surfaces:
 
-- A Cloudflare Worker backend with D1 storage, REST endpoints, MCP tools, OAuth routes, and widget UI routes.
+- A Cloudflare Worker backend backed by a single-user `WorkspaceDO` SQLite Durable Object, REST endpoints, MCP tools, and OAuth routes.
 - A React + Vite + TypeScript PWA that is offline-first and syncs through the worker REST API.
 - A Kotlin + Jetpack Compose Android app in `app/` with Glance home-screen widgets, also offline-first over the worker REST API. See `docs/android/overview.md`.
 
-`shared/schema.ts` is the source of truth for database schema and shared row types.
+`shared/schema.ts` holds the shared row types; the runtime SQLite DDL lives in `worker/src/workspace/migrations/index.ts`.
 
 ## Project Layout
 
 ```text
 shared/
-  schema.ts        Drizzle ORM table definitions
-  types.ts         Shared Task, Project, TaskLink, ActionLog, pending op, and input types
+  schema.ts        Canonical row interfaces (DDL lives in worker/src/workspace/migrations/)
+  types.ts         Shared domain types (Task, Project, Duty, Reminder, TaskLink, ActionLog)
+  palettes.json    Canonical source for the 7 weekday palettes (`npm run themes:generate` -> `shared/theme.ts` & Android)
+  quickadd/        Pure-TypeScript natural-language parser and cross-platform parity fixture
+  parse/, wire/, temporal/, readiness.ts, reminders.ts, hierarchy.ts, result.ts
 
 worker/
   src/index.ts     Worker entrypoint, routing, CORS, auth dispatch
-  src/db.ts        D1 operations, recurrence, readiness scoring, export/import
-  src/api.ts       REST endpoints for the PWA
-  src/mcp.ts       MCP JSON-RPC handler and tool definitions
-  src/ui.ts        Iframe/widget UI route handlers
-  src/app-ui.ts    MCP App widget UI
-  schema.sql       Reference/local D1 schema
-  drizzle.config.ts Drizzle-kit config for generating migrations
-  wrangler.toml    Worker configuration
+  src/workspace/   WorkspaceDO (SQLite Durable Object), migrations, scheduler, reminders, OAuth/quota stores, export/restore
+  src/commands.ts  REST /api/v2 command endpoints + change/sync/export/restore schemas
+  src/foundation.ts Capabilities and time-resolution tools/endpoints
+  src/reads.ts     Read MCP tools (find, get_context, get_history, describe_commands)
+  src/mcp.ts       MCP JSON-RPC handler (/mcp and /mcp/admin) and verb tools
+  src/oauth.ts     Single-owner OAuth 2.1 authorization server for MCP clients
+  src/quickAdd.ts  Workers AI quick-add interpretation + quota tracking
+  src/reminders.ts Upcoming reminders and reminder action endpoints for Android
+  src/scheduled.ts Cron backstop triggering WorkspaceDO housekeeping
+  wrangler.toml    Worker configuration and WorkspaceDO migrations
 
 pwa/
-  src/App.tsx      Top-level app shell and view switching
+  src/App.tsx      Top-level app shell, keyboard shortcuts, and view switching
   src/context/     Reducer and async action creators
-  src/idb/         IndexedDB modules
-  src/api/         REST client and sync
-  src/sync/        Canonical workspace reconciliation and staged pulls
+  src/idb/         IndexedDB modules (canonical workspace, pending/landed/retained ops)
+  src/api/         REST client and single-flight sync runner
+  src/sync/        Canonical workspace reconciliation, queue replay overlay, and staged pulls
+  src/quickadd/    Quick-add parser + Workers AI interpretation capture helper
   src/hooks/       App state, sync, history hooks
-  src/components/  Layout, common UI, task cards, views
+  src/components/  Layout (Sidebar, RetainedOps), common UI, task cards, views (All, Suggest, Detail, Edit, Routines, Settings)
   src/utils/       Queueing, task flow, design helpers, link maps
-  src/sw.ts        Workbox service worker
+  src/sw.ts        Minimal Workbox precache service worker
 
 app/               Android app (Gradle project; open in Android Studio)
   app/src/main/java/com/atonal440/alongside/
-    data/          v2 REST client, Repository; data/sync/ is the port of the PWA sync engine
-    domain/        Task buckets (Board), date labels, time helpers
-    ui/            Compose screens, components, theme
-    reminders/     Reminder alarms, notifications and their receivers
-    widget/        Glance widgets
+    data/          v2 REST client, Repository, Gemini Nano quick-add; data/sync/ is the port of the PWA sync engine
+    domain/        Task buckets, date/time helpers, QuickAddParser, lightweight Markdown parser
+    ui/            Compose screens, components, generated Material 3 palettes
+    reminders/     Reminder alarms, notifications, and broadcast receivers
+    widget/        Glance home-screen widgets
+
+scripts/           Dev runner (dev.mjs), theme generator (generate-themes.mjs), and e2e verification scripts
 ```
 
 ## Local Dev
@@ -78,11 +86,10 @@ Run the backend and PWA separately only when you need isolated logs or flags.
 ```sh
 cd worker
 npm install
-npm run db:init
 npm run dev
 ```
 
-The worker starts on `http://127.0.0.1:8787` or `http://localhost:8787`.
+The worker starts on `http://127.0.0.1:8787` or `http://localhost:8787`. `WorkspaceDO` applies its SQLite schema migrations automatically on startup (no separate `db:init` step).
 
 Local auth comes from `worker/.dev.vars`. The expected development token is usually:
 
@@ -114,30 +121,37 @@ Then reload the PWA.
 ## Key Decisions
 
 - `nanoid` v3 is used in the worker because v3 supports CommonJS, which Wrangler bundles more reliably than v4+ in this project.
-- `AUTH_TOKEN` is the owner's single static bearer token and opens everything; the PWA and Android app use it. External MCP connectors (Claude.ai, Gemini) go through the single-owner OAuth server in `worker/src/oauth.ts`: they get their own expiring access tokens, valid for `/mcp` only. The `/ui/*` routes use signed URLs so the iframe widget can be embedded. See `docs/worker/oauth.md`.
-- Recurrence has two profiles during the duties rollout. Legacy task `Rrule` remains infinite/date-only (`DAILY|WEEKLY|MONTHLY|YEARLY` plus its date filters) until Stage 10. Duty-only `SeriesRrule` adds finite bounds and time filters for calendar frequencies; `HOURLY|MINUTELY` accept unfiltered intervals only. It rejects `SECONDLY`, `BYSECOND`, recurrence sets, and exceptions. The precise profile and separate output/search guards live in `docs/shared/parse/recurrence.md`. `COUNT` and `UNTIL` are mutually exclusive; UNTIL is basic UTC datetime text normalized to minute UTC. Zoned series expansion uses deterministic, host-independent `Intl` wall-clock conversion (spring gaps skip, fall folds choose the earliest UTC instant), with a named 10,000-occurrence guard. Duty `dtstart` is always timed — no bare-date/all-day/noon inference.
-- New code must not build on legacy or v1 paths. Repeating work is a duty (`duty.create`, `docs/worker/duties.md`); the task verbs and both apps refuse or never write a task `recurrence`. A task's due date target is written with `task.due.set`; `task.legacy-schedule.set` and the v1 REST task routes exist only for old records and clients.
-- The MCP endpoint is `/mcp` and expects JSON-RPC POST requests.
-- PWA sync is local-first: every user write is queued as a pending op, the UI shows the stored canonical workspace with the queue replayed on top, and the single-flight flush sends ops to the worker in order. Reads come from `pullWorkspace` (snapshot + fixed-watermark deltas); refused ops are retained for review, not dropped. See `docs/pwa/sync/canonical-workspace.md`.
+- `AUTH_TOKEN` is the owner's single static bearer token and opens everything; the PWA and Android app use it. External MCP connectors (Claude.ai, Gemini) go through the single-owner OAuth server in `worker/src/oauth.ts` (backed by `WorkspaceDO` SQLite): they get their own expiring access tokens, valid for `/mcp` (and `/mcp/admin` when granted the `mcp:admin` scope), never `/api/*`. See `docs/worker/oauth.md`.
+- Recurrence lives exclusively on duties (`duty.create`, `docs/worker/duties.md`) using `SeriesRrule` in `@shared/parse/recurrence`: `DAILY|WEEKLY|MONTHLY|YEARLY` with optional date/time filters and `COUNT` or `UNTIL` bounds, plus unfiltered `HOURLY|MINUTELY` intervals. It rejects `SECONDLY`, `BYSECOND`, recurrence sets, and exceptions. `COUNT` and `UNTIL` are mutually exclusive; `UNTIL` is basic UTC datetime text normalized to minute UTC. Zoned series expansion uses deterministic, host-independent `Intl` wall-clock conversion (spring gaps skip, fall folds choose the earliest UTC instant), with a 10,000-occurrence guard. Duty `dtstart` is always timed — no bare-date/all-day/noon inference. See `docs/shared/parse/recurrence.md`.
+- Tasks are strictly non-recurring: `task.create`, `update_task`, `add_task`, and both apps refuse or never write task recurrence, and completion never mints recurring successor tasks. A task's due date target is written with `task.due.set`; explicit availability and hard deadline dates are written with `task.dates.set`.
+- The MCP endpoints are `/mcp` (13 daily tools) and `/mcp/admin` (4 backup/restore tools), expecting JSON-RPC `POST` requests.
+- Theme palettes and launcher icon colors are defined once in `shared/palettes.json` and generated into `shared/theme.ts` and Android's `Palettes.kt` via `npm run themes:generate` (`npm run themes:check` validates both outputs).
+- Quick-add date/time/recurrence parsing is implemented in pure TypeScript (`shared/quickadd/parser.ts`), matched by Android (`QuickAddParser.kt`), and tested against shared cases in `shared/quickadd/quickadd-parse-cases.json`. Remaining phrasing is interpreted by Workers AI (`POST /api/v2/quick-add/interpret`) or on-device Gemini Nano on Android.
+- PWA sync is local-first: every user write is queued as a pending command-only op (`sync/envelope.ts`), the UI shows the stored canonical workspace with the queue replayed on top (`sync/view.ts`), non-structural edits build context locally without a network pre-fetch when cached canonical matches `op.base` (except a `duty.content` edit on a routine with a project, which reads the project's current revision from the server), and the single-flight flush sends ops in order. Reads come from `pullWorkspace` (snapshot + fixed-watermark deltas); refused ops are retained for Retry/Discard review, not silently dropped. See `docs/pwa/sync/canonical-workspace.md`.
 - State management is `useReducer` plus React context. Async ops are plain async functions in `pwa/src/context/actions.ts` that take `dispatch` as a parameter.
 - IndexedDB is a module layer, not hooks: pure async I/O functions with no React dependency.
-- The service worker uses Workbox through `vite-plugin-pwa` with the `injectManifest` strategy so the app keeps control of service worker logic.
+- The service worker uses Workbox through `vite-plugin-pwa` with the `injectManifest` strategy for static asset precaching.
 - Shared types live in `shared/types.ts` and are imported in both worker and PWA through the `@shared/*` path alias.
 
 ## Verification Commands
 
-Use the narrowest verification command that matches the change.
+Use the narrowest verification command that matches the change, or run the full non-Android suite from the repo root:
 
 ```sh
+# Repo root (theme parity + worker + PWA)
+npm run verify
+npm run themes:check
+
 # Worker
 cd worker
 npm run typecheck
-wrangler deploy --dry-run
+npm run test
+npm run test:workers
+npm run build:dry
 
 # PWA
 cd pwa
 npm run typecheck
-npm run build:quickadd   # JDK 17+; the quick-add parser tests are skipped without it
 npm run test
 npm run build
 ```
@@ -147,10 +161,10 @@ npm run build
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 # Render Android screens to PNGs on the JVM (see docs/android/screenshots.md)
-ANDROID_HOME=/opt/android-sdk ./gradlew :app:testDebugUnitTest --tests "*ScreenshotTest*" -Proborazzi.test.record=true  # cloud: see Maven mirror note in the doc
+ROBOLECTRIC_DEPENDENCY_REPO_URL=https://maven-central.storage-download.googleapis.com/maven2/ ./gradlew :app:testDebugUnitTest --tests "*ScreenshotTest*" -Proborazzi.test.record=true
 ```
 
-Run `wrangler deploy --dry-run` before merging worker changes that touch `wrangler.toml`, `shared/schema.ts`, migrations, or dependencies. It catches bundling/resolution failures typecheck can miss.
+Run `npm run build:dry` (`wrangler deploy --dry-run`) before merging worker changes that touch `wrangler.toml`, `shared/schema.ts`, migrations, or dependencies. It catches bundling/resolution failures typecheck can miss.
 
 ## Smoke Tests
 
@@ -166,12 +180,6 @@ curl -X POST http://127.0.0.1:8787/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-Widget route:
-
-```text
-http://127.0.0.1:8787/ui/active
-```
-
 ## Cloudflare Pages Deployment
 
 Build command: `npm run build` from `pwa/`.
@@ -182,7 +190,7 @@ Output directory: `pwa/dist`.
 
 - Use the existing React + reducer pattern in `pwa/src/context/`.
 - Keep IndexedDB access in `pwa/src/idb/` as pure async modules, not hooks.
-- Keep shared data types in `shared/types.ts` and schema in `shared/schema.ts`.
+- Keep shared data types in `shared/types.ts`, row types in `shared/schema.ts`, and SQLite DDL in `worker/src/workspace/migrations/`.
 - Preserve the PWA local-first behavior: write locally first, then flush pending operations to the worker.
 - Prefer existing task-flow helpers in `pwa/src/utils/taskFlow.ts` for task-card action logic.
 - Prefer existing design helpers in `pwa/src/utils/design.ts` for labels, colors, and sorting.
@@ -190,7 +198,7 @@ Output directory: `pwa/dist`.
 
 ### PWA Type Safety — Parse at Every Boundary
 
-The PWA uses branded types (`IsoDate`, `NonEmptyString<N>`, `Rrule`, …) for all domain values. Raw strings from external sources must be **parsed before use** — once parsed, the branded type flows through without re-validation. This applies to four boundaries:
+The PWA uses branded types (`IsoDate`, `NonEmptyString<N>`, `SeriesRrule`, …) for all domain values. Raw strings from external sources must be **parsed before use** — once parsed, the branded type flows through without re-validation. This applies to four boundaries:
 
 1. **API responses** — `pwa/src/api/endpoints.ts` parses every REST response through valibot row schemas (`parseTaskRow`, etc.). Never trust raw JSON beyond this layer.
 2. **IDB reads** — `pwa/src/idb/canonical.ts` parses every stored canonical image through the shared sync schemas and treats anything corrupt, partial, dangling or from another server as "no canonical state" (the next pull re-bootstraps). Queue and retained-op records are parsed on read (`parsePendingOp`, `parseRetainedOp`). There is no separate task/project/link mirror: the UI shows the canonical workspace with the pending-op queue replayed on top (`pwa/src/sync/view.ts`).
@@ -199,7 +207,7 @@ The PWA uses branded types (`IsoDate`, `NonEmptyString<N>`, `Rrule`, …) for al
 
 **Adding a new boundary (new endpoint, new IDB store, new form field) requires a parser + tests.** This is a hard convention, not a suggestion.
 
-The sync engine distinguishes **durable failures** (4xx — drop the op, toast, resync) from **transient failures** (network/5xx — increment attempts, stop the flush, retry later). See `pwa/src/api/result.ts` for the classifier and `docs/pwa/api/sync.md` for the full policy.
+The sync engine distinguishes **durable failures** (4xx — retain the op for Retry/Discard review, surface status, resync) from **transient failures** (network/5xx — increment attempts, stop the flush, retry later). See `pwa/src/api/result.ts` for the classifier and `docs/pwa/api/sync.md` for the full policy.
 
 ## Documentation Rule
 

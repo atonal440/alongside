@@ -39,8 +39,8 @@ and device transfer.
 - **Tasks**: greeting, a one-line summary, search, quick views (Ready, Focus, Due soon, Waiting,
   Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
   sheet adds When, Project, Kind and Order by.
-- **Task detail**: kickoff note with the next subtask, rich Markdown notes with clickable links and link chips, carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links).
-- **Projects** and **Routines**: repeating series (duties) soonest first, then older repeating tasks that are not in a series. Tapping a series opens its sheet: title, notes, kind and catch-up, Pause / Resume, End. A task made from a series has the same sheet under "Edit repeat".
+- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links).
+- **Projects** and **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind and catch-up, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
 - **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
   cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
   showing today's progress and an Add button, which stays even when nothing is ready), *Focus*
@@ -74,8 +74,8 @@ wrapper over `data/sync/SyncEngine.kt`, which is a port of the PWA's sync engine
   at once; the queue is sent in order. A network or server error leaves it queued and stops the
   flush; a refusal moves it to Settings → "needs attention" (Try again / Discard) instead of losing
   it. A change made on another device meanwhile is reported as a conflict, not overwritten.
-- **Creating and completing** mint their ids on the phone (the task and command ids, and a repeating
-  task's successor), so a retry after a lost response replays the original result
+- **Creating and completing** mint their ids on the phone (the task and command ids), so a retry
+  after a lost response replays the original result
   ([stable creation](../shared/reliable-creation.md), [reliable completion](../shared/reliable-completion.md)).
 - **Switching** server, token or sample mode resets the engine and clears the queue; in-flight work
   from the old source checks a generation counter and discards its results.
@@ -86,31 +86,24 @@ Files are written through a temp file and rename.
 
 ## Quick add with the on-device model (experiment)
 
-New task (`ui/screens/QuickAddSheet.kt`) is a full-screen capture canvas, opened from the + button in the floating navigation dock, that grows one element at a time. It is not a swipe-to-dismiss sheet, so pulling down to add can never be mistaken for closing it. Saying the task in the text box runs two stages on the phone:
+New task (`ui/screens/QuickAddSheet.kt`) is a single-sheet composer opened from the `+` button in
+the floating navigation dock. Typing a phrase into the **SAY IT YOUR WAY** card runs two stages on
+the phone:
 
-1. `domain/QuickAddParser.kt` is a deterministic parser for dates, times of day and repeats ("tomorrow at 5pm", "every other thursday", "the 1st and 15th of every month"). It resolves against the phone's local clock into a local date, an optional local time and an RRULE, and cuts those phrases out of the text. A small model is unreliable at calendar arithmetic, so it never does any. Vague phrases ("morning", "next week", "at 5") set `approx` and the canvas says it guessed. Its spec is the table of cases in `app/app/src/test/resources/quickadd-parse-cases.json`; every fixed phrasing gets a row.
-2. `data/ai/OnDeviceQuickAdd.kt` sends what is left to Gemini Nano through the ML Kit GenAI Prompt API (beta, AICore) and reads title, notes and kind (action or plan) from a JSON reply. It retries once if the reply does not parse. The model can be missing, downloading or unsupported; the canvas reports that and the parser still fills date, time and repeat.
+1. `domain/QuickAddParser.kt` is a deterministic parser for dates, times of day and repeats ("tomorrow at 5pm", "every other thursday", "the 1st and 15th of every month"). It resolves against the phone's local clock into a local date, an optional local time and an RRULE, and cuts those phrases out of the text. Vague phrases ("morning", "next week", "at 5") set `approx` and the sheet notes the guess. Its parity spec is `shared/quickadd/quickadd-parse-cases.json`.
+2. `data/ai/OnDeviceQuickAdd.kt` sends what is left to Gemini Nano through the ML Kit GenAI Prompt API (AICore) and reads title, notes and kind (action or plan) from a JSON reply (retrying once on unparseable output). If the model is missing, downloading or unsupported, the sheet surfaces status/download controls while the local parser still fills date, time and repeat.
 
-### The canvas
+### The composer
 
-What the stages find prints as ordinary app UI, already filled in, and each piece is tappable:
+Editable state lives in pure immutable `domain/QuickAddDraft.kt` (covered by `QuickAddDraftTest`):
 
-- **What** prints first: the title (the parser's leftover text, then Nano's rewording once it answers) with Action/Plan chips. Anything the person edits while the model is still thinking is kept (`TapeDraft.withModel`).
-- **When** prints if a day was found: day and time chips (date and time pickers, quick days behind a tap on the day), and a read-only repeat chip when the sentence had one, with a note that it starts on that day and that each one shows up when it's due. A note also says when the reading was a guess (`approx`).
-- **Notes** prints if the model returned any. **Project** prints if the canvas was opened inside a project.
-- Earlier elements collapse to one-line summaries as new ones print; tap one to expand and edit it in place.
-- After the first answer the text box asks the questions that are still open, in order: When (when no day was found; the answer goes through the same parser), Notes, Project (chips). Each can be skipped, and a skipped or removed element is not asked again. While the model runs the box waits, so a late reply cannot move the question under a half-typed answer.
-- An add bar under the stack files the task: pull it (or the stack, scrolled to its top) down past the threshold, or tap its Add button. Releasing early or cancelling springs it back. A task needs a title within the length limits before the bar appears. Accessibility services get the same action without a drag.
-- Filing creates the task straight away (before the fly-away animation, so closing mid-animation can't lose it), drops any model reply still on its way for that draft, and leaves the canvas open for the next one. A confirmation pill says where it went, with Undo (which deletes the new task and puts the draft back) once the task's id is known; a repeat makes a series, which has no Undo here. Done closes the canvas.
-- Closing with unsaved work asks first: add it, keep editing, or discard. The Project question is preset only when New task is opened from the Tasks list with one project filtered.
+- **Title & kind**: editable title field with Action/Plan chips; `QuickAddDraft.applyModel` merges Nano's suggestion without overwriting any field edited while the model was running.
+- **Schedule**: quick-day chips (`Today`, `Tomorrow`, `Weekend`, `Next week`), full date/time pickers (`DatePickerModal`, `TimePickerModal`), or a read-only repeat badge when a recurrence rule was parsed (`approx` hint shown when guessed).
+- **Project**: `ProjectPickerChips` (pre-filled when launched from a filtered project).
+- **Optional sections**: toggle chips reveal `+ Notes`, `+ Kickoff`, `+ Opens` (`availableFrom` date picker), and `+ Waiting on` (open-task blocker search, hidden when creating a repeating series).
+- **Save / Add another**: queues writes immediately (`Intent.Create` carries `title`, `notes`, `taskType`, `projectId`, `kickoffNote`, `availableFrom`, and `waitingOn` blocker links together). "Add another" shows an `"Added …"` banner with **Undo** for tasks and keeps the composer open. Dismissing with unsaved edits asks to save, keep editing, or discard.
 
-The element order and rules (what is asked next, how the model result merges) are `domain/QuickAddTape.kt`, covered by `QuickAddTapeTest`. Long-press the "New task" title to print an "Under the hood" element with the parser and model timings, the phrases that were cut and the raw model reply, so a misread can be judged on a real device.
-
-Three more sections are never asked for. Once the task has a title the text box offers dashed **+ Kickoff note**, **+ Not before** and **+ Waiting on** chips (hidden while an answer is half typed); each prints a card when answered. Waiting on is a search over open tasks and each pick adds a row, and a row's X stops waiting on it.
-
-They are written through three sync intents (`data/sync/Intent.kt`): the kickoff note rides in `task.create`; **not before** is `Intent.SetAvailableFrom`, a `task.dates.set` that replaces availability and deadline together, so the envelope sends the server's current deadline back unchanged (and refuses if it cannot read it); **waiting on** is `Intent.Block`, a `link.add` of type `blocks` from the blocker to the new task, guarded by the link's own revision (null for a link never seen). All three show in the optimistic view at once. Deadline and subtasks are still not on the canvas.
-
-A time makes the due date a local instant (not all-day). A sentence with a repeat makes a series with `duty.create` (see `docs/worker/duties.md`) instead of a task: the parsed date and time are the series' first occurrence, a time repeats at that clock time in the phone's zone, and no time makes an all-day series. The kickoff note goes on the series; Not before and Waiting on belong to one task, so a repeat leaves them out and the canvas says so. The worker makes each occurrence as a task only once it is due, so a new series shows in Routines straight away and its first task appears on the day. End dates (`UNTIL`, `COUNT`) are not parsed yet: "until november 1" stays in the title and the series has no end. The prompt lab that picked this design is in `scripts/llm-lab/` (see its README).
+A time makes the due date a local instant (not all-day). A sentence with a repeat creates a duty (`duty.create`, see `docs/worker/duties.md`) rather than a task: the parsed date and time anchor its first occurrence, a time repeats at that clock time in the phone's zone, and no time creates an all-day series; the kickoff note carries onto the series while `Opens` and `Waiting on` stay task-only. The worker materializes each occurrence only once it comes due. End dates (`UNTIL`, `COUNT`) are not parsed yet. The prompt lab that picked the model prompt is in `scripts/llm-lab/`.
 
 ## Reminder alarms
 

@@ -15,8 +15,7 @@ import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.Filters
-import com.atonal440.alongside.domain.TapeDraft
-import com.atonal440.alongside.domain.TapeLine
+import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
 import com.atonal440.alongside.ui.screens.DetailScreen
@@ -79,15 +78,13 @@ val screenCases: List<ScreenCase> = listOf(
             onCreate = { _, cb -> cb("t_preview") },
             onUndoCreate = {},
             onDismiss = {},
-            initialDraft = TapeDraft(
+            initialDraft = QuickAddDraft(
                 title = "Mail the Q3 estimated tax payment",
                 projectId = board.ws.projects.firstOrNull { it.title == "Taxes" }?.id,
                 date = Clock.today().plusDays(2),
                 time = LocalTime.of(17, 0),
                 kickoff = "Vouchers are in the blue folder. Pay from savings, not checking.",
-                printed = listOf(TapeLine.What, TapeLine.When, TapeLine.Kickoff),
             ),
-            initialExpanded = TapeLine.When,
             autoFocus = false,
         )
     },

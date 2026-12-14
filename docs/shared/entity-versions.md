@@ -1,5 +1,7 @@
 # Revisions across the legacy writer transition
 
+> **Historical.** This note records the D1-era rollout (numbered `worker/migrations/` files, Drizzle snapshots, legacy writers). D1 and Drizzle are gone: the workspace now lives in one `WorkspaceDO`, whose DDL, including the revision ledger tables and triggers, is in `worker/src/workspace/migrations/index.ts`. The revision and receipt semantics described here still hold.
+
 Slice 2c installs revision tracking before enabling reliable task commands.
 Legacy task/project/link writes do not yet accept expected revisions, so they
 retain their existing behavior. However, every committed task, project, link,

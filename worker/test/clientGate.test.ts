@@ -74,12 +74,11 @@ describe('sync read gate', () => {
 
   it('is enforced by the worker entrypoint before the feed is read', async () => {
     const { default: worker } = await import('../src/index');
-    const { sqliteD1 } = await import('./helpers/sqliteD1');
-    const { sql, d1 } = sqliteD1();
+    const { createTestWorkspace } = await import('./helpers/testWorkspace');
+    const ws = createTestWorkspace({ authToken: 'tok' });
     try {
-      const env = { DB: d1, AUTH_TOKEN: 'tok' };
       const fetchAs = (path: string, method: string, headers: Record<string, string>) =>
-        worker.fetch(new Request(`https://alongside.test${path}`, { method, headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json', ...headers }, ...(method === 'POST' ? { body: JSON.stringify({ cursor: { epoch: 0, sequence: 0 } }) } : {}) }), env);
+        worker.fetch(new Request(`https://alongside.test${path}`, { method, headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json', ...headers }, ...(method === 'POST' ? { body: JSON.stringify({ cursor: { epoch: 0, sequence: 0 } }) } : {}) }), ws.env);
       const old = await fetchAs('/api/v2/sync/snapshot', 'GET', { 'X-Alongside-Client': 'pwa/2' });
       expect(old.status).toBe(426);
       expect(old.headers.get('Access-Control-Allow-Origin')).toBe('*');           // the old tab can read the 426
@@ -89,6 +88,6 @@ describe('sync read gate', () => {
       expect((await fetchAs('/api/v2/sync/snapshot', 'GET', { 'X-Alongside-Client': 'pwa/3', Origin: 'https://app.test' })).status).toBe(426);
       expect((await fetchAs('/api/v2/sync/snapshot', 'GET', {})).status).toBe(200);
       expect((await fetchAs('/api/v2/capabilities', 'GET', { 'X-Alongside-Client': 'pwa/2', Origin: 'https://app.test' })).status).toBe(200);
-    } finally { sql.close(); }
+    } finally { ws.close(); }
   });
 });

@@ -161,6 +161,7 @@ fun PebbleCheck(
     color: Color = LocalColors.current.ink,
 ) {
     val c = LocalColors.current
+    val onLime = LocalThemePalette.current.light.ink
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val isHeld by interaction.collectIsPressedAsState()
@@ -179,7 +180,7 @@ fun PebbleCheck(
         label = "pebbleFill",
     )
     val strokeColor by animateColorAsState(
-        targetValue = if (filled) Color(0xFF1C1736) else color.copy(alpha = 0.72f),
+        targetValue = if (filled) onLime else color.copy(alpha = 0.72f),
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "pebbleStroke",
     )
@@ -248,12 +249,16 @@ fun PebbleCheck(
                         .rotate(-rotation)
                         .scale(checkScale)
                         .size(size * 0.56f),
-                    tint = Color(0xFF1C1736),
+                    tint = onLime,
                 )
             }
         }
     }
 }
+
+private val MarkLeftLeg = Path().apply { moveTo(30f, 80f); cubicTo(36f, 62f, 44f, 44f, 54f, 28f) }
+private val MarkRightLeg = Path().apply { moveTo(78f, 80f); cubicTo(72f, 62f, 64f, 44f, 54f, 28f) }
+private val MarkStroke = Stroke(width = 10f, cap = StrokeCap.Round)
 
 /**
  * The Alongside mark: two paths leaning together like the legs of an A, with a dot underneath, on a tile in
@@ -269,9 +274,8 @@ fun AlongsideMark(modifier: Modifier = Modifier) {
             scale(s, s, pivot = Offset.Zero)
             translate(-14f, -14f)
         }) {
-            val stroke = Stroke(width = 10f, cap = StrokeCap.Round)
-            drawPath(Path().apply { moveTo(30f, 80f); cubicTo(36f, 62f, 44f, 44f, 54f, 28f) }, palette.iconInk, style = stroke)
-            drawPath(Path().apply { moveTo(78f, 80f); cubicTo(72f, 62f, 64f, 44f, 54f, 28f) }, palette.iconAccent, style = stroke)
+            drawPath(MarkLeftLeg, palette.iconInk, style = MarkStroke)
+            drawPath(MarkRightLeg, palette.iconAccent, style = MarkStroke)
             drawCircle(palette.iconInk, radius = 8f, center = Offset(54f, 82f))
         }
     }
@@ -773,9 +777,3 @@ fun ProjectMeta(projectId: String?, title: String?) {
         MetaText(title ?: "Inbox")
     }
 }
-
-@Composable
-fun RowScope.Grow() = Spacer(Modifier.weight(1f))
-
-@Composable
-fun WidthSpacer(width: Dp) = Spacer(Modifier.width(width))

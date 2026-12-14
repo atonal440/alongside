@@ -79,7 +79,7 @@ export function planPreferenceCommand(input: CommandEnvelope, current: Preferenc
     changes: [{ entity: 'preference', id: command.key, before, after: { revision: next.value, value: command.value } }], warnings: [], refs: {} };
   return { result, plan: { assertions: [{ kind: 'preference.revision', key: command.key, expected: current.revision as never }],
     ops: [{ kind: 'receipt.insert', result }, { kind: 'pref.upsert', entry: entry.value },
-      { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }] } };
+      { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }] } };
 }
 export function planSettingsCommand(input: CommandEnvelope, before: PlanningSettings | null, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = normalizeCommand(input).commands[0]!;
@@ -94,7 +94,7 @@ export function planSettingsCommand(input: CommandEnvelope, before: PlanningSett
   return { result, plan: {
     assertions: [{ kind: 'planning.revision', expected: command.expectedRevision }],
     ops: [{ kind: 'receipt.insert', result }, { kind: 'planning.replace', settings: after, now },
-      { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }],
+      { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }],
   } };
 }
 
@@ -156,13 +156,13 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
     changes: [change], warnings: [], refs: command.clientRef === undefined ? {} : Object.fromEntries([[command.clientRef, command.id]]),
   };
   return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result }, mutation,
-    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }],
+    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }],
   } };
 }
 
 export function commandEntityKey(command: Exclude<CommandEnvelope['commands'][number], { kind: 'planning.set' | 'preference.set' | 'link.add' | 'link.remove' }>): EntityReadKey {
   switch (command.kind) {
-    case 'task.delete': case 'task.create': case 'task.content.set': case 'task.focus.set': case 'task.defer.set': case 'task.reopen': case 'task.complete': case 'task.project.set': case 'task.parent.set': case 'task.type.set': case 'task.legacy-schedule.set': case 'task.due.set': case 'task.dates.set': return { entity: 'task', id: command.id };
+    case 'task.delete': case 'task.create': case 'task.content.set': case 'task.focus.set': case 'task.defer.set': case 'task.reopen': case 'task.complete': case 'task.project.set': case 'task.parent.set': case 'task.type.set': case 'task.due.set': case 'task.dates.set': return { entity: 'task', id: command.id };
     case 'project.delete': case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': return { entity: 'project', id: command.id };
     case 'duty.create': case 'duty.content.set': case 'duty.status.set': return { entity: 'duty', id: command.id };
     case 'reminder.create': case 'reminder.content.set': case 'reminder.trigger.set': case 'reminder.status.set': case 'reminder.snooze': case 'reminder.acknowledge': return { entity: 'reminder', id: command.id };
@@ -225,7 +225,7 @@ function planEntityUpdate(input: CommandEnvelope, current: EntitySnapshot, updat
     changes: [change], warnings: [], refs: {},
   };
   return { result, plan: { assertions: [identity], ops: [{ kind: 'receipt.insert', result }, op,
-    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }],
+    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }],
   } };
 }
 
@@ -243,9 +243,6 @@ export function planStateCommand(input: CommandEnvelope, current: EntitySnapshot
     switch (command.kind) {
       case 'task.type.set':
         patch = { ...patch, task_type: command.taskType };
-        break;
-      case 'task.legacy-schedule.set':
-        patch = { ...patch, due_date: command.values.dueDate, due_all_day: command.values.dueAllDay, recurrence: command.values.recurrence };
         break;
       case 'task.due.set':
         patch = { ...patch, due_date: command.values.dueDate, due_all_day: command.values.dueAllDay };
@@ -291,7 +288,7 @@ export function planStateCommand(input: CommandEnvelope, current: EntitySnapshot
   }
 }
 
-export function planCompleteCommand(input: CommandEnvelope, current: EntitySnapshot, successor: EntitySnapshot | null, children: ChildState[], hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
+export function planCompleteCommand(input: CommandEnvelope, current: EntitySnapshot, children: ChildState[], hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (command.kind !== 'task.complete' || current.entity !== 'task' || current.id !== command.id) throw new Error('Expected matching task completion.');
   const conflict = entityCommandConflict(input, current);
@@ -309,13 +306,8 @@ export function planCompleteCommand(input: CommandEnvelope, current: EntitySnaps
   const open = children.filter(child => child.status === 'pending').length;
   if (open > 0) throw new CommandError({ code: 'invalid_transition', path: ['commands', '0'], message: `Complete the ${open} open subtask${open === 1 ? '' : 's'} first.`,
     retryable: false, currentEntity: current, recoveryHint: 'Complete or detach the open subtasks, then complete this task again with a new command ID.' });
-  const recurring = task.value.recurrence.kind === 'recurring';
-  if (recurring !== (command.successor !== null)) throw new CommandError({ code: 'invalid_input', path: ['commands', '0', 'successor'],
-    message: recurring ? 'A legacy recurring completion requires a stable successor ID.' : 'A nonrecurring completion requires successor:null.',
-    retryable: false, recoveryHint: 'Inspect the current recurrence and submit a complete intention with a fresh command ID.',
-  }, 400);
   const next = parseRevision(current.version!.revision + 1);
-  const structuralNext = parseRevision(current.structuralRevision + (recurring ? 2 : 1));
+  const structuralNext = parseRevision(current.structuralRevision + 1);
   if (!next.ok || !structuralNext.ok) throw new CommandError({ code: 'revision_exhausted', path: ['commands', '0', 'expectedRevision'],
     message: 'Entity or workspace revision reached its supported limit.', retryable: false, recoveryHint: 'Contact the administrator; do not reset a revision.',
   });
@@ -323,41 +315,21 @@ export function planCompleteCommand(input: CommandEnvelope, current: EntitySnaps
     { kind: 'entity.revision', key: { entity: 'task', id: command.id }, expected: command.expectedRevision },
     { kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision },
   ];
-  if (command.successor !== null) {
-    if (successor?.entity !== 'task' || successor.id !== command.successor.id) throw new Error('Successor snapshot identity mismatch.');
-    if (successor.row !== null || successor.version !== null) throw new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'successor', 'id'],
-      message: 'The successor identity already has live or deleted history.', retryable: false, currentEntity: successor, expectedRevision: null,
-      recoveryHint: 'Retain completion intent and choose an unused stable successor ID with a new command ID.',
-    });
-    if (successor.structuralRevision !== current.structuralRevision) throw new CommandError({ code: 'structural_conflict', path: ['commands', '0', 'expectedStructuralRevision'],
-      message: 'Workspace changed between completion reads.', retryable: false, currentEntity: successor, expectedStructuralRevision: command.expectedStructuralRevision,
-      recoveryHint: 'Retain completion intent and inspect current state before explicitly rebasing with a new command ID.',
-    });
-    assertions.push({ kind: 'entity.revision', key: { entity: 'task', id: command.successor.id }, expected: null });
-  }
   const clock = parseIsoDateTime(now);
   if (!clock.ok) throw new Error('Invalid completion event instant.');
-  const planned = completeTaskPlan(task.value, { completedAt: clock.value, nextTaskId: command.successor?.id });
-  if (!planned.ok) throw new Error('Completion planning failed after validating successor input.');
-  const changes: ChangesResult['changes'] = [];
-  for (const op of planned.value.ops) {
-    if (op.kind === 'task.update') {
-      const row = { ...current.row!, ...op.patch };
-      const parsed = taskFromRow(row);
-      if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
-      changes.push({ entity: 'task', id: command.id, before: { row: current.row!, revision: current.version!.revision }, after: { row, revision: next.value } });
-    } else if (op.kind === 'task.insert' && command.successor !== null) {
-      const parsed = taskFromRow(op.row);
-      if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
-      const revision = parseRevision(1); if (!revision.ok) throw new Error('Invalid initial revision.');
-      changes.push({ entity: 'task', id: command.successor.id, before: null, after: { row: op.row, revision: revision.value } });
-    } else throw new Error('Unexpected completion operation.');
-  }
-  const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, applied: true, changes, warnings: [],
-    refs: command.successor?.clientRef === undefined ? {} : Object.fromEntries([[command.successor.clientRef, command.successor.id]]),
-  };
+  const planned = completeTaskPlan(task.value, { completedAt: clock.value });
+  if (!planned.ok) throw new Error('Completion planning failed.');
+  const op = planned.value.ops[0];
+  if (!op || op.kind !== 'task.update') throw new Error('Unexpected completion operation.');
+  const row = { ...current.row!, ...op.patch };
+  const parsed = taskFromRow(row);
+  if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
+  const changes: ChangesResult['changes'] = [
+    { entity: 'task', id: command.id, before: { row: current.row!, revision: current.version!.revision }, after: { row, revision: next.value } },
+  ];
+  const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, applied: true, changes, warnings: [], refs: {} };
   return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result }, ...planned.value.ops,
-    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }],
+    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }],
   } };
 }
 

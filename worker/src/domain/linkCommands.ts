@@ -3,7 +3,7 @@ import { entityStorageKey, type LinkKey } from '@shared/wire/versions';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import type { Plan } from './Op';
 import { CommandError } from './commands';
-import type { LinkPlanningContext } from '../storage/link';
+import type { LinkPlanningContext } from '../workspace/readers';
 export function linkCommandKey(command: Extract<CommandEnvelope['commands'][number], { kind: 'link.add' | 'link.remove' }>): LinkKey {
   return { entity: 'link', from: command.from, to: command.to, linkType: command.linkType };
 }
@@ -49,6 +49,6 @@ export function planLinkCommand(input: CommandEnvelope, context: LinkPlanningCon
     ...(command.linkType === 'blocks' ? [{ kind: 'link.blocks_acyclic' as const, from: command.from, to: command.to }] : []));
   return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result },
     command.kind === 'link.add' ? { kind: 'link.insert', row } : { kind: 'link.delete', from: command.from, to: command.to, linkType: command.linkType },
-    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }, { kind: 'command.feed', result }],
+    { kind: 'command.audit', commandId: input.commandId, actor: input.actor, reason: input.reason ?? null, result }],
   } };
 }

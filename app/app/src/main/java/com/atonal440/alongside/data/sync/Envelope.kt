@@ -37,34 +37,66 @@ private fun String?.json() = this?.let { JsonPrimitive(it) } ?: JsonNull
 fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
     val intent = op.intent
     val structural = ctx.structuralRevision
-    fun wrap(command: JsonObject) = buildJsonObject {
+    fun wrap(vararg commands: JsonObject) = buildJsonObject {
         put("contractVersion", 2)
         put("commandId", op.commandId)
         put("actor", "user")
-        put("commands", buildJsonArray { add(command) })
+        if (commands.size > 1) put("expectedStructuralRevision", structural)
+        put("commands", buildJsonArray { commands.forEach(::add) })
     }
     if (intent is Intent.Create) {
-        return wrap(buildJsonObject {
-            put("kind", "task.create")
-            put("id", intent.taskId)
-            put("expectedRevision", JsonNull)
-            put("expectedStructuralRevision", structural)
-            put("values", buildJsonObject {
-                put("title", intent.title)
-                put("notes", intent.notes.json())
-                put("kickoffNote", intent.kickoffNote.json())
-                put("taskType", intent.taskType)
-                put("project", JsonNull)
+        val commands = buildList {
+            add(buildJsonObject {
+                put("kind", "task.create")
+                put("id", intent.taskId)
+                put("expectedRevision", JsonNull)
+                put("expectedStructuralRevision", structural)
+                put("values", buildJsonObject {
+                    put("title", intent.title)
+                    put("notes", intent.notes.json())
+                    put("kickoffNote", intent.kickoffNote.json())
+                    put("taskType", intent.taskType)
+                    put("project", intent.projectId?.let { pid ->
+                        buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) }
+                    } ?: JsonNull)
+                })
             })
-        })
-    }
-    if (intent is Intent.Block) {
-        // A link has no row of its own; a base of null means the link has never existed.
-        return wrap(buildJsonObject {
-            put("kind", "link.add"); put("from", intent.blockerId); put("to", intent.taskId); put("linkType", "blocks")
-            put("expectedRevision", op.base)
-            put("expectedStructuralRevision", structural)
-        })
+            if (intent.dueDate != null) {
+                add(buildJsonObject {
+                    put("kind", "task.due.set")
+                    put("id", intent.taskId)
+                    put("expectedRevision", 1)
+                    put("values", buildJsonObject {
+                        put("dueDate", intent.dueDate.json())
+                        put("dueAllDay", intent.dueAllDay?.let(::JsonPrimitive) ?: JsonNull)
+                    })
+                })
+            }
+            if (intent.availableFrom != null) {
+                val point = runCatching { Json.parseToJsonElement(intent.availableFrom) }.getOrNull()
+                    ?: throw EnvelopeRefused("The opening date couldn't be read.")
+                add(buildJsonObject {
+                    put("kind", "task.dates.set")
+                    put("id", intent.taskId)
+                    put("expectedRevision", 1)
+                    put("values", buildJsonObject {
+                        put("availableFrom", point)
+                        put("deadline", JsonNull)
+                    })
+                })
+            }
+            for (blockerId in intent.waitingOn.distinct()) {
+                add(buildJsonObject {
+                    put("kind", "link.add")
+                    put("from", blockerId)
+                    put("to", intent.taskId)
+                    put("linkType", "blocks")
+                    put("expectedRevision", JsonNull)
+                    put("expectedStructuralRevision", structural)
+                })
+            }
+        }
+        return wrap(*commands.toTypedArray())
     }
     if (intent is Intent.AddLink) {
         return wrap(buildJsonObject {
@@ -190,17 +222,6 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                     )
                 })
             }
-            is Intent.SetAvailableFrom -> buildJsonObject {
-                put("kind", "task.dates.set"); put("id", id); put("expectedRevision", base)
-                put("values", buildJsonObject {
-                    put("availableFrom", intent.date?.let { d -> buildJsonObject { put("kind", "date"); put("date", d); put("timezone", intent.timezone) } } ?: JsonNull)
-                    // The command replaces both dates; the deadline goes back as the server holds it (JSON text).
-                    put("deadline", row.deadline?.let { text ->
-                        runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: throw EnvelopeRefused("The task's deadline couldn't be read, so its opening day wasn't changed.")
-                    } ?: JsonNull)
-                })
-            }
-            is Intent.Block -> error("handled above")
             is Intent.Defer -> buildJsonObject {
                 put("kind", "task.defer.set"); put("id", id); put("expectedRevision", base)
                 put("defer", buildJsonObject {
@@ -216,8 +237,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             is Intent.Complete -> buildJsonObject {
                 put("kind", "task.complete"); put("id", id); put("expectedRevision", base)
                 put("expectedStructuralRevision", structural)
-                // The server's row decides whether a successor is due.
-                put("successor", intent.successorId?.takeIf { row.recurrence != null }?.let { sid -> buildJsonObject { put("id", sid) } } ?: JsonNull)
+                put("successor", JsonNull)
             }
             is Intent.Delete -> buildJsonObject {
                 put("kind", "task.delete"); put("id", id); put("expectedRevision", base)

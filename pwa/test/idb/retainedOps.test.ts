@@ -8,13 +8,21 @@ import type { PendingOp } from '../../src/api/pendingOps';
 
 beforeEach(async () => { closeDb(); await resetIdb(); });
 
-const op = { id: 7, op: 'task.complete', taskId: 't_abc001', created_at: '2026-10-02T09:00:00.000Z', attempts: 2 } as PendingOp;
+const op: PendingOp = {
+  id: 7,
+  op: 'command',
+  commandId: 'c_abc001',
+  intent: { kind: 'task.complete', id: 't_abc001', successorId: null },
+  base: 1,
+  created_at: '2026-10-02T09:00:00.000Z',
+  attempts: 2,
+};
 
 describe('retained ops store', () => {
   test('round-trips an op with its reason and drops the queue id', async () => {
     await idbRetainOp(op, { kind: 'rejected', status: 409, message: 'stale' });
     const [got] = await idbGetRetainedOps();
-    expect(got).toMatchObject({ reason: { kind: 'rejected', status: 409, message: 'stale' }, op: { op: 'task.complete', taskId: 't_abc001', attempts: 2 } });
+    expect(got).toMatchObject({ reason: { kind: 'rejected', status: 409, message: 'stale' }, op: { op: 'command', commandId: 'c_abc001', attempts: 2 } });
     expect(got!.op.id).toBeUndefined();
     expect(typeof got!.id).toBe('number');
   });

@@ -1,12 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { AppProvider } from './context/AppContext';
 import { SettingsBanner } from './components/common/SettingsBanner';
 import { Toast } from './components/common/Toast';
 import { CompactNavigation, Sidebar } from './components/layout/Sidebar';
 import { SuggestView } from './components/views/SuggestView';
 import { AllView } from './components/views/AllView';
-import { ReviewView } from './components/views/ReviewView';
-import { RoutinesView } from './components/views/RoutinesView';
 import { SettingsView } from './components/views/SettingsView';
 import { DetailView } from './components/views/DetailView';
 import { EditView } from './components/views/EditView';
@@ -16,6 +14,9 @@ import { useHistory, pushNav } from './hooks/useHistory';
 import { useShortcuts, isTypingTarget } from './hooks/useShortcuts';
 import { ShortcutHelp } from './components/common/ShortcutHelp';
 import type { AppState } from './context/reducer';
+
+// Lazy-loaded so the rrule library is only fetched when the Routines view is opened.
+const RoutinesView = lazy(() => import('./components/views/RoutinesView').then(m => ({ default: m.RoutinesView })));
 
 function AppShell() {
   useSync();
@@ -34,7 +35,6 @@ function AppShell() {
   useShortcuts([
     { keys: 'g t', run: () => goTo('suggest') },
     { keys: 'g a', run: () => goTo('all') },
-    { keys: 'g r', run: () => goTo('review') },
     { keys: 'g o', run: () => goTo('routines') },
     { keys: '?', run: () => setHelpOpen(true) },
   ], !helpOpen && !editingTaskId);
@@ -51,23 +51,13 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onEscape);
   }, [helpOpen, editingTaskId, detailTaskId, currentView, dispatch]);
 
-  // Register service worker
-  useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(err =>
-        console.warn('SW registration failed:', err),
-      );
-    }
-  }, []);
-
   function renderMain() {
     if (editingTaskId) return <EditView />;
     if (detailTaskId) return <DetailView />;
     switch (currentView) {
       case 'suggest': return <SuggestView />;
       case 'all': return <AllView />;
-      case 'review': return <ReviewView />;
-      case 'routines': return <RoutinesView />;
+      case 'routines': return <Suspense fallback={null}><RoutinesView /></Suspense>;
       case 'settings': return <SettingsView />;
     }
   }

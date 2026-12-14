@@ -1,14 +1,14 @@
 import * as v from 'valibot';
 import { EventInstantSchema, parseSchema } from '../parse';
-import { ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, taskRowEntries } from './rows';
+import { projectRowEntries, ReminderRowSchema, taskLinkRowEntries, taskRowEntries } from './rows';
 import { DutyRowSchema, PreferenceRowSchema, SyncActionLogRowSchema, SyncAuditRowSchema } from './sync';
 import { PlanningValuesSchema } from './commands';
 
 // Portable data rejects unknown fields rather than silently stripping future
 // user data. Live sync's row codecs remain compatible with legacy projections.
 export const PortableTaskRowSchema = v.strictObject(taskRowEntries);
-export const PortableProjectRowSchema = v.strictObject(ProjectRowSchema.pipe[0].entries);
-export const PortableLinkRowSchema = v.strictObject(TaskLinkRowSchema.pipe[0].entries);
+export const PortableProjectRowSchema = v.strictObject(projectRowEntries);
+export const PortableLinkRowSchema = v.strictObject(taskLinkRowEntries);
 export const WorkspaceExportSchema = v.pipe(v.strictObject({
   version: v.literal(2), exported_at: EventInstantSchema,
   tasks: v.array(PortableTaskRowSchema), projects: v.array(PortableProjectRowSchema),

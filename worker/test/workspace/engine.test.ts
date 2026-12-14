@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IsoDateTime } from '@shared/parse';
 import { CommandError } from '../../src/domain/commands';
-import { DomainOperationError } from '../../src/db';
 import { FoundationInputError } from '../../src/foundation';
 import { applyWorkspaceMigrations } from '../../src/workspace/migrations';
 import { WorkspaceEngine } from '../../src/workspace/WorkspaceEngine';
@@ -230,8 +229,8 @@ describe('WorkspaceEngine on NodeSqlDriver', () => {
     expect(delta.changes.some(c => c.entity.entity === 'task' && c.entity.key === 't_post02')).toBe(true);
   });
 
-  it('supports MCP verb tools, UI routes with open-subtask guard, and duty scheduling', async () => {
-    const { engine } = setupEngine();
+  it('supports MCP verb tools with open-subtask guard, duty scheduling, and retention pruning', async () => {
+    const { driver, engine } = setupEngine();
 
     const added = (await engine.callMcpTool('add_task', { title: 'Parent task' })) as { id: string };
     const child = (await engine.callMcpTool('add_task', {
@@ -240,17 +239,17 @@ describe('WorkspaceEngine on NodeSqlDriver', () => {
     })) as { id: string };
 
     await engine.callMcpTool('focus_task', { task_id: added.id, hours: 2 });
-    const focused = await engine.getUiFocusedTasks();
-    expect(focused.map(t => t.id)).toContain(added.id);
+    const found = (await engine.callMcpTool('find', { entity: 'task', filter: { focused: true } })) as { items: Array<{ id: string }> };
+    expect(found.items.map(t => t.id)).toContain(added.id);
 
-    await expect(engine.completeUiTask(added.id)).rejects.toBeInstanceOf(DomainOperationError);
+    await expect(engine.callMcpTool('complete_task', { task_id: added.id })).rejects.toBeInstanceOf(CommandError);
     await expect(engine.callFoundationTool('resolve_time', { kind: 'wall_time' })).rejects.toBeInstanceOf(
       FoundationInputError,
     );
 
     await engine.callMcpTool('complete_task', { task_id: child.id });
-    const uiDone = await engine.completeUiTask(added.id);
-    expect(uiDone?.completed.status).toBe('done');
+    const done = (await engine.callMcpTool('complete_task', { task_id: added.id })) as { completed: { status: string } };
+    expect(done.completed.status).toBe('done');
 
     await engine.callCommandTool('apply_changes', {
       contractVersion: 2,
@@ -288,5 +287,19 @@ describe('WorkspaceEngine on NodeSqlDriver', () => {
     expect(summary.instances).toBeGreaterThanOrEqual(1);
     const nextAfter = engine.computeNextAlarmMs();
     expect(nextAfter).toBe(Date.parse('2026-10-02T09:00:00Z'));
+
+    // Retention pruning clears expired OAuth rows and old unreferenced receipts safely
+    const now = Date.parse('2026-12-01T00:00:00Z');
+    driver.run(
+      "INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, expires_at, scope) VALUES ('expired', 'c_1', 'https://a.test', 'x', ?, 'mcp')",
+      now - 1000,
+    );
+    driver.run(
+      "INSERT INTO command_receipts (command_id, payload_hash, result_json, created_at) VALUES ('c_oldrcpt', ?, '{}', '2026-01-01T00:00:00Z')",
+      '0'.repeat(64),
+    );
+    const pruned = engine.pruneRetention(now);
+    expect(pruned.oauthCodes).toBe(1);
+    expect(pruned.commandReceipts).toBe(1);
   });
 });

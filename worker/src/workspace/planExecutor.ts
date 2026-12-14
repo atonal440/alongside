@@ -2,29 +2,16 @@ import { err, ok, type Result } from '@shared/result';
 import { CommandError } from '../domain/commands';
 import type { AppError } from '../domain/errors';
 import type { DutyRowPatch, Op, Plan, PreCheck, ProjectRowPatch, ReminderRowPatch, TaskRow, TaskRowPatch } from '../domain/Op';
-import type { ApplyResult } from '../storage/apply';
+import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from './migrations';
 import { readEntityVersionSync } from './readers';
 import type { SqlDriver } from './sqlDriver';
 
-const TASK_INSERT_COLUMNS = [
-  'id', 'title', 'notes', 'status', 'due_date', 'due_all_day', 'recurrence', 'created_at', 'updated_at',
-  'defer_until', 'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until',
-  'duty_id', 'occurrence_at', 'available_from', 'deadline', 'parent_id', 'position',
-] as const;
+export type ApplyResult = Result<{ appliedOps: number }, AppError>;
 
-const TASK_RESTORE_COLUMNS = TASK_INSERT_COLUMNS;
-const DUTY_RESTORE_COLUMNS = [
-  'id', 'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'rrule', 'dtstart', 'timezone', 'status',
-  'catch_up', 'last_spawned_at', 'next_occurrence_at', 'created_at', 'updated_at',
-] as const;
 const DUTY_UPDATE_COLUMNS = [
   'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'status', 'catch_up', 'last_spawned_at',
   'next_occurrence_at', 'updated_at',
 ] as const satisfies readonly (keyof DutyRowPatch)[];
-const REMINDER_INSERT_COLUMNS = [
-  'id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
-  'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
-] as const;
 const REMINDER_UPDATE_COLUMNS = [
   'title', 'notes', 'trigger_json', 'status', 'past_due', 'expires_after_minutes', 'snoozed_until', 'snoozed_fire_at', 'updated_at',
 ] as const satisfies readonly (keyof ReminderRowPatch)[];
@@ -34,7 +21,6 @@ const TASK_UPDATE_COLUMNS = [
   'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until', 'available_from',
   'deadline', 'parent_id', 'position',
 ] as const satisfies readonly (keyof TaskRowPatch)[];
-const PROJECT_INSERT_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'status', 'created_at', 'updated_at'] as const;
 const PROJECT_UPDATE_COLUMNS = ['title', 'notes', 'kickoff_note', 'status', 'updated_at'] as const satisfies readonly (keyof ProjectRowPatch)[];
 
 const HIERARCHY_VIOLATION = {
@@ -157,7 +143,7 @@ function runPreCheckSync(driver: SqlDriver, check: PreCheck): Result<void, AppEr
   }
 }
 
-function runInsert<Row extends Record<string, unknown>>(
+function runInsert<Row extends object>(
   driver: SqlDriver,
   table: string,
   columns: readonly (keyof Row & string)[],
@@ -168,24 +154,23 @@ function runInsert<Row extends Record<string, unknown>>(
   driver.run(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${placeholders})`, ...values);
 }
 
-function runUpdate<Patch extends Record<string, unknown>>(
+function runUpdate<Patch extends object>(
   driver: SqlDriver,
   table: string,
   idColumn: string,
   id: string,
   allowedColumns: readonly (keyof Patch & string)[],
   patch: Patch,
-  entity: 'task' | 'project',
+  entity: 'task' | 'project' | 'reminder',
 ): void {
   const columns = allowedColumns.filter(
     column => Object.prototype.hasOwnProperty.call(patch, column) && patch[column] !== undefined,
   );
   if (columns.length === 0) return;
-  const exists = runExistingRowCheckSync(driver, entity, id);
-  if (!exists.ok) throw new AbortPlan(exists.error);
   const setClause = columns.map(column => `${column} = ?`).join(', ');
   const values = columns.map(column => patch[column]);
-  driver.run(`UPDATE ${table} SET ${setClause} WHERE ${idColumn} = ?`, ...values, id);
+  const res = driver.run(`UPDATE ${table} SET ${setClause} WHERE ${idColumn} = ?`, ...values, id);
+  if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity, id });
 }
 
 function executeOpSync(driver: SqlDriver, op: Op): void {
@@ -240,75 +225,40 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
         op.result.serverNow,
       );
       return;
-    case 'command.feed':
-      for (const change of op.result.changes) {
-        // change_feed is the legacy feed; reminders arrived after it and live only in sync_feed.
-        if (change.entity === 'preference' || change.entity === 'reminder') continue;
-        driver.run(
-          'INSERT INTO change_feed(command_id,entity,entity_id,revision,operation,payload_json,created_at) VALUES(?,?,?,?,?,?,?)',
-          op.result.commandId,
-          change.entity,
-          change.id,
-          change.after.revision,
-          'deleted' in change.after ? 'delete' : 'upsert',
-          JSON.stringify(change.after),
-          op.result.serverNow,
-        );
-      }
-      return;
     case 'duty.insert':
-      runInsert(driver, 'duties', DUTY_RESTORE_COLUMNS, op.row);
+      runInsert(driver, 'duties', DUTY_COLUMNS, op.row);
       return;
-    case 'duty.adopt_task': {
-      const unchanged = `id=? AND status='pending' AND duty_id IS NULL AND recurrence=? AND due_date=?`;
-      const values = DUTY_RESTORE_COLUMNS.map(column => op.duty[column]);
-      const bindTask = [op.taskId, op.recurrence, op.dueDate];
-      driver.run(
-        `INSERT INTO duties (${DUTY_RESTORE_COLUMNS.join(',')}) SELECT ${DUTY_RESTORE_COLUMNS.map(() => '?').join(',')}
-         WHERE EXISTS (SELECT 1 FROM tasks WHERE ${unchanged})`,
-        ...values,
-        ...bindTask,
-      );
-      if (op.occurrenceAt === null) {
-        driver.run(`UPDATE tasks SET recurrence=NULL, updated_at=? WHERE ${unchanged}`, op.updatedAt, ...bindTask);
-      } else {
-        driver.run(
-          `UPDATE tasks SET recurrence=NULL, duty_id=?, occurrence_at=?, updated_at=? WHERE ${unchanged}`,
-          op.duty.id,
-          op.occurrenceAt,
-          op.updatedAt,
-          ...bindTask,
-        );
-      }
-      return;
-    }
     case 'duty.update': {
       const columns = DUTY_UPDATE_COLUMNS.filter(
         column => Object.prototype.hasOwnProperty.call(op.patch, column) && op.patch[column] !== undefined,
       );
       if (columns.length === 0) return;
-      const exists = runExistingRowCheckSync(driver, 'duty', op.id);
-      if (!exists.ok) throw new AbortPlan(exists.error);
-      driver.run(
-        `UPDATE duties SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ?${op.ifStatus ? ' AND status = ?' : ''}`,
-        ...columns.map(column => op.patch[column]),
-        op.id,
-        ...(op.ifStatus ? [op.ifStatus] : []),
-      );
+      if (op.ifStatus) {
+        const exists = runExistingRowCheckSync(driver, 'duty', op.id);
+        if (!exists.ok) throw new AbortPlan(exists.error);
+        driver.run(
+          `UPDATE duties SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ? AND status = ?`,
+          ...columns.map(column => op.patch[column]),
+          op.id,
+          op.ifStatus,
+        );
+      } else {
+        const res = driver.run(
+          `UPDATE duties SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ?`,
+          ...columns.map(column => op.patch[column]),
+          op.id,
+        );
+        if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'duty', id: op.id });
+      }
       return;
     }
     case 'reminder.insert':
     case 'reminder.restore':
-      runInsert(driver, 'reminders', REMINDER_INSERT_COLUMNS, op.row);
+      runInsert(driver, 'reminders', REMINDER_COLUMNS, op.row);
       return;
-    case 'reminder.update': {
-      const columns = REMINDER_UPDATE_COLUMNS.filter(column => Object.prototype.hasOwnProperty.call(op.patch, column) && op.patch[column] !== undefined);
-      if (columns.length === 0) return;
-      const exists = runExistingRowCheckSync(driver, 'reminder', op.id);
-      if (!exists.ok) throw new AbortPlan(exists.error);
-      driver.run(`UPDATE reminders SET ${columns.map(column => `${column} = ?`).join(', ')} WHERE id = ?`, ...columns.map(column => op.patch[column]), op.id);
+    case 'reminder.update':
+      runUpdate(driver, 'reminders', 'id', op.id, REMINDER_UPDATE_COLUMNS, op.patch, 'reminder');
       return;
-    }
     case 'duty.update_cursor':
       driver.run(
         `UPDATE duties SET last_spawned_at=?, next_occurrence_at=?, updated_at=?
@@ -323,10 +273,10 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
     case 'task.insert':
       assertTaskDutyIdentity(op.row);
       if (op.row.duty_id !== null) {
-        const values = TASK_INSERT_COLUMNS.map(column => op.row[column]);
+        const values = TASK_COLUMNS.map(column => op.row[column]);
         driver.run(
-          `INSERT INTO tasks (${TASK_INSERT_COLUMNS.join(',')})
-           SELECT ${TASK_INSERT_COLUMNS.map(() => '?').join(',')}
+          `INSERT INTO tasks (${TASK_COLUMNS.join(',')})
+           SELECT ${TASK_COLUMNS.map(() => '?').join(',')}
            WHERE EXISTS (SELECT 1 FROM duties WHERE id=? AND status='active'
              AND (last_spawned_at IS NULL OR last_spawned_at<?))
            ON CONFLICT(duty_id,occurrence_at) DO NOTHING`,
@@ -336,27 +286,25 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
         );
         return;
       }
-      runInsert(driver, 'tasks', TASK_INSERT_COLUMNS, op.row);
+      runInsert(driver, 'tasks', TASK_COLUMNS, op.row);
       return;
     case 'task.update':
       runUpdate(driver, 'tasks', 'id', op.id, TASK_UPDATE_COLUMNS, op.patch, 'task');
       return;
     case 'task.delete': {
-      const exists = runExistingRowCheckSync(driver, 'task', op.id);
-      if (!exists.ok) throw new AbortPlan(exists.error);
-      driver.run('DELETE FROM tasks WHERE id = ?', op.id);
+      const res = driver.run('DELETE FROM tasks WHERE id = ?', op.id);
+      if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'task', id: op.id });
       return;
     }
     case 'project.insert':
-      runInsert(driver, 'projects', PROJECT_INSERT_COLUMNS, op.row);
+      runInsert(driver, 'projects', PROJECT_COLUMNS, op.row);
       return;
     case 'project.update':
       runUpdate(driver, 'projects', 'id', op.id, PROJECT_UPDATE_COLUMNS, op.patch, 'project');
       return;
     case 'project.delete_empty': {
-      const exists = runExistingRowCheckSync(driver, 'project', op.id);
-      if (!exists.ok) throw new AbortPlan(exists.error);
-      driver.run('DELETE FROM projects WHERE id = ?', op.id);
+      const res = driver.run('DELETE FROM projects WHERE id = ?', op.id);
+      if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'project', id: op.id });
       return;
     }
     case 'project.delete': {
@@ -379,14 +327,6 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
         op.row.link_type,
       );
       return;
-    case 'link.upsert':
-      driver.run(
-        'INSERT OR REPLACE INTO task_links (from_task_id,to_task_id,link_type) VALUES (?,?,?)',
-        op.row.from_task_id,
-        op.row.to_task_id,
-        op.row.link_type,
-      );
-      return;
     case 'link.delete':
       driver.run(
         'DELETE FROM task_links WHERE from_task_id = ? AND to_task_id = ? AND link_type = ?',
@@ -398,16 +338,6 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
     case 'pref.upsert':
       driver.run('INSERT OR REPLACE INTO user_preferences (key,value) VALUES (?,?)', op.entry.key, op.entry.value);
       return;
-    case 'log.insert':
-      driver.run(
-        'INSERT INTO action_log (tool_name,task_id,title,detail,created_at) VALUES (?,?,?,?,?)',
-        op.entry.tool_name,
-        op.entry.task_id,
-        op.entry.title,
-        op.entry.detail,
-        op.entry.created_at,
-      );
-      return;
     case 'sync.epoch_advance':
       driver.run('UPDATE sync_metadata SET epoch=epoch+1 WHERE id=1');
       return;
@@ -418,22 +348,17 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       }
       return;
     case 'duty.restore':
-      runInsert(driver, 'duties', DUTY_RESTORE_COLUMNS, op.row);
+      runInsert(driver, 'duties', DUTY_COLUMNS, op.row);
       return;
     case 'task.restore':
       assertTaskDutyIdentity(op.row);
-      runInsert(driver, 'tasks', TASK_RESTORE_COLUMNS, op.row);
+      runInsert(driver, 'tasks', TASK_COLUMNS, op.row);
       return;
     case 'pref.restore':
       driver.run('INSERT INTO user_preferences (key,value) VALUES (?,?)', op.key, op.value);
       return;
     case 'log.restore':
       runInsert(driver, 'action_log', LOG_RESTORE_COLUMNS, op.entry);
-      return;
-    case 'wipe':
-      for (const table of ['task_links', 'action_log', 'tasks', 'projects', 'user_preferences']) {
-        driver.run(`DELETE FROM ${table}`);
-      }
       return;
     default:
       return assertNever(op);
@@ -444,33 +369,20 @@ function opStatementCount(op: Op): number {
   switch (op.kind) {
     case 'planning.replace':
       return 2 + op.settings.workingHours.length;
-    case 'command.feed':
-      return op.result.changes.filter(change => change.entity !== 'preference' && change.entity !== 'reminder').length;
-    case 'duty.adopt_task':
-      return 2;
     case 'duty.update':
       return DUTY_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined)
-        ? 2
+        ? (op.ifStatus ? 2 : 1)
         : 0;
     case 'task.update':
-      return TASK_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined)
-        ? 2
-        : 0;
-    case 'task.delete':
-    case 'project.delete_empty':
-      return 2;
+      return TASK_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined) ? 1 : 0;
     case 'project.update':
-      return PROJECT_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined)
-        ? 2
-        : 0;
+      return PROJECT_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined) ? 1 : 0;
+    case 'reminder.update':
+      return REMINDER_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined) ? 1 : 0;
     case 'project.delete':
       return 3;
     case 'workspace.wipe':
       return 8;
-    case 'reminder.update':
-      return REMINDER_UPDATE_COLUMNS.some(c => Object.prototype.hasOwnProperty.call(op.patch, c) && op.patch[c] !== undefined) ? 2 : 0;
-    case 'wipe':
-      return 5;
     default:
       return 1;
   }
@@ -539,7 +451,7 @@ export function mapPlanFailure(
   );
 }
 
-/** Execute a validated Plan inside one synchronous SQLite transaction with no statement limit. */
+/** Execute a validated Plan inside one synchronous SQLite transaction. */
 export function applyPlanSync(driver: SqlDriver, plan: Plan): ApplyResult {
   try {
     return driver.transactionSync(() => {

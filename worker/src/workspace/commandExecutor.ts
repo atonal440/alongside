@@ -1,13 +1,10 @@
 import { nanoid } from 'nanoid';
-import { parseEventInstant, parseSchema, type CommandId, type EventInstant } from '@shared/parse';
+import { parseCommandId, parseEventInstant, parseSchema, parseTaskId, type CommandId, type EventInstant } from '@shared/parse';
 import { parseTemporalPoint, temporalPointText } from '@shared/temporal';
 import { CommandEnvelopeSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import type { ReceiptTool } from '@shared/wire/receipts';
-import { parseEntityKey, type EntitySnapshot } from '@shared/wire/versions';
-import { derivedId } from '../adapters/runner';
-import type { ToolLogDraft } from '../db';
+import { parseEntityKey, parseEntityReadKey, parseLinkKey, type EntitySnapshot } from '@shared/wire/versions';
 import { planBatchCommandSync, type SyncCommandReader } from '../domain/batchCommands';
-import { commandLogDrafts, linkEndpoints, titlesFrom } from '../domain/commandLog';
 import {
   CommandError,
   commandEntityKey,
@@ -31,7 +28,6 @@ import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
 import type { Op, Plan } from '../domain/Op';
 import { invalidInput } from '../domain/temporalFoundation';
 import { applyPlanSync, countPlanStatements, mapPlanFailure } from './planExecutor';
-import { getTaskSync } from './queryService';
 import {
   readChildrenSync,
   readDeleteContextSync,
@@ -50,6 +46,12 @@ import { refuseVerb, SYNC_TASK_VERBS, type Json, type SyncVerbCtx } from './tool
 const COMMAND_ID = /^c_[0-9A-Za-z_-]{5,64}$/;
 const REF = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
+async function derivedId(prefix: string, commandId: string, index: number): Promise<string> {
+  const bytes = new TextEncoder().encode(`alongside:id:v1:${prefix}:${commandId}:${index}`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return `${prefix}_${Array.from(digest.slice(0, 6), byte => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
 function serverClock(): EventInstant {
   const clock = parseEventInstant(new Date().toISOString());
   if (!clock.ok) throw new Error('Invalid server clock.');
@@ -63,7 +65,7 @@ function getCommandReceiptSync(driver: SqlDriver, id: CommandId): ChangesResult 
   return receipt.stored.result;
 }
 
-function findToolReceiptSync(
+export function findToolReceiptSync(
   driver: SqlDriver,
   id: CommandId,
   tool: ReceiptTool,
@@ -113,7 +115,7 @@ export function planCommandSync(
   if (isReminderCommand(command)) {
     const current = reader.entity({ entity: 'reminder', id: command.id });
     const taskId = command.kind === 'reminder.create' ? command.values.taskId : current.entity === 'reminder' ? current.row?.task_id ?? null : null;
-    const task = command.kind === 'reminder.create' ? reader.entity({ entity: 'task', id: taskId as never }) : null;
+    const task = command.kind === 'reminder.create' ? reader.entity({ entity: 'task', id: command.values.taskId }) : null;
     return planReminderCommand(input, current, task, readReminderContextSync(driver, taskId), hash, clock);
   }
   if (command.kind === 'task.delete' || command.kind === 'project.delete') {
@@ -147,7 +149,9 @@ export function planCommandSync(
     const parentOf = (snapshot: EntitySnapshot | null) => (snapshot?.entity === 'task' ? snapshot.row?.parent_id ?? null : null);
     let next = parentOf(parent);
     while (next !== null && ancestors.length < MAX_TASK_DEPTH) {
-      const above = reader.entity({ entity: 'task', id: next as never });
+      const parsedId = parseTaskId(next);
+      if (!parsedId.ok) break;
+      const above = reader.entity({ entity: 'task', id: parsedId.value });
       ancestors.push(above);
       if (above.id === command.id) break;
       next = parentOf(above);
@@ -165,8 +169,7 @@ export function planCommandSync(
   }
   if (command.kind === 'task.complete') {
     const current = reader.entity({ entity: 'task', id: command.id });
-    const successor = command.successor === null ? null : reader.entity({ entity: 'task', id: command.successor.id });
-    return planCompleteCommand(input, current, successor, reader.children([command.id]), hash, clock);
+    return planCompleteCommand(input, current, reader.children([command.id]), hash, clock);
   }
   if (command.kind !== 'task.create' && command.kind !== 'project.create') {
     const snapshot = reader.entity(commandEntityKey(command));
@@ -195,33 +198,9 @@ export function planCommandSync(
   return planCreateCommand(input, current, project, hash, clock);
 }
 
-function logOp(log: ToolLogDraft, at: EventInstant): Op {
-  return {
-    kind: 'log.insert',
-    entry: { id: 0, tool_name: log.tool_name, task_id: log.task_id, duty_id: null, title: log.title, detail: log.detail, created_at: at },
-  };
-}
-
-function withActionLogSync(
-  driver: SqlDriver,
-  plan: Plan,
-  input: CommandEnvelope,
-  result: ChangesResult,
-  at: EventInstant,
-): Plan {
-  const missing = linkEndpoints(input, result).filter(id => !titlesFrom(result).task.has(id));
-  const extra = new Map<string, string>();
-  for (const id of new Set(missing)) {
-    const task = getTaskSync(driver, id);
-    if (task?.title) extra.set(id, task.title);
-  }
-  return { ...plan, ops: [...plan.ops, ...commandLogDrafts(input, result, extra).map(log => logOp(log, at))] };
-}
-
 export async function previewChangesExec(
   driver: SqlDriver,
   input: CommandEnvelope,
-  options: { actionLog?: boolean } = {},
 ): Promise<ChangesPreview> {
   // Async crypto runs strictly outside transactionSync.
   const hash = await commandHash(input);
@@ -239,8 +218,7 @@ export async function previewChangesExec(
     }
     const clock = serverClock();
     const planned = planCommandSync(driver, input, hash, clock);
-    const plan = options.actionLog ? withActionLogSync(driver, planned.plan, input, planned.result, clock) : planned.plan;
-    const requiredStatements = countPlanStatements(plan);
+    const requiredStatements = countPlanStatements(planned.plan);
     const { applied: _applied, ...result } = planned.result;
     return { ...result, dryRun: true, requiredStatements };
   });
@@ -249,7 +227,6 @@ export async function previewChangesExec(
 export async function applyChangesExec(
   driver: SqlDriver,
   input: CommandEnvelope,
-  options: { actionLog?: boolean } = {},
 ): Promise<ChangesResult> {
   // Async crypto runs strictly outside transactionSync.
   const hash = await commandHash(input);
@@ -261,8 +238,7 @@ export async function applyChangesExec(
     }
     const clock = serverClock();
     const planned = planCommandSync(driver, input, hash, clock);
-    const plan = options.actionLog ? withActionLogSync(driver, planned.plan, input, planned.result, clock) : planned.plan;
-    const applied = applyPlanSync(driver, plan);
+    const applied = applyPlanSync(driver, planned.plan);
     if (!applied.ok) {
       throw mapPlanFailure(applied.error, {
         fallbackMessage: 'The command could not be committed.',
@@ -549,15 +525,15 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           commands.push({ kind: command.kind, id, expectedRevision: edit('project', id) });
           break;
         }
-        case 'task.legacy-schedule.set': {
+        case 'task.due.set': {
           keys('id', 'values');
           const id = idOf('task');
           const input = values();
-          only(input, ['dueDate', 'dueAllDay', 'recurrence'], [...at, 'values']);
+          only(input, ['dueDate', 'dueAllDay'], [...at, 'values']);
           const row = liveRow('task', id, [...at, 'id']);
-          const merged = { dueDate: row.due_date, dueAllDay: row.due_all_day, recurrence: row.recurrence, ...input };
+          const merged = { dueDate: row.due_date, dueAllDay: row.due_all_day, ...input };
           commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), values: merged });
-          remember('task', id, { due_date: merged.dueDate, due_all_day: merged.dueAllDay, recurrence: merged.recurrence });
+          remember('task', id, { due_date: merged.dueDate, due_all_day: merged.dueAllDay });
           break;
         }
         case 'task.dates.set': {
@@ -583,30 +559,15 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           break;
         }
         case 'task.complete': {
-          keys('id', 'clientRef');
+          keys('id');
           const id = idOf('task');
-          const row = liveRow('task', id, [...at, 'id']);
-          const successorId = `t_${nanoid(5)}`;
-          const recurring = row.recurrence !== null && row.recurrence !== undefined;
           commands.push({
             kind: command.kind,
             id,
             expectedRevision: edit('task', id),
             expectedStructuralRevision: structural,
-            successor: recurring ? { id: successorId, ...clientRef() } : null,
+            successor: null,
           });
-          if (recurring) {
-            register('task', successorId);
-            remember('task', successorId, {
-              title: row.title,
-              notes: row.notes ?? null,
-              kickoff_note: row.kickoff_note ?? null,
-              session_log: null,
-              due_date: row.due_date ?? null,
-              due_all_day: row.due_all_day ?? null,
-              recurrence: row.recurrence,
-            });
-          }
           break;
         }
         case 'task.project.set': {
@@ -657,7 +618,9 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           const linkType = command.linkType ?? 'blocks';
           let expectedRevision: number | null = null;
           if (!from.created && !to.created) {
-            const link = readLinkContextSync(driver, { entity: 'link', from: from.id, to: to.id, linkType } as never).current;
+            const parsedKey = parseLinkKey({ entity: 'link', from: from.id, to: to.id, linkType });
+            if (!parsedKey.ok) throw fail(at, parsedKey.error[0]?.message ?? 'Invalid link key.');
+            const link = readLinkContextSync(driver, parsedKey.value).current;
             expectedRevision = link.version?.revision ?? null;
           }
           if (command.kind === 'link.remove' && expectedRevision === null) throw fail(at, 'That link does not exist.');
@@ -782,13 +745,16 @@ export async function executeToolVerbSync(
   }
 
   const requestHash = await toolRequestHash(tool, { ...args, ...(expectedRevision === undefined ? {} : { expectedRevision }) });
-  const commandId = (suppliedId as string | undefined) ?? `c_${nanoid(16)}`;
+  const rawCommandId = (suppliedId as string | undefined) ?? `c_${nanoid(16)}`;
+  const parsedCommandId = parseCommandId(rawCommandId);
+  if (!parsedCommandId.ok) throw refuseVerb('commandId must look like c_ followed by 5–64 letters, digits, _ or -.', ['commandId']);
+  const commandId = parsedCommandId.value;
   const derivedTaskId = await derivedId('t', commandId, 0);
   const compile = SYNC_TASK_VERBS[tool];
 
   return driver.transactionSync(() => {
     if (suppliedId !== undefined) {
-      const replay = findToolReceiptSync(driver, commandId as never, tool, requestHash);
+      const replay = findToolReceiptSync(driver, commandId, tool, requestHash);
       if (replay) return replay.response;
     }
 
@@ -802,10 +768,14 @@ export async function executeToolVerbSync(
       expectedRevision: expectedRevision as number | null | undefined,
       derivedTaskId,
       read(entity, id) {
-        return readEntitySnapshotSync(driver, { entity, id } as never);
+        const key = parseEntityReadKey({ entity, id });
+        if (!key.ok) throw refuseVerb(key.error[0]?.message ?? `Invalid ${entity} id.`);
+        return readEntitySnapshotSync(driver, key.value);
       },
       readLink(from, to, linkType) {
-        return readLinkContextSync(driver, { entity: 'link', from, to, linkType } as never).current;
+        const key = parseLinkKey({ entity: 'link', from, to, linkType });
+        if (!key.ok) throw refuseVerb(key.error[0]?.message ?? 'Invalid link key.');
+        return readLinkContextSync(driver, key.value).current;
       },
       getPlanningSettings() {
         return readPlanningSettingsSync(driver);
@@ -818,14 +788,13 @@ export async function executeToolVerbSync(
       const ops: Op[] = [
         {
           kind: 'receipt.insert_noop',
-          commandId: commandId as never,
+          commandId,
           payloadHash: requestHash,
           serverNow: clock,
           tool,
           response: draft.response,
         },
       ];
-      if (draft.log) ops.push(logOp(draft.log, clock));
       const applied = applyPlanSync(driver, { assertions: draft.guards, ops });
       if (!applied.ok) {
         throw mapPlanFailure(applied.error, {
@@ -846,11 +815,10 @@ export async function executeToolVerbSync(
     if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
 
     const planned = planCommandSync(driver, parsed.value, requestHash, clock);
-    const { response, log } = draft.respond(planned.result);
+    const response = draft.respond(planned.result);
     const ops: Op[] = planned.plan.ops.map(op =>
       op.kind === 'receipt.insert' ? { ...op, stored: { tool, response } } : op,
     );
-    if (log) ops.push(logOp(log, clock));
     const applied = applyPlanSync(driver, { ...planned.plan, ops });
     if (!applied.ok) {
       throw mapPlanFailure(applied.error, {

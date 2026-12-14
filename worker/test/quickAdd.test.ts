@@ -17,7 +17,7 @@ function request(body: unknown, method = 'POST'): Request {
   });
 }
 
-/** A quota that lives in memory, keyed by day like the Durable Object. */
+/** A quota that lives in memory, keyed by day like the WorkspaceDO table. */
 function memoryQuota(): QuickAddQuota & { calls: number } {
   const used = new Map<string, number>();
   return {
@@ -32,10 +32,9 @@ function memoryQuota(): QuickAddQuota & { calls: number } {
   };
 }
 
-function envWith(ai: QuickAddAi | undefined, quota: QuickAddQuota | undefined, limit?: string): QuickAddEnv {
+function envWith(ai: QuickAddAi | undefined, limit?: string): QuickAddEnv {
   return {
     ...(ai ? { AI: ai } : {}),
-    ...(quota ? { QUICK_ADD_QUOTA: { idFromName: () => 'id', get: () => quota } as unknown as QuickAddEnv['QUICK_ADD_QUOTA'] } : {}),
     ...(limit ? { QUICK_ADD_DAILY_LIMIT: limit } : {}),
   };
 }
@@ -75,7 +74,7 @@ describe('POST /api/v2/quick-add/interpret', () => {
   it('sends the app prompt to Gemma 4 and returns the fields', async () => {
     const seen: Array<{ model: string; input: Record<string, unknown> }> = [];
     const ai: QuickAddAi = { async run(model, input) { seen.push({ model, input }); return { response: good }; } };
-    const res = await handleQuickAddInterpret(request({ rest: 'call mom' }), envWith(ai, memoryQuota()));
+    const res = await handleQuickAddInterpret(request({ rest: 'call mom' }), envWith(ai), memoryQuota());
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ title: 'Call mom', notes: null, task_type: 'action', model: QUICK_ADD_MODEL });
     expect(seen).toHaveLength(1);
@@ -85,7 +84,7 @@ describe('POST /api/v2/quick-add/interpret', () => {
 
   it('reads the OpenAI-shaped reply some Workers AI models give', async () => {
     const ai: QuickAddAi = { async run() { return { choices: [{ message: { content: good } }] }; } };
-    const res = await handleQuickAddInterpret(request({ rest: 'call mom' }), envWith(ai, memoryQuota()));
+    const res = await handleQuickAddInterpret(request({ rest: 'call mom' }), envWith(ai), memoryQuota());
     expect(res.status).toBe(200);
   });
 
@@ -97,19 +96,19 @@ describe('POST /api/v2/quick-add/interpret', () => {
         return { response: temps.length === 1 ? 'hmm' : good };
       },
     };
-    const res = await handleQuickAddInterpret(request({ rest: 'call mom' }), envWith(ai, memoryQuota()));
+    const res = await handleQuickAddInterpret(request({ rest: 'call mom' }), envWith(ai), memoryQuota());
     expect(res.status).toBe(200);
     expect(temps).toEqual([0, 0.3]);
   });
 
   it('answers 503 when both replies are unusable, and when the model call throws', async () => {
     const junk: QuickAddAi = { async run() { return { response: 'nope' }; } };
-    const bad = await handleQuickAddInterpret(request({ rest: 'x' }), envWith(junk, memoryQuota()));
+    const bad = await handleQuickAddInterpret(request({ rest: 'x' }), envWith(junk), memoryQuota());
     expect(bad.status).toBe(503);
     expect(((await bad.json()) as { error: { code: string } }).error.code).toBe('quick_add_unparseable');
 
     const boom: QuickAddAi = { async run() { throw new Error('model down'); } };
-    const err = await handleQuickAddInterpret(request({ rest: 'x' }), envWith(boom, memoryQuota()));
+    const err = await handleQuickAddInterpret(request({ rest: 'x' }), envWith(boom), memoryQuota());
     expect(err.status).toBe(503);
     expect(((await err.json()) as { error: { code: string } }).error.code).toBe('quick_add_model_error');
   });
@@ -117,16 +116,17 @@ describe('POST /api/v2/quick-add/interpret', () => {
   it('stops at the daily cap with a 429 and a Retry-After until UTC midnight, without calling the model', async () => {
     let calls = 0;
     const ai: QuickAddAi = { async run() { calls++; return { response: good }; } };
-    const env = envWith(ai, memoryQuota(), '2');
+    const env = envWith(ai, '2');
+    const quota = memoryQuota();
     const at = new Date('2026-12-05T23:00:00Z');
-    expect((await handleQuickAddInterpret(request({ rest: 'a' }), env, at)).status).toBe(200);
-    expect((await handleQuickAddInterpret(request({ rest: 'b' }), env, at)).status).toBe(200);
-    const capped = await handleQuickAddInterpret(request({ rest: 'c' }), env, at);
+    expect((await handleQuickAddInterpret(request({ rest: 'a' }), env, quota, at)).status).toBe(200);
+    expect((await handleQuickAddInterpret(request({ rest: 'b' }), env, quota, at)).status).toBe(200);
+    const capped = await handleQuickAddInterpret(request({ rest: 'c' }), env, quota, at);
     expect(capped.status).toBe(429);
     expect(capped.headers.get('Retry-After')).toBe('3600');
     expect(calls).toBe(2);
     // The next UTC day starts a fresh count.
-    expect((await handleQuickAddInterpret(request({ rest: 'd' }), env, new Date('2026-12-06T00:00:01Z'))).status).toBe(200);
+    expect((await handleQuickAddInterpret(request({ rest: 'd' }), env, quota, new Date('2026-12-06T00:00:01Z'))).status).toBe(200);
   });
 
   it('uses the default cap when the variable is missing or not a number', () => {
@@ -135,18 +135,18 @@ describe('POST /api/v2/quick-add/interpret', () => {
 
   it('is 503 without the AI binding or the quota, and does not count a request it cannot serve', async () => {
     const ai: QuickAddAi = { async run() { return { response: good }; } };
-    expect((await handleQuickAddInterpret(request({ rest: 'x' }), envWith(undefined, memoryQuota()))).status).toBe(503);
-    expect((await handleQuickAddInterpret(request({ rest: 'x' }), envWith(ai, undefined))).status).toBe(503);
+    expect((await handleQuickAddInterpret(request({ rest: 'x' }), envWith(undefined), memoryQuota())).status).toBe(503);
+    expect((await handleQuickAddInterpret(request({ rest: 'x' }), envWith(ai), null)).status).toBe(503);
   });
 
   it('validates the request before spending any quota', async () => {
     const quota = memoryQuota();
-    const env = envWith({ async run() { return { response: good }; } }, quota);
-    expect((await handleQuickAddInterpret(request('not json'), env)).status).toBe(400);
-    expect((await handleQuickAddInterpret(request({}), env)).status).toBe(400);
-    expect((await handleQuickAddInterpret(request({ rest: '   ' }), env)).status).toBe(400);
-    expect((await handleQuickAddInterpret(request({ rest: 'x'.repeat(501) }), env)).status).toBe(400);
-    expect((await handleQuickAddInterpret(request(null, 'GET'), env)).status).toBe(405);
+    const env = envWith({ async run() { return { response: good }; } });
+    expect((await handleQuickAddInterpret(request('not json'), env, quota)).status).toBe(400);
+    expect((await handleQuickAddInterpret(request({}), env, quota)).status).toBe(400);
+    expect((await handleQuickAddInterpret(request({ rest: '   ' }), env, quota)).status).toBe(400);
+    expect((await handleQuickAddInterpret(request({ rest: 'x'.repeat(501) }), env, quota)).status).toBe(400);
+    expect((await handleQuickAddInterpret(request(null, 'GET'), env, quota)).status).toBe(405);
     expect(quota.calls).toBe(0);
   });
 });

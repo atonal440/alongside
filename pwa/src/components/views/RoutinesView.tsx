@@ -8,6 +8,7 @@ import { projectColor } from '../../utils/design';
 import { SchedulePicker } from '../routines/SchedulePicker';
 import type { Duty, Project } from '../../types';
 import type { Result } from '@shared/result';
+import { boundedStringSchema, nonEmptyStringSchema, parseSchema } from '@shared/parse';
 import { TASK_NOTES_MAX, TASK_TITLE_MAX } from '@shared/wire/rows';
 
 /**
@@ -89,11 +90,16 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
 
   const ended = duty?.status === 'ended';
   const trimmedTitle = title.trim();
+  const trimmedNotes = notes.trim();
+  const titleParsed = parseSchema(nonEmptyStringSchema(TASK_TITLE_MAX), trimmedTitle);
+  const notesParsed = trimmedNotes ? parseSchema(boundedStringSchema(TASK_NOTES_MAX), trimmedNotes) : null;
   const titleError = trimmedTitle.length > TASK_TITLE_MAX ? `Titles can be up to ${TASK_TITLE_MAX} characters.` : null;
-  const notesError = notes.trim().length > TASK_NOTES_MAX ? `Notes can be up to ${TASK_NOTES_MAX} characters.` : null;
-  const template: RoutineTemplate = { title: trimmedTitle, notes: notes.trim() || null, taskType, catchUp };
-  const templateValid = trimmedTitle !== '' && !titleError && !notesError;
-  const templateChanged = duty !== null && (template.title !== duty.title || template.notes !== (duty.notes ?? null)
+  const notesError = trimmedNotes.length > TASK_NOTES_MAX ? `Notes can be up to ${TASK_NOTES_MAX} characters.` : null;
+  const template: RoutineTemplate | null = titleParsed.ok && (notesParsed === null || notesParsed.ok)
+    ? { title: titleParsed.value, notes: notesParsed?.ok ? notesParsed.value : null, taskType, catchUp }
+    : null;
+  const templateValid = template !== null;
+  const templateChanged = duty !== null && template !== null && (template.title !== duty.title || template.notes !== (duty.notes ?? null)
     || template.taskType !== duty.task_type || template.catchUp !== duty.catch_up);
 
   async function run(work: () => Promise<void>) {
@@ -102,13 +108,13 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
   }
 
   const create = () => run(async () => {
-    if (!schedule.ok || !templateValid) return;
+    if (!schedule.ok || !template) return;
     const id = await createRoutineAction({ ...template, projectId: projectId || null }, schedule.value, config, dispatch);
     dispatch({ type: 'SET_TOAST', message: 'Routine started' });
     onDone(id);
   });
   const save = () => run(async () => {
-    if (!duty || !templateValid) return;
+    if (!duty || !template) return;
     await updateRoutineAction(duty.id, template, config, dispatch);
     dispatch({ type: 'SET_TOAST', message: 'Saved. Changes apply to the ones still to come.' });
   });
@@ -119,9 +125,9 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
     setConfirmEnd(false);
   });
   const reschedule = () => run(async () => {
-    if (!duty || !schedule.ok) return;
+    if (!duty || !schedule.ok || !template) return;
     // Save any template edits first, so the new routine starts from what is on screen.
-    if (templateChanged && templateValid) await updateRoutineAction(duty.id, template, config, dispatch);
+    if (templateChanged) await updateRoutineAction(duty.id, template, config, dispatch);
     const id = await changeRoutineScheduleAction({ ...duty, title: template.title, notes: template.notes, task_type: template.taskType, catch_up: template.catchUp } as Duty, schedule.value, config, dispatch);
     dispatch({ type: 'SET_TOAST', message: 'Old routine ended; new schedule started' });
     setChangingSchedule(false);

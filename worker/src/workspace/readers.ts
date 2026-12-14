@@ -16,12 +16,26 @@ import {
 } from '@shared/wire/versions';
 import { CommandError, type PreferenceState } from '../domain/commands';
 import type { ChildState } from '../domain/commands';
-import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from '../storage/entity';
+import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from './migrations';
 import type { Task } from '@shared/types';
 import type { Timezone } from '@shared/parse';
-import type { DeleteContext } from '../storage/deletion';
-import type { LinkPlanningContext } from '../storage/link';
-import type { SqlDriver } from './sqlDriver';
+import { chunkedIn, type SqlDriver } from './sqlDriver';
+
+export interface DeleteContext {
+  current: EntitySnapshot;
+  affectedCount: number;
+  members: EntitySnapshot[];
+  links: LinkSnapshot[];
+  hasDutyReferences: boolean;
+}
+
+export interface LinkPlanningContext {
+  current: LinkSnapshot;
+  reverse: LinkSnapshot | null;
+  fromExists: boolean;
+  toExists: boolean;
+  wouldCycle: boolean;
+}
 
 export function readEntityVersionSync(driver: SqlDriver, key: EntityKey): EntityVersionResponse {
   const row = driver.first<{ structural_revision: number; revision: number | null; deleted_at: string | null }>(
@@ -207,16 +221,12 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
 }
 
 export function readChildrenSync(driver: SqlDriver, ids: string[]): ChildState[] {
-  const found: ChildState[] = [];
-  for (let at = 0; at < ids.length; at += 80) {
-    const chunk = ids.slice(at, at + 80);
-    const rows = driver.exec<{ id: string; status: string; parent_id: string }>(
-      `SELECT id, status, parent_id FROM tasks WHERE parent_id IN (${chunk.map(() => '?').join(',')})`,
+  return chunkedIn(ids, (chunk, placeholders) =>
+    driver.exec<{ id: string; status: string; parent_id: string }>(
+      `SELECT id, status, parent_id FROM tasks WHERE parent_id IN (${placeholders})`,
       ...chunk,
-    );
-    found.push(...rows);
-  }
-  return found;
+    ),
+  );
 }
 
 export function readPreferenceStateSync(driver: SqlDriver, key: string): PreferenceState {

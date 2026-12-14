@@ -4,9 +4,6 @@ compatibility_date = "2025-05-01"
 
 [alias]
 "@shared" = "../shared"
-"drizzle-orm" = "./node_modules/drizzle-orm"
-"drizzle-orm/d1" = "./node_modules/drizzle-orm/d1"
-"drizzle-orm/sqlite-core" = "./node_modules/drizzle-orm/sqlite-core"
 "rrule" = "./node_modules/rrule/dist/esm/index.js"
 "rrule-internals/iterinfo/index.js" = "./node_modules/rrule/dist/esm/iterinfo/index.js"
 "rrule-internals/parseoptions.js" = "./node_modules/rrule/dist/esm/parseoptions.js"
@@ -19,23 +16,12 @@ compatibility_date = "2025-05-01"
 #   AUTH_TOKEN=dev-token-change-me
 
 [vars]
-STORAGE_BACKEND = "do"
 MAINTENANCE_READ_ONLY = "false"
 QUICK_ADD_DAILY_LIMIT = "300"
-
-[[d1_databases]]
-binding = "DB"
-database_name = "alongside-db"
-database_id = "10a76313-bd36-41ff-ad76-52f591e002c4"
 
 [[durable_objects.bindings]]
 name = "WORKSPACES"
 class_name = "WorkspaceDO"
-
-# Counts quick-add interpretations per day (src/quickAdd.ts).
-[[durable_objects.bindings]]
-name = "QUICK_ADD_QUOTA"
-class_name = "QuickAddQuotaDO"
 
 [[migrations]]
 tag = "v1"
@@ -44,6 +30,10 @@ new_sqlite_classes = ["WorkspaceDO"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["QuickAddQuotaDO"]
+
+[[migrations]]
+tag = "v3"
+deleted_classes = ["QuickAddQuotaDO"]
 
 # Workers AI: quick-add turns the text the parser left over into a title, notes and task type.
 [ai]

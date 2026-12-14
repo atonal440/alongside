@@ -2,8 +2,8 @@ package com.atonal440.alongside.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Mirrors shared/theme.ts (the PWA copy); pwa/test/domain/theme.test.ts fails if the colors drift. Edit both together.
-// The note* colors are copies of nav, onNav and a mix of the two; they are not covered by that check.
+// GENERATED FILE — do not edit by hand.
+// Edit shared/palettes.json and run `npm run themes:generate`.
 
 /** One selectable scheme: a light and a dark set of [AlongsideColors], plus the launcher icon colors. */
 class ThemePalette(

@@ -12,7 +12,7 @@ export class NodeSqlDriver implements SqlDriver {
     this.db.exec('PRAGMA foreign_keys = ON');
   }
 
-  exec<Row extends Record<string, unknown> = Record<string, unknown>>(
+  exec<Row extends object = Record<string, unknown>>(
     query: string,
     ...params: unknown[]
   ): Row[] {
@@ -21,7 +21,7 @@ export class NodeSqlDriver implements SqlDriver {
     return rows.map(row => ({ ...row }) as Row);
   }
 
-  first<Row extends Record<string, unknown> = Record<string, unknown>>(
+  first<Row extends object = Record<string, unknown>>(
     query: string,
     ...params: unknown[]
   ): Row | null {

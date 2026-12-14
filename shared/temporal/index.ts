@@ -51,9 +51,26 @@ function formatter(timezone: Timezone): Intl.DateTimeFormat {
   return result;
 }
 export function localParts(at: number, timezone: Timezone): { date: string; time: string; second: number } {
-  const parts = Object.fromEntries(formatter(timezone).formatToParts(at).map(part => [part.type, part.value]));
-  const year = parts['era'] === 'BC' ? String(1 - Number(parts['year'])) : (parts['year'] ?? '');
-  return { date: `${year.padStart(4, '0')}-${parts['month']}-${parts['day']}`, time: `${parts['hour']}:${parts['minute']}`, second: Number(parts['second']) };
+  let era = '';
+  let year = '';
+  let month = '';
+  let day = '';
+  let hour = '';
+  let minute = '';
+  let second = 0;
+  for (const part of formatter(timezone).formatToParts(at)) {
+    switch (part.type) {
+      case 'era': era = part.value; break;
+      case 'year': year = part.value; break;
+      case 'month': month = part.value; break;
+      case 'day': day = part.value; break;
+      case 'hour': hour = part.value; break;
+      case 'minute': minute = part.value; break;
+      case 'second': second = Number(part.value); break;
+    }
+  }
+  const isoYear = era === 'BC' ? String(1 - Number(year)) : year;
+  return { date: `${isoYear.padStart(4, '0')}-${month}-${day}`, time: `${hour}:${minute}`, second };
 }
 function wallMs(date: string, time: string, second = 0): number {
   // Offset probes can cross the supported AD input range. Intl then emits a
@@ -83,7 +100,17 @@ function timeError(code: TimeError['code'], message: string, recoveryHint: strin
  * A fold never silently selects an occurrence; a gap never rolls forward. */
 export function resolveWallTime(date: LocalDate, time: LocalTime, zone: Timezone, disambiguation: Disambiguation = 'reject'): Result<MinuteInstant, TimeError> {
   const wall = wallMs(date, time);
-  const offsets = new Set<number>();
+  // Fast path: when the offset is constant across ±24h there is no DST transition nearby.
+  const o0 = offsetAt(wall, zone);
+  if (o0 % MINUTE_MS === 0 && offsetAt(wall - 24 * HOUR_MS, zone) === o0 && offsetAt(wall + 24 * HOUR_MS, zone) === o0) {
+    const candidate = wall - o0;
+    const parts = localParts(candidate, zone);
+    if (parts.date === date && parts.time === time && parts.second === 0) {
+      const value = instant(candidate);
+      return value ? ok(value) : timeError('time_out_of_range', 'Resolved instant is outside the supported range.', 'Choose a date in years 0001–9999.');
+    }
+  }
+  const offsets = new Set<number>([o0]);
   for (let h = -48; h <= 48; h += 6) offsets.add(offsetAt(wall + h * HOUR_MS, zone));
   for (const offset of [...offsets]) offsets.add(offsetAt(wall - offset, zone));
   const candidates = [...offsets].map(offset => wall - offset).sort((a, b) => a - b);
@@ -91,7 +118,7 @@ export function resolveWallTime(date: LocalDate, time: LocalTime, zone: Timezone
     const parts = localParts(at, zone);
     return parts.date === date && parts.time === time && parts.second === 0;
   });
-  const alternatives = candidates.flatMap(at => {
+  const buildAlternatives = () => candidates.flatMap(at => {
     const value = instant(at);
     if (!value) return [];
     const parts = localParts(Date.parse(value), zone);
@@ -99,8 +126,8 @@ export function resolveWallTime(date: LocalDate, time: LocalTime, zone: Timezone
     const parsedTime = parseSchema(LocalTimeSchema, parts.time);
     return parsedDate.ok && parsedTime.ok ? [{ at: value, date: parsedDate.value, time: parsedTime.value }] : [];
   });
-  if (!matches.length) return timeError('nonexistent_local_time', 'This local time does not exist in the requested zone.', 'Choose a valid time; alternatives show the offset interpretations.', alternatives);
-  if (matches.length > 1 && disambiguation === 'reject') return timeError('ambiguous_local_time', 'This local time occurs twice.', 'Specify earlier or later.', alternatives);
+  if (!matches.length) return timeError('nonexistent_local_time', 'This local time does not exist in the requested zone.', 'Choose a valid time; alternatives show the offset interpretations.', buildAlternatives());
+  if (matches.length > 1 && disambiguation === 'reject') return timeError('ambiguous_local_time', 'This local time occurs twice.', 'Specify earlier or later.', buildAlternatives());
   const selected = disambiguation === 'later' ? matches[matches.length - 1] : matches[0];
   if (selected === undefined) return timeError('time_out_of_range', 'No supported instant.', 'Choose a date in years 0001–9999.');
   if (selected % MINUTE_MS !== 0) return timeError('unsupported_precision', 'Historical zone offset requires sub-minute precision.', 'Choose an explicit offset instant or a modern date.');
@@ -113,6 +140,36 @@ export function resolveWallTime(date: LocalDate, time: LocalTime, zone: Timezone
  * The next date may itself be skipped; no assumed 24-hour interval is used. */
 function dateBoundaries(date: LocalDate, zone: Timezone, includeEnd: boolean): Result<{ start: MinuteInstant; end: MinuteInstant | null }, TimeError> {
   const center = wallMs(date, '00:00');
+  // Fast path for ordinary days with no offset jump near either midnight (~4 Intl calls instead of ~414).
+  const o0 = offsetAt(center, zone);
+  if (o0 % MINUTE_MS === 0) {
+    const fastStart = center - o0;
+    if (
+      offsetAt(fastStart - 3 * HOUR_MS, zone) === o0 &&
+      localParts(fastStart, zone).date === date &&
+      localParts(fastStart - 1_000, zone).date < date
+    ) {
+      if (!includeEnd) {
+        const atStart = instant(fastStart);
+        return atStart ? ok({ start: atStart, end: null }) : timeError('time_out_of_range', 'Date start exceeds the supported instant range.', 'Choose an interior date in years 0001–9999.');
+      }
+      const nextCenter = center + 24 * HOUR_MS;
+      const o1 = offsetAt(nextCenter, zone);
+      const fastEnd = nextCenter - o1;
+      if (
+        o1 % MINUTE_MS === 0 &&
+        fastEnd > fastStart &&
+        offsetAt(fastEnd - 3 * HOUR_MS, zone) === o1 &&
+        offsetAt(fastEnd + 3 * HOUR_MS, zone) === o1 &&
+        localParts(fastEnd - 1_000, zone).date === date &&
+        localParts(fastEnd, zone).date > date
+      ) {
+        const startAt = instant(fastStart);
+        const endAt = instant(fastEnd);
+        return startAt && endAt ? ok({ start: startAt, end: endAt }) : timeError('time_out_of_range', 'Date boundaries exceed the supported instant range.', 'Choose an interior date in years 0001–9999.');
+      }
+    }
+  }
   let start: number | undefined;
   let end: number | undefined;
   let previous = center - 36 * HOUR_MS;

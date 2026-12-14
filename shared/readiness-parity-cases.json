@@ -1,0 +1,109 @@
+{
+  "now": "2026-06-09T12:00:00.000Z",
+  "cases": [
+    {
+      "name": "plain pending task is ready",
+      "tasks": [
+        { "id": "t_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 10
+    },
+    {
+      "name": "completed task is not ready and scores 0",
+      "tasks": [
+        { "id": "t_1", "status": "done", "updated_at": "2026-06-09T11:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": false,
+      "reasons": ["not_pending"],
+      "score": 0
+    },
+    {
+      "name": "someday deferred task is not ready",
+      "tasks": [
+        { "id": "t_1", "status": "pending", "defer_kind": "someday", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": false,
+      "reasons": ["deferred"],
+      "score": 10
+    },
+    {
+      "name": "subtask inherits future available_from from parent",
+      "tasks": [
+        { "id": "t_parent", "status": "pending", "available_from": "{\"kind\":\"date\",\"date\":\"2026-06-15\",\"timezone\":\"UTC\"}", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_child", "parent_id": "t_parent", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_child",
+      "ready": false,
+      "reasons": ["not_yet_available"],
+      "score": 5
+    },
+    {
+      "name": "subtask inherits earlier deadline from parent and scores overdue deadline pressure",
+      "tasks": [
+        { "id": "t_parent", "status": "pending", "deadline": "{\"kind\":\"instant\",\"at\":\"2026-06-08T12:00:00Z\",\"timezone\":\"UTC\"}", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_child", "parent_id": "t_parent", "status": "pending", "deadline": "{\"kind\":\"instant\",\"at\":\"2026-06-20T12:00:00Z\",\"timezone\":\"UTC\"}", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_child",
+      "ready": true,
+      "reasons": [],
+      "score": 22
+    },
+    {
+      "name": "subtask under a done ancestor is not ready and scores 5",
+      "tasks": [
+        { "id": "t_grand", "status": "done", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_parent", "parent_id": "t_grand", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_child", "parent_id": "t_parent", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_child",
+      "ready": false,
+      "reasons": ["ancestor_done"],
+      "score": 5
+    },
+    {
+      "name": "subtask inherits active blocker from parent",
+      "tasks": [
+        { "id": "t_blocker", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_parent", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_child", "parent_id": "t_parent", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [
+        { "from_task_id": "t_blocker", "to_task_id": "t_parent", "link_type": "blocks" }
+      ],
+      "target": "t_child",
+      "ready": false,
+      "reasons": ["blocked_by"],
+      "score": 5
+    },
+    {
+      "name": "maximum readiness score is 77 with overdue deadline",
+      "tasks": [
+        {
+          "id": "t_max",
+          "status": "pending",
+          "kickoff_note": "start here",
+          "session_log": "did half",
+          "focused_until": "2026-06-09T18:00:00.000Z",
+          "deadline": "{\"kind\":\"instant\",\"at\":\"2026-06-08T12:00:00Z\",\"timezone\":\"UTC\"}",
+          "updated_at": "2026-06-09T10:00:00.000Z"
+        }
+      ],
+      "links": [],
+      "target": "t_max",
+      "ready": true,
+      "reasons": [],
+      "score": 77
+    }
+  ]
+}

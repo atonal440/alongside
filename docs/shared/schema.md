@@ -1,8 +1,8 @@
 # shared/schema.ts
 
-Drizzle ORM table definitions for the Cloudflare D1 SQLite database. This is the single source of truth for the database schema — both the runtime query builder and TypeScript types are derived from it.
+Canonical row interfaces (`Project`, `Duty`, `Task`, `TaskLink`, `ActionLog`, `Reminder`) shared by the worker, the PWA and the sync wire contracts. The runtime SQLite DDL lives in `worker/src/workspace/migrations/index.ts` (applied by `WorkspaceDO` on startup); the table notes below describe those columns.
 
-Imported in the worker via the `@shared/schema` path alias. The PWA never imports schema directly; it uses the re-exported types from `shared/types.ts`.
+The PWA never imports schema directly; it uses the re-exported types from `shared/types.ts`.
 
 ## Tables
 
@@ -32,19 +32,11 @@ Imported in the worker via the `@shared/schema` path alias. The PWA never import
 
 ## Exported types
 
-**`Task`** — `typeof tasks.$inferSelect`. Matches the hand-written interface previously in `shared/types.ts`.
-
-**`Project`** — `typeof projects.$inferSelect`.
-
-**`TaskLink`** — `typeof taskLinks.$inferSelect`.
-
-**`ActionLog`** — `typeof actionLog.$inferSelect`.
-
-**`Duty`** — `typeof duties.$inferSelect`.
+Plain interfaces, one per row shape: **`Project`**, **`Duty`**, **`Task`**, **`TaskLink`**, **`ActionLog`** and **`Reminder`**. They are written by hand to match the migration DDL; `shared/wire/rows.ts` holds the valibot schemas that parse them at every boundary.
 
 ## See Also
 
 - [[types|shared/types.ts]] — re-exported row types and `PendingOp` used by the PWA
-- [[db|worker/db.ts]] — Drizzle client built on these table definitions
+- `worker/src/workspace/migrations/index.ts` — the SQLite DDL these rows come from
 - [[readiness]] — predicates that operate on `Task` and `TaskLink` rows
-- [[idb-db|pwa/src/idb/db.ts]] — client-side IDB schema; mirrors this structure without Drizzle
+- [[idb-db|pwa/src/idb/db.ts]] — client-side IDB stores (canonical images, queued, landed and retained ops)

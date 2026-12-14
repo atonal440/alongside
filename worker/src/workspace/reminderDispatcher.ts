@@ -3,8 +3,7 @@ import { resolveReminder, type ReminderResolution } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
 import { listTasksWithAncestorsSync } from './queryService';
 import { readPlanningSettingsSync } from './readers';
-import { enqueuePushDeliveriesSync } from './pushDelivery';
-import type { SqlDriver } from './sqlDriver';
+import { chunkedIn, type SqlDriver } from './sqlDriver';
 
 export type FiringOutcome = 'notify' | 'inbox_only' | 'skipped' | 'missed';
 
@@ -17,19 +16,41 @@ export type ReminderFiring = {
   due_at: string;
   outcome: FiringOutcome;
   created_at: string;
-  /** Web Push to each enrolled browser, for a `notify` firing. */
-  push?: { status: string; subscription_id: string; attempts: number }[];
 };
 
 export interface ReminderDispatchSummary { notify: number; inbox_only: number; skipped: number; missed: number }
 
+const SNOOZE_MS = 10 * 60 * 1_000;
+
+/** Minute-aligned UTC ISO timestamp ten minutes after the later of `now` and `dueAt`. */
+export function snoozeUntil(now: Date, dueAt: string): string {
+  const base = Math.max(now.getTime(), Date.parse(dueAt));
+  const next = Math.ceil((base + SNOOZE_MS) / 60_000) * 60_000;
+  return `${new Date(next).toISOString().slice(0, 16)}:00Z`;
+}
+
 type Scheduled = Extract<ReminderResolution, { state: 'scheduled' }>;
 interface Pending { reminder: Reminder; resolution: Scheduled; task: Task | null; source: Task | null }
 
+function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Map<string, FiringOutcome> {
+  const map = new Map<string, FiringOutcome>();
+  if (reminderIds.length === 0) return map;
+  const rows = chunkedIn(reminderIds, (chunk, placeholders) =>
+    driver.exec<{ reminder_id: string; due_at: string; outcome: FiringOutcome }>(
+      `SELECT reminder_id, due_at, outcome FROM reminder_firings WHERE reminder_id IN (${placeholders})`,
+      ...chunk,
+    ),
+  );
+  for (const row of rows) {
+    map.set(`${row.reminder_id}\0${row.due_at}`, row.outcome);
+  }
+  return map;
+}
+
 /**
  * Active reminders whose current firing has no inbox row yet, resolved against the current
- * task dates. Reads only the reminders' own tasks and their ancestors, and checks each firing
- * by its key, so the cost follows the number of active reminders, not the workspace's history.
+ * task dates. Reads only the reminders' own tasks and their ancestors, and batch-loads their
+ * existing firings in a single query.
  */
 function pendingFirings(driver: SqlDriver): Pending[] {
   const reminders = driver.exec<Reminder>(
@@ -40,14 +61,12 @@ function pendingFirings(driver: SqlDriver): Pending[] {
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
   const byId = new Map(tasks.map(task => [task.id, task]));
+  const firings = loadFiringsByKey(driver, reminders.map(r => r.id));
   const pending: Pending[] = [];
   for (const reminder of reminders) {
     const resolution = resolveReminder(reminder, tasks, zone);
     if (resolution.state !== 'scheduled') continue;
-    const handled = driver.first<{ found: number }>(
-      'SELECT 1 AS found FROM reminder_firings WHERE reminder_id = ? AND due_at = ? LIMIT 1', reminder.id, resolution.dueAt,
-    );
-    if (handled) continue;
+    if (firings.has(`${reminder.id}\0${resolution.dueAt}`)) continue;
     const task = reminder.task_id === null ? null : byId.get(reminder.task_id) ?? null;
     const source = resolution.sourceTaskId === null ? null : byId.get(resolution.sourceTaskId) ?? null;
     pending.push({ reminder, resolution, task, source });
@@ -67,10 +86,8 @@ export interface UpcomingReminder {
 
 /**
  * Active reminders whose current firing should ring on a device that keeps its own alarms (the
- * Android app, docs/worker/reminders.md, stage 4), soonest first. That is a firing due within
- * `horizonHours`, and also one already due but not yet expired whose outcome is (or, before the
- * dispatcher reaches it, will be) `notify`, so a late alarm or a reboot past the due time still
- * rings. A firing that was skipped, sent to the inbox only or missed is left out.
+ * Android app), soonest first. That is a firing due within `horizonHours`, and also one already
+ * due but not yet expired whose outcome is `notify`.
  */
 export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonHours: number, onlyReminderId?: string): UpcomingReminder[] {
   const reminders = onlyReminderId === undefined
@@ -81,6 +98,7 @@ export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonH
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
   const byId = new Map(tasks.map(task => [task.id, task]));
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
+  const firings = loadFiringsByKey(driver, reminders.map(r => r.id));
   const from = now.getTime();
   const until = from + horizonHours * 3_600_000;
   const upcoming: UpcomingReminder[] = [];
@@ -91,11 +109,9 @@ export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonH
     if (due > until || from >= Date.parse(resolution.expiresAt)) continue;
     const task = reminder.task_id === null ? null : byId.get(reminder.task_id) ?? null;
     if (due <= from) {
-      const recorded = driver.first<{ outcome: FiringOutcome }>(
-        'SELECT outcome FROM reminder_firings WHERE reminder_id = ? AND due_at = ? LIMIT 1', reminder.id, resolution.dueAt,
-      );
+      const recorded = firings.get(`${reminder.id}\0${resolution.dueAt}`);
       const source = resolution.sourceTaskId === null ? null : byId.get(resolution.sourceTaskId) ?? null;
-      const outcome = recorded?.outcome ?? firingOutcome({ reminder, resolution, task, source }, from);
+      const outcome = recorded ?? firingOutcome({ reminder, resolution, task, source }, from);
       if (outcome !== 'notify') continue;
     }
     const title = reminder.title ?? task?.title ?? 'Reminder';
@@ -115,12 +131,6 @@ export function nextReminderDueMs(driver: SqlDriver): number | null {
   return next;
 }
 
-/**
- * What happens to a firing that is due now. Past its expiry it is missed. It was "armed late"
- * when the write that produced this due time (the reminder's own last change, a change to its
- * task such as reopening it, or a change to the task whose date anchors it) came after the time
- * itself; then the reminder's past_due policy decides. Otherwise it notifies.
- */
 export function firingOutcome(pending: Pending, now: number): FiringOutcome {
   const { reminder, resolution, task, source } = pending;
   const due = Date.parse(resolution.dueAt);
@@ -136,8 +146,7 @@ export function firingOutcome(pending: Pending, now: number): FiringOutcome {
 
 /**
  * Record every firing that is due at `now` in the inbox, once. Idempotent: a firing is keyed by
- * its reminder and due time, so a repeated alarm or a cron backstop run adds nothing. A `notify`
- * row is queued for Web Push to every enrolled browser (pushDelivery.ts).
+ * its reminder and due time, so a repeated alarm or cron backstop adds nothing.
  */
 export function dispatchDueRemindersSync(driver: SqlDriver, now: Date = new Date()): ReminderDispatchSummary {
   const summary: ReminderDispatchSummary = { notify: 0, inbox_only: 0, skipped: 0, missed: 0 };
@@ -149,13 +158,11 @@ export function dispatchDueRemindersSync(driver: SqlDriver, now: Date = new Date
     for (const pending of due) {
       const outcome = firingOutcome(pending, at);
       const title = pending.reminder.title ?? pending.task?.title ?? 'Reminder';
-      const inserted = driver.first<{ id: number }>(
+      driver.run(
         `INSERT INTO reminder_firings (reminder_id, task_id, title, fire_at, due_at, outcome, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reminder_id, due_at) DO NOTHING RETURNING id`,
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reminder_id, due_at) DO NOTHING`,
         pending.reminder.id, pending.reminder.task_id, title, pending.resolution.fireAt, pending.resolution.dueAt, outcome, created,
       );
-      // Each enrolled browser gets the push; the alarm sends it right after this transaction.
-      if (inserted !== null && outcome === 'notify') enqueuePushDeliveriesSync(driver, inserted.id, pending.resolution.expiresAt, created);
       summary[outcome] += 1;
     }
   });

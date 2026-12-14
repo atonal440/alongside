@@ -4,10 +4,6 @@ import { parseWorkspaceSnapshot } from '@shared/wire/sync';
 import { applyWorkspaceMigrations } from '../../src/workspace/migrations';
 import { WorkspaceEngine } from '../../src/workspace/WorkspaceEngine';
 import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
-import { sqliteD1 } from '../helpers/sqliteD1';
-import { DB } from '../../src/db';
-import { callReadTool } from '../../src/reads';
-import { parseCommandEnvelope } from '@shared/wire/commands';
 
 type Json = Record<string, any>;
 
@@ -47,7 +43,7 @@ describe('reminders on the Durable Object workspace', () => {
     expect(delta.changes.some((change: Json) => change.entity.entity === 'reminder')).toBe(true);
 
     const history = await engine.callMcpTool('get_history', {}) as Json;
-    expect(history.entries).toContainEqual(expect.objectContaining({ source: 'action_log', tool_name: 'reminder.create', title: 'Call the bank' }));
+    expect(history.entries).toContainEqual(expect.objectContaining({ source: 'command', actor: 'llm' }));
   });
 
   it('refuses a reminder without a task, or on a missing task', async () => {
@@ -98,7 +94,7 @@ describe('reminders on the Durable Object workspace', () => {
     expect((await engine.callMcpTool('find', { entity: 'reminder', filter: { task_id: null } }) as Json).items).toEqual([]);
 
     const history = await engine.callMcpTool('get_history', {}) as Json;
-    expect(history.entries).toContainEqual(expect.objectContaining({ tool_name: 'reminder.create', task_id: 't_taxes01', title: 'Taxes' }));
+    expect(history.entries).toContainEqual(expect.objectContaining({ source: 'command', actor: 'llm' }));
   });
 
   it('snoozes, acknowledges, re-arms on a new time, and ends at cancel', async () => {
@@ -184,19 +180,6 @@ describe('reminders on the Durable Object workspace', () => {
     const described = await engine.callMcpTool('describe_commands', { family: 'reminder' }) as Json;
     expect(described.commands.map((variant: Json) => variant.properties.kind.const)).toEqual([
       'reminder.create', 'reminder.content.set', 'reminder.trigger.set', 'reminder.status.set', 'reminder.snooze', 'reminder.acknowledge']);
-  });
-
-  it('is refused on the D1 backend, which has no reminders', async () => {
-    const { sql, d1 } = sqliteD1();
-    try {
-      const db = new DB(d1);
-      const envelope = parseCommandEnvelope({ contractVersion: 2, commandId: 'c_d1remind', actor: 'llm', commands: [{ kind: 'reminder.create', id: 'r_d1remind',
-        expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'A', notes: null, taskId: HOST, trigger: at(future), pastDue: 'send_now' } }] });
-      if (!envelope.ok) throw new Error('bad envelope');
-      await expect(db.applyChanges(envelope.value)).rejects.toMatchObject({ status: 400, detail: { code: 'unsupported' } });
-      await expect(db.previewChanges(envelope.value)).rejects.toMatchObject({ detail: { code: 'unsupported' } });
-      expect((await callReadTool('find', { entity: 'reminder' }, db) as Json).items).toEqual([]);
-    } finally { sql.close(); }
   });
 });
 

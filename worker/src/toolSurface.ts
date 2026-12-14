@@ -1,6 +1,5 @@
 /**
  * Which MCP tools exist on which endpoint, and the permission annotations hosts see.
- * See docs/plans/mcp-surface.md.
  */
 
 export interface ToolAnnotations {
@@ -12,13 +11,6 @@ export interface ToolAnnotations {
 }
 
 const READ: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
-/**
- * Conversational write that can be undone by another call: it adds or edits, never erases. The MCP
- * spec reads `destructiveHint: false` as additive-only, but marking every edit or unlink destructive
- * would make hosts confirm routine changes. Each change is revisioned and readable through history,
- * and a link removal can be added back, so "destructive" is reserved for deletes, bulk applies and
- * restore. Revisit when `undo_changes` ships.
- */
 const WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const DESTRUCTIVE: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
@@ -31,12 +23,10 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   get_capabilities: READ,
   resolve_time: READ,
   // Admin reads (served on /mcp/admin only)
-  preview_legacy_dates: READ,
   get_workspace_snapshot: READ,
   export_planning_settings: READ,
   export_workspace: READ,
-  // Display and reads
-  show_tasks: READ,
+  // Reads
   find: READ,
   get_context: READ,
   get_history: READ,
@@ -60,7 +50,6 @@ export const ADMIN_TOOL_NAMES = [
   'restore_workspace',
   'get_workspace_snapshot',
   'export_planning_settings',
-  'preview_legacy_dates',
 ] as const;
 
 type Named = { name: string; description: string };

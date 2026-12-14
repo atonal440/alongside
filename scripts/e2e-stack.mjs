@@ -1,6 +1,6 @@
 // Start a local worker + PWA, run the browser e2e against them, then tear both down.
-// Used by CI and `npm run e2e:stack`. Expects `npm --prefix worker run db:init` to have been run and
-// worker/.dev.vars to exist (copy worker/.dev.vars.example). Extra args are not forwarded.
+// Used by CI and `npm run e2e:stack`. Expects worker/.dev.vars to exist (copy worker/.dev.vars.example).
+// Extra args are not forwarded.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -56,15 +56,8 @@ async function ready(url, label, ms = 90_000) {
   throw new Error(`${label} did not become ready at ${url} within ${ms / 1000}s (see ${logDir}/e2e-*.log)`);
 }
 
-const workerArgs = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', '8787'];
-let persistDir = null;
-if (process.env.STORAGE_BACKEND) {
-  workerArgs.push('--var', `STORAGE_BACKEND:${process.env.STORAGE_BACKEND}`);
-  if (process.env.STORAGE_BACKEND === 'do') {
-    persistDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alongside-e2e-do-'));
-    workerArgs.push('--persist-to', persistDir);
-  }
-}
+const persistDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alongside-e2e-do-'));
+const workerArgs = ['wrangler', 'dev', '--local', '--ip', '127.0.0.1', '--port', '8787', '--persist-to', persistDir];
 const worker = start('worker', path.join(root, 'worker'), workerArgs);
 const pwa = start('pwa', path.join(root, 'pwa'), ['vite', '--host', '127.0.0.1', '--port', '5173', '--strictPort']);
 let code = 1;

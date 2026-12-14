@@ -1,4 +1,5 @@
-// Generated from the design exploration; the Android copy is ui/theme/Palettes.kt (a test keeps them in step).
+// GENERATED FILE — do not edit by hand.
+// Edit shared/palettes.json and run `npm run themes:generate`.
 // Colors are #RRGGBB, except scrim which is #RRGGBBAA.
 export const THEME_KEYS = ["ink","ground","surface","card","muted","line","soft","surfaceHigh","nav","navPill","onNav","onNavMuted","lavender","focusBg","focusAccent","accent","onAccent","accentC","onAccentC","good","goodC","onGoodC","urgBg","urgFg","planBg","planFg","segOff","divider","chipOnBg","chipOnFg","noteAccent","noteRule","scrim","danger"] as const;
 export type ThemeKey = typeof THEME_KEYS[number];

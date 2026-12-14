@@ -6,23 +6,18 @@
   "scripts": {
     "dev": "wrangler dev --local",
     "deploy": "wrangler deploy",
-    "db:init": "wrangler d1 execute alongside-db --local --file=schema.sql && node scripts/seed-migrations.mjs --local",
-    "db:seed-migrations:remote": "node scripts/seed-migrations.mjs --remote",
-    "db:generate": "drizzle-kit generate",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
     "test": "vitest run",
     "test:workers": "vitest run --config vitest.workers.config.mts",
     "build:dry": "wrangler deploy --dry-run",
-    "oauth:client": "node scripts/oauth-client.mjs",
-    "push:keys": "node scripts/push-keys.mjs"
+    "oauth:client": "node scripts/oauth-client.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@pushforge/builder": "^2.0.5",
-    "drizzle-orm": "^0.43.1",
     "nanoid": "^3.3.11",
     "rrule": "2.8.1",
     "valibot": "^1.4.0"
@@ -32,7 +27,6 @@
     "@cloudflare/workers-types": "^4.20260317.1",
     "@typescript-eslint/eslint-plugin": "^8.58.0",
     "@typescript-eslint/parser": "^8.58.0",
-    "drizzle-kit": "^0.31.1",
     "eslint": "^10.2.0",
     "fast-check": "^4.8.0",
     "typescript": "^6.0.2",

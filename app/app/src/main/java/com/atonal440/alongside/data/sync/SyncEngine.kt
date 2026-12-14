@@ -174,26 +174,9 @@ class SyncEngine(
             val chosen = state.retained.filter { it.id in ids }.sortedBy { it.id }
             if (chosen.isEmpty()) return@withContext
             val at = now().toWire()
-            // A completion that gains a successor on retry also has to be undone by an undo queued behind it,
-            // which was made when there was nothing to delete: delete the new successor, then reopen.
-            val successors = HashMap<String, String>()
-            val intents = ArrayList<Intent>()
-            for (r in chosen) {
-                val before = r.op.intent
-                val intent = rebased(before)
-                if (before is Intent.Complete && before.successorId == null && intent is Intent.Complete && intent.successorId != null) {
-                    successors[intent.taskId] = intent.successorId
-                }
-                val spawned = successors[intent.taskId]
-                if (intent is Intent.Reopen && intent.spawnedId == null && spawned != null) {
-                    intents += Intent.Delete(spawned)
-                    intents += intent.copy(spawnedId = spawned)
-                } else {
-                    intents += intent
-                }
-            }
             var next = state
-            for (intent in intents) {
+            for (r in chosen) {
+                val intent = r.op.intent
                 val base = if (intent.creates) null else predictBase(canonical, next.landed + next.queue, intent.writes[0])
                 next = next.copy(nextId = next.nextId + 1, queue = next.queue + QueuedOp(next.nextId, mintId("c"), intent, base, at))
             }
@@ -201,17 +184,6 @@ class SyncEngine(
             persistState()
             publish()
         }
-    }
-
-    /**
-     * A completion queued while the task did not repeat has no successor id; if the task repeats now
-     * (another device changed it, which is what made the first attempt a conflict) the worker
-     * refuses a completion without one, so the rebased command names a successor.
-     */
-    private fun rebased(intent: Intent): Intent {
-        if (intent !is Intent.Complete || intent.successorId != null) return intent
-        val repeats = canonical?.let { runCatching { it.view }.getOrNull() }?.tasks?.firstOrNull { it.id == intent.taskId }?.recurrence != null
-        return if (repeats) intent.copy(successorId = mintId("t")) else intent
     }
 
     /** Forget refused commands; the screen already shows the server's version. */
@@ -296,11 +268,10 @@ class SyncEngine(
     }
 
     /**
-     * Send one command. The envelope is built once, from the server's current row and aggregate
-     * revision, and saved on the op before the first send; every retry (a lost response, a
-     * transient failure) resends exactly that payload under the same command id, so the server
-     * replays the original result instead of applying it twice. Only a structural-guard conflict,
-     * which proves nothing was applied, discards it and builds again, once.
+     * Send one command. The envelope is built once and saved on the op before the first send;
+     * every retry resends that exact payload under the same command id, so the server replays the
+     * original result instead of applying it twice. Only a structural-guard conflict, which proves
+     * nothing was applied, discards it and builds again, once.
      */
     private suspend fun send(api: SyncApi, initial: QueuedOp, gen: Int): Sent {
         var op = initial
@@ -309,7 +280,7 @@ class SyncEngine(
                 // A previously sent envelope is only trusted if it is still this command's.
                 var envelope = if (attempt == 0) op.sent?.takeIf { it.str("commandId") == op.commandId } else null
                 if (envelope == null) {
-                    envelope = buildFresh(api, op)
+                    envelope = buildFresh(api, op, allowLocalCache = attempt == 0)
                     op = op.copy(sent = envelope)
                     update(gen, republish = false) { s -> s.replace(op) }
                 }
@@ -335,16 +306,51 @@ class SyncEngine(
         }
     }
 
-    private suspend fun buildFresh(api: SyncApi, op: QueuedOp): JsonObject {
+    /**
+     * Non-structural commands do not send a structuralRevision guard; when the local canonical
+     * cache already holds the entity at `op.base`, build the envelope directly and skip the extra
+     * `POST /api/v2/entity` round-trip.
+     */
+    private fun localBuildContext(op: QueuedOp): BuildContext? {
+        val intent = op.intent
+        if (intent.isStructural) return null
+        val base = op.base ?: return null
+        val ws = synchronized(lock) { canonical } ?: return null
+        val key = identity(intent.entity, intent.taskId)
+        val image = ws.images[key] ?: return null
+        if (image.revision != base || image.row == null) return null
+        return try {
+            when (intent.entity) {
+                "duty" -> {
+                    val duty = AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), image.row)
+                    val projectRevision = duty.project_id?.let { pid -> ws.images[identity("project", pid)]?.revision ?: return null }
+                    BuildContext(null, structuralRevision = 0L, projectRevision = projectRevision, duty = duty)
+                }
+                else -> {
+                    val task = AlongsideApi.json.decodeFromJsonElement(Task.serializer(), image.row)
+                    BuildContext(task, structuralRevision = 0L, projectRevision = null)
+                }
+            }
+        } catch (_: SerializationException) {
+            null
+        }
+    }
+
+    private suspend fun buildFresh(api: SyncApi, op: QueuedOp, allowLocalCache: Boolean): JsonObject {
+        if (allowLocalCache) {
+            localBuildContext(op)?.let { return buildEnvelope(op, it) }
+        }
         val intent = op.intent
         val target = EntityRead.parse(api.entity(intent.entity, intent.taskId))
-        // A series names its project too: the worker checks the revision the sender saw.
         val projectId = when (intent) {
+            is Intent.Create -> intent.projectId
             is Intent.SetProject -> intent.projectId
             is Intent.CreateDuty -> intent.projectId
             is Intent.SetDutyContent -> target.duty?.project_id
             else -> null
         }
+        // Ask the server, not the local cache: a project edited on another device since the last pull
+        // would otherwise fail this command's project guard with a revision conflict.
         val projectRevision = projectId?.let { EntityRead.parse(api.entity("project", it)).revision }
         return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty))
     }

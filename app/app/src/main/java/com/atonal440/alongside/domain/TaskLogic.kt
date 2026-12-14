@@ -1,5 +1,6 @@
 package com.atonal440.alongside.domain
 
+import androidx.compose.runtime.Immutable
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
 import java.time.Instant
@@ -25,6 +26,7 @@ enum class Order(val label: String) { Soonest("Soonest"), Newest("Newest"), AtoZ
 /** Project filter key for tasks with no project. */
 const val INBOX = "inbox"
 
+@Immutable
 data class Filters(
     val show: Set<Show> = setOf(Show.Ready),
     val whens: Set<When> = emptySet(),
@@ -43,12 +45,13 @@ data class Filters(
 }
 
 /** Everything the list and widgets need to know about one task, worked out once per frame. */
+@Immutable
 class TaskFacts(
     val task: Task,
     ws: Workspace,
     now: Instant,
     zone: ZoneId = Clock.zone,
-    today: LocalDate = LocalDate.now(zone),
+    val today: LocalDate = now.atZone(zone).toLocalDate(),
     directlyBlockedIds: Set<String>? = null,
 ) {
     val subtasks = ws.children(task.id)
@@ -65,6 +68,7 @@ class TaskFacts(
     val deadlineInherited: Boolean
     val opensInherited: Boolean
     val isBlocked: Boolean
+    val hasDoneAncestor: Boolean
 
     init {
         if (task.parent_id == null) {
@@ -74,6 +78,7 @@ class TaskFacts(
             opensAt = opensPoint?.openingBoundary()
             deadlineInherited = false
             opensInherited = false
+            hasDoneAncestor = false
             isBlocked = if (directlyBlockedIds != null) {
                 task.id in directlyBlockedIds
             } else {
@@ -103,6 +108,7 @@ class TaskFacts(
                 (ownDeadlinePoint == null || (deadline != null && ownDeadlinePoint.deadlineBoundary() != deadline))
             opensInherited = opensPoint != null &&
                 (ownOpensPoint == null || (opensAt != null && ownOpensPoint.openingBoundary() != opensAt))
+            hasDoneAncestor = chain.drop(1).any { it.isDone }
             // An unfinished prerequisite of the task or any ancestor blocks it, as in shared/readiness.ts.
             isBlocked = chain.any { member ->
                 if (directlyBlockedIds != null) {
@@ -122,23 +128,24 @@ class TaskFacts(
     val isSomeday = !isDone && task.defer_kind == "someday"
     val isNapping = !isDone && task.defer_kind == "until" && deferUntil != null && deferUntil > now
     val isDeferred = isSomeday || isNapping
-    val isFocused = !isDone && !isDeferred && parseInstant(task.focused_until)?.let { it > now } == true
+    val isFocused = !isDone && !isDeferred && !hasDoneAncestor && parseInstant(task.focused_until)?.let { it > now } == true
     val notYetOpen = opensAt != null && opensAt > now
     val isWaiting = !isDone && !isDeferred && (isBlocked || notYetOpen)
-    val isReady = !isDone && !isDeferred && !isWaiting
+    val isReady = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
     val isRepeating = task.recurrence != null || task.duty_id != null
 
     /** The sooner of the hard deadline and the softer target; what "Soonest" sorts on. */
     val soonest: Instant? = listOfNotNull(target, deadline).minOrNull()
 
-    val targetDay: LocalDate? = target?.atZone(zone)?.toLocalDate()
+    val targetDay: LocalDate? = target?.let { dueDayOf(it, targetAllDay, zone) }
     val isOverdue = !isDone && (
         (deadline != null && deadline < now) ||
             (target != null && targetDay!! < today) ||
             (target != null && !targetAllDay && target < now)
         )
-    val isDueSoon = !isDone && !isDeferred && soonest != null &&
-        ChronoUnit.DAYS.between(today, soonest.atZone(zone).toLocalDate()) <= 3
+    private val soonestDay: LocalDate? = listOfNotNull(targetDay, deadlinePoint?.displayDate()).minOrNull()
+    val isDueSoon = !isDone && !isDeferred && soonestDay != null &&
+        ChronoUnit.DAYS.between(today, soonestDay) <= 3
 
     fun shows(show: Show) = when (show) {
         Show.Ready -> isReady
@@ -166,19 +173,19 @@ class TaskFacts(
 }
 
 /** A dated label on a task row. [urgent] ones get the peach tag; the rest are plain text. */
+@Immutable
 data class DateLabel(val text: String, val urgent: Boolean)
 
-fun TaskFacts.dateLabel(short: Boolean = false): DateLabel? {
-    val today = Clock.today()
+fun TaskFacts.dateLabel(short: Boolean = false, today: LocalDate = this.today): DateLabel? {
     deadlinePoint?.let { point ->
         val day = point.displayDate()
         val days = ChronoUnit.DAYS.between(today, day)
         if (days <= 7 || target == null) {
             val dayText = when {
-                days < 0 -> "passed ${friendlyDay(day)}"
+                days < 0 -> "passed ${friendlyDay(day, today = today)}"
                 point is TemporalPoint.At && days == 0L -> "today ${friendlyTime(point.at, point.zone)}"
                 days == 0L -> "today"
-                else -> friendlyDay(day, withDayNumber = true)
+                else -> friendlyDay(day, withDayNumber = true, today = today)
             }
             return DateLabel(if (short) dayText.replaceFirstChar { it.uppercase() } else "Deadline $dayText", urgent = days <= 3)
         }
@@ -187,12 +194,12 @@ fun TaskFacts.dateLabel(short: Boolean = false): DateLabel? {
     val day = targetDay!!
     val days = ChronoUnit.DAYS.between(today, day)
     return when {
-        days < 0 -> DateLabel(if (short) friendlyDay(day) else "Overdue · ${friendlyDay(day, withDayNumber = true)}", urgent = true)
+        days < 0 -> DateLabel(if (short) friendlyDay(day, today = today) else "Overdue · ${friendlyDay(day, withDayNumber = true, today = today)}", urgent = true)
         days == 0L -> DateLabel(
             if (targetAllDay) "Today" else if (short) friendlyTime(target) else "Today ${friendlyTime(target)}",
             urgent = true,
         )
-        else -> DateLabel(if (short) friendlyDay(day) else "Aim for ${friendlyDay(day, withDayNumber = days > 6)}", urgent = false)
+        else -> DateLabel(if (short) friendlyDay(day, today = today) else "Aim for ${friendlyDay(day, withDayNumber = days > 6, today = today)}", urgent = false)
     }
 }
 
@@ -233,6 +240,7 @@ fun projectColor(projectId: String?): Long {
     return PROJECT_COLORS[(hash % PROJECT_COLORS.size).toInt()]
 }
 
+@Immutable
 data class Counts(
     val ready: Int, val focus: Int, val dueSoon: Int, val waiting: Int,
     val napping: Int, val someday: Int, val done: Int, val overdue: Int, val pending: Int,
@@ -244,9 +252,9 @@ data class Counts(
 }
 
 /** Precomputed facts for every top-level task; subtasks live inside their parent's detail. */
-class Board(val ws: Workspace, val now: Instant = Clock.now()) {
-    private val zone: ZoneId = Clock.zone
-    private val today: LocalDate = LocalDate.now(zone)
+@Immutable
+class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone: ZoneId = Clock.zone) {
+    private val today: LocalDate = now.atZone(zone).toLocalDate()
     private val directlyBlockedIds: Set<String> = buildSet {
         for (link in ws.links) {
             if (link.link_type == "blocks" && ws.task(link.from_task_id)?.isDone == false) {

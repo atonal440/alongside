@@ -14,6 +14,15 @@ import type { PendingOp } from '../../src/api/pendingOps';
 
 beforeEach(async () => { closeDb(); await resetIdb(); });
 
+const cmd = (intent: PendingOp['intent']): PendingOp => ({
+  op: 'command',
+  commandId: 'c_old001',
+  intent,
+  base: 1,
+  created_at: '2026-10-02T09:00:00.000Z',
+  attempts: 0,
+});
+
 describe('RetainedOps', () => {
   test('renders nothing when there is nothing retained', async () => {
     const { container } = renderWithState(<RetainedOps />);
@@ -22,7 +31,7 @@ describe('RetainedOps', () => {
   });
 
   test('lists refused changes and discards on request', async () => {
-    await idbRetainOp({ op: 'task.complete', taskId: 't_abc001', created_at: '2026-10-02T09:00:00.000Z', attempts: 0 } as PendingOp, { kind: 'rejected', status: 409, message: 'stale' });
+    await idbRetainOp(cmd({ kind: 'task.complete', id: 't_abc001', successorId: null }), { kind: 'rejected', status: 409, message: 'stale' });
     renderWithState(<RetainedOps />);
     expect(await screen.findByText('Needs attention (1)')).toBeTruthy();
     expect(screen.getByText('stale')).toBeTruthy();
@@ -31,13 +40,11 @@ describe('RetainedOps', () => {
     await waitFor(() => expect(screen.queryByText('Needs attention (1)')).toBeNull());
   });
 
-  test('review lets the user keep only chosen fields of a refused edit', async () => {
-    await idbRetainOp({ op: 'task.update', taskId: 't_abc001', body: { title: 'Mine', notes: 'n' }, created_at: '2026-10-02T09:00:00.000Z', attempts: 0 } as PendingOp, { kind: 'rejected', status: 409, message: 'stale' });
+  test('retries a refused command when its target task still exists', async () => {
+    await idbRetainOp(cmd({ kind: 'task.content', id: 't_abc001', title: 'Mine', notes: 'n' }), { kind: 'conflict', status: 409, message: 'stale', currentRevision: 2 });
     renderWithState(<RetainedOps />, { tasks: [makeTask({ id: 't_abc001', title: 'Theirs' })] });
-    await userEvent.click(await screen.findByText('Review'));
-    await userEvent.click(screen.getByLabelText(/notes:/));
-    await userEvent.click(screen.getByText('Retry selected'));
-    await waitFor(async () => expect(await idbGetPendingOps()).toMatchObject([{ op: 'task.update', body: { title: 'Mine' } }]));
+    await userEvent.click(await screen.findByText('Retry'));
+    await waitFor(async () => expect(await idbGetPendingOps()).toMatchObject([{ op: 'command', intent: { kind: 'task.content', title: 'Mine', notes: 'n' } }]));
     expect(await idbGetRetainedOps()).toEqual([]);
   });
 });

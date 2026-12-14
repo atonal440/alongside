@@ -35,6 +35,7 @@ class FakeServer : SyncApi {
     var failAfterApply: ApiException? = null
     var deltaRequests = 0
     var snapshotRequests = 0
+    var entityRequests = 0
     /** The graph moves right after the next entity read, so the envelope built from it is stale. */
     var bumpStructuralAfterRead = false
 
@@ -49,9 +50,9 @@ class FakeServer : SyncApi {
         put("duty_id", JsonNull); put("parent_id", JsonNull); put("position", JsonNull)
     }
 
-    private fun record(id: String, row: JsonObject?, entity: String = "task") {
+    private fun record(id: String, row: JsonObject?, entity: String = "task", bumpRevision: Boolean = true) {
         val e = entries.getOrPut("$entity:$id") { Entry(0, null) }
-        e.revision += 1
+        if (bumpRevision) e.revision += 1
         e.row = row
         seq += 1
         log += seq to image(entity, id, e)
@@ -128,6 +129,7 @@ class FakeServer : SyncApi {
 
     override suspend fun entity(entity: String, id: String): JsonObject {
         gate()
+        entityRequests++
         val e = entries["$entity:$id"]
         val seen = structural
         if (bumpStructuralAfterRead) { bumpStructuralAfterRead = false; structural += 1 }
@@ -142,111 +144,125 @@ class FakeServer : SyncApi {
         gate()
         val commandId = envelope["commandId"]!!.jsonPrimitive.content
         receipts[commandId]?.let { if (it == envelope) return else throw ApiException(409, "payload differs", "command_id_reused") }
-        val cmd = envelope["commands"]!!.jsonArray.single().jsonObject
-        val kind = cmd["kind"]!!.jsonPrimitive.content
-        if (cmd["expectedStructuralRevision"]?.jsonPrimitive?.longOrNull?.let { it != structural } == true) {
-            throw ApiException(409, "graph moved", "structural_conflict")
+        val commands = envelope["commands"]!!.jsonArray.map { it.jsonObject }
+        if (commands.size > 1) {
+            val envStructural = envelope["expectedStructuralRevision"]?.jsonPrimitive?.longOrNull
+            if (envStructural != structural) throw ApiException(409, "graph moved", "structural_conflict")
         }
-        val expected = cmd["expectedRevision"]?.jsonPrimitive?.longOrNull
-        if (kind == "link.add" || kind == "link.remove") {
-            val from = cmd["from"]!!.jsonPrimitive.content
-            val to = cmd["to"]!!.jsonPrimitive.content
-            val linkType = cmd["linkType"]!!.jsonPrimitive.content
-            if (from == to) throw ApiException(400, "A task cannot link to itself.", "invalid_input")
-            if (linkType == "related" && from >= to) {
-                throw ApiException(400, "Related additions require ascending endpoint IDs.", "invalid_input")
+        val touchedInBatch = HashSet<String>()
+        for (cmd in commands) {
+            val kind = cmd["kind"]!!.jsonPrimitive.content
+            if (cmd["expectedStructuralRevision"]?.jsonPrimitive?.longOrNull?.let { it != structural } == true) {
+                throw ApiException(409, "graph moved", "structural_conflict")
             }
-            val key = com.atonal440.alongside.data.sync.linkKey(from, to, linkType)
-            val existing = entries["link:$key"]
-            if (kind == "link.add") {
-                if (expected != existing?.revision) throw ApiException(409, "changed", "revision_conflict", existing?.revision)
-                if (entries["task:$from"]?.row == null || entries["task:$to"]?.row == null) {
-                    throw ApiException(404, "Linked task missing.", "not_found")
+            val expected = cmd["expectedRevision"]?.jsonPrimitive?.longOrNull
+            if (kind == "link.add" || kind == "link.remove") {
+                val from = cmd["from"]!!.jsonPrimitive.content
+                val to = cmd["to"]!!.jsonPrimitive.content
+                val linkType = cmd["linkType"]!!.jsonPrimitive.content
+                if (from == to) throw ApiException(400, "A task cannot link to itself.", "invalid_input")
+                if (linkType == "related" && from >= to) {
+                    throw ApiException(400, "Related additions require ascending endpoint IDs.", "invalid_input")
                 }
-                record(key, buildJsonObject { put("from_task_id", from); put("to_task_id", to); put("link_type", linkType) }, "link")
-            } else {
-                if (existing?.row == null) throw ApiException(404, "That link does not exist.", "not_found")
-                if (expected != existing.revision) throw ApiException(409, "changed", "revision_conflict", existing.revision)
-                record(key, null, "link")
-            }
-        } else {
-            val id = cmd["id"]!!.jsonPrimitive.content
-            val e = entries["task:$id"]
-            if (kind.startsWith("duty.")) {
-                val d = entries["duty:$id"]
-                if (kind == "duty.create") {
-                    if (d != null) throw ApiException(409, "exists", "revision_conflict", d.revision)
-                    val v = cmd["values"]!!.jsonObject
-                    val schedule = v["schedule"]!!.jsonObject
-                    record(id, JsonObject(dutyRow(id, v["title"]!!.jsonPrimitive.content, schedule["rrule"]!!.jsonPrimitive.content) + mapOf(
-                        "dtstart" to schedule["dtstart"]!!, "timezone" to schedule["timezone"]!!, "catch_up" to v["catchUp"]!!,
-                        "task_type" to v["taskType"]!!, "notes" to v["notes"]!!,
-                    )), "duty")
+                val key = com.atonal440.alongside.data.sync.linkKey(from, to, linkType)
+                val existing = entries["link:$key"]
+                if (kind == "link.add") {
+                    if (expected != existing?.revision) throw ApiException(409, "changed", "revision_conflict", existing?.revision)
+                    if (entries["task:$from"]?.row == null || entries["task:$to"]?.row == null) {
+                        throw ApiException(404, "Linked task missing.", "not_found")
+                    }
+                    record(key, buildJsonObject { put("from_task_id", from); put("to_task_id", to); put("link_type", linkType) }, "link")
                 } else {
-                    val row = d?.row ?: throw ApiException(404, "That duty doesn't exist.", "not_found")
-                    if (expected != d.revision) throw ApiException(409, "changed", "revision_conflict", d.revision)
-                    if (kind == "duty.content.set") {
+                    if (existing?.row == null) throw ApiException(404, "That link does not exist.", "not_found")
+                    if (expected != existing.revision) throw ApiException(409, "changed", "revision_conflict", existing.revision)
+                    record(key, null, "link")
+                }
+            } else {
+                val id = cmd["id"]!!.jsonPrimitive.content
+                val e = entries["task:$id"]
+                if (kind.startsWith("duty.")) {
+                    val d = entries["duty:$id"]
+                    if (kind == "duty.create") {
+                        if (d != null) throw ApiException(409, "exists", "revision_conflict", d.revision)
                         val v = cmd["values"]!!.jsonObject
-                        record(id, JsonObject(row + mapOf(
-                            "title" to v["title"]!!, "notes" to v["notes"]!!, "kickoff_note" to v["kickoffNote"]!!,
-                            "task_type" to v["taskType"]!!, "catch_up" to v["catchUp"]!!,
+                        val schedule = v["schedule"]!!.jsonObject
+                        record(id, JsonObject(dutyRow(id, v["title"]!!.jsonPrimitive.content, schedule["rrule"]!!.jsonPrimitive.content) + mapOf(
+                            "dtstart" to schedule["dtstart"]!!, "timezone" to schedule["timezone"]!!, "catch_up" to v["catchUp"]!!,
+                            "task_type" to v["taskType"]!!, "notes" to v["notes"]!!,
                         )), "duty")
                     } else {
-                        val status = cmd["status"]!!.jsonPrimitive.content
-                        if (row["status"]!!.jsonPrimitive.content == "ended" || row["status"]!!.jsonPrimitive.content == status) {
-                            throw ApiException(409, "invalid transition", "invalid_transition")
+                        val row = d?.row ?: throw ApiException(404, "That duty doesn't exist.", "not_found")
+                        if (expected != d.revision) throw ApiException(409, "changed", "revision_conflict", d.revision)
+                        if (kind == "duty.content.set") {
+                            val v = cmd["values"]!!.jsonObject
+                            record(id, JsonObject(row + mapOf(
+                                "title" to v["title"]!!, "notes" to v["notes"]!!, "kickoff_note" to v["kickoffNote"]!!,
+                                "task_type" to v["taskType"]!!, "catch_up" to v["catchUp"]!!,
+                            )), "duty")
+                        } else {
+                            val status = cmd["status"]!!.jsonPrimitive.content
+                            if (row["status"]!!.jsonPrimitive.content == "ended" || row["status"]!!.jsonPrimitive.content == status) {
+                                throw ApiException(409, "invalid transition", "invalid_transition")
+                            }
+                            record(id, JsonObject(row + mapOf("status" to JsonPrimitive(status),
+                                "next_occurrence_at" to if (status == "ended") JsonNull else row["next_occurrence_at"]!!)), "duty")
                         }
-                        record(id, JsonObject(row + mapOf("status" to JsonPrimitive(status),
-                            "next_occurrence_at" to if (status == "ended") JsonNull else row["next_occurrence_at"]!!)), "duty")
                     }
-                }
-            } else if (kind == "task.create") {
-                if (e != null) throw ApiException(409, "exists", "revision_conflict", e.revision)
-                record(id, taskRow(id, cmd["values"]!!.jsonObject["title"]!!.jsonPrimitive.content))
-            } else {
-                val row = e?.row ?: throw ApiException(404, "That task doesn't exist.", "not_found")
-                if (expected != e.revision) throw ApiException(409, "changed", "revision_conflict", e.revision)
-                fun with(vararg kv: Pair<String, JsonElement>) = JsonObject(row + kv)
-                when (kind) {
-                    "task.complete" -> {
-                        record(id, with("status" to JsonPrimitive("done"), "focused_until" to JsonNull))
-                        val successor = cmd["successor"]?.takeIf { it !is JsonNull }?.jsonObject?.get("id")?.jsonPrimitive?.content
-                        if (successor != null) record(successor, taskRow(successor, recurrence = "FREQ=DAILY"))
+                } else if (kind == "task.create") {
+                    if (e != null) throw ApiException(409, "exists", "revision_conflict", e.revision)
+                    val v = cmd["values"]!!.jsonObject
+                    val proj = v["project"]?.takeIf { it !is JsonNull }?.jsonObject?.get("id") ?: JsonNull
+                    record(id, JsonObject(taskRow(id, v["title"]!!.jsonPrimitive.content) + mapOf(
+                        "notes" to v["notes"]!!,
+                        "kickoff_note" to v["kickoffNote"]!!,
+                        "task_type" to v["taskType"]!!,
+                        "project_id" to proj,
+                    )))
+                    touchedInBatch += "task:$id"
+                } else {
+                    val row = e?.row ?: throw ApiException(404, "That task doesn't exist.", "not_found")
+                    if (expected != e.revision) throw ApiException(409, "changed", "revision_conflict", e.revision)
+                    val bump = touchedInBatch.add("task:$id")
+                    fun with(vararg kv: Pair<String, JsonElement>) = JsonObject(row + kv)
+                    when (kind) {
+                        "task.complete" -> record(id, with("status" to JsonPrimitive("done"), "focused_until" to JsonNull), bumpRevision = bump)
+                        "task.reopen" -> record(id, with("status" to JsonPrimitive("pending")), bumpRevision = bump)
+                        "task.content.set" -> {
+                            val v = cmd["values"]!!.jsonObject
+                            record(
+                                id,
+                                with(
+                                    "title" to v["title"]!!,
+                                    "notes" to v["notes"]!!,
+                                    "kickoff_note" to v["kickoffNote"]!!,
+                                    "session_log" to v["sessionLog"]!!,
+                                ),
+                                bumpRevision = bump,
+                            )
+                        }
+                        "task.type.set" -> record(id, with("task_type" to cmd["taskType"]!!), bumpRevision = bump)
+                        "task.focus.set" -> record(id, with("focused_until" to cmd["focusedUntil"]!!), bumpRevision = bump)
+                        "task.defer.set" -> record(id, with("defer_kind" to cmd["defer"]!!.jsonObject["kind"]!!, "focused_until" to JsonNull), bumpRevision = bump)
+                        "task.project.set" -> record(id, with("project_id" to cmd["project"]!!.let { if (it is JsonNull) it else it.jsonObject["id"]!! }), bumpRevision = bump)
+                        "task.due.set", "task.legacy-schedule.set" -> {
+                            val v = cmd["values"]!!.jsonObject
+                            record(id, with("due_date" to v["dueDate"]!!, "due_all_day" to v["dueAllDay"]!!), bumpRevision = bump)
+                        }
+                        "task.dates.set" -> {
+                            val v = cmd["values"]!!.jsonObject
+                            fun serializePoint(el: JsonElement?) = if (el == null || el is JsonNull) JsonNull else JsonPrimitive(el.toString())
+                            record(
+                                id,
+                                with(
+                                    "available_from" to serializePoint(v["availableFrom"]),
+                                    "deadline" to serializePoint(v["deadline"]),
+                                ),
+                                bumpRevision = bump,
+                            )
+                        }
+                        "task.delete" -> record(id, null, bumpRevision = bump)
+                        else -> error("fake server does not know $kind")
                     }
-                    "task.reopen" -> record(id, with("status" to JsonPrimitive("pending")))
-                    "task.content.set" -> {
-                        val v = cmd["values"]!!.jsonObject
-                        record(
-                            id,
-                            with(
-                                "title" to v["title"]!!,
-                                "notes" to v["notes"]!!,
-                                "kickoff_note" to v["kickoffNote"]!!,
-                                "session_log" to v["sessionLog"]!!,
-                            ),
-                        )
-                    }
-                    "task.type.set" -> record(id, with("task_type" to cmd["taskType"]!!))
-                    "task.focus.set" -> record(id, with("focused_until" to cmd["focusedUntil"]!!))
-                    "task.defer.set" -> record(id, with("defer_kind" to cmd["defer"]!!.jsonObject["kind"]!!, "focused_until" to JsonNull))
-                    "task.project.set" -> record(id, with("project_id" to cmd["project"]!!.let { if (it is JsonNull) it else it.jsonObject["id"]!! }))
-                    "task.due.set", "task.legacy-schedule.set" -> {
-                        val v = cmd["values"]!!.jsonObject
-                        record(id, with("due_date" to v["dueDate"]!!, "due_all_day" to v["dueAllDay"]!!))
-                    }
-                    "task.dates.set" -> {
-                        val v = cmd["values"]!!.jsonObject
-                        fun serializePoint(el: JsonElement?) = if (el == null || el is JsonNull) JsonNull else JsonPrimitive(el.toString())
-                        record(
-                            id,
-                            with(
-                                "available_from" to serializePoint(v["availableFrom"]),
-                                "deadline" to serializePoint(v["deadline"]),
-                            ),
-                        )
-                    }
-                    "task.delete" -> record(id, null)
-                    else -> error("fake server does not know $kind")
                 }
             }
         }

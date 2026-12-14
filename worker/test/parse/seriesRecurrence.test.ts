@@ -124,25 +124,6 @@ describe('Timezone parser', () => {
   });
 });
 
-describe('legacy recurrence regression', () => {
-  it.each([
-    'FREQ=DAILY;COUNT=2',
-    'FREQ=DAILY;UNTIL=20261231T235900Z',
-    'FREQ=DAILY;BYHOUR=9;BYMINUTE=30',
-    'FREQ=MINUTELY;INTERVAL=30',
-  ])('does not broaden parseRrule when the series parser accepts %s', (source) => {
-    expect(parseSeriesRrule(source).ok).toBe(true);
-    expect(parseRrule(source).ok).toBe(false);
-  });
-
-  it('keeps legacy nextOccurrence date-only and strictly after its input', () => {
-    const legacy = expectOk(parseRrule('FREQ=MONTHLY;BYDAY=3FR'));
-    const from = expectOk(parseIsoDate('2026-05-15'));
-
-    expect(nextOccurrence(legacy.parts, from)).toBe('2026-06-19');
-  });
-});
-
 describe('occurrencesBetween boundaries and fixed anchors', () => {
   const daily = series('FREQ=DAILY');
   const dtstart = instant('2026-01-01T09:30:00Z');

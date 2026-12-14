@@ -57,6 +57,8 @@ android {
     buildFeatures {
         compose = true
     }
+    // Shared parity fixtures (quickadd-parse-cases.json, readiness-parity-cases.json).
+    sourceSets.getByName("test").resources.directories.addAll(listOf("../../shared/quickadd", "../../shared"))
     testOptions {
         unitTests {
             // Robolectric needs merged resources and the manifest to render Compose screens.
@@ -96,6 +98,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.mlkit.genai.prompt)
+    implementation(libs.jetbrains.markdown)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
@@ -104,7 +107,6 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)

@@ -1,11 +1,11 @@
-import { type PendingOp, parsePendingOp } from '../api/pendingOps';
-import { getDB } from './db';
+import { type StoredPendingOp, parseStoredPendingOp } from '../api/pendingOps';
+import { getDB, idbTx } from './db';
 
 /**
  * A command the server accepted. `revisions` maps each identity it wrote (`task:t_…`, `link:[…]`) to the
  * revision the server gave it, which is how a reader can tell exactly when canonical has caught up.
  */
-export interface LandedOp { op: PendingOp; revisions: Record<string, number> }
+export interface LandedOp { op: StoredPendingOp; revisions: Record<string, number> }
 
 const parseRevisions = (value: unknown): Record<string, number> | null => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -16,7 +16,7 @@ const parseRevisions = (value: unknown): Record<string, number> | null => {
 
 const parseLanded = (raw: unknown[]): LandedOp[] => raw.flatMap(item => {
   const record = (typeof item === 'object' && item !== null ? item : {}) as { op?: unknown; revisions?: unknown };
-  const parsed = parsePendingOp(record.op);
+  const parsed = parseStoredPendingOp(record.op);
   const revisions = parseRevisions(record.revisions);
   if (!parsed.ok || revisions === null) {
     console.warn('[idb] malformed landed op skipped', item, parsed.ok ? 'bad revisions' : parsed.error);
@@ -25,8 +25,8 @@ const parseLanded = (raw: unknown[]): LandedOp[] => raw.flatMap(item => {
   return [{ op: parsed.value, revisions }];
 });
 
-const parseQueue = (raw: unknown[]): PendingOp[] => raw.flatMap(item => {
-  const parsed = parsePendingOp(item);
+const parseQueue = (raw: unknown[]): StoredPendingOp[] => raw.flatMap(item => {
+  const parsed = parseStoredPendingOp(item);
   if (!parsed.ok) {
     console.warn('[idb] malformed pending op skipped', item, parsed.error);
     return [];
@@ -35,14 +35,12 @@ const parseQueue = (raw: unknown[]): PendingOp[] => raw.flatMap(item => {
 });
 
 /** Move an accepted command from the queue to the ledger in one transaction, so it is never in both or neither. */
-export async function idbLandOp(op: PendingOp, revisions: Record<string, number>): Promise<void> {
-  if (op.id === undefined) throw new Error('Only a stored op can land.');
-  const id = op.id;
+export async function idbLandOp(op: StoredPendingOp, revisions: Record<string, number>): Promise<void> {
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['pending_ops', 'landed_ops'], 'readwrite');
-    tx.objectStore('landed_ops').put({ id, op, revisions });
-    tx.objectStore('pending_ops').delete(id);
+    tx.objectStore('landed_ops').put({ id: op.id, op, revisions });
+    tx.objectStore('pending_ops').delete(op.id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
@@ -50,7 +48,7 @@ export async function idbLandOp(op: PendingOp, revisions: Record<string, number>
 }
 
 /** Both stores in one snapshot, so a command landing meanwhile is seen in exactly one of them. */
-export async function idbReadLedgerAndQueue(): Promise<{ landed: LandedOp[]; queue: PendingOp[] }> {
+export async function idbReadLedgerAndQueue(): Promise<{ landed: LandedOp[]; queue: StoredPendingOp[] }> {
   const db = await getDB();
   const [landed, queue] = await new Promise<[unknown[], unknown[]]>((resolve, reject) => {
     const tx = db.transaction(['landed_ops', 'pending_ops'], 'readonly');
@@ -65,18 +63,14 @@ export async function idbReadLedgerAndQueue(): Promise<{ landed: LandedOp[]; que
 }
 
 export async function idbGetLandedOps(): Promise<LandedOp[]> {
-  return (await idbReadLedgerAndQueue()).landed;
+  return parseLanded(await idbTx<unknown[]>('landed_ops', 'readonly', store => store.getAll()));
 }
 
 /** Forget landed commands by id, or all of them without a list. */
 export async function idbClearLandedOps(ids?: readonly number[]): Promise<void> {
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('landed_ops', 'readwrite');
-    const store = tx.objectStore('landed_ops');
+  if (ids && ids.length === 0) return;
+  await idbTx('landed_ops', 'readwrite', store => {
     if (ids) for (const id of ids) store.delete(id);
     else store.clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
   });
 }

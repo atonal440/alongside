@@ -1,22 +1,19 @@
 # worker/src/index.ts
 
-Entry point for the Cloudflare Worker. Exports the default `fetch`/`scheduled` handler and the `WorkspaceDO` Durable Object class (`./workspace/WorkspaceDO`).
-
-## Exports / handlers
+Top-level Cloudflare Worker entrypoint that authenticates requests, gates browser client protocols, and dispatches routes into the single-user `WorkspaceDO` SQLite Durable Object.
 
 **`Env`** (interface) — Declares the Cloudflare Worker environment bindings and vars:
-- `DB` — D1 database (`alongside-db`) used for OAuth tables long-term and legacy D1 workspace reads/writes when `STORAGE_BACKEND="d1"`.
-- `WORKSPACES` — optional Durable Object namespace bound to `WorkspaceDO`.
-- `STORAGE_BACKEND` — `'d1' | 'do'` toggle validated via `resolveStorageBackend` (defaults to `'d1'` when unset).
-- `MAINTENANCE_READ_ONLY` — when `'true'`, mutating REST (`POST /api/v2/changes`, `POST /api/v2/restore`), UI (`POST /ui/complete/*`), and MCP write tools return `503` with `Retry-After: 5`, while reads skip lazy duty materialization.
+- `WORKSPACES` — Durable Object namespace bound to `WorkspaceDO` (`resolveWorkspaceStub(env)` uses stub name `'default'`).
+- `AI` — optional Workers AI binding (`@cf/google/gemma-4-26b-a4b-it`) for `POST /api/v2/quick-add/interpret`.
+- `QUICK_ADD_DAILY_LIMIT` — UTC daily interpretation limit string (defaults to `'300'`, configured in `wrangler.toml`).
+- `MAINTENANCE_READ_ONLY` — when `'true'`, mutating REST (`POST /api/v2/changes`, `POST /api/v2/restore`, `POST /api/v2/reminders/actions`) and mutating MCP tools return `503` (`maintenance_read_only`) with `Retry-After: 5`, while reads skip lazy duty materialization.
 - `AUTH_TOKEN` — owner's static bearer token (Worker secret).
 - `OAUTH_CLIENTS` — optional JSON list of pre-registered OAuth clients (see [[oauth|worker/src/oauth.ts]]).
 
-**Default export** — Top-level `fetch` and `scheduled` handlers:
+**Default export** — `fetch` and `scheduled` handlers:
 - Responds to `OPTIONS` with CORS headers (`Access-Control-Allow-Origin: *`).
-- Dispatches `/oauth/*` via `handleOAuthRequest`.
-- Serves dev harness pages at `/dev/app` and `/dev/app-html`.
-- Enforces `Authorization: Bearer <token>` on `/api/*` and `/mcp*` (`AUTH_TOKEN` everywhere; OAuth access tokens on `/mcp` and `/mcp/admin` only, returning `401` or `403 insufficient_scope` with `WWW-Authenticate` on failure). Enforces URL HMAC signatures on `/ui/*`.
-- Routes `/api/admin/migrate-d1-to-do` (owner-only, bypassing maintenance read-only and client gates) to `handleMigrateD1ToDo`.
-- Resolves `DoWorkspaceBackend` (`STORAGE_BACKEND="do"`) or `D1WorkspaceBackend` (`STORAGE_BACKEND="d1"`), then dispatches `/api/*` (after client protocol gates), `/mcp*`, `/ui/*`, or returns `200` `{ "name": "alongside", "version": "1.0.0" }` for other paths.
-- `scheduled` runs `handleScheduled(env)` to materialize due duties on the active backend (skipped during `MAINTENANCE_READ_ONLY="true"`) and purge expired OAuth codes/tokens.
+- Dispatches `/oauth/*` via `handleOAuthRequest` backed by `WorkspaceDO`'s `OAuthStore`.
+- Enforces `Authorization: Bearer <token>` on `/api/*` and `/mcp*` (`AUTH_TOKEN` everywhere; OAuth access tokens on `/mcp` (`mcp` scope) and `/mcp/admin` (`mcp:admin` scope), returning `401` or `403 insufficient_scope` with `WWW-Authenticate` on failure). OAuth tokens never open `/api/*`.
+- Routes `/api/*` through `checkClientGate` and `checkSyncReadGate` (`426 upgrade_required` for stale browser clients), then dispatches foundation endpoints (`capabilities`, `resolve-time`), `/api/v2/quick-add/interpret`, `/api/v2/reminders/*` (owner-only `AUTH_TOKEN`), and v2 command/sync/export/restore routes (`handleCommandRequest`).
+- Dispatches `/mcp` (13 daily tools) and `/mcp/admin` (4 backup/restore tools, `AUTH_TOKEN` or `mcp:admin` OAuth scope) via `handleMcpRequest`, or returns `200` `{ "name": "alongside", "version": "1.0.0" }` for other paths.
+- `scheduled` calls `handleScheduled(env)` inside `WorkspaceDO` to materialize due duties, dispatch missed reminders, and run `pruneRetentionSync` (including expired OAuth rows), skipped when `MAINTENANCE_READ_ONLY="true"`.

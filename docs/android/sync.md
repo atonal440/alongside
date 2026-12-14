@@ -29,11 +29,15 @@ Nothing a screen does touches the network. `SyncEngine.sync()` runs one cycle, s
 
 ## Sending
 
-`send` is the PWA's `sendCommand`: read the target (`POST /api/v2/entity`) for its row and the
-structural revision, build the envelope (`Envelope.kt`, a port of `envelope.ts`), **save it on the
-op before the first send**, and resend exactly that payload under the same command id on any retry.
-A lost response is therefore replayed from the server's receipt, never applied twice. Only a
-`structural_conflict` (nothing was applied) discards the saved envelope and rebuilds once.
+`send` is the PWA's `sendCommand`: for non-structural commands whose local canonical cache matches
+`op.base`, `localBuildContext` builds the envelope directly without a network read. Structural
+commands (`task.create`, `duty.create`, `task.project`, `task.complete`, `task.delete`, `link.*`) and
+cache misses read the target (`POST /api/v2/entity`) for its row and the workspace structural
+revision. The engine builds the envelope (`Envelope.kt`, a port of `envelope.ts`), **saves it on
+the op before the first send**, and resends that exact payload under the same command id on any
+retry. A lost response is therefore replayed from the server's receipt, never applied twice. Only
+a `structural_conflict` (nothing was applied) discards the saved envelope and rebuilds once from
+the server.
 
 Outcomes follow `docs/pwa/api/sync.md`:
 
@@ -79,22 +83,16 @@ any in-flight work from the old source give up.
 
 ## Differences from the PWA
 
-- Intents cover what the screens can do today: create, project, due date, defer, focus, reopen,
-  complete, delete, and for series `duty.create`, `duty.content.set` and `duty.status.set`. A series intent
-  names a duty in its `taskId` field (kept because queued commands store it) and says so in `entity`; its
-  create is a standalone command carrying its own structural revision, and the queued edits wait behind it. Content, type and link intents come with the screens that make them.
-- Retained commands are reviewed as a group (Try again / Discard), not field by field, so there is
-  no rebase *review*; retrying already rebases onto the current revision.
+- Intents (`Intent.kt`) cover task and duty edits: `Create` (including kickoff note, `availableFrom`, and `waitingOn` blockers), `SetContent`, `SetType`, `SetProject`, `SetDue` (`task.schedule`), `SetDates` (`task.dates`), `AddLink` / `RemoveLink` (`link.add` / `link.remove`), `Defer`, `Focus`, `Reopen`, `Complete`, `Delete`, and for series `CreateDuty` (`duty.create`), `SetDutyContent` (`duty.content.set`), and `SetDutyStatus` (`duty.status.set`). Repeating work lives only on duties (tasks never hold recurrence). A series intent stores a duty ID in its `taskId` field and sets `entity = "duty"`.
+- Retained commands are reviewed as a group (Try again / Discard), not field by field, so there is no separate rebase preview; retrying already rebases onto the current revision.
 - One process owns the files, so there is no cross-tab stale-commit handling.
 - Hierarchy invariants (loops, depth) are the worker's to enforce; only references are checked.
-- It announces itself with `X-Alongside-Client: android/1`; the PWA's version gate ignores other
-  client names.
-- Files from the earlier legacy-endpoint queue (`workspace.json`, `pending_ops.json`,
-  `set_aside_ops.json`) are deleted on first start; that build never shipped.
+- It announces itself with `X-Alongside-Client: android/1`; the PWA's version gate ignores other client names.
 
 ## Tests
 
 `SyncEngineTest` drives the engine against `FakeServer`, an in-memory worker with revisions, a
 change log, receipts and injectable failures: bootstrap and delta, offline writes, lost-response
-replay, 5xx halts, revision conflicts and rebase, refused creates, structural conflicts, recurring
-completion with undo, sync reset, restart and source switch.
+replay, `localBuildContext` zero-prefetch non-structural writes, 5xx halts, revision conflicts and
+rebase, refused creates, structural conflicts, task completion with undo, sync reset, restart and
+source switch.
