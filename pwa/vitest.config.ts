@@ -1,7 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'url';
 import path from 'path';
-import { quickAddAlias } from './quickadd-alias';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -12,7 +11,6 @@ export default defineConfig({
       rrule: path.resolve(__dirname, 'node_modules/rrule/dist/esm/index.js'),
       'rrule-internals': path.resolve(__dirname, 'node_modules/rrule/dist/esm'),
       valibot: path.resolve(__dirname, 'node_modules/valibot'),
-      'quickadd-kotlin': quickAddAlias(),
     },
   },
   test: {

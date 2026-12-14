@@ -8,7 +8,7 @@ import type { TaskUpdatePatch } from '../domain/taskMutations';
 import type { AppAction } from '../context/reducer';
 import { parseQuickAddTitle } from '../domain/taskForm';
 import { dueDateLabel } from '../utils/design';
-import { localClock, parseQuickAdd, type QuickAddParse } from './parse';
+import { localClock, parse as parseQuickAdd, type QuickAddParse } from '@shared/quickadd/parser';
 
 /** How long capture waits for the model before it keeps the parser's reading. The task is never held up by it for longer. */
 export const INTERPRET_TIMEOUT_MS = 3000;
@@ -28,7 +28,7 @@ export interface CapturePlan {
 }
 
 export interface CaptureDeps {
-  parse: (text: string, now: string) => Promise<QuickAddParse>;
+  parse: (text: string, now: string) => QuickAddParse;
   interpret: (rest: string, signal: AbortSignal) => Promise<{ title: string; notes: string | null; task_type: 'action' | 'plan' } | null>;
 }
 
@@ -46,7 +46,7 @@ export function dueFromParse(p: Pick<QuickAddParse, 'date' | 'time'>): { dueDate
 }
 
 /**
- * Turn what was typed into a task: the shared Kotlin parser lifts out the date and time, the model (Workers AI) writes
+ * Turn what was typed into a task: the shared parser (`shared/quickadd`) lifts out the date and time, the model (Workers AI) writes
  * the title, notes and type from what is left. Every step degrades to the one before it, down to the typed text as the
  * title, so capture works offline and with the model off.
  */
@@ -57,7 +57,7 @@ export async function planCapture(text: string, deps: CaptureDeps, now: Date = n
 
   let parsed: QuickAddParse;
   try {
-    parsed = await deps.parse(typed.value, localClock(now));
+    parsed = deps.parse(typed.value, localClock(now));
   } catch (e) {
     console.warn('[quick-add] parser unavailable', e);
     return ok(plain);

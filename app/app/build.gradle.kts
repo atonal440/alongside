@@ -57,6 +57,8 @@ android {
     buildFeatures {
         compose = true
     }
+    // The quick-add spec table is shared with the PWA's TypeScript parser.
+    sourceSets.getByName("test").resources.srcDir("../../shared/quickadd")
     testOptions {
         unitTests {
             // Robolectric needs merged resources and the manifest to render Compose screens.

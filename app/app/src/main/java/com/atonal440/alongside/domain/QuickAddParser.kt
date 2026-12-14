@@ -6,7 +6,7 @@ import java.time.LocalTime
 
 /**
  * Deterministic date, time and recurrence extraction for quick-add text, so the on-device model never
- * does calendar arithmetic. The cases in `app/app/src/test/resources/quickadd-parse-cases.json` are its spec: add a case
+ * does calendar arithmetic. The cases in `shared/quickadd/quickadd-parse-cases.json` are its spec: add a case
  * for every phrasing you fix.
  *
  * A table of regexes ([rules]) each claims a span and says what it means. Overlaps go to the longest span.
