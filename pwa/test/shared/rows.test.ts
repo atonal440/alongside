@@ -87,3 +87,55 @@ describe('parseTaskLinkRow', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('DutyRowSchema & ReminderRowSchema', () => {
+  const now = '2026-10-01T10:00:00.000Z';
+  const duty = {
+    id: 'd_abc001',
+    title: 'Water plants',
+    notes: null,
+    kickoff_note: null,
+    task_type: 'action',
+    project_id: null,
+    rrule: 'FREQ=WEEKLY;BYDAY=SU',
+    dtstart: '2026-10-04T09:00:00Z',
+    timezone: 'UTC',
+    status: 'active',
+    catch_up: 'next',
+    last_spawned_at: null,
+    next_occurrence_at: '2026-10-04T09:00:00Z',
+    created_at: now,
+    updated_at: now,
+  };
+  const reminder = {
+    id: 'r_abc001',
+    title: 'Take meds',
+    notes: null,
+    task_id: null,
+    trigger_json: '{"kind":"at","at":"2026-10-04T09:00:00Z"}',
+    status: 'active',
+    past_due: 'send_now',
+    expires_after_minutes: 60,
+    snoozed_until: null,
+    snoozed_fire_at: null,
+    created_at: now,
+    updated_at: now,
+  };
+
+  test('accepts valid duty and rejects bad status or rrule', async () => {
+    const { DutyRowSchema } = await import('@shared/wire/rows');
+    const { parseSchema } = await import('@shared/parse');
+    expect(parseSchema(DutyRowSchema, duty).ok).toBe(true);
+    expect(parseSchema(DutyRowSchema, { ...duty, status: 'archived' }).ok).toBe(false);
+    expect(parseSchema(DutyRowSchema, { ...duty, rrule: 'FREQ=SECONDLY' }).ok).toBe(false);
+  });
+
+  test('accepts valid reminder and enforces standalone title/at and paired snooze invariants', async () => {
+    const { ReminderRowSchema } = await import('@shared/wire/rows');
+    const { parseSchema } = await import('@shared/parse');
+    expect(parseSchema(ReminderRowSchema, reminder).ok).toBe(true);
+    expect(parseSchema(ReminderRowSchema, { ...reminder, title: null }).ok).toBe(false);
+    expect(parseSchema(ReminderRowSchema, { ...reminder, snoozed_until: '2026-10-04T10:00:00Z' }).ok).toBe(false);
+    expect(parseSchema(ReminderRowSchema, { ...reminder, snoozed_until: '2026-10-04T10:00:00Z', snoozed_fire_at: '2026-10-04T09:00:00Z' }).ok).toBe(true);
+  });
+});
