@@ -1,10 +1,10 @@
+import { useMemo } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { Markdown } from '../common/Markdown';
-import { dueDateLabel, formatDue, projectColor } from '../../utils/design';
+import { dueDateLabel, formatDue, localDateOf, projectColor } from '../../utils/design';
 import { ruleLabel } from '../../domain/routines';
-import { useShortcuts } from '../../hooks/useShortcuts';
 import { StepList } from '../task/StepList';
 import { currentStep } from '../../utils/steps';
 import type { Task } from '../../types';
@@ -20,7 +20,27 @@ function DetailBody({ task }: { task: Task }) {
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const nowIso = new Date().toISOString();
 
-  const taskMap = Object.fromEntries(state.tasks.map(t => [t.id, t]));
+  const { taskMap, projectMap, blockedBy, blocking, related, subtasks } = useMemo(() => {
+    const tMap = new Map(state.tasks.map(t => [t.id, t]));
+    const pMap = new Map(state.projects.map(p => [p.id, p]));
+    const bBy: Task[] = [];
+    const blking: Task[] = [];
+    const rel: Task[] = [];
+    for (const l of state.links) {
+      if (l.link_type === 'blocks') {
+        if (l.to_task_id === task.id) { const t = tMap.get(l.from_task_id); if (t) bBy.push(t); }
+        else if (l.from_task_id === task.id) { const t = tMap.get(l.to_task_id); if (t) blking.push(t); }
+      } else if (l.link_type === 'related') {
+        const otherId = l.from_task_id === task.id ? l.to_task_id : l.to_task_id === task.id ? l.from_task_id : null;
+        if (otherId) { const t = tMap.get(otherId); if (t) rel.push(t); }
+      }
+    }
+    const subs = state.tasks
+      .filter(t => t.parent_id === task.id)
+      .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return { taskMap: tMap, projectMap: pMap, blockedBy: bBy, blocking: blking, related: rel, subtasks: subs };
+  }, [state.tasks, state.projects, state.links, task.id]);
+
   const routine = task.duty_id ? state.duties.find(d => d.id === task.duty_id) : undefined;
   function openRoutine() {
     dispatch({ type: 'SET_ROUTINE', id: task.duty_id });
@@ -28,39 +48,18 @@ function DetailBody({ task }: { task: Task }) {
     dispatch({ type: 'SET_VIEW', view: 'routines' });
     pushNav({ view: 'routines', detailId: null, editId: null });
   }
-  const projectMap = Object.fromEntries(state.projects.map(p => [p.id, p]));
 
-  const blockedBy = state.links
-    .filter(l => l.link_type === 'blocks' && l.to_task_id === task.id)
-    .map(l => taskMap[l.from_task_id])
-    .filter(Boolean) as Task[];
-
-  const blocking = state.links
-    .filter(l => l.link_type === 'blocks' && l.from_task_id === task.id)
-    .map(l => taskMap[l.to_task_id])
-    .filter(Boolean) as Task[];
-
-  const related = state.links
-    .filter(l => l.link_type === 'related' &&
-      (l.from_task_id === task.id || l.to_task_id === task.id))
-    .map(l => l.from_task_id === task.id ? taskMap[l.to_task_id] : taskMap[l.from_task_id])
-    .filter(Boolean) as Task[];
-
-  const parent = task.parent_id ? taskMap[task.parent_id] : undefined;
-  const subtasks = state.tasks.filter(t => t.parent_id === task.id)
-    .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const parent = task.parent_id ? taskMap.get(task.parent_id) : undefined;
   const step = currentStep(subtasks);
-
-  const projectName = task.project_id ? (projectMap[task.project_id]?.title ?? '') : '';
-
+  const projectLabel = (task.project_id ? projectMap.get(task.project_id)?.title : undefined) || 'No project';
   const focused = !!task.focused_until && task.focused_until > nowIso;
 
   let statusLabel = '';
   if (focused) statusLabel = 'Focused';
   else if (task.defer_kind === 'someday') statusLabel = 'Someday';
-  else if (task.defer_kind === 'until' && task.defer_until && task.defer_until > nowIso)
-    statusLabel = `Deferred until ${task.defer_until.split('T')[0] ?? ''}`;
-  else {
+  else if (task.defer_kind === 'until' && task.defer_until && task.defer_until > nowIso) {
+    statusLabel = `Deferred until ${localDateOf(task.defer_until)}`;
+  } else {
     const dueLabel = formatDue(task, nowIso);
     if (dueLabel.startsWith('Overdue')) statusLabel = `Overdue · ${dueLabel.slice('Overdue '.length)}`;
   }
@@ -91,15 +90,6 @@ function DetailBody({ task }: { task: Task }) {
     pushNav({ view: state.currentView, detailId: id, editId: null });
   }
 
-  const projectLabel = projectName || 'No project';
-
-  // The same task keys as Today and All tasks, since this view replaces them while a task is open.
-  useShortcuts([
-    { keys: 'x', run: () => (step ? void handleStepDone(step.id) : task.status === 'pending' ? void handleDone() : undefined) },
-    { keys: 'f', run: () => { if (!focused && task.status === 'pending') void handleStart(); } },
-    { keys: 'e', run: handleEdit },
-  ]);
-
   return (
     <section className="detail-panel detail-standalone">
       <div className="detail-breadcrumb">
@@ -122,8 +112,7 @@ function DetailBody({ task }: { task: Task }) {
             <span className="list-item-dot" style={{ background: projectColor(task.project_id) }} />
             {projectLabel}
             {statusLabel && <span>- {statusLabel}</span>}
-            {task.due_date && <span>- Due {dueDateLabel(task)}</span>}
-            {task.recurrence && !task.duty_id && <span>- Recurring</span>}
+            {task.due_date && !statusLabel.startsWith('Overdue') && <span>- Due {dueDateLabel(task)}</span>}
             {task.duty_id && (
               <button className="routine-chip routine-link" onClick={openRoutine} title="Open the routine that made this task">
                 {routine ? `Routine · ${ruleLabel(routine.rrule)}` : 'Routine'}

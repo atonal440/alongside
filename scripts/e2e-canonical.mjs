@@ -112,7 +112,7 @@ const waitFor = async (what, fn, ms = 8000) => {
   while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(150); }
   throw new Error(`timed out waiting for ${what}`);
 };
-const add = async title => { await page.getByPlaceholder('Search tasks, projects, or add something new...').first().fill(title); await page.keyboard.press('Enter'); };
+const add = async title => { await page.getByPlaceholder('Add a task...').first().fill(title); await page.keyboard.press('Enter'); };
 const step = label => console.log(`ok - ${label}`);
 
 try {

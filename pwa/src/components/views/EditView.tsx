@@ -92,7 +92,7 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
   const [dueDate, setDueDate] = useState(task.due_date ? localDateOf(task.due_date) : '');
   const [sessionLog, setSessionLog] = useState(task.session_log ?? '');
   const [deferKind, setDeferKind] = useState(task.defer_kind);
-  const [deferUntil, setDeferUntil] = useState(task.defer_until?.split('T')[0] ?? '');
+  const [deferUntil, setDeferUntil] = useState(task.defer_until ? localDateOf(task.defer_until) : '');
   const [linkToId, setLinkToId] = useState('');
   const [linkType, setLinkType] = useState<TaskLink['link_type']>('blocks');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -212,9 +212,11 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
           taskLinks.map(l => {
             const otherId = l.from_task_id === task.id ? l.to_task_id : l.from_task_id;
             const other = taskMap[otherId];
-            const desc = l.from_task_id === task.id
-              ? `Blocks: ${other?.title ?? otherId}`
-              : `Blocked by: ${other?.title ?? otherId}`;
+            const desc = l.link_type === 'related'
+              ? `Related: ${other?.title ?? otherId}`
+              : l.from_task_id === task.id
+                ? `Blocks: ${other?.title ?? otherId}`
+                : `Blocked by: ${other?.title ?? otherId}`;
             return (
               <div key={`${l.from_task_id}-${l.to_task_id}-${l.link_type}`} className="link-item">
                 <span>{desc}</span>

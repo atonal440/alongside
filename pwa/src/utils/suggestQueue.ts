@@ -1,9 +1,10 @@
 import type { Task, TaskLink } from '@shared/types';
-import { isReady, readinessScore } from '@shared/readiness';
+import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
 
-export function suggestQueue(tasks: Task[], links: TaskLink[] = []): Task[] {
-  const nowIso = new Date().toISOString();
-  return tasks
-    .filter(t => isReady(t, links, tasks, nowIso))
-    .sort((a, b) => readinessScore(b, nowIso, links, tasks) - readinessScore(a, nowIso, links, tasks));
+export function suggestQueue(tasks: Task[], links: TaskLink[] = [], nowIso = new Date().toISOString()): Task[] {
+  const index = createReadinessIndex(tasks, links);
+  const ready = tasks.filter(t => isReadyIndexed(t, index, nowIso));
+  const scores = new Map<string, number>();
+  for (const t of ready) scores.set(t.id, readinessScoreIndexed(t, nowIso, index));
+  return ready.sort((a, b) => scores.get(b.id)! - scores.get(a.id)!);
 }

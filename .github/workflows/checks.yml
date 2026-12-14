@@ -47,6 +47,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: pwa/package-lock.json
       - run: npm ci --prefix pwa
+      - run: npm run themes:check
       - run: npm --prefix pwa run typecheck
       - run: npm --prefix pwa test
       - run: npm --prefix pwa run build

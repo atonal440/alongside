@@ -34,9 +34,4 @@ describe('predictBase', () => {
     expect(predictBase(ws, [cmd({ kind: 'link.remove', from: 't_a0001', to: 't_b0001', linkType: 'blocks' })], linkIdentity('t_a0001', 't_b0001', 'blocks'))).toBe(5);
     expect(predictBase(ws, [], 'task:t_gone01')).toBe(7);
   });
-
-  it('ignores legacy queue entries it cannot reason about', () => {
-    const legacy = { op: 'task.update', taskId: 't_a0001', body: { title: 'x' }, created_at: 'x', attempts: 0 } as PendingOp;
-    expect(predictBase(ws, [legacy], 'task:t_a0001')).toBe(3);
-  });
 });

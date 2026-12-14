@@ -3,8 +3,9 @@ import type { Duty, Task, TaskLink } from '../types';
 import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
-import type { IsoDateTime, NonEmptyString } from '@shared/parse';
-import { idbQueueOp } from '../idb/pendingOps';
+import type { BoundedString, IsoDateTime, NonEmptyString } from '@shared/parse';
+import { idbQueueOps } from '../idb/pendingOps';
+import type { PendingOpPayload } from '../api/pendingOps';
 import { opsAhead } from '../sync/ledger';
 import { loadView } from '../sync/view';
 import { currentWorkspace } from '../sync/pull';
@@ -30,7 +31,7 @@ import type { Result } from '@shared/result';
 // Registered by useSync so that actions can ask for a prompt sync after queueing a command.
 let _requestSync: (() => void) | null = null;
 
-export function registerSyncCallback(fn: () => void): void {
+export function registerSyncCallback(fn: (() => void) | null): void {
   _requestSync = fn;
 }
 
@@ -42,33 +43,30 @@ function nowIso(): IsoDateTime {
   return new Date().toISOString() as IsoDateTime;
 }
 
-// Every user write has one shape: turn it into reliable commands (one per identity it writes), queue
-// them, show the result of replaying the queue on the canonical state, and ask for a sync. Each
-// command is guarded by the revision it was made against (predicted from the canonical workspace
-// plus the commands already queued), so a change made elsewhere meanwhile surfaces as a conflict
-// instead of being overwritten, and carries its own command ID so a lost response can be replayed.
-// The flush owns sending, ordering, retries and retaining refusals; actions never touch the network.
+// Turn intents into reliable commands, queue them in one IDB transaction, replay onto the canonical
+// workspace once, and ask for a sync. Each command's base revision is predicted sequentially against
+// the canonical workspace plus already-queued ops (including earlier intents in this same batch).
 async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   if (intents.length > 0) {
     const workspace = (await currentWorkspace(config.apiBase)) ?? { entities: new Map() };
+    const ahead = [...await opsAhead(workspace)];
+    const payloads: PendingOpPayload[] = [];
+    const createdAt = nowIso();
     for (const intent of intents) {
-      const base = isCreateIntent(intent) ? null : predictBase(workspace, await opsAhead(workspace), intentWrites(intent)[0]!);
-      await idbQueueOp({ op: 'command', commandId: genId('c'), intent, base });
+      const base = isCreateIntent(intent) ? null : predictBase(workspace, ahead, intentWrites(intent)[0]!);
+      const payload: PendingOpPayload = { op: 'command', commandId: genId('c'), intent, base };
+      payloads.push(payload);
+      ahead.push({ ...payload, created_at: createdAt, attempts: 0 });
     }
+    await idbQueueOps(payloads);
   }
   const view = await loadView(config.apiBase);
   dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties });
   if (intents.length > 0) requestSync();
 }
 
-async function findTask(id: string, config: ApiConfig): Promise<Task | undefined> {
-  return (await loadView(config.apiBase)).tasks.find(t => t.id === id);
-}
-
-// Task writes that read the task and then queue commands run one at a time: each reads, builds its edit and queues it
-// before the next reads, so a follow-up edit (quick-add's refinement) always sees, and never overwrites, an edit or
-// delete the user made meanwhile. Any new read-then-write on a task must go through `serialized`, and its work must
-// always settle, or later writes wait behind it.
+// Task writes that read the task and then queue commands run one at a time, so quick-add's
+// follow-up refinement always sees an edit or delete the user made meanwhile.
 let mutationChain: Promise<unknown> = Promise.resolve();
 
 function serialized<T>(work: () => Promise<T>): Promise<T> {
@@ -77,33 +75,24 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
-// Run a pure mutation against the current task, then queue the commands for what it changed. A
-// refused mutation (for example focusing a completed task) is reported and queues nothing.
 function mutate(
   id: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
   apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
 ): Promise<boolean> {
-  return serialized(() => mutateNow(id, config, dispatch, apply));
-}
-
-async function mutateNow(
-  id: string,
-  config: ApiConfig,
-  dispatch: Dispatch<AppAction>,
-  apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
-): Promise<boolean> {
-  const task = await findTask(id, config);
-  if (!task) return false;
-  const mutation = apply(task);
-  if (mutation === null) return false; // nothing to do for this task as it is now
-  if (!mutation.ok) {
-    dispatch({ type: 'SET_TOAST', message: mutation.error.message });
-    return false;
-  }
-  await commit(intentsFromPatch(task, mutation.value.body as TaskUpdatePatch & { status?: string }), config, dispatch);
-  return true;
+  return serialized(async () => {
+    const task = (await loadView(config.apiBase)).tasks.find(t => t.id === id);
+    if (!task) return false;
+    const mutation = apply(task);
+    if (mutation === null) return false;
+    if (!mutation.ok) {
+      dispatch({ type: 'SET_TOAST', message: mutation.error.message });
+      return false;
+    }
+    await commit(intentsFromPatch(task, mutation.value.body as TaskUpdatePatch & { status?: string }), config, dispatch);
+    return true;
+  });
 }
 
 /** The new task's id, so quick-add can refine it once the date parser and model have read the text. */
@@ -118,8 +107,8 @@ export async function createTaskAction(
 }
 
 /**
- * Quick-add's follow-up edit. `patchFor` sees the task exactly as it is when the edit is applied (the same read the
- * write is built from), so it can leave alone anything the user changed meanwhile. Null means nothing to apply.
+ * Quick-add's follow-up edit. `patchFor` sees the task as it is when the edit is applied,
+ * so it leaves alone anything the user changed meanwhile. Null means nothing to apply.
  */
 export async function refineTaskAction(
   id: string,
@@ -143,45 +132,34 @@ export async function updateTaskAction(
 }
 
 export function deleteTaskAction(id: string, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  return serialized(() => deleteTaskNow(id, config, dispatch));
-}
-
-async function deleteTaskNow(
-  id: string,
-  config: ApiConfig,
-  dispatch: Dispatch<AppAction>,
-): Promise<void> {
-  if (!(await findTask(id, config))) return;
-  if (subtasksOf((await loadView(config.apiBase)).tasks, id).length > 0) {
-    dispatch({ type: 'SET_TOAST', message: 'This task has subtasks; delete or detach them first.' });
-    return;
-  }
-  await commit([{ kind: 'task.delete', id }], config, dispatch);
+  return serialized(async () => {
+    const { tasks } = await loadView(config.apiBase);
+    if (!tasks.some(t => t.id === id)) return;
+    if (subtasksOf(tasks, id).length > 0) {
+      dispatch({ type: 'SET_TOAST', message: 'This task has subtasks; delete or detach them first.' });
+      return;
+    }
+    await commit([{ kind: 'task.delete', id }], config, dispatch);
+  });
 }
 
 export function completeTaskAction(id: string, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string | null> {
-  return serialized(() => completeTaskNow(id, config, dispatch));
-}
-
-async function completeTaskNow(
-  id: string,
-  config: ApiConfig,
-  dispatch: Dispatch<AppAction>,
-): Promise<string | null> {
-  const task = await findTask(id, config);
-  if (!task) return null;
-  if (subtasksOf((await loadView(config.apiBase)).tasks, id).some(child => child.status === 'pending')) {
-    dispatch({ type: 'SET_TOAST', message: 'Complete the open subtasks first.' });
+  return serialized(async () => {
+    const { tasks } = await loadView(config.apiBase);
+    const task = tasks.find(t => t.id === id);
+    if (!task) return null;
+    if (subtasksOf(tasks, id).some(child => child.status === 'pending')) {
+      dispatch({ type: 'SET_TOAST', message: 'Complete the open subtasks first.' });
+      return null;
+    }
+    const mutation = applyComplete(task, nowIso());
+    if (!mutation.ok) {
+      dispatch({ type: 'SET_TOAST', message: mutation.error.message });
+      return null;
+    }
+    await commit([{ kind: 'task.complete', id, successorId: null }], config, dispatch);
     return null;
-  }
-  const mutation = applyComplete(task, nowIso());
-  if (!mutation.ok) {
-    dispatch({ type: 'SET_TOAST', message: mutation.error.message });
-    return null;
-  }
-  await commit([{ kind: 'task.complete', id, successorId: task.recurrence !== null ? genId('t') : null }], config, dispatch);
-  // The server creates the next occurrence; it arrives with the next sync.
-  return mutation.value.wasRecurring ? 'Done! The next occurrence will appear after syncing.' : null;
+  });
 }
 
 export async function deferTaskAction(
@@ -254,8 +232,8 @@ export async function deleteLinkAction(
 // ---------- Routines (duties) ----------
 
 export interface RoutineTemplate {
-  title: string;
-  notes: string | null;
+  title: NonEmptyString<200>;
+  notes: BoundedString<10000> | null;
   taskType: 'action' | 'plan';
   catchUp: 'next' | 'all';
 }

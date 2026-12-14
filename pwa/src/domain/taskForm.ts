@@ -126,7 +126,7 @@ export function parseTaskForm(input: TaskFormInput): Result<TaskUpdatePatch, Fie
       } else {
         // Preserve the original timestamp when date is unchanged so editing an
         // unrelated field doesn't silently shift e.g. 17:00 UTC to 09:00 local.
-        const existingDate = input.existingDeferUntil?.split('T')[0];
+        const existingDate = input.existingDeferUntil ? localDateOf(input.existingDeferUntil) : undefined;
         if (existingDate === dateResult.value && input.existingDeferUntil) {
           deferUntil = input.existingDeferUntil as IsoDateTime;
         } else {

@@ -95,7 +95,7 @@ describe('planCapture', () => {
     const r = await planCapture('water plants every sunday', d, NOW);
     expect(r.ok && r.value).toMatchObject({ title: 'water plants every sunday', dueDate: null, repeatIgnored: true });
     expect(d.interpretSpy).not.toHaveBeenCalled();
-    expect(describeCapture((r as { ok: true; value: Parameters<typeof describeCapture>[0] }).value)).toMatch(/not in the web app yet/);
+    expect(describeCapture((r as { ok: true; value: Parameters<typeof describeCapture>[0] }).value)).toMatch(/created in Routines/);
   });
 
   it('text that is only a date has no title to extract, so it is kept as typed', async () => {

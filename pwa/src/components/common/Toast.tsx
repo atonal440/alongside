@@ -17,9 +17,8 @@ export function Toast() {
   }, [state.toastMessage, dispatch]);
 
   return (
-    <div
-      className={`toast${state.toastMessage ? ' visible' : ''}`}
-      dangerouslySetInnerHTML={{ __html: state.toastMessage ?? '' }}
-    />
+    <div className={`toast${state.toastMessage ? ' visible' : ''}`} role="status" aria-live="polite">
+      {state.toastMessage ?? ''}
+    </div>
   );
 }

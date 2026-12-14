@@ -87,15 +87,15 @@ describe('actions queue commands and show canonical + queue', () => {
     expect(await idbGetPendingOps()).toHaveLength(0);
   });
 
-  test('completeTaskAction queues the completion; recurring tasks explain the next occurrence', async () => {
+  test('completeTaskAction queues the completion with successorId: null', async () => {
     const stub = await seed([taskImage('t_once01', 1), taskImage('t_rec001', 1, { due_date: '2026-10-03T12:00:00Z', due_all_day: true, recurrence: 'FREQ=DAILY' })]);
     const { actions, dispatch } = makeDispatch();
     expect(await completeTaskAction('t_once01', config, dispatch)).toBeNull();
-    expect(await completeTaskAction('t_rec001', config, dispatch)).toMatch(/next occurrence/i);
+    expect(await completeTaskAction('t_rec001', config, dispatch)).toBeNull();
     stub.restore();
-    expect((await idbGetPendingOps()).map(o => o.op === 'command' ? o.intent.kind : o.op)).toEqual(['task.complete', 'task.complete']);
     const ops = await idbGetPendingOps();
-    expect(ops.map(o => o.op === 'command' && o.intent.kind === 'task.complete' ? o.intent.successorId : 'x').map(id => id === null ? 'none' : 'minted')).toEqual(['none', 'minted']);
+    expect(ops.map(o => o.intent.kind)).toEqual(['task.complete', 'task.complete']);
+    expect(ops.map(o => o.intent.kind === 'task.complete' ? o.intent.successorId : 'x')).toEqual([null, null]);
     expect(lastData(actions)?.tasks.every(t => t.status === 'done')).toBe(true);
   });
 

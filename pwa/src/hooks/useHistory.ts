@@ -1,36 +1,38 @@
 import { useEffect } from 'react';
+import * as v from 'valibot';
+import { parseSchema } from '@shared/parse';
 import { useAppState } from './useAppState';
 import type { AppState } from '../context/reducer';
 import { loadView } from '../sync/view';
 
-interface HistoryState {
-  view: AppState['currentView'] | 'session';
-  detailId: string | null;
-  editId: string | null;
+const HistoryStateSchema = v.object({
+  view: v.picklist(['suggest', 'all', 'routines', 'settings']),
+  detailId: v.nullable(v.string()),
+  editId: v.nullable(v.string()),
+});
+
+export type HistoryState = v.InferOutput<typeof HistoryStateSchema>;
+
+export function parseHistoryState(raw: unknown): HistoryState | null {
+  const parsed = parseSchema(HistoryStateSchema, raw);
+  return parsed.ok ? parsed.value : null;
 }
 
 export function pushNav(state: HistoryState) {
-  history.pushState({ ...state, view: normalizeView(state.view) }, '');
+  history.pushState(state, '');
 }
 
 export function replaceNav(state: HistoryState) {
-  history.replaceState({ ...state, view: normalizeView(state.view) }, '');
-}
-
-function normalizeView(view: HistoryState['view'] | undefined): AppState['currentView'] {
-  if (view === 'session') return 'review';
-  return view ?? 'suggest';
+  history.replaceState(state, '');
 }
 
 export function useHistory() {
   const { state, dispatch } = useAppState();
 
-  // Sync history on view changes
   useEffect(() => {
-    const current = history.state as HistoryState | null;
-    if (!current) {
+    if (!parseHistoryState(history.state)) {
       history.replaceState(
-        { view: state.currentView, detailId: state.detailTaskId, editId: state.editingTaskId },
+        { view: state.currentView, detailId: state.detailTaskId, editId: state.editingTaskId } satisfies HistoryState,
         '',
       );
     }
@@ -38,16 +40,16 @@ export function useHistory() {
 
   useEffect(() => {
     async function handlePopState(e: PopStateEvent) {
-      const s = e.state as HistoryState | null;
+      const s = parseHistoryState(e.state);
       if (!s) return;
-      dispatch({ type: 'SET_VIEW', view: normalizeView(s.view) });
+      dispatch({ type: 'SET_VIEW', view: s.view satisfies AppState['currentView'] });
       if (s.editId || s.detailId) {
         const { tasks } = await loadView(state.apiBase);
-        const taskMap = Object.fromEntries(tasks.map(t => [t.id, t]));
-        if (s.editId && taskMap[s.editId]) {
+        const taskIds = new Set(tasks.map(t => t.id));
+        if (s.editId && taskIds.has(s.editId)) {
           dispatch({ type: 'SET_EDITING', id: s.editId });
           dispatch({ type: 'SET_DETAIL', id: null });
-        } else if (s.detailId && taskMap[s.detailId]) {
+        } else if (s.detailId && taskIds.has(s.detailId)) {
           dispatch({ type: 'SET_DETAIL', id: s.detailId });
           dispatch({ type: 'SET_EDITING', id: null });
         } else {

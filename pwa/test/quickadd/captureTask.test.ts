@@ -104,7 +104,7 @@ describe('captureTask', () => {
     const handle = captureTask('water plants every sunday', config, dispatch, { parse: () => parsed({ recurrence: 'FREQ=WEEKLY;BYDAY=SU', rest: 'water plants' }), interpret: async () => null }, NOW);
     await handle.refined;
     expect(await intents()).toMatchObject([{ kind: 'task.create', title: 'water plants every sunday' }]);
-    expect(toasts(actions)[0]).toMatch(/not in the web app yet/);
+    expect(toasts(actions)[0]).toMatch(/created in Routines/);
   });
 
   test('empty and over-long text is refused with a toast and queues nothing', async () => {

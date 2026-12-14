@@ -21,15 +21,25 @@ describe('refreshFromCanonical', () => {
     snap([taskImage('t_aaaaa1', 1), taskImage('t_bbbbb1', 1), projectImage('p_first1', 1), link]);
     const result = await refreshFromCanonical(config);
     expect(result.online).toBe(true);
+    expect(result.unchanged).toBe(false);
     expect(result.tasks?.map(t => t.id).sort()).toEqual(['t_aaaaa1', 't_bbbbb1']);
     expect(result.projects).toHaveLength(1);
     expect(result.links).toHaveLength(1);
   });
 
+  it('reports unchanged=true when delta is empty and queue/ledger are clear', async () => {
+    snap([taskImage('t_aaaaa1', 1)]);
+    await refreshFromCanonical(config);
+    stub.respondWith({ method: 'POST', path: '/api/v2/sync/delta' }, { type: 'json', status: 200, body: page(3, 3, 3, false, []).raw });
+    const second = await refreshFromCanonical(config);
+    expect(second.online).toBe(true);
+    expect(second.unchanged).toBe(true);
+  });
+
   it('keeps offline-created tasks (and their queued edits) because pending ops are replayed', async () => {
-    await idbQueueOp({ op: 'task.create', localId: 't_local0a', body: { title: 'Same title' } });
-    await idbQueueOp({ op: 'task.create', localId: 't_local0b', body: { title: 'Same title' } });
-    await idbQueueOp({ op: 'task.update', taskId: 't_local0a', body: { notes: 'edited' } });
+    await idbQueueOp({ op: 'command', commandId: 'c_1', intent: { kind: 'task.create', id: 't_local0a', title: 'Same title', notes: null, kickoffNote: null, taskType: 'action' }, base: null });
+    await idbQueueOp({ op: 'command', commandId: 'c_2', intent: { kind: 'task.create', id: 't_local0b', title: 'Same title', notes: null, kickoffNote: null, taskType: 'action' }, base: null });
+    await idbQueueOp({ op: 'command', commandId: 'c_3', intent: { kind: 'task.content', id: 't_local0a', notes: 'edited' }, base: 1 });
     snap([taskImage('t_remote1', 1)]);
     const result = await refreshFromCanonical(config);
     expect(result.tasks?.map(t => t.id).sort()).toEqual(['t_local0a', 't_local0b', 't_remote1']);
@@ -45,7 +55,6 @@ describe('refreshFromCanonical', () => {
     expect((await loadView(config.apiBase)).tasks).toEqual([]);
     snap([taskImage('t_aaaaa1', 2)]);
     expect((await refreshFromCanonical(config)).online).toBe(true);
-    // Canonical now shows the focus, so it is no longer replayed, but the entry is only tidied on the next pull.
     expect(await idbGetLandedOps()).toHaveLength(1);
     expect((await loadView(config.apiBase)).tasks[0]?.focused_until).toBeNull();
     stub.respondWith({ method: 'POST', path: '/api/v2/sync/delta' }, { type: 'json', status: 200, body: page(3, 3, 3, false, []).raw });
@@ -61,7 +70,7 @@ describe('refreshFromCanonical', () => {
 
 describe('loadView', () => {
   it('is just the queue before the first pull', async () => {
-    await idbQueueOp({ op: 'task.create', localId: 't_local01', body: { title: 'Offline first' } });
+    await idbQueueOp({ op: 'command', commandId: 'c_1', intent: { kind: 'task.create', id: 't_local01', title: 'Offline first', notes: null, kickoffNote: null, taskType: 'action' }, base: null });
     const view = await loadView(config.apiBase);
     expect(view.tasks.map(t => t.title)).toEqual(['Offline first']);
   });
@@ -69,7 +78,7 @@ describe('loadView', () => {
   it('reads the stored canonical workspace plus the queue without the network', async () => {
     snap([taskImage('t_aaaaa1', 1, { title: 'Server' })]);
     await refreshFromCanonical(config);
-    await idbQueueOp({ op: 'task.update', taskId: 't_aaaaa1', body: { title: 'Mine' } });
+    await idbQueueOp({ op: 'command', commandId: 'c_2', intent: { kind: 'task.content', id: 't_aaaaa1', title: 'Mine' }, base: 1 });
     resetPullCache();
     const view = await loadView(config.apiBase);
     expect(view.tasks.map(t => t.title)).toEqual(['Mine']);

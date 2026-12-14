@@ -1,6 +1,6 @@
 import type { Dispatch } from 'react';
 import { ok, err, type Result } from '@shared/result';
-import { parseDueDateTime, type BoundedString, type IsoDateTime, type NonEmptyString } from '@shared/parse';
+import { boundedStringSchema, parseDueDateTime, parseSchema, type BoundedString, type IsoDateTime, type NonEmptyString } from '@shared/parse';
 import { api } from '../api/endpoints';
 import type { ApiConfig } from '../api/client';
 import { createTaskAction, refineTaskAction } from '../context/actions';
@@ -15,7 +15,7 @@ export const INTERPRET_TIMEOUT_MS = 3000;
 
 export interface CapturePlan {
   title: NonEmptyString<200>;
-  notes: string | null;
+  notes: BoundedString<10000> | null;
   taskType: 'action' | 'plan';
   dueDate: IsoDateTime | null;
   dueAllDay: boolean;
@@ -69,7 +69,7 @@ export async function planCapture(text: string, deps: CaptureDeps, now: Date = n
   if (!rest) return ok(plain);
 
   let title = parseQuickAddTitle(rest);
-  let notes: string | null = null;
+  let notes: BoundedString<10000> | null = null;
   let taskType: 'action' | 'plan' = 'action';
   const signal = AbortSignal.timeout(INTERPRET_TIMEOUT_MS);
   const model = await deps.interpret(rest, signal).catch(() => null);
@@ -78,8 +78,9 @@ export async function planCapture(text: string, deps: CaptureDeps, now: Date = n
     if (modelTitle.ok) {
       title = modelTitle;
       const modelNotes = model.notes?.trim() || null;
+      const parsedNotes = modelNotes !== null ? parseSchema(boundedStringSchema(10000), modelNotes) : null;
       // The task's notes limit is 10,000 characters; longer model output is dropped rather than failing the edit.
-      notes = modelNotes !== null && modelNotes.length <= 10000 ? modelNotes : null;
+      notes = parsedNotes?.ok ? parsedNotes.value : null;
       taskType = model.task_type;
     }
   }
@@ -107,7 +108,7 @@ const liveDeps = (config: ApiConfig): CaptureDeps => ({
 });
 
 export function describeCapture(plan: CapturePlan): string | null {
-  if (plan.repeatIgnored) return 'Repeating tasks are not in the web app yet, so this was added as a one-off with the text unchanged.';
+  if (plan.repeatIgnored) return 'Repeating tasks are created in Routines, so this was added as a one-off with the text unchanged.';
   if (!plan.interpreted) return null;
   const due = plan.dueDate ? ` · due ${dueDateLabel({ due_date: plan.dueDate, due_all_day: plan.dueAllDay })}` : '';
   return `Added “${plan.title}”${due}${plan.approx ? ' (guessed from a vague time; edit it if that is wrong)' : ''}`;
@@ -155,7 +156,7 @@ export function captureTask(
       const titleFree = current.title === typed.value;
       const patch: TaskUpdatePatch = {
         ...(titleFree ? { title: p.title } : {}),
-        ...(p.notes !== null && !current.notes ? { notes: p.notes as BoundedString<10000> } : {}),
+        ...(p.notes !== null && !current.notes ? { notes: p.notes } : {}),
         ...(p.taskType !== 'action' && current.task_type === 'action' ? { task_type: p.taskType } : {}),
         ...(p.dueDate && !current.due_date ? { due_date: p.dueDate, due_all_day: p.dueAllDay } : {}),
       };

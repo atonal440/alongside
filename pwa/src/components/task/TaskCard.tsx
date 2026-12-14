@@ -1,11 +1,9 @@
 import type { ReactNode } from 'react';
-import { ACTION_KEYS } from '../../utils/actionKeys';
 import type { TaskFlow, TaskFlowAction, TaskFlowActionId } from '../../utils/taskFlow';
 
 interface Props {
   flow: TaskFlow;
   onAction: (action: TaskFlowActionId) => void;
-  /** Extra style for session view stacking */
   style?: React.CSSProperties;
   /** Steps of a multi-step task, shown between the note and the actions. */
   steps?: ReactNode;
@@ -51,7 +49,7 @@ export function TaskCard({ flow, onAction, style, steps, stepAction }: Props) {
           ))}
         {stepAction && (
           <button className="btn-act" onClick={stepAction.onClick}>
-            {stepAction.label}<span className="kbd" aria-hidden="true">x</span>
+            {stepAction.label}
           </button>
         )}
         {flow.primaryAction && visible(flow.primaryAction) && <ActionButton action={flow.primaryAction} onAction={onAction} />}
@@ -73,7 +71,6 @@ function ActionButton({ action, onAction }: {
   return (
     <button className={className} onClick={() => onAction(action.id)}>
       {action.label}
-      {ACTION_KEYS[action.id] && <span className="kbd" aria-hidden="true">{ACTION_KEYS[action.id]}</span>}
     </button>
   );
 }

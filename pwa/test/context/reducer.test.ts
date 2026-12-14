@@ -8,14 +8,13 @@ function baseState(): AppState {
     tasks: [],
     projects: [],
     links: [],
-  duties: [],
+    duties: [],
     currentView: 'suggest',
     selectedProjectId: null,
     editingTaskId: null,
     detailTaskId: null,
-  selectedRoutineId: null,
+    selectedRoutineId: null,
     statusFilter: 'ready',
-    showDone: false,
     syncStatus: 'idle',
     toastMessage: null,
     apiBase: 'http://localhost:8787',
@@ -24,11 +23,6 @@ function baseState(): AppState {
 }
 
 describe('SET_VIEW', () => {
-  test('"session" maps to "review"', () => {
-    const state = reducer({ ...baseState(), currentView: 'suggest' }, { type: 'SET_VIEW', view: 'session' });
-    expect(state.currentView).toBe('review');
-  });
-
   test('standard view names pass through', () => {
     const state = reducer(baseState(), { type: 'SET_VIEW', view: 'all' });
     expect(state.currentView).toBe('all');
@@ -39,6 +33,13 @@ describe('SET_VIEW', () => {
     const state = reducer(start, { type: 'SET_VIEW', view: 'suggest' });
     expect(state.editingTaskId).toBeNull();
     expect(state.detailTaskId).toBeNull();
+  });
+});
+
+describe('SET_SYNC_STATUS', () => {
+  test('returns the same state reference when status is unchanged', () => {
+    const start = baseState();
+    expect(reducer(start, { type: 'SET_SYNC_STATUS', status: 'idle' })).toBe(start);
   });
 });
 

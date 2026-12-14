@@ -5,7 +5,21 @@ import type {
   NonEmptyString,
 } from '@shared/parse';
 import { ok, err, type Result } from '@shared/result';
-import type { TaskUpdateBody } from '../api/endpoints';
+
+export type TaskUpdateBody = Partial<{
+  title: string;
+  notes: string | null;
+  due_date: string | null;
+  due_all_day: boolean;
+  task_type: string;
+  project_id: string | null;
+  kickoff_note: string | null;
+  session_log: string | null;
+  status: string;
+  defer_until: string | null;
+  defer_kind: string;
+  focused_until: string | null;
+}>;
 
 export type LocalMutationError = { code: string; message: string };
 
