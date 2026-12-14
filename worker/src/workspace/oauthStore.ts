@@ -302,6 +302,12 @@ export function pruneRetentionSync(driver: SqlDriver, nowMs = Date.now()): Prune
       receiptCutoff,
     ).rowsWritten;
 
+    // Retired Web Push deliveries still reference firings by foreign key; drop them first so the
+    // firings delete (and with it this whole transaction) is not refused.
+    driver.run(
+      'DELETE FROM push_deliveries WHERE firing_id IN (SELECT id FROM reminder_firings WHERE created_at < ?)',
+      firingsCutoff,
+    );
     const reminderFirings = driver.run(
       'DELETE FROM reminder_firings WHERE created_at < ?',
       firingsCutoff,

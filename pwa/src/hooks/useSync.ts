@@ -34,7 +34,8 @@ export function useSync() {
         const result = flush.halted && !flush.unrecorded ? await localView(config.apiBase) : await refreshFromCanonical(config);
 
         if (result.online && result.tasks) {
-          if (!result.unchanged || !hydratedRef.current || flush.flushed > 0) {
+          // A refused op left the queue, so the view must drop its optimistic effect even when canonical did not move.
+          if (!result.unchanged || !hydratedRef.current || flush.flushed > 0 || flush.rejected.length > 0) {
             hydratedRef.current = true;
             dispatch({
               type: 'SET_DATA',

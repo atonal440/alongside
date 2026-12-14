@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 const flushPendingOps = vi.fn();
@@ -47,5 +47,22 @@ describe('useSync', () => {
     renderHook(() => useSync(), { wrapper });
     await waitFor(() => expect(refreshFromCanonical).toHaveBeenCalledTimes(1));
     expect(loadView).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { rejected: [], expected: 1 },
+    { rejected: ['Refused.'], expected: 2 },
+  ])('skips an unchanged pull unless an op was refused (rejected=$rejected)', async ({ rejected, expected }) => {
+    refreshFromCanonical.mockResolvedValue({ online: true, unchanged: true, tasks: [], projects: [], links: [] });
+    flushPendingOps.mockResolvedValue({ flushed: 0, rejected: [], halted: false, unrecorded: false });
+    renderHook(() => useSync(), { wrapper });
+    await waitFor(() => expect(refreshFromCanonical).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'SET_SYNC_STATUS', status: 'online' }));
+
+    flushPendingOps.mockResolvedValue({ flushed: 0, rejected, halted: false, unrecorded: false });
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(refreshFromCanonical).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(dispatch.mock.calls.filter(([a]) => a.type === 'SET_SYNC_STATUS' && a.status === 'online')).toHaveLength(2));
+    expect(dispatch.mock.calls.filter(([a]) => a.type === 'SET_DATA')).toHaveLength(expected);
   });
 });

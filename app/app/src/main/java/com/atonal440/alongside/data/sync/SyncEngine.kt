@@ -349,10 +349,9 @@ class SyncEngine(
             is Intent.SetDutyContent -> target.duty?.project_id
             else -> null
         }
-        val projectRevision = projectId?.let { pid ->
-            synchronized(lock) { canonical?.images?.get(identity("project", pid))?.revision }
-                ?: EntityRead.parse(api.entity("project", pid)).revision
-        }
+        // Ask the server, not the local cache: a project edited on another device since the last pull
+        // would otherwise fail this command's project guard with a revision conflict.
+        val projectRevision = projectId?.let { EntityRead.parse(api.entity("project", it)).revision }
         return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty))
     }
 

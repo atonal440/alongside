@@ -298,8 +298,20 @@ describe('WorkspaceEngine on NodeSqlDriver', () => {
       "INSERT INTO command_receipts (command_id, payload_hash, result_json, created_at) VALUES ('c_oldrcpt', ?, '{}', '2026-01-01T00:00:00Z')",
       '0'.repeat(64),
     );
+    // An old firing that a retired push delivery still references by foreign key.
+    driver.run(
+      "INSERT INTO reminder_firings (id, reminder_id, task_id, title, fire_at, due_at, outcome, created_at) VALUES (900, 'r_old', NULL, 'Old', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'notify', '2026-01-01T00:00:00Z')",
+    );
+    driver.run(
+      "INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, api_base, created_at, updated_at) VALUES ('ps_old', 'https://push.test/1', 'k', 'a', 'https://api.test', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    );
+    driver.run(
+      "INSERT INTO push_deliveries (firing_id, subscription_id, status, expires_at, updated_at) VALUES (900, 'ps_old', 'sent', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')",
+    );
     const pruned = engine.pruneRetention(now);
     expect(pruned.oauthCodes).toBe(1);
     expect(pruned.commandReceipts).toBe(1);
+    expect(pruned.reminderFirings).toBe(1);
+    expect(driver.first<{ n: number }>('SELECT COUNT(*) AS n FROM push_deliveries')?.n).toBe(0);
   });
 });
