@@ -97,24 +97,6 @@ class CreateIntentsTest {
         } catch (_: EnvelopeRefused) {}
     }
 
-    @Test fun `waiting-on and opening-day commands queued by older builds still send`() {
-        val block = envelope(Intent.Block("t_aaaaa", "t_bbbbb"), null)["commands"]!!.jsonArray.single().jsonObject
-        assertEquals("link.add", block["kind"]!!.jsonPrimitive.content)
-        assertEquals("t_bbbbb", block["from"]!!.jsonPrimitive.content)
-        assertEquals("t_aaaaa", block["to"]!!.jsonPrimitive.content)
-        assertEquals(JsonNull, block["expectedRevision"])
-
-        val opens = envelope(
-            Intent.SetAvailableFrom("t_aaaaa", "2026-11-02", "America/Los_Angeles"),
-            1,
-            row("""{"kind":"date","date":"2026-12-01","timezone":"America/Los_Angeles"}"""),
-        )["commands"]!!.jsonArray.single().jsonObject
-        assertEquals("task.dates.set", opens["kind"]!!.jsonPrimitive.content)
-        val values = opens["values"]!!.jsonObject
-        assertEquals("2026-11-02", values["availableFrom"]!!.jsonObject["date"]!!.jsonPrimitive.content)
-        assertEquals("2026-12-01", values["deadline"]!!.jsonObject["date"]!!.jsonPrimitive.content)
-    }
-
     @Test fun `overlay shows project, due date, opening day, kickoff, and waiting-on links from one create`() {
         val ops = listOf(
             QueuedOp(

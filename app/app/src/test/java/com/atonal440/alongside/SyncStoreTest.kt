@@ -89,24 +89,6 @@ class SyncStoreTest {
     }
 
     @Test
-    fun `FileSyncStore still reads a queue holding intents older builds wrote`() {
-        val dir = temp.root
-        // Written by a build that queued waiting-on links and opening dates as their own commands.
-        File(dir, "sync_state.json").writeText(
-            """{"source":"https://example.com","nextId":3,"queue":[
-              {"id":1,"commandId":"c_old001","intent":{"type":"link.block","taskId":"t_aaaaa","blockerId":"t_bbbbb"},"base":null,"createdAt":"2026-06-09T12:00:00Z"},
-              {"id":2,"commandId":"c_old002","intent":{"type":"task.availability","taskId":"t_aaaaa","date":"2026-06-12","timezone":"Europe/Paris"},"base":4,"createdAt":"2026-06-09T12:00:00Z"}
-            ]}""",
-        )
-        val state = FileSyncStore(dir).loadState()
-        assertEquals(
-            listOf(Intent.Block("t_aaaaa", "t_bbbbb"), Intent.SetAvailableFrom("t_aaaaa", "2026-06-12", "Europe/Paris")),
-            state?.queue?.map { it.intent },
-        )
-        assertFalse(File(dir, "sync_state.json.unreadable").exists())
-    }
-
-    @Test
     fun `AlongsideApi rejects invalid URLs and classifies durable vs retryable errors`() = runBlocking {
         try {
             AlongsideApi("not a url", "tok").snapshot()

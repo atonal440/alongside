@@ -98,14 +98,6 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
         }
         return wrap(*commands.toTypedArray())
     }
-    if (intent is Intent.Block) {
-        // Legacy op. A link has no row of its own; a base of null means the link has never existed.
-        return wrap(buildJsonObject {
-            put("kind", "link.add"); put("from", intent.blockerId); put("to", intent.taskId); put("linkType", "blocks")
-            put("expectedRevision", op.base)
-            put("expectedStructuralRevision", structural)
-        })
-    }
     if (intent is Intent.AddLink) {
         return wrap(buildJsonObject {
             put("kind", "link.add")
@@ -178,7 +170,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
     return wrap(
         when (intent) {
             is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus -> error("handled above")
-            is Intent.AddLink, is Intent.RemoveLink, is Intent.Block -> error("handled above")
+            is Intent.AddLink, is Intent.RemoveLink -> error("handled above")
             is Intent.SetContent -> buildJsonObject {
                 put("kind", "task.content.set"); put("id", id); put("expectedRevision", base)
                 put("values", buildJsonObject {
@@ -228,15 +220,6 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                             parsePointOrNull(row.deadline, "The task's deadline couldn't be read, so its dates weren't changed.")
                         },
                     )
-                })
-            }
-            is Intent.SetAvailableFrom -> buildJsonObject {
-                put("kind", "task.dates.set"); put("id", id); put("expectedRevision", base)
-                put("values", buildJsonObject {
-                    put("availableFrom", intent.date?.let { d -> buildJsonObject { put("kind", "date"); put("date", d); put("timezone", intent.timezone) } } ?: JsonNull)
-                    put("deadline", row.deadline?.let { text ->
-                        runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: throw EnvelopeRefused("The task's deadline couldn't be read, so its opening day wasn't changed.")
-                    } ?: JsonNull)
                 })
             }
             is Intent.Defer -> buildJsonObject {
