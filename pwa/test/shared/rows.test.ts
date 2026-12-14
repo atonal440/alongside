@@ -40,11 +40,6 @@ describe('parseTaskRow', () => {
     expect(result.ok).toBe(false);
   });
 
-  test('rejects invalid RRULE string in recurrence', () => {
-    const result = parseTaskRow(makeTask({ recurrence: 'NOT_AN_RRULE' }));
-    expect(result.ok).toBe(false);
-  });
-
   test('rejects malformed defer_until', () => {
     const result = parseTaskRow(makeTask({ defer_until: 'tomorrow' as never }));
     expect(result.ok).toBe(false);

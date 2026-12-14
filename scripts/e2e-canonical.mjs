@@ -1,6 +1,6 @@
 // Browser end-to-end check of the canonical read path against a local worker + PWA.
 //
-//   npm run dev                      # worker :8787 (after `npm --prefix worker run db:init`) and PWA :5173
+//   npm run dev                      # worker :8787 and PWA :5173
 //   node scripts/e2e-canonical.mjs   # needs `playwright` resolvable (PLAYWRIGHT_MODULE=/path to override)
 //
 // It only talks to the local dev stack with the dev token and creates its own tasks.
@@ -145,8 +145,7 @@ try {
   const capProbe = await probe({ Origin: 'https://old.example' }, 'GET');
   assert.equal(capProbe.status, 200);
   const capBody = await capProbe.json();
-  const expectedLimit = process.env.STORAGE_BACKEND === 'do' ? null : 100;
-  assert.equal(capBody.limits.atomicStatements, expectedLimit, `expected atomicStatements=${expectedLimit}`);
+  assert.equal(capBody.limits.atomicStatements, null, 'expected atomicStatements=null');
   assert.equal((await probe({ Origin: 'https://new.example', 'X-Alongside-Client': 'pwa/2' })).status, 200);
   assert.equal((await probe({})).status, 200);
   step('old browser writes get 426; current clients, scripts and reads pass');

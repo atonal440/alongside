@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import * as fc from 'fast-check';
 import { makeTask } from '../helpers/fixtures';
-import type { NonEmptyString, IsoDateTime, Rrule, BoundedString } from '@shared/parse';
+import type { NonEmptyString, IsoDateTime, BoundedString } from '@shared/parse';
 import {
   newLocalTask,
   applyUpdate,
@@ -49,7 +49,7 @@ describe('applyUpdate', () => {
 
   test('body matches updated row fields (no updated_at drift)', () => {
     const task = makeTask({ title: 'Old', due_date: '2026-07-01' });
-    const patch = { title: 'New' as NonEmptyString<200>, due_date: null, recurrence: null };
+    const patch = { title: 'New' as NonEmptyString<200>, due_date: null };
     const result = applyUpdate(task, patch, NOW);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -77,34 +77,6 @@ describe('applyUpdate', () => {
         return true;
       },
     ));
-  });
-
-  test('setting recurrence without due_date → recurrence_requires_due_date', () => {
-    const task = makeTask({ due_date: null, recurrence: null });
-    const result = applyUpdate(task, { recurrence: 'FREQ=DAILY' as Rrule }, NOW);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.code).toBe('recurrence_requires_due_date');
-  });
-
-  test('clearing due_date on a recurring task → recurrence_requires_due_date', () => {
-    const task = makeTask({ due_date: '2026-07-01', recurrence: 'FREQ=DAILY' });
-    const result = applyUpdate(task, { due_date: null }, NOW);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.code).toBe('recurrence_requires_due_date');
-  });
-
-  test('clearing recurrence while also clearing due_date → ok', () => {
-    const task = makeTask({ due_date: '2026-07-01', recurrence: 'FREQ=DAILY' });
-    const result = applyUpdate(task, { due_date: null, recurrence: null }, NOW);
-    expect(result.ok).toBe(true);
-  });
-
-  test('setting both recurrence and due_date together → ok', () => {
-    const task = makeTask({ due_date: null, recurrence: null });
-    const result = applyUpdate(task, { due_date: '2026-07-01T12:00:00Z' as IsoDateTime, recurrence: 'FREQ=WEEKLY' as Rrule }, NOW);
-    expect(result.ok).toBe(true);
   });
 
   test('deferring a done task → invalid_state (IDB cross-field guard)', () => {

@@ -82,8 +82,7 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     case 'task.focus': return wrap({ kind: 'task.focus.set', id, expectedRevision: base, focusedUntil: intent.focusedUntil });
     case 'task.reopen': return wrap({ kind: 'task.reopen', id, expectedRevision: base });
     case 'task.complete':
-      return wrap({ kind: 'task.complete', id, expectedRevision: base, expectedStructuralRevision: S,
-        successor: row.recurrence !== null && intent.successorId !== null ? { id: intent.successorId } : null });
+      return wrap({ kind: 'task.complete', id, expectedRevision: base, expectedStructuralRevision: S, successor: null });
     case 'task.delete': return wrap({ kind: 'task.delete', id, expectedRevision: base, expectedStructuralRevision: S });
   }
 }

@@ -3,7 +3,6 @@ import type {
   BoundedString,
   IsoDateTime,
   NonEmptyString,
-  Rrule,
 } from '@shared/parse';
 import { ok, err, type Result } from '@shared/result';
 import type { TaskUpdateBody } from '../api/endpoints';
@@ -29,7 +28,6 @@ export interface TaskUpdatePatch {
   notes?: BoundedString<10000> | null;
   due_date?: IsoDateTime | null;
   due_all_day?: boolean;
-  recurrence?: Rrule | null;
   task_type?: string;
   project_id?: string | null;
   kickoff_note?: BoundedString<2000> | null;
@@ -78,19 +76,13 @@ export function subtasksOf(tasks: readonly Task[], id: string): Task[] {
   return tasks.filter(task => task.parent_id === id);
 }
 
-// General-purpose content update. Enforces recurrence ↔ due-date invariant and
-// done-task cross-field invariants (mirrors taskFromRow in worker/src/domain/task.ts).
+// General-purpose content update. Enforces done-task cross-field invariants
+// (mirrors taskFromRow in worker/src/domain/task.ts).
 export function applyUpdate(
   task: Task,
   patch: TaskUpdatePatch,
   nowIso: IsoDateTime,
 ): Result<TaskWrite, LocalMutationError> {
-  const effectiveDueDate = 'due_date' in patch ? patch.due_date : task.due_date;
-  const effectiveRecurrence = 'recurrence' in patch ? patch.recurrence : task.recurrence;
-  if (effectiveRecurrence !== null && effectiveRecurrence !== undefined && effectiveDueDate === null) {
-    return err({ code: 'recurrence_requires_due_date', message: 'Recurrence requires a due date.' });
-  }
-
   const updated: Task = { ...task, ...patch, updated_at: nowIso } as Task;
 
   // Guard done-task invariants so the IDB decoder never quarantines an

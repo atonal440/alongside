@@ -554,7 +554,7 @@ time(String.raw`\b(at\s+)?([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:am|pm|a\.m|p\.m))
   // "at 5:30" is the afternoon; "17:30", "09:00" and a bare "5:30" are taken literally, but a bare "7:30" still lets a day
   // part beside it settle the hour ("evening 7:30" is 19:30).
   if (g(m, 1) != null && clockLike && h <= 11) return { time: `${pad(bareHour(h))}:${G(m, 3)}`, approx: true, amb: [h, min] };
-  return { time: `${pad(h)}:${G(m, 3)}`, amb: clockLike ? [h, min] : undefined };
+  return clockLike ? { time: `${pad(h)}:${G(m, 3)}`, amb: [h, min] } : { time: `${pad(h)}:${G(m, 3)}` };
 });
 // "half past 8pm", "quarter to 8pm": an offset on a clock that already says am or pm.
 time(String.raw`\b(?:at\s+)?(half\s+past|quarter\s+past|quarter\s+to)\s+(${HOUR})\s*(a\.?m\.?|p\.?m\.?)(?![a-z])`, (m) => {

@@ -20,13 +20,11 @@ describe('PWA temporal response boundary', () => {
       expect(stub.calls[0]?.body).toEqual(input.value);
     } finally { stub.restore(); }
   });
-  it('rejects malformed capability and preview responses', async () => {
+  it('rejects malformed capability responses', async () => {
     const stub = installFetchStub();
     stub.respondWith({ method: 'GET', path: '/api/v2/capabilities' }, { type: 'json', status: 200, body: { contractVersion: 2, timezone: 'UTC' } });
-    stub.respondWith({ method: 'POST', path: '/api/v2/legacy-dates/preview' }, { type: 'json', status: 200, body: { candidates: [] } });
     try {
       expect((await api.capabilities(config)).kind).toBe('contract');
-      expect((await api.previewLegacyDates({}, config)).kind).toBe('contract');
     } finally { stub.restore(); }
   });
 });

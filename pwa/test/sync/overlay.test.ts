@@ -51,7 +51,7 @@ describe('overlayPendingOps', () => {
       op({ op: 'task.update', taskId: 't_gone01', body: { title: 'x' } }),
       op({ op: 'task.create', localId: 't_aaaaa1', body: { title: 'dup' } }),
       op({ op: 'task.update', taskId: 't_aaaaa1', body: { title: 'ok' } }),
-      op({ op: 'task.update', taskId: 't_aaaaa1', body: { recurrence: 'FREQ=DAILY' } }),
+      op({ op: 'task.update', taskId: 't_aaaaa1', body: { defer_kind: 'someday', focused_until: '2026-10-02T10:00:00Z' } }),
     ]);
     expect(view.outcomes.map(o => (o.kind === 'skipped' ? o.reason : 'applied'))).toEqual(['task_missing', 'task_exists', 'applied', 'invalid']);
     expect(view.tasks.find(t => t.id === 't_aaaaa1')?.title).toBe('ok');

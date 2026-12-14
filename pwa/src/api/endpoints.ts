@@ -1,4 +1,4 @@
-import { parseFoundationErrorEnvelope, parseCapabilities, parseTimeResolution, parseLegacyDatesPreview, type Capabilities, type TimeResolution, type LegacyDatesPreview, type ResolveTimeInput, type LegacyDatesPreviewInput } from '@shared/wire/planning';
+import { parseFoundationErrorEnvelope, parseCapabilities, parseTimeResolution, type Capabilities, type TimeResolution, type ResolveTimeInput } from '@shared/wire/planning';
 import { parseWorkspaceSnapshot, parseWorkspaceDelta, type WorkspaceSnapshot, type WorkspaceDelta, type WorkspaceDeltaInput } from '@shared/wire/sync';
 import { parseWorkspaceExport, type WorkspaceExport } from '@shared/wire/workspaceExport';
 import { parseWorkspaceRestoreResult, restoreCounts, sameRestoreCounts, type WorkspaceRestoreInput, type WorkspaceRestoreResult } from '@shared/wire/workspaceRestore';
@@ -155,10 +155,6 @@ export const api = {
 
   resolveTime(body: ResolveTimeInput, config: ApiConfig): Promise<ApiResult<TimeResolution>> {
     return apiRequest('/api/v2/resolve-time', jsonBody(body), config, parseTimeResolution, parseFoundationError);
-  },
-
-  previewLegacyDates(body: LegacyDatesPreviewInput, config: ApiConfig): Promise<ApiResult<LegacyDatesPreview>> {
-    return apiRequest('/api/v2/legacy-dates/preview', jsonBody(body), config, parseLegacyDatesPreview, parseFoundationError);
   },
 
   /** Title, notes and task type for the text the quick-add parser left over (Workers AI). Any non-ok result means: keep the parser's own reading. */
