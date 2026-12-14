@@ -10,7 +10,7 @@ import { resetPullCache } from '../../src/sync/pull';
 import { refreshFromCanonical } from '../../src/sync/refresh';
 import { idbQueueOp } from '../../src/idb/pendingOps';
 import { flushPendingOps } from '../../src/api/sync';
-import { config, snapshot, taskImage, taskRow } from '../helpers/syncFixtures';
+import { config, dutyImage, dutyRow, projectImage, snapshot, taskImage, taskRow } from '../helpers/syncFixtures';
 
 let stub: FetchStub;
 beforeEach(async () => { closeDb(); await resetIdb(); resetPullCache(); stub = installFetchStub(); });
@@ -64,5 +64,29 @@ describe('live PWA API boundaries', () => {
     expect(summary).toMatchObject({ flushed: 1, rejected: [], halted: false });
     expect(stub.calls.filter(c => c.path.endsWith('/api/v2/entity'))).toHaveLength(0);
     expect(stub.calls.filter(c => c.path.endsWith('/api/v2/changes'))).toHaveLength(1);
+  });
+
+  it('a routine template edit still reads its project fresh: the cached project revision can be stale', async () => {
+    stub.respondWith({ method: 'GET', path: '/api/v2/sync/snapshot' }, { type: 'json', status: 200, body: snapshot({ epoch: 1, sequence: 2 }, [
+      projectImage('p_proj01', 2), dutyImage('d_abc001', 3, { project_id: 'p_proj01' }),
+    ]) });
+    await refreshFromCanonical(config);
+
+    await idbQueueOp({ op: 'command', commandId: 'c_duty01', intent: { kind: 'duty.content', id: 'd_abc001', title: 'Renamed', notes: null, taskType: 'action', catchUp: 'next' }, base: 3 });
+    const project = projectImage('p_proj01', 5);
+    stub.respondWith({ method: 'POST', path: '/api/v2/entity' }, { type: 'json', status: 200, body: {
+      contractVersion: 2, entity: 'duty', id: 'd_abc001', structuralRevision: 7, row: dutyRow('d_abc001', { project_id: 'p_proj01' }), version: { revision: 3, deletedAt: null },
+    } });
+    stub.respondWith({ method: 'POST', path: '/api/v2/entity' }, { type: 'json', status: 200, body: {
+      contractVersion: 2, entity: 'project', id: 'p_proj01', structuralRevision: 7, row: project.row, version: { revision: 5, deletedAt: null },
+    } });
+    stub.respondWith({ method: 'POST', path: '/api/v2/changes' }, { type: 'json', status: 200, body: {
+      contractVersion: 2, commandId: 'c_duty01', payloadHash: 'a'.repeat(64), serverNow: '2026-10-02T10:00:00.123Z', applied: true, warnings: [], refs: {},
+      changes: [{ entity: 'duty', id: 'd_abc001', before: { revision: 3, row: dutyRow('d_abc001', { project_id: 'p_proj01' }) },
+        after: { revision: 4, row: dutyRow('d_abc001', { project_id: 'p_proj01', title: 'Renamed' }) } }],
+    } });
+    expect(await flushPendingOps(config)).toMatchObject({ flushed: 1, rejected: [] });
+    const sent = stub.calls.filter(c => c.path.endsWith('/api/v2/changes')).map(c => c.body as Record<string, any>);
+    expect(sent[0]).toMatchObject({ commands: [{ kind: 'duty.content.set', values: { project: { id: 'p_proj01', expectedRevision: 5 } } }] });
   });
 });

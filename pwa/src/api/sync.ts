@@ -114,24 +114,21 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
   if (!ws) return null;
   let row: Task | null = null;
   let duty: Duty | null = null;
-  let projectRevision: number | null = null;
 
   if (isDutyIntent(intent)) {
     const img = ws.entities.get(`duty:${intent.id}`);
     if (!img || img.entity !== 'duty' || img.row === null || img.revision !== op.base) return null;
     duty = img.row as Duty;
-    if (intent.kind === 'duty.content' && duty.project_id) {
-      const projImg = ws.entities.get(`project:${duty.project_id}`);
-      if (!projImg || projImg.entity !== 'project') return null;
-      projectRevision = projImg.revision;
-    }
+    // A content edit names the template's project at the server's current revision, which the cached copy
+    // can be behind (a rename on another device), so that one is read fresh.
+    if (intent.kind === 'duty.content' && duty.project_id) return null;
   } else {
     const img = ws.entities.get(`task:${intent.id}`);
     if (!img || img.entity !== 'task' || img.row === null || img.revision !== op.base) return null;
     row = img.row;
   }
 
-  return { row, duty, structuralRevision: 0, projectRevision };
+  return { row, duty, structuralRevision: 0, projectRevision: null };
 }
 
 /**

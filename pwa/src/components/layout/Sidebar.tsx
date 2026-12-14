@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { createReadinessIndex, isReadyIndexed } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
 import { pushNav } from '../../hooks/useHistory';
 import { projectColor } from '../../utils/design';
 import type { AppState } from '../../context/reducer';
@@ -37,9 +38,9 @@ function clearCredentials() {
 export function Sidebar() {
   const { state, dispatch } = useAppState();
   const isConfigured = Boolean(state.apiBase && state.authToken);
+  const now = useNow();
 
   const { readyCount, projectCounts } = useMemo(() => {
-    const now = new Date().toISOString();
     const index = createReadinessIndex(state.tasks, state.links);
     const counts = new Map<string, number>();
     let ready = 0;
@@ -49,7 +50,7 @@ export function Sidebar() {
       if (task.project_id) counts.set(task.project_id, (counts.get(task.project_id) ?? 0) + 1);
     }
     return { readyCount: ready, projectCounts: counts };
-  }, [state.tasks, state.links]);
+  }, [state.tasks, state.links, now]);
 
   function navigate(view: AppState['currentView']) {
     dispatch({ type: 'SET_PROJECT_FILTER', id: null });

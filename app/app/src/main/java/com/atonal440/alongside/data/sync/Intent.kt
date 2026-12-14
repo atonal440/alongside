@@ -213,6 +213,30 @@ sealed interface Intent {
         override fun describe() = if (linkType == "related") "Unlink related tasks" else "Unlink tasks"
     }
 
+    /**
+     * Legacy: queued by builds from before a create carried its waiting-on links ([Create.waitingOn]). New code never
+     * writes it, but a stored queue or retained list may still hold one, and the whole sync state is set aside when
+     * any op fails to decode, so it stays readable and sendable.
+     */
+    @Serializable @SerialName("link.block")
+    data class Block(override val taskId: String, val blockerId: String) : Intent {
+        override val isStructural get() = true
+        override val writes get() = listOf(identity("link", linkKey(blockerId, taskId, "blocks")))
+        override fun describe() = "Mark a task as waiting on another"
+    }
+
+    /**
+     * Legacy: queued by builds from before [SetDates] and [Create.availableFrom]. Kept decodable and sendable for the
+     * same reason as [Block]. The command replaces both dates, so the deadline is sent as the server holds it.
+     */
+    @Serializable @SerialName("task.availability")
+    data class SetAvailableFrom(override val taskId: String, val date: String?, val timezone: String) : Intent {
+        override fun apply(task: Task, at: String) = task.copy(
+            available_from = date?.let { """{"kind":"date","date":"$it","timezone":"$timezone"}""" }, updated_at = at,
+        )
+        override fun describe() = "Change when a task opens"
+    }
+
     /** [kind] is `none`, `someday` or `until`; deferring clears focus on the server, so it does here. */
     @Serializable @SerialName("task.defer")
     data class Defer(override val taskId: String, val kind: String, val until: String? = null) : Intent {
@@ -264,6 +288,7 @@ fun Intent.references(taskId: String): Boolean =
     this.taskId == taskId ||
         (this is Intent.Create && taskId in waitingOn) ||
         (this is Intent.Complete && successorId == taskId) ||
+        (this is Intent.Block && blockerId == taskId) ||
         (this is Intent.AddLink && (fromId == taskId || toId == taskId)) ||
         (this is Intent.RemoveLink && (fromId == taskId || toId == taskId))
 
