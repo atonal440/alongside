@@ -138,7 +138,8 @@ export function AllView() {
     if (next) setCursorId(next.id);
   }
 
-  const selectedStep = selectedTask ? currentStep(stepsOf(selectedTask, state.tasks)) : undefined;
+  // Only an open task's current step owns x; on a done task, x reopens the task itself.
+  const selectedStep = selectedTask?.status === 'pending' ? currentStep(stepsOf(selectedTask, state.tasks)) : undefined;
 
   useShortcuts(selectedTask ? [
     { keys: 'j', run: () => moveSelection(1) },
@@ -155,7 +156,7 @@ export function AllView() {
   useShortcuts([
     { keys: '/', run: () => document.querySelector<HTMLInputElement>('.list-search-input')?.focus() },
     { keys: 'c', run: () => document.querySelector<HTMLInputElement>('.list-search-input')?.focus() },
-  ]);
+  ], !deferTargetId);
 
   const deferTarget = deferTargetId ? state.tasks.find(t => t.id === deferTargetId) : undefined;
   const listRef = useRef<HTMLDivElement>(null);

@@ -141,7 +141,7 @@ export function SuggestView() {
   useShortcuts([
     { keys: '/', run: () => document.querySelector<HTMLInputElement>('.focus-view .search-input')?.focus() },
     { keys: 'c', run: () => document.querySelector<HTMLInputElement>('.focus-view .search-input')?.focus() },
-  ]);
+  ], !deferOpenForTaskId);
 
   const quickAdd = (
     <form className="search-wrap" onSubmit={submitAdd}>

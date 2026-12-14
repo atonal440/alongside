@@ -22,10 +22,15 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
     ],
   },
   {
-    title: 'Anywhere',
+    title: 'Today and All tasks',
     rows: [
       { keys: ['/'], label: 'Add a task (filter, in All tasks)' },
       { keys: ['c'], label: 'Add a task' },
+    ],
+  },
+  {
+    title: 'Anywhere',
+    rows: [
       { keys: ['?'], label: 'This help' },
       { keys: ['Esc'], label: 'Close or go back' },
     ],
