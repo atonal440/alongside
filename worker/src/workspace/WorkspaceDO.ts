@@ -44,7 +44,7 @@ export class WorkspaceDO extends DurableObject<Env> {
     this.engine = new WorkspaceEngine(this.driver, {
       maintenance: env.MAINTENANCE_READ_ONLY === 'true',
     });
-    ctx.blockConcurrencyWhile(async () => {
+    void ctx.blockConcurrencyWhile(async () => {
       applyWorkspaceMigrations(this.driver);
       await this.scheduleNextAlarm();
     });

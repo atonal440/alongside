@@ -19,7 +19,7 @@ import type { ChildState } from '../domain/commands';
 import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from './migrations';
 import type { Task } from '@shared/types';
 import type { Timezone } from '@shared/parse';
-import type { SqlDriver } from './sqlDriver';
+import { chunkedIn, type SqlDriver } from './sqlDriver';
 
 export interface DeleteContext {
   current: EntitySnapshot;
@@ -221,16 +221,12 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
 }
 
 export function readChildrenSync(driver: SqlDriver, ids: string[]): ChildState[] {
-  const found: ChildState[] = [];
-  for (let at = 0; at < ids.length; at += 80) {
-    const chunk = ids.slice(at, at + 80);
-    const rows = driver.exec<{ id: string; status: string; parent_id: string }>(
-      `SELECT id, status, parent_id FROM tasks WHERE parent_id IN (${chunk.map(() => '?').join(',')})`,
+  return chunkedIn(ids, (chunk, placeholders) =>
+    driver.exec<{ id: string; status: string; parent_id: string }>(
+      `SELECT id, status, parent_id FROM tasks WHERE parent_id IN (${placeholders})`,
       ...chunk,
-    );
-    found.push(...rows);
-  }
-  return found;
+    ),
+  );
 }
 
 export function readPreferenceStateSync(driver: SqlDriver, key: string): PreferenceState {

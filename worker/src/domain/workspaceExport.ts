@@ -16,7 +16,7 @@ export function workspaceExport(snapshot: WorkspaceSnapshot, exportedAt: string)
     tasks: families.get('task') ?? [], projects: families.get('project') ?? [], links: families.get('link') ?? [],
     duties: families.get('duty') ?? [], reminders: families.get('reminder') ?? [], preferences: families.get('preference') ?? [],
     action_log: families.get('action_log') ?? [], command_audit: families.get('command_audit') ?? [],
-    planning_settings: settings == null ? null : { timezone: settings.timezone, bufferMinutes: settings.buffer_minutes,
+    planning_settings: settings === null || settings === undefined ? null : { timezone: settings.timezone, bufferMinutes: settings.buffer_minutes,
       workingHours: settings.working_hours.map(hour => ({ weekday: hour.weekday, start: hour.start_time, end: hour.end_time })) },
   });
   if (!parsed.ok) throw new Error(`Workspace export failed validation: ${JSON.stringify(parsed.error)}`);

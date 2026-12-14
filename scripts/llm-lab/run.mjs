@@ -17,8 +17,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// LLM_PREPASS=1 reads each entry's cut-out text and repeat from the parser's spec table (the Kotlin parser is the only
-// implementation), so entries that are not in that table are sent to the model whole.
+// LLM_PREPASS=1 reads each entry's cut-out text and repeat from the parsers' shared spec table (shared/quickadd), so
+// entries that are not in that table are sent to the model whole.
 const specFile = join(here, '..', '..', 'shared', 'quickadd', 'quickadd-parse-cases.json');
 const spec = new Map(JSON.parse(readFileSync(specFile, 'utf8')).cases.map((c) => [c.in, c]));
 const preParsed = (input) => { const c = spec.get(input); return c ? { rest: c.rest, recurrence: c.recurrence } : null; };

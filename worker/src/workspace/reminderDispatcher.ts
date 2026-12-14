@@ -3,7 +3,7 @@ import { resolveReminder, type ReminderResolution } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
 import { listTasksWithAncestorsSync } from './queryService';
 import { readPlanningSettingsSync } from './readers';
-import type { SqlDriver } from './sqlDriver';
+import { chunkedIn, type SqlDriver } from './sqlDriver';
 
 export type FiringOutcome = 'notify' | 'inbox_only' | 'skipped' | 'missed';
 
@@ -35,10 +35,11 @@ interface Pending { reminder: Reminder; resolution: Scheduled; task: Task | null
 function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Map<string, FiringOutcome> {
   const map = new Map<string, FiringOutcome>();
   if (reminderIds.length === 0) return map;
-  const placeholders = reminderIds.map(() => '?').join(',');
-  const rows = driver.exec<{ reminder_id: string; due_at: string; outcome: FiringOutcome }>(
-    `SELECT reminder_id, due_at, outcome FROM reminder_firings WHERE reminder_id IN (${placeholders})`,
-    ...reminderIds,
+  const rows = chunkedIn(reminderIds, (chunk, placeholders) =>
+    driver.exec<{ reminder_id: string; due_at: string; outcome: FiringOutcome }>(
+      `SELECT reminder_id, due_at, outcome FROM reminder_firings WHERE reminder_id IN (${placeholders})`,
+      ...chunk,
+    ),
   );
   for (const row of rows) {
     map.set(`${row.reminder_id}\0${row.due_at}`, row.outcome);

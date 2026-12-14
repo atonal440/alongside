@@ -8,8 +8,6 @@ export const WORKSPACE_TABLES = [
   'task_links',
   'reminders',
   'reminder_firings',
-  'push_subscriptions',
-  'push_deliveries',
   'user_preferences',
   'action_log',
   'planning_settings',
@@ -130,9 +128,9 @@ const REMINDER_FIRINGS_TABLE = `CREATE TABLE IF NOT EXISTS reminder_firings (
   )`;
 
 /**
- * Web Push (docs/worker/reminders.md, stage 3). A subscription is one browser enrolled for
- * notifications; a delivery is one notify firing sent to one subscription, with its retry state.
- * Local to the workspace: not synced, not exported, kept by a restore.
+ * Web Push (retired). Kept only so 001 and 004 replay unchanged on a fresh database; 007 drops
+ * both tables, because push_deliveries references reminder_firings without a cascade and would
+ * block retention pruning of old firings.
  */
 const PUSH_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -576,6 +574,11 @@ const OAUTH_AND_QUOTA_STATEMENTS: readonly string[] = [
   )`,
 ];
 
+const DROP_PUSH_STATEMENTS: readonly string[] = [
+  'DROP TABLE IF EXISTS push_deliveries',
+  'DROP TABLE IF EXISTS push_subscriptions',
+];
+
 const RECREATE_TRIGGERS: readonly string[] = [
   ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
   ...WORKSPACE_TRIGGER_STATEMENTS,
@@ -591,6 +594,7 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '004_push', statements: PUSH_STATEMENTS },
   { id: '005_oauth_and_quota', statements: OAUTH_AND_QUOTA_STATEMENTS },
   { id: '006_perf_triggers', statements: RECREATE_TRIGGERS },
+  { id: '007_drop_push', statements: DROP_PUSH_STATEMENTS },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

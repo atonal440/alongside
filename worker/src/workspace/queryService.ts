@@ -2,7 +2,7 @@ import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared
 import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { parseIsoDateTime, type IsoDateTime } from '@shared/parse';
 import { TASK_COLUMNS } from './migrations';
-import type { SqlDriver } from './sqlDriver';
+import { chunkedIn, type SqlDriver } from './sqlDriver';
 
 const TASK_SELECT = TASK_COLUMNS.join(', ');
 
@@ -71,10 +71,9 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
   const found = new Map<string, Task>();
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
-    const placeholders = wanted.map(() => '?').join(',');
-    const rows = driver
-      .exec(`SELECT ${TASK_SELECT} FROM tasks WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...wanted)
-      .map(normalizeTaskRow);
+    const rows = chunkedIn(wanted, (chunk, placeholders) =>
+      driver.exec(`SELECT ${TASK_SELECT} FROM tasks WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
+    ).map(normalizeTaskRow);
     for (const task of rows) found.set(task.id, task);
     wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
   }
