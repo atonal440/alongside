@@ -27,10 +27,11 @@ Keys are `AlongsideColors` property names (see `ui/theme/Theme.kt`); anything le
 Each palette and mode renders to `build/screenshots/palettes/<name>-<mode>/<screen>.png`. The hook is
 `AlongsideTheme(paletteOverride = ...)`.
 
-## Maven Central rate limits (cloud sessions)
+## Maven Central rate limits
 
-Shared egress IPs sometimes get HTTP 429 from `repo.maven.apache.org`, both from Gradle and from Robolectric's run-time
-download of its `android-all` jar. `maven-central.storage-download.googleapis.com/maven2/` is a mirror on an allowed host.
-Locally, an init script in `~/.gradle/init.d/` that rewrites `repo.maven.apache.org` repository URLs to it fixes Gradle, and
-`ROBOLECTRIC_DEPENDENCY_REPO_URL=https://maven-central.storage-download.googleapis.com/maven2/` fixes Robolectric.
-Neither is committed to the build.
+Shared egress IPs (CI runners, cloud sessions) sometimes get HTTP 429 from `repo.maven.apache.org`, both from Gradle and
+from Robolectric's run-time download of its `android-all` jar. `maven-central.storage-download.googleapis.com/maven2/` is
+Google's mirror of Maven Central. `app/settings.gradle.kts` lists it ahead of `mavenCentral()` (which stays as the fallback)
+for both plugins and dependencies, so Gradle needs no local setup. Robolectric reads its repository from the environment:
+set `ROBOLECTRIC_DEPENDENCY_REPO_URL=https://maven-central.storage-download.googleapis.com/maven2/`. Both Android
+workflows (`checks.yml`, `android-release.yml`) set it and cache `~/.m2/repository/org/robolectric`.
