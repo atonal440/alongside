@@ -12,13 +12,17 @@ async function localView(source: string): Promise<RefreshResult> {
   return { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties };
 }
 
+// Readiness, focus, defer and due labels depend on the clock, and the views recompute them only when the
+// data changes. An unchanged pull may skip re-rendering, but at most for this long.
+const VIEW_REFRESH_MS = 60_000;
+
 export function useSync() {
   const { state, dispatch } = useAppState();
   const { apiBase, authToken } = state;
-  const hydratedRef = useRef(false);
+  const lastDataAtRef = useRef(0);
 
   useEffect(() => {
-    hydratedRef.current = false;
+    lastDataAtRef.current = 0;
     if (!apiBase || !authToken) {
       registerSyncCallback(null);
       dispatch({ type: 'SET_SYNC_STATUS', status: 'idle' });
@@ -31,12 +35,19 @@ export function useSync() {
       dispatch({ type: 'SET_SYNC_STATUS', status: 'syncing' });
       try {
         const flush = await flushPendingOps(config);
+        // No pull while a send is unresolved: a command the server committed but whose reply was lost
+        // would be absorbed into the canonical copy while still queued, and the revision predicted for
+        // the next write would count it twice. The next cycle pulls once the queue has flushed. (If an
+        // accepted op left no ledger entry, only a pull can show it, so pull anyway.)
         const result = flush.halted && !flush.unrecorded ? await localView(config.apiBase) : await refreshFromCanonical(config);
 
         if (result.online && result.tasks) {
-          // A refused op left the queue, so the optimistic edit `commit` showed must come off the screen too.
-          if (!result.unchanged || !hydratedRef.current || flush.flushed > 0 || flush.rejected.length > 0) {
-            hydratedRef.current = true;
+          // A refused command leaves the queue without changing canonical, so its optimistic overlay
+          // must still be replaced even when the pull itself was unchanged.
+          const queueChanged = flush.flushed > 0 || flush.rejected.length > 0;
+          const stale = Date.now() - lastDataAtRef.current >= VIEW_REFRESH_MS;
+          if (!result.unchanged || queueChanged || stale) {
+            lastDataAtRef.current = Date.now();
             dispatch({
               type: 'SET_DATA',
               tasks: result.tasks,
@@ -54,6 +65,7 @@ export function useSync() {
           dispatch({ type: 'SET_TOAST', message: 'A newer version of Alongside is required. Reload the app to update; your changes are kept.' });
         }
 
+        // Toast rejection messages after the resync so server truth is already restored when the user reads them.
         if (flush.rejected.length > 0) {
           dispatch({ type: 'SET_TOAST', message: flush.rejected.join(' · ') });
         }

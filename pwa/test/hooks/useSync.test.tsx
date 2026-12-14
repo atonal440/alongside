@@ -16,6 +16,7 @@ vi.mock('../../src/hooks/useAppState', () => ({
 }));
 
 import { useSync } from '../../src/hooks/useSync';
+import { requestSync } from '../../src/context/actions';
 
 const wrapper = ({ children }: { children: ReactNode }) => <>{children}</>;
 
@@ -49,21 +50,24 @@ describe('useSync', () => {
     expect(loadView).not.toHaveBeenCalled();
   });
 
-  it('skips a no-op refresh once hydrated, but not after a refusal took an optimistic edit off the queue', async () => {
+  it('skips re-rendering an unchanged pull, but not after a refused command left the queue', async () => {
+    const setDataCalls = () => dispatch.mock.calls.filter(([action]) => (action as { type: string }).type === 'SET_DATA').length;
+    const settled = async (count: number) => waitFor(() => expect(flushPendingOps).toHaveBeenCalledTimes(count));
     refreshFromCanonical.mockResolvedValue({ online: true, unchanged: true, tasks: [], projects: [], links: [] });
     flushPendingOps.mockResolvedValue({ flushed: 0, rejected: [], halted: false, unrecorded: false });
     renderHook(() => useSync(), { wrapper });
-    await waitFor(() => expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_DATA' })));
+    await settled(1);
+    await waitFor(() => expect(setDataCalls()).toBe(1)); // first cycle always shows data
 
-    dispatch.mockClear();
-    window.dispatchEvent(new Event('online'));
-    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'SET_SYNC_STATUS', status: 'online' }));
-    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_DATA' }));
+    requestSync();
+    await settled(2);
+    await waitFor(() => expect(dispatch).toHaveBeenLastCalledWith({ type: 'SET_SYNC_STATUS', status: 'online' }));
+    expect(setDataCalls()).toBe(1); // nothing changed: no re-render
 
-    dispatch.mockClear();
-    flushPendingOps.mockResolvedValue({ flushed: 0, rejected: ['Refused.'], halted: false, unrecorded: false });
-    window.dispatchEvent(new Event('online'));
-    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'SET_TOAST', message: 'Refused.' }));
-    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_DATA' }));
+    flushPendingOps.mockResolvedValue({ flushed: 0, rejected: ['Refused'], halted: false, unrecorded: false });
+    requestSync();
+    await settled(3);
+    await waitFor(() => expect(setDataCalls()).toBe(2)); // the refused op's overlay must go away
+    expect(dispatch).toHaveBeenCalledWith({ type: 'SET_TOAST', message: 'Refused' });
   });
 });

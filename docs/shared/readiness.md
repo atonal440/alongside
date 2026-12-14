@@ -22,7 +22,7 @@ A task is **ready** when it is pending, not deferred, already available (its own
 
 **`isFocused(task, nowIso)`** — Returns true when `focused_until` is set and greater than `nowIso`. Pure function; call sites pass the current ISO timestamp.
 
-**`readinessScore(task, nowIso, links?, tasks?)`** — Canonical numeric readiness score used by both the worker (`listReadyTasks` sort) and the PWA (`suggestQueue`, `taskFlow`, `taskSort`). Higher = more actionable. Score table:
+**`readinessScore(task, nowIso, links?, tasks?)`** — Canonical numeric readiness score used by both the worker (`listReadyTasks` sort) and the PWA (`suggestQueue`, `taskFlow`, `sortTasksIndexed`). Higher = more actionable. Score table:
 
 | Condition | Points |
 |---|---|
@@ -38,6 +38,8 @@ A task is **ready** when it is pending, not deferred, already available (its own
 | `due_date` within the next 7 days | +3 |
 | `deadline` boundary passed / within 24h / within 7 days | +12 / +9 / +4 |
 
+**Indexed variants.** Scoring or filtering a whole list with the plain functions rebuilds the task map and rescans every link per task. `createReadinessIndex(tasks, links)` builds one `ReadinessIndex` (tasks by id, incoming `blocks` edges, open-subtask counts, and a per-task effective-date cache); `readinessIndexed`, `isReadyIndexed` and `readinessScoreIndexed` take it in place of `links`/`tasks`, and `effectiveDates`, `isAvailable`, `hasDoneAncestor` and `hasActiveBlocker` accept it in place of the task list. The plain functions are thin wrappers that build an index per call, so both give identical results. An index (and its cache) is valid only for the `tasks`/`links` it was built from: build a new one whenever they change.
+
 The target and the hard deadline do not add: the larger of the two bumps applies, so a hard deadline presses a little harder than a target at the same distance.
 
 `due_date` is a UTC instant (Decision 4, `docs/plans/duties/02-timestamp-model.md`) — the due window compares instants against `nowIso`, not calendar days; there is no date-only "today" bucket at this layer (the PWA's `formatDue`/`TaskMeta` labels handle the viewer-local "Due today" distinction separately, on top of this score). Max possible score: 77. No clamping applied — consumers use values for relative ordering only.
@@ -46,6 +48,6 @@ The target and the hard deadline do not add: the larger of the two bumps applies
 
 - [[schema]] — `Task` and `TaskLink` types consumed by these functions
 - [[design|pwa/src/utils/design.ts]] — re-exports `readinessScore` with a backward-compatible signature; imports `isFocused` and `hasActiveBlocker`
-- [[suggestQueue]] — imports `isReady` and `readinessScore` directly for queue ordering
+- [[suggestQueue]] — builds one `ReadinessIndex` and uses `isReadyIndexed` and `readinessScoreIndexed` for queue ordering
 - [[taskFlow]] — `design.readinessScore` populates the `readiness` field on `TaskFlow` objects
 - [[AllView]] — uses ready/deferred/blocked groupings from `isReady` and `hasActiveBlocker`
