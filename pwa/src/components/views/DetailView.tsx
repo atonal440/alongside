@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
 import { completeTaskAction, focusTaskAction } from '../../context/actions';
 import { pushNav } from '../../hooks/useHistory';
 import { Markdown } from '../common/Markdown';
@@ -18,7 +19,7 @@ export function DetailView() {
 function DetailBody({ task }: { task: Task }) {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
-  const nowIso = new Date().toISOString();
+  const nowIso = useNow();
 
   const { taskMap, projectMap, blockedBy, blocking, related, subtasks } = useMemo(() => {
     const tMap = new Map(state.tasks.map(t => [t.id, t]));

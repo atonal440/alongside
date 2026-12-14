@@ -12,17 +12,13 @@ async function localView(source: string): Promise<RefreshResult> {
   return { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties };
 }
 
-// Readiness, focus, defer and due labels depend on the clock, and the views recompute them only when the
-// data changes. An unchanged pull may skip re-rendering, but at most for this long.
-const VIEW_REFRESH_MS = 60_000;
-
 export function useSync() {
   const { state, dispatch } = useAppState();
   const { apiBase, authToken } = state;
-  const lastDataAtRef = useRef(0);
+  const hydratedRef = useRef(false);
 
   useEffect(() => {
-    lastDataAtRef.current = 0;
+    hydratedRef.current = false;
     if (!apiBase || !authToken) {
       registerSyncCallback(null);
       dispatch({ type: 'SET_SYNC_STATUS', status: 'idle' });
@@ -45,9 +41,9 @@ export function useSync() {
           // A refused command leaves the queue without changing canonical, so its optimistic overlay
           // must still be replaced even when the pull itself was unchanged.
           const queueChanged = flush.flushed > 0 || flush.rejected.length > 0;
-          const stale = Date.now() - lastDataAtRef.current >= VIEW_REFRESH_MS;
-          if (!result.unchanged || queueChanged || stale) {
-            lastDataAtRef.current = Date.now();
+          // Views that label tasks by time re-render on their own clock (`useNow`), so an unchanged pull needs no dispatch.
+          if (!result.unchanged || queueChanged || !hydratedRef.current) {
+            hydratedRef.current = true;
             dispatch({
               type: 'SET_DATA',
               tasks: result.tasks,

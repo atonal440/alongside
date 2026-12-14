@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -87,7 +88,8 @@ internal fun upgradeLegacyIntents(state: JsonElement): JsonElement {
                 put("type", "task.dates"); put("taskId", taskId); put("setAvailableFrom", true)
                 val date = intent.str("date")
                 val point = date?.let { d ->
-                    buildJsonObject { put("kind", "date"); put("date", d); put("timezone", intent["timezone"] ?: return intent) }.toString()
+                    // A zoneless entry would otherwise leave the legacy shape and make the whole file unreadable.
+                    buildJsonObject { put("kind", "date"); put("date", d); put("timezone", intent["timezone"] ?: JsonPrimitive("UTC")) }.toString()
                 }
                 put("availableFrom", point)
             }

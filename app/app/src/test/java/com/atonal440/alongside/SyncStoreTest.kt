@@ -52,6 +52,21 @@ class SyncStoreTest {
     }
 
     @Test
+    fun `FileSyncStore reads a zoneless legacy opening date as UTC instead of setting the file aside`() {
+        File(temp.root, "sync_state.json").writeText(
+            """{"source":"https://example.com","nextId":2,"queue":[
+              {"id":1,"commandId":"c_ddddd","intent":{"type":"task.availability","taskId":"t_1","date":"2026-10-25"},"base":3,"createdAt":"t"}
+            ]}""",
+        )
+        val state = FileSyncStore(temp.root).loadState()!!
+        assertEquals(
+            Intent.SetDates("t_1", setAvailableFrom = true, availableFrom = """{"kind":"date","date":"2026-10-25","timezone":"UTC"}"""),
+            state.queue.single().intent,
+        )
+        assertFalse(File(temp.root, "sync_state.json.unreadable").exists())
+    }
+
+    @Test
     fun `FileSyncStore round-trips state and canonical files atomically`() {
         val store = FileSyncStore(temp.root)
         assertNull(store.loadState())
