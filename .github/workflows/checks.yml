@@ -139,7 +139,18 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # Robolectric fetches its android-all jars at test time, outside Gradle's cache; Maven Central
+      # sometimes refuses those downloads (429), so cache them and fetch from Google's mirror.
+      - name: Cache Robolectric runtime jars
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('app/gradle/libs.versions.toml') }}
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Run Android unit tests and build debug APK
         if: steps.changes.outputs.run == 'true'
         working-directory: app
+        env:
+          ROBOLECTRIC_DEPENDENCY_REPO_URL: https://maven-central.storage-download.googleapis.com/maven2/
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
