@@ -1,3 +1,4 @@
+import * as v from 'valibot';
 import { parseRevision } from '@shared/parse';
 import {
   parseSyncCursor,
@@ -8,8 +9,18 @@ import {
   type WorkspaceSnapshot,
 } from '@shared/wire/sync';
 import { CommandError } from '../domain/commands';
-import { DUTY_COLUMNS, PROJECT_COLUMNS, REMINDER_COLUMNS, TASK_COLUMNS } from './migrations';
+import { SyncCursorRowSchema, SyncMetadataRowSchema, queryOne, queryRows } from './db';
 import type { SqlDriver } from './sqlDriver';
+import {
+  ACTION_LOG_TABLE,
+  COMMAND_AUDIT_TABLE,
+  DUTIES_TABLE,
+  PREFERENCES_TABLE,
+  PROJECTS_TABLE,
+  REMINDERS_TABLE_DEF,
+  TASKS_TABLE,
+  TASK_LINKS_TABLE,
+} from './tables';
 
 const DELTA_QUERY = `SELECT sync_metadata.epoch,sync_metadata.watermark,sync_metadata.retention_floor,
   history.seq,history.entity,history.entity_key,history.revision,history.deleted_at,history.row_json
@@ -20,20 +31,43 @@ const DELTA_QUERY = `SELECT sync_metadata.epoch,sync_metadata.watermark,sync_met
     ORDER BY seq LIMIT ?
   ) AS history ON 1 WHERE sync_metadata.id=1 ORDER BY history.seq`;
 
-const TASK_SELECT = TASK_COLUMNS.join(', ');
-const PROJECT_SELECT = PROJECT_COLUMNS.join(', ');
-const DUTY_SELECT = DUTY_COLUMNS.join(', ');
-const REMINDER_SELECT = REMINDER_COLUMNS.join(', ');
+const SafeIntNonNegSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+
+const SnapshotMetadataRowSchema = v.strictObject({
+  ...SyncMetadataRowSchema.entries,
+  structural_revision: SafeIntNonNegSchema,
+});
+
+const SyncVersionRowSchema = v.strictObject({
+  entity: v.string(),
+  entity_key: v.string(),
+  revision: SafeIntNonNegSchema,
+  deleted_at: v.nullable(v.string()),
+});
+
+const DeltaRowSchema = v.strictObject({
+  epoch: SafeIntNonNegSchema,
+  watermark: SafeIntNonNegSchema,
+  retention_floor: SafeIntNonNegSchema,
+  seq: v.nullable(SafeIntNonNegSchema),
+  entity: v.nullable(v.string()),
+  entity_key: v.nullable(v.string()),
+  revision: v.nullable(SafeIntNonNegSchema),
+  deleted_at: v.nullable(v.string()),
+  row_json: v.nullable(v.string()),
+});
 
 export function readSyncCursorSync(driver: SqlDriver): {
   epoch: number;
   sequence: number;
   retentionFloor: number;
 } {
-  const row = driver.first<{ epoch: number; watermark: number; retention_floor: number }>(
+  const row = queryOne(
+    driver,
+    SyncCursorRowSchema,
+    'sync_metadata',
     'SELECT epoch, watermark, retention_floor FROM sync_metadata WHERE id=1',
   );
-  if (!row) throw new Error('Workspace sync metadata is missing.');
   return { epoch: row.epoch, sequence: row.watermark, retentionFloor: row.retention_floor };
 }
 
@@ -43,13 +77,18 @@ export function readSyncCursorSync(driver: SqlDriver): {
  */
 export function readWorkspaceSnapshotSync(driver: SqlDriver): WorkspaceSnapshot {
   const raw = driver.transactionSync(() => {
-    const metadata = driver.first<{ epoch: number; watermark: number; structural_revision: number }>(
+    const metadata = queryOne(
+      driver,
+      SnapshotMetadataRowSchema,
+      'sync_metadata:snapshot',
       `SELECT m.epoch, m.watermark, (SELECT structural_revision FROM workspace_versions WHERE id=1) AS structural_revision
        FROM sync_metadata m WHERE m.id=1`,
     );
-    if (!metadata) throw new Error('Workspace sync metadata is missing.');
 
-    const versions = driver.exec<{ entity: string; entity_key: string; revision: number; deleted_at: string | null }>(
+    const versions = queryRows(
+      driver,
+      SyncVersionRowSchema,
+      'entity_versions:snapshot',
       `SELECT entity, entity_key, revision, deleted_at FROM entity_versions
        UNION ALL
        SELECT entity, entity_key, revision, deleted_at FROM sync_aux_versions
@@ -59,34 +98,33 @@ export function readWorkspaceSnapshotSync(driver: SqlDriver): WorkspaceSnapshot 
     const rowsByKey = new Map<string, Record<string, unknown>>();
     const put = (entity: string, key: string, row: Record<string, unknown>) => rowsByKey.set(`${entity}\0${key}`, row);
 
-    for (const row of driver.exec<Record<string, unknown>>(`SELECT ${TASK_SELECT} FROM tasks`)) {
-      const normalized = { ...row, due_all_day: row.due_all_day === null ? null : row.due_all_day === 1 || row.due_all_day === true };
-      put('task', String(row.id), normalized);
+    for (const row of driver.exec(`SELECT ${TASKS_TABLE.selectSql} FROM tasks`)) {
+      put('task', String(row.id), TASKS_TABLE.fromSqlRow(row));
     }
-    for (const row of driver.exec<Record<string, unknown>>(`SELECT ${PROJECT_SELECT} FROM projects`)) {
-      put('project', String(row.id), row);
+    for (const row of driver.exec(`SELECT ${PROJECTS_TABLE.selectSql} FROM projects`)) {
+      put('project', String(row.id), PROJECTS_TABLE.fromSqlRow(row));
     }
-    for (const row of driver.exec<{ from_task_id: string; to_task_id: string; link_type: string }>('SELECT from_task_id, to_task_id, link_type FROM task_links')) {
-      put('link', JSON.stringify([row.from_task_id, row.to_task_id, row.link_type]), row);
+    for (const row of driver.exec(`SELECT ${TASK_LINKS_TABLE.selectSql} FROM task_links`)) {
+      put('link', JSON.stringify([row.from_task_id, row.to_task_id, row.link_type]), TASK_LINKS_TABLE.fromSqlRow(row));
     }
-    for (const row of driver.exec<Record<string, unknown>>(`SELECT ${DUTY_SELECT} FROM duties`)) {
-      put('duty', String(row.id), row);
+    for (const row of driver.exec(`SELECT ${DUTIES_TABLE.selectSql} FROM duties`)) {
+      put('duty', String(row.id), DUTIES_TABLE.fromSqlRow(row));
     }
-    for (const row of driver.exec<Record<string, unknown>>(`SELECT ${REMINDER_SELECT} FROM reminders`)) {
-      put('reminder', String(row.id), row);
+    for (const row of driver.exec(`SELECT ${REMINDERS_TABLE_DEF.selectSql} FROM reminders`)) {
+      put('reminder', String(row.id), REMINDERS_TABLE_DEF.fromSqlRow(row));
     }
-    for (const row of driver.exec<Record<string, unknown>>('SELECT key, value FROM user_preferences')) {
-      put('preference', String(row.key), row);
+    for (const row of driver.exec(`SELECT ${PREFERENCES_TABLE.selectSql} FROM user_preferences`)) {
+      put('preference', String(row.key), PREFERENCES_TABLE.fromSqlRow(row));
     }
-    for (const row of driver.exec<Record<string, unknown>>('SELECT id, tool_name, task_id, duty_id, title, detail, created_at FROM action_log')) {
-      put('action_log', String(row.id), row);
+    for (const row of driver.exec(`SELECT ${ACTION_LOG_TABLE.selectSql} FROM action_log`)) {
+      put('action_log', String(row.id), ACTION_LOG_TABLE.fromSqlRow(row));
     }
-    for (const row of driver.exec<Record<string, unknown>>('SELECT command_id, actor, reason, changes_json, created_at FROM command_audit')) {
-      put('command_audit', String(row.command_id), row);
+    for (const row of driver.exec(`SELECT ${COMMAND_AUDIT_TABLE.selectSql} FROM command_audit`)) {
+      put('command_audit', String(row.command_id), COMMAND_AUDIT_TABLE.fromSqlRow(row));
     }
-    const planning = driver.first<Record<string, unknown>>('SELECT id, timezone, buffer_minutes, revision, created_at, updated_at FROM planning_settings WHERE id=1');
+    const planning = driver.first('SELECT id, timezone, buffer_minutes, revision, created_at, updated_at FROM planning_settings WHERE id=1');
     if (planning) {
-      const working_hours = driver.exec<{ weekday: number; start_time: string; end_time: string }>(
+      const working_hours = driver.exec(
         'SELECT weekday, start_time, end_time FROM planning_working_hours WHERE settings_id=1 ORDER BY weekday, start_time',
       );
       put('planning_settings', 'workspace', { ...planning, working_hours });
@@ -115,17 +153,15 @@ export function readWorkspaceSnapshotSync(driver: SqlDriver): WorkspaceSnapshot 
 
 export function readWorkspaceDeltaSync(driver: SqlDriver, input: WorkspaceDeltaInput): WorkspaceDelta {
   const limit = input.limit ?? 100;
-  const results = driver.exec<{
-    epoch: number;
-    watermark: number;
-    retention_floor: number;
-    seq: number | null;
-    entity: string | null;
-    entity_key: string | null;
-    revision: number | null;
-    deleted_at: string | null;
-    row_json: string | null;
-  }>(DELTA_QUERY, input.cursor.sequence, input.watermark?.sequence ?? null, limit + 1);
+  const results = queryRows(
+    driver,
+    DeltaRowSchema,
+    'sync_feed:delta',
+    DELTA_QUERY,
+    input.cursor.sequence,
+    input.watermark?.sequence ?? null,
+    limit + 1,
+  );
   const metadata = results[0];
   if (!metadata) throw new Error('Workspace sync metadata is missing.');
   const current = parseSyncCursor({ epoch: metadata.epoch, sequence: metadata.watermark });

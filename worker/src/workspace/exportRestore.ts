@@ -1,3 +1,4 @@
+import * as v from 'valibot';
 import { parseEventInstant } from '@shared/parse';
 import type { WorkspaceExport } from '@shared/wire/workspaceExport';
 import {
@@ -12,35 +13,54 @@ import { DomainOperationError } from '../domain/errors';
 import { invalidInput } from '../domain/temporalFoundation';
 import { workspaceExport } from '../domain/workspaceExport';
 import { planWorkspaceRestore } from '../domain/workspaceRestore';
+import { SqlFlagSchema, queryOne } from './db';
 import { applyPlanSync, countPlanStatements, mapPlanFailure } from './planExecutor';
 import type { SqlDriver } from './sqlDriver';
 import { readWorkspaceSnapshotSync } from './syncStore';
+
+const NonNegIntSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+
+const RestoreBaselineRowSchema = v.strictObject({
+  epoch: NonNegIntSchema,
+  watermark: NonNegIntSchema,
+  planning_revision: NonNegIntSchema,
+  tasks: NonNegIntSchema,
+  projects: NonNegIntSchema,
+  links: NonNegIntSchema,
+  duties: NonNegIntSchema,
+  reminders: NonNegIntSchema,
+  preferences: NonNegIntSchema,
+  planning_settings: SqlFlagSchema,
+  action_log: NonNegIntSchema,
+});
 
 function readRestoreBaselineSync(driver: SqlDriver): {
   cursor: { epoch: number; sequence: number };
   planningRevision: number;
   counts: RestoreCounts;
 } {
-  const row = driver.first<Record<string, number>>(
+  const row = queryOne(
+    driver,
+    RestoreBaselineRowSchema,
+    'sync_metadata:restore_baseline',
     `SELECT m.epoch, m.watermark, (SELECT COALESCE(MAX(revision),0) FROM planning_settings) AS planning_revision,
      (SELECT COUNT(*) FROM tasks) AS tasks, (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM task_links) AS links,
      (SELECT COUNT(*) FROM duties) AS duties, (SELECT COUNT(*) FROM reminders) AS reminders, (SELECT COUNT(*) FROM user_preferences) AS preferences,
      (SELECT COUNT(*) FROM planning_settings) AS planning_settings, (SELECT COUNT(*) FROM action_log) AS action_log
      FROM sync_metadata m WHERE m.id=1`,
   );
-  if (!row) throw new Error('Sync metadata is missing.');
   return {
-    cursor: { epoch: row.epoch!, sequence: row.watermark! },
-    planningRevision: row.planning_revision!,
+    cursor: { epoch: row.epoch, sequence: row.watermark },
+    planningRevision: row.planning_revision,
     counts: {
-      tasks: row.tasks!,
-      projects: row.projects!,
-      links: row.links!,
-      duties: row.duties!,
-      reminders: row.reminders!,
-      preferences: row.preferences!,
-      planning_settings: row.planning_settings! as 0 | 1,
-      action_log: row.action_log!,
+      tasks: row.tasks,
+      projects: row.projects,
+      links: row.links,
+      duties: row.duties,
+      reminders: row.reminders,
+      preferences: row.preferences,
+      planning_settings: row.planning_settings,
+      action_log: row.action_log,
     },
   };
 }

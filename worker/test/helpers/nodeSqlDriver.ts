@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { bindParams, type SqlDriver } from '../../src/workspace/sqlDriver';
+import type { SqlDriver, SqlRow, SqlValue } from '../../src/workspace/sqlDriver';
 
 /**
  * Node `node:sqlite` implementation of `SqlDriver` for fast unit tests.
@@ -12,25 +12,19 @@ export class NodeSqlDriver implements SqlDriver {
     this.db.exec('PRAGMA foreign_keys = ON');
   }
 
-  exec<Row extends object = Record<string, unknown>>(
-    query: string,
-    ...params: unknown[]
-  ): Row[] {
-    const rows = this.db.prepare(query).all(...(bindParams(params) as never[])) as Record<string, unknown>[];
+  exec(query: string, ...params: readonly SqlValue[]): SqlRow[] {
+    const rows = this.db.prepare(query).all(...params) as SqlRow[];
     // node:sqlite returns null-prototype objects; shallow-clone so standard deep equality matches.
-    return rows.map(row => ({ ...row }) as Row);
+    return rows.map(row => ({ ...row }));
   }
 
-  first<Row extends object = Record<string, unknown>>(
-    query: string,
-    ...params: unknown[]
-  ): Row | null {
-    const row = this.db.prepare(query).get(...(bindParams(params) as never[])) as Record<string, unknown> | undefined;
-    return row ? ({ ...row } as Row) : null;
+  first(query: string, ...params: readonly SqlValue[]): SqlRow | null {
+    const row = this.db.prepare(query).get(...params) as SqlRow | undefined;
+    return row ? { ...row } : null;
   }
 
-  run(query: string, ...params: unknown[]): { rowsWritten: number } {
-    const result = this.db.prepare(query).run(...(bindParams(params) as never[]));
+  run(query: string, ...params: readonly SqlValue[]): { rowsWritten: number } {
+    const result = this.db.prepare(query).run(...params);
     return { rowsWritten: Number(result.changes) };
   }
 

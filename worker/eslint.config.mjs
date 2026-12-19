@@ -26,4 +26,27 @@ export default [
       'no-console': 'warn',
     },
   },
+  {
+    files: ['src/workspace/**/*.ts'],
+    ignores: [
+      'src/workspace/sqlDriver.ts',
+      'src/workspace/db.ts',
+      'src/workspace/tables.ts',
+      'src/workspace/syncStore.ts',
+      'src/workspace/dutyScheduler.ts',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.property.name=/^(exec|first)$/][callee.object.name='driver']",
+          message: 'Use db.ts (queryRows/queryFirst/queryOne/queryExists) or tables.ts codecs instead of raw driver.exec/first.',
+        },
+        {
+          selector: "CallExpression[callee.property.name=/^(exec|first)$/][callee.object.property.name='driver']",
+          message: 'Use db.ts (queryRows/queryFirst/queryOne/queryExists) or tables.ts codecs instead of raw driver.exec/first.',
+        },
+      ],
+    },
+  },
 ];

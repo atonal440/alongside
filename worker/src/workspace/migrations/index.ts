@@ -1,4 +1,15 @@
+import { IdRowSchema, queryFirst, queryRows } from '../db';
 import type { SqlDriver } from '../sqlDriver';
+import {
+  ACTION_LOG_TABLE,
+  COMMAND_AUDIT_TABLE,
+  DUTIES_TABLE,
+  PREFERENCES_TABLE,
+  PROJECTS_TABLE,
+  REMINDERS_TABLE_DEF,
+  TASKS_TABLE,
+  TASK_LINKS_TABLE,
+} from '../tables';
 
 /** All tables created by workspace SQLite migrations inside WorkspaceDO. */
 export const WORKSPACE_TABLES = [
@@ -28,36 +39,19 @@ export const WORKSPACE_TABLES = [
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
-export const PROJECT_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'status', 'created_at', 'updated_at'] as const;
-export const TASK_COLUMNS = [
-  'id', 'title', 'notes', 'status', 'due_date', 'due_all_day', 'recurrence', 'created_at', 'updated_at',
-  'defer_until', 'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until',
-  'duty_id', 'occurrence_at', 'available_from', 'deadline', 'parent_id', 'position',
-] as const;
-export const DUTY_COLUMNS = [
-  'id', 'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'rrule', 'dtstart', 'timezone',
-  'status', 'catch_up', 'last_spawned_at', 'next_occurrence_at', 'created_at', 'updated_at',
-] as const;
-export const REMINDER_COLUMNS = [
-  'id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
-  'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
-] as const;
+export const PROJECT_COLUMNS = PROJECTS_TABLE.columns;
+export const TASK_COLUMNS = TASKS_TABLE.columns;
+export const DUTY_COLUMNS = DUTIES_TABLE.columns;
+export const REMINDER_COLUMNS = REMINDERS_TABLE_DEF.columns;
 
-const TASK_ROW_JSON =
-  "json_object('id',id,'title',title,'notes',notes,'status',status,'due_date',due_date,'due_all_day',CASE due_all_day WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE due_all_day END,'recurrence',recurrence,'created_at',created_at,'updated_at',updated_at,'defer_until',defer_until,'defer_kind',defer_kind,'task_type',task_type,'project_id',project_id,'kickoff_note',kickoff_note,'session_log',session_log,'focused_until',focused_until,'duty_id',duty_id,'occurrence_at',occurrence_at,'available_from',available_from,'deadline',deadline,'parent_id',parent_id,'position',position)";
-const PROJECT_ROW_JSON =
-  "json_object('id',id,'title',title,'notes',notes,'kickoff_note',kickoff_note,'status',status,'created_at',created_at,'updated_at',updated_at)";
-const LINK_ROW_JSON =
-  "json_object('from_task_id',from_task_id,'to_task_id',to_task_id,'link_type',link_type)";
-const DUTY_ROW_JSON =
-  "json_object('id',id,'title',title,'notes',notes,'kickoff_note',kickoff_note,'task_type',task_type,'project_id',project_id,'rrule',rrule,'dtstart',dtstart,'timezone',timezone,'status',status,'catch_up',catch_up,'last_spawned_at',last_spawned_at,'next_occurrence_at',next_occurrence_at,'created_at',created_at,'updated_at',updated_at)";
-const REMINDER_ROW_JSON =
-  "json_object('id',id,'title',title,'notes',notes,'task_id',task_id,'trigger_json',trigger_json,'status',status,'past_due',past_due,'expires_after_minutes',expires_after_minutes,'snoozed_until',snoozed_until,'snoozed_fire_at',snoozed_fire_at,'created_at',created_at,'updated_at',updated_at)";
-const PREF_ROW_JSON = "json_object('key',key,'value',value)";
-const LOG_ROW_JSON =
-  "json_object('id',id,'tool_name',tool_name,'task_id',task_id,'duty_id',duty_id,'title',title,'detail',detail,'created_at',created_at)";
-const AUDIT_ROW_JSON =
-  "json_object('command_id',command_id,'actor',actor,'reason',reason,'changes_json',changes_json,'created_at',created_at)";
+const TASK_ROW_JSON = TASKS_TABLE.rowJsonSql;
+const PROJECT_ROW_JSON = PROJECTS_TABLE.rowJsonSql;
+const LINK_ROW_JSON = TASK_LINKS_TABLE.rowJsonSql;
+const DUTY_ROW_JSON = DUTIES_TABLE.rowJsonSql;
+const REMINDER_ROW_JSON = REMINDERS_TABLE_DEF.rowJsonSql;
+const PREF_ROW_JSON = PREFERENCES_TABLE.rowJsonSql;
+const LOG_ROW_JSON = ACTION_LOG_TABLE.rowJsonSql;
+const AUDIT_ROW_JSON = COMMAND_AUDIT_TABLE.rowJsonSql;
 const PLANNING_ROW_JSON =
   "json_object('id',id,'timezone',timezone,'buffer_minutes',buffer_minutes,'revision',revision,'created_at',created_at,'updated_at',updated_at,'working_hours',json((SELECT COALESCE(json_group_array(json_object('weekday',weekday,'start_time',start_time,'end_time',end_time)),'[]') FROM (SELECT weekday,start_time,end_time FROM planning_working_hours WHERE settings_id=1 ORDER BY weekday,start_time))))";
 
@@ -605,12 +599,15 @@ export function applyWorkspaceMigrations(driver: SqlDriver): void {
     )`,
   );
   const applied = new Set(
-    driver.exec<{ id: string }>('SELECT id FROM _schema_migrations').map(row => row.id),
+    queryRows(driver, IdRowSchema, '_schema_migrations', 'SELECT id FROM _schema_migrations').map(row => row.id),
   );
   for (const migration of WORKSPACE_MIGRATIONS) {
     if (applied.has(migration.id)) continue;
     driver.transactionSync(() => {
-      const again = driver.first<{ id: string }>(
+      const again = queryFirst(
+        driver,
+        IdRowSchema,
+        '_schema_migrations',
         'SELECT id FROM _schema_migrations WHERE id = ?',
         migration.id,
       );

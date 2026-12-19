@@ -1,19 +1,21 @@
+/** Values that SQLite accepts directly as bound parameters or returns in result rows. */
+export type SqlValue = string | number | Uint8Array | null;
+export type SqlRow = Record<string, SqlValue>;
+
 /**
  * Synchronous SQLite abstraction shared between Cloudflare Durable Object
  * storage (`DoSqlDriver`) and local Node tests (`NodeSqlDriver`).
  *
+ * Raw `exec`/`first` intentionally return unvalidated `SqlRow` records with no
+ * generic row parameter so callers cannot bypass runtime schema decoding.
+ * Use `db.ts` (`queryRows`, `queryFirst`, `queryOne`) or `tables.ts` codecs.
+ *
  * Workers-safe: must never import `node:*` modules.
  */
 export interface SqlDriver {
-  exec<Row extends object = Record<string, unknown>>(
-    query: string,
-    ...params: unknown[]
-  ): Row[];
-  first<Row extends object = Record<string, unknown>>(
-    query: string,
-    ...params: unknown[]
-  ): Row | null;
-  run(query: string, ...params: unknown[]): { rowsWritten: number };
+  exec(query: string, ...params: readonly SqlValue[]): SqlRow[];
+  first(query: string, ...params: readonly SqlValue[]): SqlRow | null;
+  run(query: string, ...params: readonly SqlValue[]): { rowsWritten: number };
   transactionSync<T>(fn: () => T): T;
 }
 
@@ -24,7 +26,10 @@ export interface SqlDriver {
 export const IN_LIST_CHUNK = 80;
 
 /** Runs `query(chunk)` over `ids` in slices of at most IN_LIST_CHUNK and concatenates the rows. */
-export function chunkedIn<Row>(ids: readonly string[], query: (chunk: readonly string[], placeholders: string) => Row[]): Row[] {
+export function chunkedIn<Row, Id extends string = string>(
+  ids: readonly Id[],
+  query: (chunk: readonly Id[], placeholders: string) => Row[],
+): Row[] {
   const rows: Row[] = [];
   for (let at = 0; at < ids.length; at += IN_LIST_CHUNK) {
     const chunk = ids.slice(at, at + IN_LIST_CHUNK);
@@ -33,30 +38,19 @@ export function chunkedIn<Row>(ids: readonly string[], query: (chunk: readonly s
   return rows;
 }
 
-/** SQLite bind() rejects JS booleans outright; convert them to 1 / 0. */
-export function bindParams(params: unknown[]): unknown[] {
-  return params.map(value => (typeof value === 'boolean' ? (value ? 1 : 0) : value));
-}
-
 export class DoSqlDriver implements SqlDriver {
   constructor(private readonly storage: DurableObjectStorage) {}
 
-  exec<Row extends object = Record<string, unknown>>(
-    query: string,
-    ...params: unknown[]
-  ): Row[] {
-    return this.storage.sql.exec(query, ...bindParams(params)).toArray() as Row[];
+  exec(query: string, ...params: readonly SqlValue[]): SqlRow[] {
+    return this.storage.sql.exec(query, ...params).toArray() as SqlRow[];
   }
 
-  first<Row extends object = Record<string, unknown>>(
-    query: string,
-    ...params: unknown[]
-  ): Row | null {
-    return this.exec<Row>(query, ...params)[0] ?? null;
+  first(query: string, ...params: readonly SqlValue[]): SqlRow | null {
+    return this.exec(query, ...params)[0] ?? null;
   }
 
-  run(query: string, ...params: unknown[]): { rowsWritten: number } {
-    const cursor = this.storage.sql.exec(query, ...bindParams(params));
+  run(query: string, ...params: readonly SqlValue[]): { rowsWritten: number } {
+    const cursor = this.storage.sql.exec(query, ...params);
     cursor.toArray();
     return { rowsWritten: cursor.rowsWritten };
   }

@@ -1,26 +1,30 @@
+import * as v from 'valibot';
 import type { Timezone } from '@shared/parse';
 import { resolveReminder, type ReminderResolution } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
+import { queryRows } from './db';
 import { listTasksWithAncestorsSync } from './queryService';
 import { readPlanningSettingsSync } from './readers';
-import { chunkedIn, type SqlDriver } from './sqlDriver';
+import { chunkedIn, type SqlDriver, type SqlValue } from './sqlDriver';
+import {
+  FiringOutcomeSchema,
+  REMINDERS_TABLE_DEF,
+  REMINDER_FIRINGS_TABLE_DEF,
+  type FiringOutcome,
+  type ReminderFiring,
+} from './tables';
 
-export type FiringOutcome = 'notify' | 'inbox_only' | 'skipped' | 'missed';
-
-export type ReminderFiring = {
-  id: number;
-  reminder_id: string;
-  task_id: string | null;
-  title: string;
-  fire_at: string;
-  due_at: string;
-  outcome: FiringOutcome;
-  created_at: string;
-};
+export type { FiringOutcome, ReminderFiring };
 
 export interface ReminderDispatchSummary { notify: number; inbox_only: number; skipped: number; missed: number }
 
 const SNOOZE_MS = 10 * 60 * 1_000;
+
+const FiringKeyRowSchema = v.strictObject({
+  reminder_id: v.string(),
+  due_at: v.string(),
+  outcome: FiringOutcomeSchema,
+});
 
 /** Minute-aligned UTC ISO timestamp ten minutes after the later of `now` and `dueAt`. */
 export function snoozeUntil(now: Date, dueAt: string): string {
@@ -36,7 +40,10 @@ function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Ma
   const map = new Map<string, FiringOutcome>();
   if (reminderIds.length === 0) return map;
   const rows = chunkedIn(reminderIds, (chunk, placeholders) =>
-    driver.exec<{ reminder_id: string; due_at: string; outcome: FiringOutcome }>(
+    queryRows(
+      driver,
+      FiringKeyRowSchema,
+      'reminder_firings:keys',
       `SELECT reminder_id, due_at, outcome FROM reminder_firings WHERE reminder_id IN (${placeholders})`,
       ...chunk,
     ),
@@ -53,14 +60,12 @@ function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Ma
  * existing firings in a single query.
  */
 function pendingFirings(driver: SqlDriver): Pending[] {
-  const reminders = driver.exec<Reminder>(
-    `SELECT r.* FROM reminders r WHERE r.status = 'active' ORDER BY r.id`,
-  );
+  const reminders = REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' ORDER BY id`);
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
-  const byId = new Map(tasks.map(task => [task.id, task]));
+  const byId = new Map<string, Task>(tasks.map(task => [task.id, task]));
   const firings = loadFiringsByKey(driver, reminders.map(r => r.id));
   const pending: Pending[] = [];
   for (const reminder of reminders) {
@@ -91,12 +96,12 @@ export interface UpcomingReminder {
  */
 export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonHours: number, onlyReminderId?: string): UpcomingReminder[] {
   const reminders = onlyReminderId === undefined
-    ? driver.exec<Reminder>(`SELECT r.* FROM reminders r WHERE r.status = 'active' ORDER BY r.id`)
-    : driver.exec<Reminder>(`SELECT r.* FROM reminders r WHERE r.status = 'active' AND r.id = ?`, onlyReminderId);
+    ? REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' ORDER BY id`)
+    : REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' AND id = ?`, onlyReminderId);
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
-  const byId = new Map(tasks.map(task => [task.id, task]));
+  const byId = new Map<string, Task>(tasks.map(task => [task.id, task]));
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
   const firings = loadFiringsByKey(driver, reminders.map(r => r.id));
   const from = now.getTime();
@@ -172,12 +177,14 @@ export function dispatchDueRemindersSync(driver: SqlDriver, now: Date = new Date
 /** Inbox rows, newest due first, optionally one outcome or one reminder. */
 export function listReminderFiringsSync(driver: SqlDriver, options: { outcome?: FiringOutcome; reminderId?: string; limit: number; before?: { due_at: string; id: number } }): ReminderFiring[] {
   const where: string[] = [];
-  const binds: unknown[] = [];
+  const binds: SqlValue[] = [];
   if (options.outcome !== undefined) { where.push('outcome = ?'); binds.push(options.outcome); }
   if (options.reminderId !== undefined) { where.push('reminder_id = ?'); binds.push(options.reminderId); }
   if (options.before !== undefined) { where.push('(due_at < ? OR (due_at = ? AND id < ?))'); binds.push(options.before.due_at, options.before.due_at, options.before.id); }
-  return driver.exec<ReminderFiring>(
-    `SELECT * FROM reminder_firings ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY due_at DESC, id DESC LIMIT ?`,
-    ...binds, options.limit,
+  return REMINDER_FIRINGS_TABLE_DEF.selectAll(
+    driver,
+    `${where.length ? `WHERE ${where.join(' AND ')} ` : ''}ORDER BY due_at DESC, id DESC LIMIT ?`,
+    ...binds,
+    options.limit,
   );
 }

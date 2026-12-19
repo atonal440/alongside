@@ -1,10 +1,22 @@
+import * as v from 'valibot';
 import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
 import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
-import { parseIsoDateTime, type IsoDateTime } from '@shared/parse';
-import { TASK_COLUMNS } from './migrations';
+import { parseIsoDateTime, TaskStatusSchema, type IsoDateTime } from '@shared/parse';
+import type { SyncAuditRowSchema } from '@shared/wire/sync';
+import { queryRows } from './db';
 import { chunkedIn, type SqlDriver } from './sqlDriver';
+import {
+  ACTION_LOG_TABLE,
+  COMMAND_AUDIT_TABLE,
+  DUTIES_TABLE,
+  PREFERENCES_TABLE,
+  PROJECTS_TABLE,
+  REMINDERS_TABLE_DEF,
+  TASKS_TABLE,
+  TASK_LINKS_TABLE,
+} from './tables';
 
-const TASK_SELECT = TASK_COLUMNS.join(', ');
+type SyncAuditRow = v.InferOutput<typeof SyncAuditRowSchema>;
 
 const DEFAULT_PREFERENCES: Record<string, string> = {
   sort_by: 'readiness',
@@ -15,15 +27,10 @@ const DEFAULT_PREFERENCES: Record<string, string> = {
   urgency_visibility: 'hide',
 };
 
-export function normalizeTaskRow(raw: Record<string, unknown>): Task {
-  if (raw.due_all_day !== null && raw.due_all_day !== 0 && raw.due_all_day !== 1 && typeof raw.due_all_day !== 'boolean') {
-    throw new Error('Stored due_all_day marker failed validation.');
-  }
-  return {
-    ...(raw as unknown as Task),
-    due_all_day: raw.due_all_day === null ? null : Boolean(raw.due_all_day),
-  };
-}
+const ProjectStatusCountSchema = v.strictObject({
+  status: TaskStatusSchema,
+  n: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+});
 
 function nowIso(): IsoDateTime {
   const parsed = parseIsoDateTime(new Date().toISOString());
@@ -32,35 +39,31 @@ function nowIso(): IsoDateTime {
 }
 
 export function getTaskSync(driver: SqlDriver, id: string): Task | null {
-  const row = driver.first(`SELECT ${TASK_SELECT} FROM tasks WHERE id = ? LIMIT 1`, id);
-  return row ? normalizeTaskRow(row) : null;
+  return TASKS_TABLE.selectFirst(driver, 'WHERE id = ? LIMIT 1', id);
 }
 
 export function listTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['pending']): Task[] {
   if (statuses.length === 0) return [];
   const ts = nowIso();
   const placeholders = statuses.map(() => '?').join(',');
-  return driver
-    .exec(
-      `SELECT ${TASK_SELECT} FROM tasks
-       WHERE status IN (${placeholders})
-         AND (defer_kind = 'none' OR (defer_kind = 'until' AND defer_until <= ?))
-       ORDER BY due_date ASC, created_at ASC`,
-      ...statuses,
-      ts,
-    )
-    .map(normalizeTaskRow);
+  return TASKS_TABLE.selectAll(
+    driver,
+    `WHERE status IN (${placeholders})
+       AND (defer_kind = 'none' OR (defer_kind = 'until' AND defer_until <= ?))
+     ORDER BY due_date ASC, created_at ASC`,
+    ...statuses,
+    ts,
+  );
 }
 
 export function listAllTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['pending', 'done']): Task[] {
   if (statuses.length === 0) return [];
   const placeholders = statuses.map(() => '?').join(',');
-  return driver
-    .exec(
-      `SELECT ${TASK_SELECT} FROM tasks WHERE status IN (${placeholders}) ORDER BY due_date ASC, created_at ASC`,
-      ...statuses,
-    )
-    .map(normalizeTaskRow);
+  return TASKS_TABLE.selectAll(
+    driver,
+    `WHERE status IN (${placeholders}) ORDER BY due_date ASC, created_at ASC`,
+    ...statuses,
+  );
 }
 
 /**
@@ -72,8 +75,8 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
     const rows = chunkedIn(wanted, (chunk, placeholders) =>
-      driver.exec(`SELECT ${TASK_SELECT} FROM tasks WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
-    ).map(normalizeTaskRow);
+      TASKS_TABLE.selectAll(driver, `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
+    );
     for (const task of rows) found.set(task.id, task);
     wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
   }
@@ -81,7 +84,7 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
 }
 
 export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
-  const rows = driver.exec(`SELECT ${TASK_SELECT} FROM tasks WHERE parent_id = ?`, parentId).map(normalizeTaskRow);
+  const rows = TASKS_TABLE.selectAll(driver, 'WHERE parent_id = ?', parentId);
   return rows.sort(
     (a, b) =>
       (a.position ?? Infinity) - (b.position ?? Infinity) ||
@@ -91,15 +94,11 @@ export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
 }
 
 export function listAllLinksSync(driver: SqlDriver): TaskLink[] {
-  return driver.exec<TaskLink>('SELECT from_task_id, to_task_id, link_type FROM task_links');
+  return TASK_LINKS_TABLE.selectAll(driver);
 }
 
 export function getTaskLinksSync(driver: SqlDriver, taskId: string): TaskLink[] {
-  return driver.exec<TaskLink>(
-    'SELECT from_task_id, to_task_id, link_type FROM task_links WHERE from_task_id = ? OR to_task_id = ?',
-    taskId,
-    taskId,
-  );
+  return TASK_LINKS_TABLE.selectAll(driver, 'WHERE from_task_id = ? OR to_task_id = ?', taskId, taskId);
 }
 
 export function listReadyTasksSync(driver: SqlDriver, projectId?: string): Task[] {
@@ -116,26 +115,21 @@ export function listReadyTasksSync(driver: SqlDriver, projectId?: string): Task[
 }
 
 export function getProjectSync(driver: SqlDriver, id: string): Project | null {
-  return driver.first<Project>(
-    'SELECT id, title, notes, kickoff_note, status, created_at, updated_at FROM projects WHERE id = ? LIMIT 1',
-    id,
-  );
+  return PROJECTS_TABLE.selectFirst(driver, 'WHERE id = ? LIMIT 1', id);
 }
 
 export function listProjectsSync(driver: SqlDriver, status?: Project['status']): Project[] {
   if (status) {
-    return driver.exec<Project>(
-      'SELECT id, title, notes, kickoff_note, status, created_at, updated_at FROM projects WHERE status = ? ORDER BY created_at ASC',
-      status,
-    );
+    return PROJECTS_TABLE.selectAll(driver, 'WHERE status = ? ORDER BY created_at ASC', status);
   }
-  return driver.exec<Project>(
-    'SELECT id, title, notes, kickoff_note, status, created_at, updated_at FROM projects ORDER BY created_at ASC',
-  );
+  return PROJECTS_TABLE.selectAll(driver, 'ORDER BY created_at ASC');
 }
 
 export function countProjectTasksSync(driver: SqlDriver, projectId: string): { pending: number; done: number } {
-  const rows = driver.exec<{ status: string; n: number }>(
+  const rows = queryRows(
+    driver,
+    ProjectStatusCountSchema,
+    'tasks:count_by_status',
     'SELECT status, COUNT(*) AS n FROM tasks WHERE project_id = ? GROUP BY status',
     projectId,
   );
@@ -143,30 +137,28 @@ export function countProjectTasksSync(driver: SqlDriver, projectId: string): { p
   let done = 0;
   for (const row of rows) {
     if (row.status === 'pending') pending = row.n;
-    else if (row.status === 'done') done = row.n;
+    else done = row.n;
   }
   return { pending, done };
 }
 
 export function listDutiesSync(driver: SqlDriver): Duty[] {
-  return driver.exec<Duty>('SELECT * FROM duties ORDER BY created_at DESC, id DESC');
+  return DUTIES_TABLE.selectAll(driver, 'ORDER BY created_at DESC, id DESC');
 }
 
 /** Reminders, newest first; with a task id, only that task's. */
 export function listRemindersSync(driver: SqlDriver, taskId?: string): Reminder[] {
   return taskId === undefined
-    ? driver.exec<Reminder>('SELECT * FROM reminders ORDER BY created_at DESC, id DESC')
-    : driver.exec<Reminder>('SELECT * FROM reminders WHERE task_id = ? ORDER BY created_at DESC, id DESC', taskId);
+    ? REMINDERS_TABLE_DEF.selectAll(driver, 'ORDER BY created_at DESC, id DESC')
+    : REMINDERS_TABLE_DEF.selectAll(driver, 'WHERE task_id = ? ORDER BY created_at DESC, id DESC', taskId);
 }
 
 export function listDutyInstancesSync(driver: SqlDriver, dutyId: string, limit: number): Task[] {
-  return driver
-    .exec(`SELECT ${TASK_SELECT} FROM tasks WHERE duty_id = ? ORDER BY occurrence_at DESC LIMIT ?`, dutyId, limit)
-    .map(normalizeTaskRow);
+  return TASKS_TABLE.selectAll(driver, 'WHERE duty_id = ? ORDER BY occurrence_at DESC LIMIT ?', dutyId, limit);
 }
 
 export function getAllPreferencesSync(driver: SqlDriver): Record<string, string> {
-  const rows = driver.exec<{ key: string; value: string }>('SELECT key, value FROM user_preferences');
+  const rows = PREFERENCES_TABLE.selectAll(driver);
   const prefs: Record<string, string> = { ...DEFAULT_PREFERENCES };
   for (const row of rows) {
     prefs[row.key] = row.value;
@@ -175,18 +167,9 @@ export function getAllPreferencesSync(driver: SqlDriver): Record<string, string>
 }
 
 export function getActionLogSync(driver: SqlDriver, limit = 50): ActionLog[] {
-  return driver.exec<ActionLog>(
-    'SELECT id, tool_name, task_id, duty_id, title, detail, created_at FROM action_log ORDER BY id DESC LIMIT ?',
-    limit,
-  );
+  return ACTION_LOG_TABLE.selectAll(driver, 'ORDER BY id DESC LIMIT ?', limit);
 }
 
-export function listCommandAuditSync(
-  driver: SqlDriver,
-  limit = 50,
-): { command_id: string; actor: string; reason: string | null; changes_json: string; created_at: string }[] {
-  return driver.exec(
-    'SELECT command_id, actor, reason, changes_json, created_at FROM command_audit ORDER BY created_at DESC, command_id DESC LIMIT ?',
-    limit,
-  );
+export function listCommandAuditSync(driver: SqlDriver, limit = 50): SyncAuditRow[] {
+  return COMMAND_AUDIT_TABLE.selectAll(driver, 'ORDER BY created_at DESC, command_id DESC LIMIT ?', limit);
 }
