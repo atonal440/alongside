@@ -11,7 +11,8 @@ export class StoredRowValidationError extends Error {
     readonly label: string,
     readonly issues: ValidationError[],
   ) {
-    super(`Stored row failed validation (${label}): ${JSON.stringify(issues)}`);
+    // Paths and codes only: issue messages can echo the stored value, and this message can reach clients.
+    super(`Stored row failed validation (${label}): ${issues.map(issue => `${issue.path.join('.') || '(row)'} [${issue.code}]`).join(', ')}`);
     this.name = 'StoredRowValidationError';
   }
 }

@@ -73,13 +73,19 @@ export function listAllTasksSync(driver: SqlDriver, statuses: Task['status'][] =
  * The given tasks and all their ancestors (pending or done), read by id a level at a time, so
  * the cost follows the tasks asked for rather than the size of the workspace.
  */
-export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly string[]): Task[] {
+export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly string[], onSkipped?: (count: number) => void): Task[] {
   const found = new Map<string, Task>();
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
-    const rows = chunkedIn(wanted, (chunk, placeholders) =>
-      TASKS_TABLE.selectAll(driver, `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
-    );
+    // With onSkipped (the reminder path) a corrupt task is skipped and counted, so one bad row cannot
+    // stop every reminder; without it the read stays strict.
+    const rows = chunkedIn(wanted, (chunk, placeholders) => {
+      const clause = `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`;
+      if (onSkipped === undefined) return TASKS_TABLE.selectAll(driver, clause, ...chunk);
+      const read = TASKS_TABLE.selectAllReporting(driver, clause, ...chunk);
+      if (read.skipped > 0) onSkipped(read.skipped);
+      return read.rows;
+    });
     for (const task of rows) found.set(task.id, task);
     wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
   }

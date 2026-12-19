@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseWorkspaceDelta, parseWorkspaceDeltaInput, type WorkspaceDeltaInput } from '@shared/wire/sync';
 import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { handleCommandRequest } from '../src/commands';
-import type { SqlDriver } from '../src/workspace/sqlDriver';
+import type { SqlDriver, SqlRow, SqlValue } from '../src/workspace/sqlDriver';
 import { WorkspaceEngine } from '../src/workspace/WorkspaceEngine';
 import { createTestWorkspace } from './helpers/testWorkspace';
 
@@ -87,8 +87,8 @@ it('returns large pages as separate rows instead of one aggregated value',async(
   for(let i=0;i<250;i++)insertRow.run(`t_large_${String(i).padStart(5,'0')}`,'Notes','n'.repeat(10_000),now,now);
   let rows=0;
   const bounded:SqlDriver={
-   exec<Row extends object>(query:string,...params:unknown[]):Row[]{
-    const result=driver.exec<Row>(query,...params);
+   exec(query:string,...params:readonly SqlValue[]):SqlRow[]{
+    const result=driver.exec(query,...params);
     rows=result.length;
     for(const row of result)expect(Buffer.byteLength(JSON.stringify(row))).toBeLessThan(2_000_000);
     return result;
