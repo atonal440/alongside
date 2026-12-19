@@ -1,14 +1,25 @@
-import type { Duty } from '@shared/types';
+import * as v from 'valibot';
+import { boundedStringSchema, parseSchema } from '@shared/parse';
 import { parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
+import { ROW_TEXT_READ_MAX } from '@shared/wire/rows';
 import { nanoid } from 'nanoid';
 import { dutyFromRow } from '../domain/duty';
 import { materializeDutyPlan } from '../domain/ops/duty';
+import { queryExists, queryFirst } from './db';
 import { applyPlanSync } from './planExecutor';
-import type { SqlDriver } from './sqlDriver';
+import type { SqlDriver, SqlRow } from './sqlDriver';
+import { DUTIES_TABLE } from './tables';
 
 export const DUTIES_PER_RUN = 50;
 export const INSTANCES_PER_DUTY = 30;
 const MAX_PAGES = 5;
+
+const PriorSessionLogRowSchema = v.strictObject({ session_log: boundedStringSchema(ROW_TEXT_READ_MAX) });
+const MinNextOccurrenceRowSchema = v.strictObject({ at: v.nullable(v.string()) });
+const DutyPageCursorSchema = v.object({
+  id: v.string(),
+  next_occurrence_at: v.nullable(v.string()),
+});
 
 export interface MaterializeSummary {
   duties: number;
@@ -22,7 +33,14 @@ function minuteNow(): IsoDateTime {
   return parsed.value;
 }
 
-function materializeOneSync(driver: SqlDriver, row: Duty, now: IsoDateTime, summary: MaterializeSummary): void {
+function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, summary: MaterializeSummary): void {
+  const decoded = DUTIES_TABLE.safeDecodeSqlRow(raw);
+  if (!decoded.ok) {
+    summary.failed += 1;
+    console.error(`duty ${String(raw.id)} failed validation: ${decoded.error.map(issue => issue.message).join('; ')}`);
+    return;
+  }
+  const row = decoded.value;
   try {
     const series = dutyFromRow(row);
     if (!series.ok) {
@@ -30,7 +48,10 @@ function materializeOneSync(driver: SqlDriver, row: Duty, now: IsoDateTime, summ
       console.error(`duty ${row.id} is invalid: ${series.error.map(issue => issue.message).join('; ')}`);
       return;
     }
-    const prior = driver.first<{ session_log: string }>(
+    const prior = queryFirst(
+      driver,
+      PriorSessionLogRowSchema,
+      'tasks:prior_session_log',
       "SELECT session_log FROM tasks WHERE duty_id = ? AND status = 'done' AND session_log IS NOT NULL ORDER BY occurrence_at DESC LIMIT 1",
       row.id,
     );
@@ -64,24 +85,28 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
   const summary: MaterializeSummary = { duties: 0, instances: 0, failed: 0 };
   try {
     const now = at ?? minuteNow();
-    const gate = driver.first(
+    const hasDue = queryExists(
+      driver,
       "SELECT 1 AS due FROM duties WHERE status='active' AND next_occurrence_at IS NOT NULL AND next_occurrence_at <= ? LIMIT 1",
       now,
     );
-    if (gate === null) return summary;
+    if (!hasDue) return summary;
 
     let after: { next: string; id: string } | null = null;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const due: Duty[] = driver.exec<Duty>(
-        `SELECT * FROM duties WHERE status='active' AND next_occurrence_at IS NOT NULL AND next_occurrence_at <= ?
+      // Decode each duty row individually so one corrupt row never aborts the page.
+      const due = driver.exec(
+        `SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE status='active' AND next_occurrence_at IS NOT NULL AND next_occurrence_at <= ?
          ${after ? 'AND (next_occurrence_at > ? OR (next_occurrence_at = ? AND id > ?))' : ''} ORDER BY next_occurrence_at ASC, id ASC LIMIT ?`,
         ...(after ? [now, after.next, after.next, after.id] : [now]),
         DUTIES_PER_RUN,
       );
-      for (const row of due) materializeOneSync(driver, row, now, summary);
+      for (const raw of due) materializeOneSync(driver, raw, now, summary);
       const last = due[due.length - 1];
-      if (due.length < DUTIES_PER_RUN || last === undefined || last.next_occurrence_at === null) break;
-      after = { next: last.next_occurrence_at, id: last.id };
+      if (due.length < DUTIES_PER_RUN || last === undefined) break;
+      const cursor = parseSchema(DutyPageCursorSchema, last);
+      if (!cursor.ok || cursor.value.next_occurrence_at === null) break;
+      after = { next: cursor.value.next_occurrence_at, id: cursor.value.id };
     }
   } catch (cause) {
     summary.failed += 1;
@@ -92,7 +117,10 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
 
 /** Earliest scheduled duty occurrence across all active duties, or null if none. */
 export function computeNextAlarmMs(driver: SqlDriver): number | null {
-  const row = driver.first<{ at: string | null }>(
+  const row = queryFirst(
+    driver,
+    MinNextOccurrenceRowSchema,
+    'duties:next_alarm',
     `SELECT MIN(next_occurrence_at) AS at FROM duties
      WHERE status = 'active' AND next_occurrence_at IS NOT NULL`,
   );

@@ -84,11 +84,11 @@ describe('materializeDueDuties', () => {
   it('ends a finite series after its last occurrence and ignores paused duties', () => {
     const ws = createTestWorkspace();
     try {
-      insert(ws.sql, duty({ id: 'd_two', rrule: 'FREQ=DAILY;COUNT=2', catch_up: 'all' }));
+      insert(ws.sql, duty({ id: 'd_two01', rrule: 'FREQ=DAILY;COUNT=2', catch_up: 'all' }));
       insert(ws.sql, duty({ id: 'd_paused', status: 'paused' }));
       materializeDueDutiesSync(ws.driver, at('2026-03-01T00:00:00Z'));
-      expect(occurrences(ws.sql, 'd_two')).toEqual(['2026-01-01T09:00:00Z', '2026-01-02T09:00:00Z']);
-      expect(cursor(ws.sql, 'd_two')).toEqual({ status: 'ended', last_spawned_at: '2026-01-02T09:00:00Z', next_occurrence_at: null });
+      expect(occurrences(ws.sql, 'd_two01')).toEqual(['2026-01-01T09:00:00Z', '2026-01-02T09:00:00Z']);
+      expect(cursor(ws.sql, 'd_two01')).toEqual({ status: 'ended', last_spawned_at: '2026-01-02T09:00:00Z', next_occurrence_at: null });
       expect(occurrences(ws.sql, 'd_paused')).toEqual([]);
       expect(cursor(ws.sql, 'd_paused')).toMatchObject({ status: 'paused', last_spawned_at: null });
     } finally { ws.close(); }
@@ -119,12 +119,12 @@ describe('materializeDueDuties', () => {
     const ws = createTestWorkspace();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      insert(ws.sql, duty({ id: 'd_bad', next_occurrence_at: '2026-01-01T08:00:00Z' }));
-      insert(ws.sql, duty({ id: 'd_good' }));
+      insert(ws.sql, duty({ id: 'd_bad01', next_occurrence_at: '2026-01-01T08:00:00Z' }));
+      insert(ws.sql, duty({ id: 'd_good1' }));
       const summary = materializeDueDutiesSync(ws.driver, at('2026-01-01T10:00:00Z'));
       expect(summary).toEqual({ duties: 1, instances: 1, failed: 1 });
-      expect(occurrences(ws.sql, 'd_good')).toHaveLength(1);
-      expect(occurrences(ws.sql, 'd_bad')).toEqual([]);
+      expect(occurrences(ws.sql, 'd_good1')).toHaveLength(1);
+      expect(occurrences(ws.sql, 'd_bad01')).toEqual([]);
     } finally { error.mockRestore(); ws.close(); }
   });
 });
@@ -135,10 +135,10 @@ describe('resilience', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       for (let index = 0; index < 205; index += 1) insert(ws.sql, duty({ id: `d_bad${String(index).padStart(3, '0')}`, next_occurrence_at: '2026-01-01T08:00:00Z' }));
-      insert(ws.sql, duty({ id: 'd_good', next_occurrence_at: '2026-01-01T09:00:00Z' }));
+      insert(ws.sql, duty({ id: 'd_good1', next_occurrence_at: '2026-01-01T09:00:00Z' }));
       const summary = materializeDueDutiesSync(ws.driver, at('2026-01-01T10:00:00Z'));
       expect(summary).toMatchObject({ duties: 1, instances: 1, failed: 205 });
-      expect(occurrences(ws.sql, 'd_good')).toHaveLength(1);
+      expect(occurrences(ws.sql, 'd_good1')).toHaveLength(1);
       const broken = { first: () => { throw new Error('SQLite unavailable'); } } as unknown as SqlDriver;
       expect(materializeDueDutiesSync(broken, at('2026-01-01T10:00:00Z'))).toEqual({ duties: 0, instances: 0, failed: 1 });
     } finally { error.mockRestore(); ws.close(); }

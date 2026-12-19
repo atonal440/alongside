@@ -1,32 +1,49 @@
+import * as v from 'valibot';
+import { CountRowSchema, queryFirst } from './db';
 import type { SqlDriver } from './sqlDriver';
 
-export interface OAuthClientRow {
-  client_id: string;
-  client_name: string;
-  redirect_uris: string;
-}
+export const OAuthClientRowSchema = v.strictObject({
+  client_id: v.string(),
+  client_name: v.string(),
+  redirect_uris: v.string(),
+});
+export type OAuthClientRow = v.InferOutput<typeof OAuthClientRowSchema>;
 
-export interface OAuthCodeRow {
-  client_id: string;
-  redirect_uri: string;
-  code_challenge: string;
-  expires_at: number;
-  scope: string;
-}
+export const OAuthCodeRowSchema = v.strictObject({
+  client_id: v.string(),
+  redirect_uri: v.string(),
+  code_challenge: v.string(),
+  expires_at: v.pipe(v.number(), v.safeInteger()),
+  scope: v.string(),
+});
+export type OAuthCodeRow = v.InferOutput<typeof OAuthCodeRowSchema>;
 
-export interface OAuthRefreshRow {
-  client_id: string;
-  family_id: string;
-  scope: string;
-  expires_at: number;
-  used_at: number | null;
-}
+export const OAuthRefreshRowSchema = v.strictObject({
+  client_id: v.string(),
+  family_id: v.string(),
+  scope: v.string(),
+  expires_at: v.pipe(v.number(), v.safeInteger()),
+  used_at: v.nullable(v.pipe(v.number(), v.safeInteger())),
+});
+export type OAuthRefreshRow = v.InferOutput<typeof OAuthRefreshRowSchema>;
 
-export interface OAuthAccessCheckRow {
-  client_id: string;
-  scope: string;
-  dynamic_client: string | null;
-}
+export const OAuthAccessCheckRowSchema = v.strictObject({
+  client_id: v.string(),
+  scope: v.string(),
+  dynamic_client: v.nullable(v.string()),
+});
+export type OAuthAccessCheckRow = v.InferOutput<typeof OAuthAccessCheckRowSchema>;
+
+const QuickAddQuotaRowSchema = v.strictObject({
+  day: v.string(),
+  used: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+});
+const SeqRowSchema = v.strictObject({
+  seq: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+});
+const CreatedAtRowSchema = v.strictObject({
+  created_at: v.string(),
+});
 
 export interface OAuthRegisterInput {
   clientId: string;
@@ -82,6 +99,19 @@ export type OAuthRpcRequest =
   | { op: 'checkAccessToken'; tokenHash: string; now: number }
   | { op: 'purgeExpired'; now: number; usedRefreshRetentionMs: number };
 
+export interface OAuthRpcResultMap {
+  getClient: OAuthClientRow | null;
+  registerClient: boolean;
+  insertCode: null;
+  consumeCode: OAuthCodeRow | null;
+  issueTokens: boolean;
+  getRefreshToken: OAuthRefreshRow | null;
+  revokeFamily: null;
+  revokeToken: null;
+  checkAccessToken: OAuthAccessCheckRow | null;
+  purgeExpired: null;
+}
+
 const RECEIPT_RETENTION_MS = 30 * 24 * 3600 * 1000;
 const AUDIT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 const AUDIT_MIN_KEEP = 500;
@@ -89,140 +119,191 @@ const SYNC_FEED_MAX_ROWS = 2000;
 const FIRINGS_RETENTION_MS = 90 * 24 * 3600 * 1000;
 const USED_REFRESH_RETENTION_MS = 7 * 24 * 3600 * 1000;
 
-export function runOAuthOpSync(driver: SqlDriver, req: OAuthRpcRequest): unknown {
+function getClientSync(driver: SqlDriver, clientId: string): OAuthClientRow | null {
+  return queryFirst(
+    driver,
+    OAuthClientRowSchema,
+    'oauth_clients',
+    'SELECT client_id, client_name, redirect_uris FROM oauth_clients WHERE client_id = ?',
+    clientId,
+  );
+}
+
+function registerClientSync(driver: SqlDriver, input: OAuthRegisterInput): boolean {
+  return driver.transactionSync(() => {
+    const { clientId, name, redirectUrisJson, issuedAt, maxClients } = input;
+    driver.run(
+      'DELETE FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_clients WHERE client_id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY created_at, rowid LIMIT MAX(0, (SELECT COUNT(*) FROM oauth_clients) - ? + 1))',
+      maxClients,
+    );
+    const count = queryFirst(driver, CountRowSchema, 'oauth_clients:count', 'SELECT COUNT(*) AS n FROM oauth_clients')?.n ?? 0;
+    if (count >= maxClients) return false;
+    driver.run(
+      'INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)',
+      clientId,
+      name,
+      redirectUrisJson,
+      issuedAt,
+    );
+    return true;
+  });
+}
+
+function insertCodeSync(driver: SqlDriver, input: OAuthInsertCodeInput): null {
+  const { code, clientId, redirectUri, codeChallenge, expiresAt, scope } = input;
+  driver.run(
+    'INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?)',
+    code,
+    clientId,
+    redirectUri,
+    codeChallenge,
+    expiresAt,
+    scope,
+  );
+  return null;
+}
+
+function consumeCodeSync(driver: SqlDriver, code: string): OAuthCodeRow | null {
+  return queryFirst(
+    driver,
+    OAuthCodeRowSchema,
+    'oauth_codes',
+    'DELETE FROM oauth_codes WHERE code = ? RETURNING client_id, redirect_uri, code_challenge, expires_at, scope',
+    code,
+  );
+}
+
+function issueTokensSync(driver: SqlDriver, input: OAuthIssueTokensInput): boolean {
+  return driver.transactionSync(() => {
+    const { accessHash, refreshHash, clientId, familyId, scope, now, accessExpiresAt, refreshExpiresAt, claimHash } = input;
+    if (claimHash !== undefined) {
+      const claimed = driver.run(
+        'UPDATE oauth_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL',
+        now,
+        claimHash,
+      );
+      // rowsWritten also counts index and trigger writes on Durable Objects, so test for none.
+      if (claimed.rowsWritten === 0) return false;
+    }
+    driver.run(
+      'INSERT INTO oauth_tokens (token_hash, kind, client_id, scope, family_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      accessHash,
+      'access',
+      clientId,
+      scope,
+      familyId,
+      accessExpiresAt,
+    );
+    driver.run(
+      'INSERT INTO oauth_tokens (token_hash, kind, client_id, scope, family_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      refreshHash,
+      'refresh',
+      clientId,
+      scope,
+      familyId,
+      refreshExpiresAt,
+    );
+    if (claimHash !== undefined) {
+      driver.run(
+        "DELETE FROM oauth_tokens WHERE family_id = ? AND kind = 'access' AND token_hash != ?",
+        familyId,
+        accessHash,
+      );
+    }
+    return true;
+  });
+}
+
+function getRefreshTokenSync(driver: SqlDriver, tokenHash: string): OAuthRefreshRow | null {
+  return queryFirst(
+    driver,
+    OAuthRefreshRowSchema,
+    'oauth_tokens:refresh',
+    "SELECT client_id, family_id, scope, expires_at, used_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'",
+    tokenHash,
+  );
+}
+
+function revokeFamilySync(driver: SqlDriver, familyId: string): null {
+  driver.run('DELETE FROM oauth_tokens WHERE family_id = ?', familyId);
+  return null;
+}
+
+function revokeTokenSync(driver: SqlDriver, tokenHash: string, clientId: string): null {
+  driver.run(
+    'DELETE FROM oauth_tokens WHERE family_id IN (SELECT family_id FROM oauth_tokens WHERE token_hash = ? AND client_id = ?)',
+    tokenHash,
+    clientId,
+  );
+  return null;
+}
+
+function checkAccessTokenSync(driver: SqlDriver, tokenHash: string, now: number): OAuthAccessCheckRow | null {
+  return queryFirst(
+    driver,
+    OAuthAccessCheckRowSchema,
+    'oauth_tokens:access',
+    "SELECT t.client_id, t.scope, c.client_id AS dynamic_client FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ?",
+    tokenHash,
+    now,
+  );
+}
+
+function purgeExpiredSync(driver: SqlDriver, now: number, usedRefreshRetentionMs: number): null {
+  driver.transactionSync(() => {
+    driver.run('DELETE FROM oauth_codes WHERE expires_at < ?', now);
+    driver.run(
+      'DELETE FROM oauth_tokens WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)',
+      now,
+      now - usedRefreshRetentionMs,
+    );
+  });
+  return null;
+}
+
+export function runOAuthOpSync(driver: SqlDriver, req: OAuthRpcRequest): OAuthRpcResultMap[OAuthRpcRequest['op']] {
   switch (req.op) {
     case 'getClient':
-      return driver.first<OAuthClientRow>(
-        'SELECT client_id, client_name, redirect_uris FROM oauth_clients WHERE client_id = ?',
-        req.clientId,
-      );
+      return getClientSync(driver, req.clientId);
     case 'registerClient':
-      return driver.transactionSync(() => {
-        const { clientId, name, redirectUrisJson, issuedAt, maxClients } = req.input;
-        driver.run(
-          'DELETE FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_clients WHERE client_id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY created_at, rowid LIMIT MAX(0, (SELECT COUNT(*) FROM oauth_clients) - ? + 1))',
-          maxClients,
-        );
-        const count = driver.first<{ n: number }>('SELECT COUNT(*) AS n FROM oauth_clients')?.n ?? 0;
-        if (count >= maxClients) return false;
-        driver.run(
-          'INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)',
-          clientId,
-          name,
-          redirectUrisJson,
-          issuedAt,
-        );
-        return true;
-      });
-    case 'insertCode': {
-      const { code, clientId, redirectUri, codeChallenge, expiresAt, scope } = req.input;
-      driver.run(
-        'INSERT INTO oauth_codes (code, client_id, redirect_uri, code_challenge, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?)',
-        code,
-        clientId,
-        redirectUri,
-        codeChallenge,
-        expiresAt,
-        scope,
-      );
-      return null;
-    }
+      return registerClientSync(driver, req.input);
+    case 'insertCode':
+      return insertCodeSync(driver, req.input);
     case 'consumeCode':
-      return driver.first<OAuthCodeRow>(
-        'DELETE FROM oauth_codes WHERE code = ? RETURNING client_id, redirect_uri, code_challenge, expires_at, scope',
-        req.code,
-      );
+      return consumeCodeSync(driver, req.code);
     case 'issueTokens':
-      return driver.transactionSync(() => {
-        const { accessHash, refreshHash, clientId, familyId, scope, now, accessExpiresAt, refreshExpiresAt, claimHash } = req.input;
-        if (claimHash !== undefined) {
-          const claimed = driver.run(
-            'UPDATE oauth_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL',
-            now,
-            claimHash,
-          );
-          // rowsWritten also counts index and trigger writes on Durable Objects, so test for none.
-          if (claimed.rowsWritten === 0) return false;
-        }
-        driver.run(
-          'INSERT INTO oauth_tokens (token_hash, kind, client_id, scope, family_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-          accessHash,
-          'access',
-          clientId,
-          scope,
-          familyId,
-          accessExpiresAt,
-        );
-        driver.run(
-          'INSERT INTO oauth_tokens (token_hash, kind, client_id, scope, family_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-          refreshHash,
-          'refresh',
-          clientId,
-          scope,
-          familyId,
-          refreshExpiresAt,
-        );
-        if (claimHash !== undefined) {
-          driver.run(
-            "DELETE FROM oauth_tokens WHERE family_id = ? AND kind = 'access' AND token_hash != ?",
-            familyId,
-            accessHash,
-          );
-        }
-        return true;
-      });
+      return issueTokensSync(driver, req.input);
     case 'getRefreshToken':
-      return driver.first<OAuthRefreshRow>(
-        "SELECT client_id, family_id, scope, expires_at, used_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'",
-        req.tokenHash,
-      );
+      return getRefreshTokenSync(driver, req.tokenHash);
     case 'revokeFamily':
-      driver.run('DELETE FROM oauth_tokens WHERE family_id = ?', req.familyId);
-      return null;
+      return revokeFamilySync(driver, req.familyId);
     case 'revokeToken':
-      driver.run(
-        'DELETE FROM oauth_tokens WHERE family_id IN (SELECT family_id FROM oauth_tokens WHERE token_hash = ? AND client_id = ?)',
-        req.tokenHash,
-        req.clientId,
-      );
-      return null;
+      return revokeTokenSync(driver, req.tokenHash, req.clientId);
     case 'checkAccessToken':
-      return driver.first<OAuthAccessCheckRow>(
-        "SELECT t.client_id, t.scope, c.client_id AS dynamic_client FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ?",
-        req.tokenHash,
-        req.now,
-      );
+      return checkAccessTokenSync(driver, req.tokenHash, req.now);
     case 'purgeExpired':
-      driver.transactionSync(() => {
-        driver.run('DELETE FROM oauth_codes WHERE expires_at < ?', req.now);
-        driver.run(
-          'DELETE FROM oauth_tokens WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)',
-          req.now,
-          req.now - req.usedRefreshRetentionMs,
-        );
-      });
-      return null;
+      return purgeExpiredSync(driver, req.now, req.usedRefreshRetentionMs);
   }
 }
 
 export function createSqlOAuthStore(driver: SqlDriver): OAuthStore {
   return {
-    getClient: async clientId => runOAuthOpSync(driver, { op: 'getClient', clientId }) as OAuthClientRow | null,
-    registerClient: async input => runOAuthOpSync(driver, { op: 'registerClient', input }) as boolean,
-    insertCode: async input => { runOAuthOpSync(driver, { op: 'insertCode', input }); },
-    consumeCode: async code => runOAuthOpSync(driver, { op: 'consumeCode', code }) as OAuthCodeRow | null,
-    issueTokens: async input => runOAuthOpSync(driver, { op: 'issueTokens', input }) as boolean,
-    getRefreshToken: async tokenHash => runOAuthOpSync(driver, { op: 'getRefreshToken', tokenHash }) as OAuthRefreshRow | null,
-    revokeFamily: async familyId => { runOAuthOpSync(driver, { op: 'revokeFamily', familyId }); },
-    revokeToken: async (tokenHash, clientId) => { runOAuthOpSync(driver, { op: 'revokeToken', tokenHash, clientId }); },
-    checkAccessToken: async (tokenHash, now) => runOAuthOpSync(driver, { op: 'checkAccessToken', tokenHash, now }) as OAuthAccessCheckRow | null,
-    purgeExpired: async (now, usedRefreshRetentionMs) => { runOAuthOpSync(driver, { op: 'purgeExpired', now, usedRefreshRetentionMs }); },
+    getClient: async clientId => getClientSync(driver, clientId),
+    registerClient: async input => registerClientSync(driver, input),
+    insertCode: async input => { insertCodeSync(driver, input); },
+    consumeCode: async code => consumeCodeSync(driver, code),
+    issueTokens: async input => issueTokensSync(driver, input),
+    getRefreshToken: async tokenHash => getRefreshTokenSync(driver, tokenHash),
+    revokeFamily: async familyId => { revokeFamilySync(driver, familyId); },
+    revokeToken: async (tokenHash, clientId) => { revokeTokenSync(driver, tokenHash, clientId); },
+    checkAccessToken: async (tokenHash, now) => checkAccessTokenSync(driver, tokenHash, now),
+    purgeExpired: async (now, usedRefreshRetentionMs) => { purgeExpiredSync(driver, now, usedRefreshRetentionMs); },
   };
 }
 
 export function takeQuickAddQuotaSync(driver: SqlDriver, day: string, limit: number): { allowed: boolean; used: number } {
   return driver.transactionSync(() => {
-    const stored = driver.first<{ day: string; used: number }>('SELECT day, used FROM quick_add_quota WHERE id = 1');
+    const stored = queryFirst(driver, QuickAddQuotaRowSchema, 'quick_add_quota', 'SELECT day, used FROM quick_add_quota WHERE id = 1');
     const used = stored && stored.day === day ? stored.used : 0;
     if (used >= limit) return { allowed: false, used };
     const next = used + 1;
@@ -264,7 +345,10 @@ export function pruneRetentionSync(driver: SqlDriver, nowMs = Date.now()): Prune
 
     // Keep the newest SYNC_FEED_MAX_ROWS rows; bump retention_floor to the highest pruned seq.
     let syncFeed = 0;
-    const cutoff = driver.first<{ seq: number }>(
+    const cutoff = queryFirst(
+      driver,
+      SeqRowSchema,
+      'sync_feed:cutoff',
       'SELECT seq FROM sync_feed ORDER BY seq DESC LIMIT 1 OFFSET ?',
       SYNC_FEED_MAX_ROWS,
     );
@@ -282,7 +366,10 @@ export function pruneRetentionSync(driver: SqlDriver, nowMs = Date.now()): Prune
     driver.run('DELETE FROM change_feed WHERE created_at < ?', receiptCutoff);
 
     // Keep at least AUDIT_MIN_KEEP recent audit entries, pruning older ones past AUDIT_RETENTION_MS.
-    const auditFloor = driver.first<{ created_at: string }>(
+    const auditFloor = queryFirst(
+      driver,
+      CreatedAtRowSchema,
+      'command_audit:floor',
       'SELECT created_at FROM command_audit ORDER BY created_at DESC, command_id DESC LIMIT 1 OFFSET ?',
       AUDIT_MIN_KEEP,
     );

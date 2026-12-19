@@ -52,6 +52,7 @@ import {
   type ReminderFiring,
   type UpcomingReminder,
 } from './reminderDispatcher';
+import { queryExists } from './db';
 import type { SqlDriver } from './sqlDriver';
 import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
 
@@ -131,7 +132,7 @@ export class WorkspaceEngine {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${reminderId}@${dueAt}:${action}`)));
     const commandId = `c_rem${Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('')}`;
     const done = action === 'done' ? 'acknowledged' as const : 'snoozed' as const;
-    if (this.driver.first('SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId) !== null) {
+    if (queryExists(this.driver, 'SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId)) {
       return this.actionResult(done, reminderId, now);
     }
     if (reminder.status !== 'active') return { result: 'unchanged', reason: `reminder_${reminder.status}` };

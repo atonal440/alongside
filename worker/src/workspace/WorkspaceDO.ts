@@ -28,8 +28,8 @@ function maintenanceReadOnlyCommandError(): CommandError {
 /** Log a reminder dispatch that recorded anything, and return how many firings it recorded. */
 function logReminderDispatch(fired: ReminderDispatchSummary): number {
   const total = fired.notify + fired.inbox_only + fired.skipped + fired.missed;
-  if (total > 0) {
-    console.log(`reminders: ${fired.notify} notify, ${fired.inbox_only} inbox only, ${fired.skipped} skipped, ${fired.missed} missed`);
+  if (total > 0 || fired.corrupt > 0) {
+    console.log(`reminders: ${fired.notify} notify, ${fired.inbox_only} inbox only, ${fired.skipped} skipped, ${fired.missed} missed${fired.corrupt > 0 ? `, ${fired.corrupt} unreadable row(s) left out` : ''}`);
   }
   return total;
 }
@@ -200,11 +200,25 @@ export class WorkspaceDO extends DurableObject<Env> {
       failed = true;
       console.error('WorkspaceDO alarm reminder dispatch failed', cause);
     } finally {
-      const nextMs = this.engine.computeNextAlarmMs();
-      if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {
-        await this.scheduleNextAlarm({ backoffMs: ALARM_BACKOFF_MS });
-      } else {
-        await this.scheduleNextAlarm();
+      let nextMs: number | null = null;
+      try {
+        nextMs = this.engine.computeNextAlarmMs();
+      } catch (cause) {
+        failed = true;
+        console.error('WorkspaceDO alarm next-alarm computation failed', cause);
+      }
+      try {
+        if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {
+          await this.scheduleNextAlarm({ backoffMs: ALARM_BACKOFF_MS });
+        } else {
+          await this.scheduleNextAlarm();
+        }
+      } catch (cause) {
+        // Never leave the DO without an alarm: retry later with a fixed delay.
+        console.error('WorkspaceDO alarm re-arm failed; retrying after backoff', cause);
+        if (this.isBackgroundEnabled()) {
+          try { await this.ctx.storage.setAlarm(Date.now() + ALARM_BACKOFF_MS); } catch (fallback) { console.error('WorkspaceDO fallback alarm failed', fallback); }
+        }
       }
     }
   }

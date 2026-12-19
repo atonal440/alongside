@@ -27,6 +27,7 @@ import { isReminderCommand, planReminderCommand } from '../domain/reminderComman
 import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
 import type { Op, Plan } from '../domain/Op';
 import { invalidInput } from '../domain/temporalFoundation';
+import { StructuralRevisionRowSchema, queryOne } from './db';
 import { applyPlanSync, countPlanStatements, mapPlanFailure } from './planExecutor';
 import {
   readChildrenSync,
@@ -276,9 +277,9 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       const key = `${entity}:${id}`;
       let snapshot = snapshots.get(key);
       if (!snapshot) {
-        const parsed = parseEntityKey({ entity, id });
-        if (!parsed.ok || parsed.value.entity === 'link') throw fail(path, `"${id}" is not a valid ${entity} ID.`);
-        snapshot = readEntitySnapshotSync(driver, { entity, id: parsed.value.id } as never);
+        const parsed = parseEntityReadKey({ entity, id });
+        if (!parsed.ok) throw fail(path, `"${id}" is not a valid ${entity} ID.`);
+        snapshot = readEntitySnapshotSync(driver, parsed.value);
         snapshots.set(key, snapshot);
       }
       return snapshot;
@@ -758,8 +759,12 @@ export async function executeToolVerbSync(
       if (replay) return replay.response;
     }
 
-    const structural = driver.first<{ structural_revision: number }>('SELECT structural_revision FROM workspace_versions WHERE id=1')?.structural_revision;
-    if (structural === undefined) throw new Error('Workspace version singleton is missing.');
+    const structural = queryOne(
+      driver,
+      StructuralRevisionRowSchema,
+      'workspace_versions',
+      'SELECT structural_revision FROM workspace_versions WHERE id=1',
+    ).structural_revision;
 
     const ctx: SyncVerbCtx = {
       tool,

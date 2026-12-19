@@ -1,4 +1,6 @@
+import { IdRowSchema, queryFirst, queryRows } from '../db';
 import type { SqlDriver } from '../sqlDriver';
+import { DUTIES_TABLE, PROJECTS_TABLE, REMINDERS_TABLE_DEF, TASKS_TABLE } from '../tables';
 
 /** All tables created by workspace SQLite migrations inside WorkspaceDO. */
 export const WORKSPACE_TABLES = [
@@ -28,21 +30,9 @@ export const WORKSPACE_TABLES = [
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
-export const PROJECT_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'status', 'created_at', 'updated_at'] as const;
-export const TASK_COLUMNS = [
-  'id', 'title', 'notes', 'status', 'due_date', 'due_all_day', 'recurrence', 'created_at', 'updated_at',
-  'defer_until', 'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until',
-  'duty_id', 'occurrence_at', 'available_from', 'deadline', 'parent_id', 'position',
-] as const;
-export const DUTY_COLUMNS = [
-  'id', 'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'rrule', 'dtstart', 'timezone',
-  'status', 'catch_up', 'last_spawned_at', 'next_occurrence_at', 'created_at', 'updated_at',
-] as const;
-export const REMINDER_COLUMNS = [
-  'id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes',
-  'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at',
-] as const;
 
+// Frozen: migrations 001-006 must emit identical trigger SQL forever, so these strings
+// deliberately do not derive from the live table definitions in ../tables.
 const TASK_ROW_JSON =
   "json_object('id',id,'title',title,'notes',notes,'status',status,'due_date',due_date,'due_all_day',CASE due_all_day WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE due_all_day END,'recurrence',recurrence,'created_at',created_at,'updated_at',updated_at,'defer_until',defer_until,'defer_kind',defer_kind,'task_type',task_type,'project_id',project_id,'kickoff_note',kickoff_note,'session_log',session_log,'focused_until',focused_until,'duty_id',duty_id,'occurrence_at',occurrence_at,'available_from',available_from,'deadline',deadline,'parent_id',parent_id,'position',position)";
 const PROJECT_ROW_JSON =
@@ -605,12 +595,15 @@ export function applyWorkspaceMigrations(driver: SqlDriver): void {
     )`,
   );
   const applied = new Set(
-    driver.exec<{ id: string }>('SELECT id FROM _schema_migrations').map(row => row.id),
+    queryRows(driver, IdRowSchema, '_schema_migrations', 'SELECT id FROM _schema_migrations').map(row => row.id),
   );
   for (const migration of WORKSPACE_MIGRATIONS) {
     if (applied.has(migration.id)) continue;
     driver.transactionSync(() => {
-      const again = driver.first<{ id: string }>(
+      const again = queryFirst(
+        driver,
+        IdRowSchema,
+        '_schema_migrations',
         'SELECT id FROM _schema_migrations WHERE id = ?',
         migration.id,
       );
