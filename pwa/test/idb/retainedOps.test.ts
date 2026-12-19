@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
 import { closeDb, getDB } from '../../src/idb/db';
-import { idbRetainOp, idbGetRetainedOps, idbDeleteRetainedOp, idbClearRetainedOps } from '../../src/idb/retainedOps';
+import { idbRetainOp, idbGetRetainedOps, idbDeleteRetainedOp, idbClearRetainedOps, idbGetUnreadableOps } from '../../src/idb/retainedOps';
 import { parseRetainedOp } from '../../src/api/retainedOps';
 import type { CommandId, IsoDateTime, TaskId } from '@shared/parse';
 import type { PendingOp } from '../../src/api/pendingOps';
@@ -49,6 +49,10 @@ describe('retained ops store', () => {
     expect(await idbGetRetainedOps()).toEqual([]);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+    // ...but it is listed for review instead of vanishing.
+    const unreadable = await idbGetUnreadableOps();
+    expect(unreadable).toHaveLength(1);
+    expect(typeof unreadable[0]!.id).toBe('number');
   });
 
   test('parser rejects an embedded op that is not a valid pending op', () => {

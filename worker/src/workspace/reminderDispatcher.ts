@@ -16,7 +16,7 @@ import {
 
 export type { FiringOutcome, ReminderFiring };
 
-export interface ReminderDispatchSummary { notify: number; inbox_only: number; skipped: number; missed: number }
+export interface ReminderDispatchSummary { notify: number; inbox_only: number; skipped: number; missed: number; /** Reminder or task rows that failed validation and were left out. */ corrupt: number }
 
 const SNOOZE_MS = 10 * 60 * 1_000;
 
@@ -59,11 +59,13 @@ function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Ma
  * task dates. Reads only the reminders' own tasks and their ancestors, and batch-loads their
  * existing firings in a single query.
  */
-function pendingFirings(driver: SqlDriver): Pending[] {
-  const reminders = REMINDERS_TABLE_DEF.selectAllLenient(driver, `WHERE status = 'active' ORDER BY id`);
+function pendingFirings(driver: SqlDriver, corrupt: { count: number } = { count: 0 }): Pending[] {
+  const read = REMINDERS_TABLE_DEF.selectAllReporting(driver, `WHERE status = 'active' ORDER BY id`);
+  corrupt.count += read.skipped;
+  const reminders = read.rows;
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is TaskId => id !== null);
-  const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
+  const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds, n => { corrupt.count += n; }) : [];
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
   const byId = new Map<string, Task>(tasks.map(task => [task.id, task]));
   const firings = loadFiringsByKey(driver, reminders.map(r => r.id));
@@ -100,7 +102,7 @@ export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonH
     : REMINDERS_TABLE_DEF.selectAllLenient(driver, `WHERE status = 'active' AND id = ?`, onlyReminderId);
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is TaskId => id !== null);
-  const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
+  const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds, () => {}) : [];
   const byId = new Map<string, Task>(tasks.map(task => [task.id, task]));
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
   const firings = loadFiringsByKey(driver, reminders.map(r => r.id));
@@ -154,9 +156,12 @@ export function firingOutcome(pending: Pending, now: number): FiringOutcome {
  * its reminder and due time, so a repeated alarm or cron backstop adds nothing.
  */
 export function dispatchDueRemindersSync(driver: SqlDriver, now: Date = new Date()): ReminderDispatchSummary {
-  const summary: ReminderDispatchSummary = { notify: 0, inbox_only: 0, skipped: 0, missed: 0 };
+  const summary: ReminderDispatchSummary = { notify: 0, inbox_only: 0, skipped: 0, missed: 0, corrupt: 0 };
   const at = now.getTime();
-  const due = pendingFirings(driver).filter(pending => Date.parse(pending.resolution.dueAt) <= at);
+  const corrupt = { count: 0 };
+  const pendingAll = pendingFirings(driver, corrupt);
+  summary.corrupt = corrupt.count;
+  const due = pendingAll.filter(pending => Date.parse(pending.resolution.dueAt) <= at);
   if (due.length === 0) return summary;
   const created = now.toISOString();
   driver.transactionSync(() => {

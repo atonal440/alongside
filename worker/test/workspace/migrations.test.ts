@@ -16,7 +16,7 @@ import {
   listProjectsSync,
   listRemindersSync,
 } from '../../src/workspace/queryService';
-import { listReminderFiringsSync, nextReminderDueMs } from '../../src/workspace/reminderDispatcher';
+import { dispatchDueRemindersSync, listReminderFiringsSync, nextReminderDueMs } from '../../src/workspace/reminderDispatcher';
 import { WORKSPACE_TABLE_COLUMN_SPEC } from '../../src/workspace/tables';
 import { WorkspaceEngine } from '../../src/workspace/WorkspaceEngine';
 import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
@@ -225,6 +225,16 @@ describe('workspace SQLite migrations', () => {
       );
       expect(listRemindersSync(driver)).toEqual([]); // list reads skip the corrupt row instead of failing
       expect(nextReminderDueMs(driver)).toBeNull(); // and so does the alarm computation
+    }
+    // A corrupt active reminder is left out of dispatch but reported, and a good one still fires.
+    {
+      const driver = new NodeSqlDriver();
+      applyWorkspaceMigrations(driver);
+      driver.run(
+        `INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at)
+         VALUES ('r_bad01', 'Corrupt', NULL, '{"at":"2026-10-01T09:00:00Z","kind":"at"}', 'active', 'send_now', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+      );
+      expect(dispatchDueRemindersSync(driver, new Date('2026-10-02T00:00:00Z')).corrupt).toBe(1);
     }
     // Reminder firing: outcome is CHECK-enforced by SQLite; malformed reminder_id passes SQLite and fails Valibot on read
     {

@@ -30,10 +30,6 @@ export const WORKSPACE_TABLES = [
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
-export const PROJECT_COLUMNS = PROJECTS_TABLE.columns;
-export const TASK_COLUMNS = TASKS_TABLE.columns;
-export const DUTY_COLUMNS = DUTIES_TABLE.columns;
-export const REMINDER_COLUMNS = REMINDERS_TABLE_DEF.columns;
 
 // Frozen: migrations 001-006 must emit identical trigger SQL forever, so these strings
 // deliberately do not derive from the live table definitions in ../tables.

@@ -59,6 +59,8 @@ export interface TableDef<Name extends string, Row extends Record<string, unknow
   selectAll(driver: SqlDriver, clause?: string, ...params: readonly SqlValue[]): Row[];
   /** Like selectAll, but a row that fails validation is logged and skipped instead of throwing. For list reads and background work. */
   selectAllLenient(driver: SqlDriver, clause?: string, ...params: readonly SqlValue[]): Row[];
+  /** Lenient read that also reports how many rows were skipped, for work that must not drop them silently. */
+  selectAllReporting(driver: SqlDriver, clause?: string, ...params: readonly SqlValue[]): { rows: Row[]; skipped: number };
   selectFirst(driver: SqlDriver, clause: string, ...params: readonly SqlValue[]): Row | null;
   insert(driver: SqlDriver, row: Row): void;
   updateById<IdColumn extends keyof Row & string>(
@@ -130,15 +132,21 @@ export function defineTable<
       const suffix = clause.trim().length > 0 ? ` ${clause.trim()}` : '';
       return driver.exec(`SELECT ${selectSql} FROM ${spec.name}${suffix}`, ...params).map(decodeSqlRow);
     },
-    selectAllLenient(driver, clause = '', ...params) {
+    selectAllReporting(driver, clause = '', ...params) {
       const suffix = clause.trim().length > 0 ? ` ${clause.trim()}` : '';
       const rows: Row[] = [];
+      let skipped = 0;
       for (const raw of driver.exec(`SELECT ${selectSql} FROM ${spec.name}${suffix}`, ...params)) {
         const parsed = safeDecodeSqlRow(raw);
-        if (parsed.ok) rows.push(parsed.value);
-        else console.error(`${spec.name} row ${String(raw.id ?? '?')} skipped, failed validation: ${parsed.error.map(issue => issue.message).join('; ')}`);
+        if (parsed.ok) { rows.push(parsed.value); continue; }
+        skipped += 1;
+        const key = columns.slice(0, 2).map(column => `${column}=${String(raw[column] ?? 'null')}`).join(' ');
+        console.error(`${spec.name} row (${key}) skipped, failed validation: ${parsed.error.map(issue => `${issue.path.join('.')} [${issue.code}]`).join('; ')}`);
       }
-      return rows;
+      return { rows, skipped };
+    },
+    selectAllLenient(driver, clause = '', ...params) {
+      return this.selectAllReporting(driver, clause, ...params).rows;
     },
     selectFirst(driver, clause, ...params) {
       const suffix = clause.trim().length > 0 ? ` ${clause.trim()}` : '';

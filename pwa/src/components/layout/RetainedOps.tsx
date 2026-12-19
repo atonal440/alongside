@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { RetainedOp } from '../../api/retainedOps';
-import { idbDeleteRetainedOp, idbGetRetainedOps, idbGetUnreadableOps, type UnreadableOp } from '../../idb/retainedOps';
+import { idbDeleteRetainedOp, idbGetRetainedOps, describeUnreadable, idbGetUnreadableOps, type UnreadableOp } from '../../idb/retainedOps';
 import { canRetryRetainedOp, describeRetainedOp, discardRetainedOp, retryRetainedOp } from '../../sync/retained';
 import { useAppState } from '../../hooks/useAppState';
 import { requestSync } from '../../context/actions';
@@ -39,7 +39,7 @@ export function RetainedOps() {
       ))}
       {unreadable.map(item => (
         <div className="retained-op" key={`unreadable-${item.id}`}>
-          <div className="retained-op-title">A queued change could not be read</div>
+          <div className="retained-op-title">{describeUnreadable(item)}</div>
           <div className="retained-op-reason">{item.reason.message}</div>
           <div className="retained-op-actions">
             <button onClick={() => { idbDeleteRetainedOp(item.id!).then(refresh, refresh); }}>Discard</button>

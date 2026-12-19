@@ -17,18 +17,44 @@ export interface UnreadableOp { id?: number; retained_at: string; reason: { kind
 const isUnreadable = (item: unknown): item is UnreadableOp =>
   typeof item === 'object' && item !== null && (item as { reason?: { kind?: unknown } }).reason?.kind === 'unreadable';
 
+// Queue ids being quarantined right now in this tab, so overlapping reads do not copy one record twice.
+const quarantining = new Set<number>();
+
 /** Move a pending-queue record that fails today's schemas into the review list, keeping its data. */
 export async function idbQuarantineUnreadable(queueId: number, raw: unknown, message: string): Promise<void> {
-  const { id: _queueId, ...rest } = (raw ?? {}) as Record<string, unknown>;
-  const entry: UnreadableOp = { retained_at: new Date().toISOString(), reason: { kind: 'unreadable', message }, raw: rest };
-  // Two transactions (one store each): copy first, delete second, so a crash between them duplicates rather than loses.
-  await idbTx('retained_ops', 'readwrite', store => store.put(entry));
-  await idbTx('pending_ops', 'readwrite', store => store.delete(queueId));
+  if (quarantining.has(queueId)) return;
+  quarantining.add(queueId);
+  try {
+    const { id: _queueId, ...rest } = (raw ?? {}) as Record<string, unknown>;
+    const entry: UnreadableOp = { retained_at: new Date().toISOString(), reason: { kind: 'unreadable', message }, raw: rest };
+    // Two transactions (one store each): copy first, delete second, so a crash between them duplicates rather than loses.
+    await idbTx('retained_ops', 'readwrite', store => store.put(entry));
+    await idbTx('pending_ops', 'readwrite', store => store.delete(queueId));
+  } finally {
+    quarantining.delete(queueId);
+  }
 }
 
+/** Short description of what an unreadable record held, for the review list. */
+export function describeUnreadable(item: UnreadableOp): string {
+  const raw = item.raw as { intent?: { kind?: unknown; title?: unknown }; op?: { intent?: { kind?: unknown; title?: unknown } } } | null;
+  const intent = raw?.intent ?? raw?.op?.intent;
+  const kind = typeof intent?.kind === 'string' ? intent.kind : null;
+  const title = typeof intent?.title === 'string' ? `: ${intent.title}` : '';
+  return kind === null ? 'A queued change could not be read' : `A queued change could not be read (${kind}${title})`;
+}
+
+/** Quarantined records, plus retained ops from an older build that no longer parse, so none vanish silently. */
 export async function idbGetUnreadableOps(): Promise<UnreadableOp[]> {
   const raw = await idbTx<unknown[]>('retained_ops', 'readonly', store => store.getAll());
-  return raw.filter(isUnreadable);
+  return raw.flatMap((item): UnreadableOp[] => {
+    if (isUnreadable(item)) return [item];
+    const parsed = parseRetainedOp(item);
+    if (parsed.ok) return [];
+    const { id, retained_at, ...rest } = (item ?? {}) as Record<string, unknown>;
+    if (typeof id !== 'number') return [];
+    return [{ id, retained_at: typeof retained_at === 'string' ? retained_at : '', reason: { kind: 'unreadable', message: `Refused earlier, and no longer readable after an update: ${parsed.error.map(issue => issue.message).join('; ')}` }, raw: rest }];
+  });
 }
 
 export async function idbGetRetainedOps(): Promise<RetainedOp[]> {

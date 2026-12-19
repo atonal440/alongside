@@ -198,9 +198,9 @@ describe('reminder dispatch and inbox', () => {
   it('fires once at its time and schedules the alarm for it', async () => {
     const { engine } = await withReminder(at(iso(base)));
     expect(engine.computeNextAlarmMs()).toBe(base);
-    expect(engine.dispatchDueReminders(new Date(base - minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0 });
-    expect(engine.dispatchDueReminders(new Date(base))).toEqual({ notify: 1, inbox_only: 0, skipped: 0, missed: 0 });
-    expect(engine.dispatchDueReminders(new Date(base + minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0 });
+    expect(engine.dispatchDueReminders(new Date(base - minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0, corrupt: 0 });
+    expect(engine.dispatchDueReminders(new Date(base))).toEqual({ notify: 1, inbox_only: 0, skipped: 0, missed: 0, corrupt: 0 });
+    expect(engine.dispatchDueReminders(new Date(base + minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0, corrupt: 0 });
     expect(engine.computeNextAlarmMs()).toBeNull();
     const inbox = await engine.callMcpTool('find', { entity: 'inbox' }) as Json;
     expect(inbox.items).toEqual([expect.objectContaining({ reminder_id: 'r_disp001', title: 'Water plants', fire_at: iso(base), due_at: iso(base), outcome: 'notify' })]);
@@ -282,7 +282,7 @@ describe('reminder dispatch and inbox', () => {
       values: { title: null, notes: null, taskId: 't_reopen01', trigger: at(iso(base)), pastDue: 'skip' } });
     // The task was closed over the firing time and reopened after it.
     ctx.driver.run('UPDATE tasks SET updated_at = ? WHERE id = ?', iso(base + 5 * minute), 't_reopen01');
-    expect(ctx.engine.dispatchDueReminders(new Date(base + 10 * minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 1, missed: 0 });
+    expect(ctx.engine.dispatchDueReminders(new Date(base + 10 * minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 1, missed: 0, corrupt: 0 });
   });
 
   it('does not fire again after a restore', async () => {
@@ -291,7 +291,7 @@ describe('reminder dispatch and inbox', () => {
     const exported = await engine.callCommandTool('export_workspace', {}) as Json;
     const cursor = ((await engine.callCommandTool('get_workspace_snapshot', {})) as Json).cursor;
     await engine.callCommandTool('restore_workspace', { contractVersion: 2, mode: 'apply', expectedCursor: cursor, document: exported });
-    expect(engine.dispatchDueReminders(new Date(base + minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0 });
+    expect(engine.dispatchDueReminders(new Date(base + minute))).toEqual({ notify: 0, inbox_only: 0, skipped: 0, missed: 0, corrupt: 0 });
     expect(((await engine.callMcpTool('find', { entity: 'inbox' })) as Json).items).toHaveLength(1);
   });
 
