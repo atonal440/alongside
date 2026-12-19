@@ -16,7 +16,7 @@ import {
   listProjectsSync,
   listRemindersSync,
 } from '../../src/workspace/queryService';
-import { listReminderFiringsSync } from '../../src/workspace/reminderDispatcher';
+import { listReminderFiringsSync, nextReminderDueMs } from '../../src/workspace/reminderDispatcher';
 import { WORKSPACE_TABLE_COLUMN_SPEC } from '../../src/workspace/tables';
 import { WorkspaceEngine } from '../../src/workspace/WorkspaceEngine';
 import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
@@ -203,7 +203,7 @@ describe('workspace SQLite migrations', () => {
         `INSERT INTO projects (id, title, status, created_at, updated_at)
          VALUES ('p_bad01', 'Corrupt', 'deleted', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
       );
-      expect(() => listProjectsSync(driver)).toThrow(StoredRowValidationError);
+      expect(listProjectsSync(driver)).toEqual([]); // list reads skip the corrupt row instead of failing
     }
     // Duty with invalid status
     {
@@ -213,7 +213,7 @@ describe('workspace SQLite migrations', () => {
         `INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at)
          VALUES ('d_bad01', 'Corrupt', 'action', 'FREQ=DAILY', '2026-10-01T09:00:00Z', 'broken', 'next', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
       );
-      expect(() => listDutiesSync(driver)).toThrow(StoredRowValidationError);
+      expect(listDutiesSync(driver)).toEqual([]); // list reads skip the corrupt row instead of failing
     }
     // Reminder with non-canonical trigger_json key order (passes SQLite CHECK, fails Valibot schema)
     {
@@ -223,7 +223,8 @@ describe('workspace SQLite migrations', () => {
         `INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at)
          VALUES ('r_bad01', 'Corrupt', NULL, '{"at":"2026-10-01T09:00:00Z","kind":"at"}', 'active', 'send_now', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
       );
-      expect(() => listRemindersSync(driver)).toThrow(StoredRowValidationError);
+      expect(listRemindersSync(driver)).toEqual([]); // list reads skip the corrupt row instead of failing
+      expect(nextReminderDueMs(driver)).toBeNull(); // and so does the alarm computation
     }
     // Reminder firing: outcome is CHECK-enforced by SQLite; malformed reminder_id passes SQLite and fails Valibot on read
     {
@@ -253,7 +254,7 @@ describe('workspace SQLite migrations', () => {
       driver.run(
         `INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_aaa01', 't_bbb01', 'parent')`,
       );
-      expect(() => listAllLinksSync(driver)).toThrow(StoredRowValidationError);
+      expect(listAllLinksSync(driver)).toEqual([]);
     }
   });
 });

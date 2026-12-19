@@ -200,7 +200,13 @@ export class WorkspaceDO extends DurableObject<Env> {
       failed = true;
       console.error('WorkspaceDO alarm reminder dispatch failed', cause);
     } finally {
-      const nextMs = this.engine.computeNextAlarmMs();
+      let nextMs: number | null = null;
+      try {
+        nextMs = this.engine.computeNextAlarmMs();
+      } catch (cause) {
+        failed = true;
+        console.error('WorkspaceDO alarm next-alarm computation failed', cause);
+      }
       if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {
         await this.scheduleNextAlarm({ backoffMs: ALARM_BACKOFF_MS });
       } else {
