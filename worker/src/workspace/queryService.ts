@@ -42,11 +42,14 @@ export function getTaskSync(driver: SqlDriver, id: string): Task | null {
   return TASKS_TABLE.selectFirst(driver, 'WHERE id = ? LIMIT 1', id);
 }
 
+// Task and link reads stay strict: readiness, ancestor dates and subtask rollups are derived from
+// them, and silently dropping a corrupt blocker or parent would give a wrong answer, not an error.
+// Other list reads skip (and log) a corrupt row so one bad row cannot take the whole list down.
 export function listTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['pending']): Task[] {
   if (statuses.length === 0) return [];
   const ts = nowIso();
   const placeholders = statuses.map(() => '?').join(',');
-  return TASKS_TABLE.selectAllLenient(
+  return TASKS_TABLE.selectAll(
     driver,
     `WHERE status IN (${placeholders})
        AND (defer_kind = 'none' OR (defer_kind = 'until' AND defer_until <= ?))
@@ -59,7 +62,7 @@ export function listTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['
 export function listAllTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['pending', 'done']): Task[] {
   if (statuses.length === 0) return [];
   const placeholders = statuses.map(() => '?').join(',');
-  return TASKS_TABLE.selectAllLenient(
+  return TASKS_TABLE.selectAll(
     driver,
     `WHERE status IN (${placeholders}) ORDER BY due_date ASC, created_at ASC`,
     ...statuses,
@@ -75,7 +78,7 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
     const rows = chunkedIn(wanted, (chunk, placeholders) =>
-      TASKS_TABLE.selectAllLenient(driver, `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
+      TASKS_TABLE.selectAll(driver, `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
     );
     for (const task of rows) found.set(task.id, task);
     wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
@@ -84,7 +87,7 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
 }
 
 export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
-  const rows = TASKS_TABLE.selectAllLenient(driver, 'WHERE parent_id = ?', parentId);
+  const rows = TASKS_TABLE.selectAll(driver, 'WHERE parent_id = ?', parentId);
   return rows.sort(
     (a, b) =>
       (a.position ?? Infinity) - (b.position ?? Infinity) ||
@@ -94,11 +97,11 @@ export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
 }
 
 export function listAllLinksSync(driver: SqlDriver): TaskLink[] {
-  return TASK_LINKS_TABLE.selectAllLenient(driver);
+  return TASK_LINKS_TABLE.selectAll(driver);
 }
 
 export function getTaskLinksSync(driver: SqlDriver, taskId: string): TaskLink[] {
-  return TASK_LINKS_TABLE.selectAllLenient(driver, 'WHERE from_task_id = ? OR to_task_id = ?', taskId, taskId);
+  return TASK_LINKS_TABLE.selectAll(driver, 'WHERE from_task_id = ? OR to_task_id = ?', taskId, taskId);
 }
 
 export function listReadyTasksSync(driver: SqlDriver, projectId?: string): Task[] {

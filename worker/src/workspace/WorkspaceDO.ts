@@ -207,10 +207,16 @@ export class WorkspaceDO extends DurableObject<Env> {
         failed = true;
         console.error('WorkspaceDO alarm next-alarm computation failed', cause);
       }
-      if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {
-        await this.scheduleNextAlarm({ backoffMs: ALARM_BACKOFF_MS });
-      } else {
-        await this.scheduleNextAlarm();
+      try {
+        if (failed || (!madeProgress && nextMs !== null && nextMs <= Date.now())) {
+          await this.scheduleNextAlarm({ backoffMs: ALARM_BACKOFF_MS });
+        } else {
+          await this.scheduleNextAlarm();
+        }
+      } catch (cause) {
+        // Never leave the DO without an alarm: retry later with a fixed delay.
+        console.error('WorkspaceDO alarm re-arm failed; retrying after backoff', cause);
+        if (this.isBackgroundEnabled()) await this.ctx.storage.setAlarm(Date.now() + ALARM_BACKOFF_MS);
       }
     }
   }
