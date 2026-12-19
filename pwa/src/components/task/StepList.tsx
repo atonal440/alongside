@@ -1,10 +1,11 @@
+import type { TaskId } from '@shared/parse';
 import type { Task } from '../../types';
 import { currentStep } from '../../utils/steps';
 
 interface Props {
   steps: Task[];
-  onComplete: (id: string) => void;
-  onOpen: (id: string) => void;
+  onComplete: (id: TaskId) => void;
+  onOpen: (id: TaskId) => void;
 }
 
 /**

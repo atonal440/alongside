@@ -4,13 +4,14 @@ import { resetIdb } from '../helpers/idb';
 import { closeDb, getDB } from '../../src/idb/db';
 import { idbQueueOp, idbGetPendingOps } from '../../src/idb/pendingOps';
 import { idbLandOp, idbGetLandedOps, idbClearLandedOps } from '../../src/idb/landedOps';
+import type { CommandId, TaskId } from '@shared/parse';
 import { opsAhead } from '../../src/sync/ledger';
 
 beforeEach(async () => { closeDb(); await resetIdb(); });
 
 const at = (revision: number) => ({ entities: new Map([['task:t_abc001', { revision } as never]]) });
 const land = async (commandId: string, revisions: Record<string, number> = { 'task:t_abc001': 2 }) => {
-  await idbQueueOp({ op: 'command', commandId, intent: { kind: 'task.reopen', id: 't_abc001' }, base: 1 });
+  await idbQueueOp({ op: 'command', commandId: commandId as CommandId, intent: { kind: 'task.reopen', id: 't_abc001' as TaskId }, base: 1 });
   const op = (await idbGetPendingOps()).find(o => o.op === 'command' && o.commandId === commandId)!;
   await idbLandOp(op, revisions);
   return op.id!;
@@ -26,7 +27,7 @@ describe('landed ledger', () => {
 
   it('lists landed commands before the queue until canonical reaches the revision they were given', async () => {
     await land('c_one0001');
-    await idbQueueOp({ op: 'command', commandId: 'c_two0002', intent: { kind: 'task.delete', id: 't_abc001' }, base: 2 });
+    await idbQueueOp({ op: 'command', commandId: 'c_two0002' as CommandId, intent: { kind: 'task.delete', id: 't_abc001' as TaskId }, base: 2 });
     expect(ids(await opsAhead(at(1)) as never)).toEqual(['c_one0001', 'c_two0002']);
     expect(ids(await opsAhead(null) as never)).toEqual(['c_one0001', 'c_two0002']);
     expect(ids(await opsAhead(at(2)) as never)).toEqual(['c_two0002']);

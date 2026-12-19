@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import type { Brand } from './brand';
 import { parseSchema, type ValidationError } from './parse/primitives';
 import { MinuteInstantSchema, parseLocalDate, type MinuteInstant } from './parse/temporal';
 import type { Timezone } from './parse/time';
@@ -29,11 +30,13 @@ function offsetJson(offset: RelativeOffset) {
     ? { kind: offset.kind, minutes: offset.minutes }
     : { kind: offset.kind, days: offset.days, localTime: offset.localTime };
 }
+export type ReminderTriggerText = Brand<string, 'ReminderTriggerText'>;
+
 /** The single stored spelling of a trigger: fixed key order, so equal triggers are equal text. */
-export function reminderTriggerText(trigger: ReminderTrigger): string {
+export function reminderTriggerText(trigger: ReminderTrigger): ReminderTriggerText {
   return JSON.stringify(trigger.kind === 'at'
     ? { kind: trigger.kind, at: trigger.at }
-    : { kind: trigger.kind, role: trigger.role, offset: offsetJson(trigger.offset) });
+    : { kind: trigger.kind, role: trigger.role, offset: offsetJson(trigger.offset) }) as ReminderTriggerText;
 }
 export function parseReminderTriggerText(text: string): Result<ReminderTrigger, ValidationError[]> {
   try { return parseReminderTrigger(JSON.parse(text)); } catch {
@@ -41,10 +44,14 @@ export function parseReminderTriggerText(text: string): Result<ReminderTrigger, 
   }
 }
 /** A stored trigger column: canonical ReminderTrigger JSON text. */
-export const ReminderTriggerTextSchema = v.pipe(v.string(), v.check(text => {
-  const parsed = parseReminderTriggerText(text);
-  return parsed.ok && reminderTriggerText(parsed.value) === text;
-}, 'Expected canonical reminder trigger JSON.'));
+export const ReminderTriggerTextSchema = v.pipe(
+  v.string(),
+  v.check(text => {
+    const parsed = parseReminderTriggerText(text);
+    return parsed.ok && reminderTriggerText(parsed.value) === text;
+  }, 'Expected canonical reminder trigger JSON.'),
+  v.transform(value => value as ReminderTriggerText),
+);
 
 export const REMINDER_STATUSES = ['active', 'paused', 'acknowledged', 'cancelled'] as const;
 export const REMINDER_PAST_DUE = ['send_now', 'inbox_only', 'skip'] as const;

@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import * as fc from 'fast-check';
 import { makeTask } from '../helpers/fixtures';
-import type { NonEmptyString, IsoDateTime, BoundedString } from '@shared/parse';
+import type { NonEmptyString, IsoDateTime, BoundedString, TaskId } from '@shared/parse';
 import {
   newLocalTask,
   applyUpdate,
@@ -20,7 +20,7 @@ const LATER = '2026-06-18T15:00:00.000Z' as IsoDateTime;
 
 describe('newLocalTask', () => {
   test('produces a pending task with expected defaults', () => {
-    const task = newLocalTask('Buy milk' as NonEmptyString<200>, NOW, 't_abc01');
+    const task = newLocalTask('Buy milk' as NonEmptyString<200>, NOW, 't_abc01' as TaskId);
     expect(task.id).toBe('t_abc01');
     expect(task.title).toBe('Buy milk');
     expect(task.status).toBe('pending');

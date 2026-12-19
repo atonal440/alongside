@@ -1,10 +1,10 @@
 import * as v from 'valibot';
 import type { InferOutput } from 'valibot';
-import type { Duty, Project, Reminder, Task, TaskLink } from '../types';
 import { REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, REMINDER_STATUSES, ReminderTriggerTextSchema } from '../reminders';
 import type { Result } from '../result';
 import { TemporalPointTextSchema } from '../temporal';
 import {
+  ActionNameSchema,
   boundedStringSchema,
   DeferKindSchema,
   DueDateTimeSchema,
@@ -23,6 +23,9 @@ import {
   TaskStatusSchema,
   TaskTypeSchema,
   type NonEmptyString,
+  type ProjectId,
+  type StoredText,
+  type TaskId,
   type ValidationError,
 } from '../parse';
 
@@ -41,7 +44,15 @@ export const DUTY_CATCH_UP = ['next', 'all'] as const;
 // larger text written before a cap tightened so snapshots never break sync.
 export const ROW_TEXT_READ_MAX = 1_000_000;
 
-function rowTitleSchema<const Max extends number>(max: Max) {
+export const RowTaskIdSchema = v.pipe(TaskIdSchema, v.transform((value): TaskId => value));
+export const RowProjectIdSchema = v.pipe(ProjectIdSchema, v.transform((value): ProjectId => value));
+
+export const RowTextSchema = v.pipe(
+  boundedStringSchema(ROW_TEXT_READ_MAX),
+  v.transform((value): StoredText => value),
+);
+
+export function rowTitleSchema<const Max extends number>(max: Max) {
   return v.pipe(
     v.string(),
     v.check(value => value.trim().length > 0, 'Expected a non-empty string.'),
@@ -51,9 +62,9 @@ function rowTitleSchema<const Max extends number>(max: Max) {
 }
 
 export const taskRowEntries = {
-  id: TaskIdSchema,
+  id: RowTaskIdSchema,
   title: rowTitleSchema(TASK_TITLE_MAX),
-  notes: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)),
+  notes: v.nullable(RowTextSchema),
   status: TaskStatusSchema,
   due_date: v.nullable(DueDateTimeSchema),
   due_all_day: v.nullable(v.boolean()),
@@ -63,54 +74,45 @@ export const taskRowEntries = {
   defer_until: v.nullable(IsoDateTimeSchema),
   defer_kind: DeferKindSchema,
   task_type: TaskTypeSchema,
-  project_id: v.nullable(ProjectIdSchema),
-  kickoff_note: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)),
-  session_log: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)),
+  project_id: v.nullable(RowProjectIdSchema),
+  kickoff_note: v.nullable(RowTextSchema),
+  session_log: v.nullable(RowTextSchema),
   focused_until: v.nullable(IsoDateTimeSchema),
   duty_id: v.nullable(DutyIdSchema),
   occurrence_at: v.nullable(IsoDateTimeMinuteSchema),
   available_from: v.optional(v.nullable(TemporalPointTextSchema), null),
   deadline: v.optional(v.nullable(TemporalPointTextSchema), null),
-  parent_id: v.optional(v.nullable(TaskIdSchema), null),
+  parent_id: v.optional(v.nullable(RowTaskIdSchema), null),
   position: v.optional(v.nullable(v.pipe(v.number(), v.finite())), null),
 };
 
-export const TaskRowSchema = v.pipe(
-  v.object(taskRowEntries),
-  v.transform((row): Task => ({ ...row })),
-);
+export const TaskRowSchema = v.object(taskRowEntries);
 
 export const projectRowEntries = {
-  id: ProjectIdSchema,
+  id: RowProjectIdSchema,
   title: rowTitleSchema(PROJECT_TITLE_MAX),
-  notes: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)),
-  kickoff_note: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)),
+  notes: v.nullable(RowTextSchema),
+  kickoff_note: v.nullable(RowTextSchema),
   status: ProjectStatusSchema,
   created_at: IsoDateTimeSchema,
   updated_at: IsoDateTimeSchema,
 };
 
-export const ProjectRowSchema = v.pipe(
-  v.object(projectRowEntries),
-  v.transform((row): Project => ({ ...row })),
-);
+export const ProjectRowSchema = v.object(projectRowEntries);
 
 export const taskLinkRowEntries = {
-  from_task_id: TaskIdSchema,
-  to_task_id: TaskIdSchema,
+  from_task_id: RowTaskIdSchema,
+  to_task_id: RowTaskIdSchema,
   link_type: LinkTypeSchema,
 };
 
-export const TaskLinkRowSchema = v.pipe(
-  v.object(taskLinkRowEntries),
-  v.transform((row): TaskLink => ({ ...row })),
-);
+export const TaskLinkRowSchema = v.object(taskLinkRowEntries);
 
 /** A duty (recurring series). The calendar columns (rrule, dtstart, timezone) never change after creation. */
 export const DutyRowSchema = v.strictObject({
   id: DutyIdSchema, title: taskRowEntries.title,
-  notes: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)), kickoff_note: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)),
-  task_type: TaskTypeSchema, project_id: v.nullable(ProjectIdSchema), rrule: SeriesRruleSchema,
+  notes: v.nullable(RowTextSchema), kickoff_note: v.nullable(RowTextSchema),
+  task_type: TaskTypeSchema, project_id: v.nullable(RowProjectIdSchema), rrule: SeriesRruleSchema,
   dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema),
   status: v.picklist(DUTY_STATUSES), catch_up: v.picklist(DUTY_CATCH_UP),
   last_spawned_at: v.nullable(MinuteInstantSchema), next_occurrence_at: v.nullable(MinuteInstantSchema),
@@ -125,7 +127,7 @@ export const REMINDER_NOTES_MAX = 2_000;
  */
 export const ReminderRowSchema = v.pipe(v.strictObject({
   id: ReminderIdSchema, title: v.nullable(rowTitleSchema(REMINDER_TITLE_MAX)),
-  notes: v.nullable(boundedStringSchema(ROW_TEXT_READ_MAX)), task_id: v.nullable(TaskIdSchema),
+  notes: v.nullable(RowTextSchema), task_id: v.nullable(RowTaskIdSchema),
   trigger_json: ReminderTriggerTextSchema, status: v.picklist(REMINDER_STATUSES), past_due: v.picklist(REMINDER_PAST_DUE),
   expires_after_minutes: v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(REMINDER_MAX_EXPIRY_MINUTES)),
   snoozed_until: v.nullable(MinuteInstantSchema), snoozed_fire_at: v.nullable(MinuteInstantSchema),
@@ -138,13 +140,17 @@ export type ParsedTaskRow = InferOutput<typeof TaskRowSchema>;
 export type ParsedProjectRow = InferOutput<typeof ProjectRowSchema>;
 export type ParsedTaskLinkRow = InferOutput<typeof TaskLinkRowSchema>;
 
-// Compile-time proof that parsed output shapes are assignable to canonical row types.
-type Expect<T extends true> = T;
-export type AssertTaskRowAssignable = Expect<ParsedTaskRow extends Task ? true : false>;
-export type AssertProjectRowAssignable = Expect<ParsedProjectRow extends Project ? true : false>;
-export type AssertDutyRowAssignable = Expect<ParsedDutyRow extends Duty ? true : false>;
-export type AssertReminderRowAssignable = Expect<ParsedReminderRow extends Reminder ? true : false>;
-export type AssertTaskLinkRowAssignable = Expect<ParsedTaskLinkRow extends TaskLink ? true : false>;
+const positiveId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+export const ActionLogRowSchema = v.strictObject({
+  id: positiveId,
+  tool_name: ActionNameSchema,
+  task_id: v.nullable(RowTaskIdSchema),
+  duty_id: v.nullable(DutyIdSchema),
+  title: boundedStringSchema(500),
+  detail: v.nullable(boundedStringSchema(2_000)),
+  created_at: IsoDateTimeSchema,
+});
+export type ParsedActionLogRow = InferOutput<typeof ActionLogRowSchema>;
 
 export function parseTaskRow(input: unknown): Result<ParsedTaskRow, ValidationError[]> {
   return parseSchema(TaskRowSchema, input);

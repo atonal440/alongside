@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../../src/sync/envelope';
 import { parseTaskRow } from '@shared/wire/rows';
 import { taskRow } from '../helpers/syncFixtures';
+import type { CommandId, IsoDateTime } from '@shared/parse';
 import type { Intent } from '../../src/sync/intent';
 
 const parsedRow = (extra: Record<string, unknown> = {}) => { const r = parseTaskRow(taskRow('t_abc001', { title: 'Server title', notes: 'server notes', session_log: 'log', ...extra })); if (!r.ok) throw new Error('fixture'); return r.value; };
-const op = (intent: Intent, base: number | null = 3): CommandOp => ({ op: 'command', commandId: 'c_cmd0001', intent, base, created_at: 'x', attempts: 0 });
+const op = (intent: Intent, base: number | null = 3): CommandOp => ({ op: 'command', commandId: 'c_cmd0001' as CommandId, intent, base, created_at: '2026-10-01T00:00:00.000Z' as IsoDateTime, attempts: 0 });
 const ctx = (over: Partial<BuildContext> = {}): BuildContext => ({ row: parsedRow(), structuralRevision: 12, projectRevision: 5, ...over });
-const build = (intent: Intent, base: number | null = 3, c: BuildContext = ctx()) => buildEnvelope(op(intent, base), c);
-const command = (intent: Intent, base: number | null = 3, c: BuildContext = ctx()) => { const r = build(intent, base, c); if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.value.commands[0]!; };
+const build = (intent: Record<string, unknown>, base: number | null = 3, c: BuildContext = ctx()) => buildEnvelope(op(intent as Intent, base), c);
+const command = (intent: Record<string, unknown>, base: number | null = 3, c: BuildContext = ctx()) => { const r = build(intent, base, c); if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.value.commands[0]!; };
 
 describe('buildEnvelope', () => {
   it('creates with a null revision guard, the current aggregate revision and the client ID', () => {

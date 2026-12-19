@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import type { Timezone } from '@shared/parse';
+import type { TaskId, Timezone } from '@shared/parse';
 import { resolveReminder, type ReminderResolution } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
 import { queryRows } from './db';
@@ -62,7 +62,7 @@ function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Ma
 function pendingFirings(driver: SqlDriver): Pending[] {
   const reminders = REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' ORDER BY id`);
   if (reminders.length === 0) return [];
-  const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
+  const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is TaskId => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;
   const byId = new Map<string, Task>(tasks.map(task => [task.id, task]));
@@ -99,7 +99,7 @@ export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonH
     ? REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' ORDER BY id`)
     : REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' AND id = ?`, onlyReminderId);
   if (reminders.length === 0) return [];
-  const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
+  const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is TaskId => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
   const byId = new Map<string, Task>(tasks.map(task => [task.id, task]));
   const zone: Timezone | null = readPlanningSettingsSync(driver)?.timezone ?? null;

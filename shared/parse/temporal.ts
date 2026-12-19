@@ -1,11 +1,11 @@
 import * as v from 'valibot';
 import type { Brand } from '../brand';
-import { parseSchema } from './primitives';
+import { parseSchema, type IsoDateTime } from './primitives';
 
 export type LocalDate = Brand<string, 'LocalDate'>;
 export type LocalTime = Brand<string, 'LocalTime'>;
-export type MinuteInstant = Brand<string, 'MinuteInstant'>;
-export type EventInstant = Brand<string, 'EventInstant'>;
+export type MinuteInstant = IsoDateTime & Brand<string, 'MinuteInstant'>;
+export type EventInstant = IsoDateTime & Brand<string, 'EventInstant'>;
 export type PositiveMinutes = Brand<number, 'PositiveMinutes'>;
 export type SignedMinutes = Brand<number, 'SignedMinutes'>;
 export type SignedDays = Brand<number, 'SignedDays'>;

@@ -1,5 +1,27 @@
 import * as v from 'valibot';
-import type { Task, TaskLink } from '../types';
+import {
+  DutyIdSchema,
+  IsoDateTimeSchema,
+  LinkTypeSchema,
+  MinuteInstantSchema,
+  parseMinuteInstant,
+  SeriesRruleSchema,
+  TaskTypeSchema,
+  TimezoneSchema,
+  type IsoDateTime,
+  type MinuteInstant,
+  type TaskStatus,
+} from '@shared/parse';
+import {
+  DUTY_CATCH_UP,
+  DUTY_STATUSES,
+  RowProjectIdSchema,
+  RowTaskIdSchema,
+  RowTextSchema,
+  rowTitleSchema,
+  TASK_TITLE_MAX,
+} from '@shared/wire/rows';
+import type { Task } from '../types';
 import type { TaskUpdatePatch } from '../domain/taskMutations';
 
 /**
@@ -8,47 +30,37 @@ import type { TaskUpdatePatch } from '../domain/taskMutations';
  * row and structural revision (`envelope.ts`). Intents are deliberately one-identity-per-command so
  * a multi-field edit becomes several independent, individually reviewable commands.
  */
-export type Intent =
-  | { kind: 'task.create'; id: string; title: string; notes: string | null; kickoffNote: string | null; taskType: string }
-  | { kind: 'task.content'; id: string; title?: string; notes?: string | null; kickoffNote?: string | null; sessionLog?: string | null }
-  | { kind: 'task.type'; id: string; taskType: string }
-  | { kind: 'task.project'; id: string; projectId: string | null }
-  | { kind: 'task.schedule'; id: string; dueDate?: string | null; dueAllDay?: boolean | null; /** Retired: only present on ops queued by an older build. buildEnvelope refuses these so they are retained for review instead of silently becoming a due-date edit. */ recurrence?: string | null }
-  | { kind: 'task.defer'; id: string; defer: { kind: 'none' } | { kind: 'someday' } | { kind: 'until'; until: string } }
-  | { kind: 'task.focus'; id: string; focusedUntil: string | null }
-  | { kind: 'task.reopen'; id: string }
-  | { kind: 'task.complete'; id: string; successorId: string | null }
-  | { kind: 'task.delete'; id: string }
-  | { kind: 'link.add'; from: string; to: string; linkType: TaskLink['link_type'] }
-  | { kind: 'link.remove'; from: string; to: string; linkType: TaskLink['link_type'] }
-  /** Start a routine (`duty.create`). `replaces` names the routine a "Change schedule" ended just before, so a refused end holds this create back instead of leaving two running. */
-  | { kind: 'duty.create'; id: string; title: string; notes: string | null; kickoffNote: string | null; taskType: string; projectId: string | null;
-      catchUp: 'next' | 'all'; rrule: string; dtstart: string; timezone: string | null; replaces?: string }
-  /** Rewrite a routine's template for occurrences still to come (`duty.content.set`); its kickoff note and project are kept as the server has them. */
-  | { kind: 'duty.content'; id: string; title: string; notes: string | null; taskType: string; catchUp: 'next' | 'all' }
-  | { kind: 'duty.status'; id: string; status: 'active' | 'paused' | 'ended' };
+const ntext = v.nullable(RowTextSchema);
+const titleSchema = rowTitleSchema(TASK_TITLE_MAX);
+const nprojectId = v.nullable(RowProjectIdSchema);
+const ndueDate = v.nullable(IsoDateTimeSchema);
+const nminute = v.nullable(MinuteInstantSchema);
+const catchUpSchema = v.picklist(DUTY_CATCH_UP);
+const dutyStatusSchema = v.picklist(DUTY_STATUSES);
 
-const str = v.string();
-const nstr = v.nullable(v.string());
-const linkType = v.picklist(['blocks', 'related']);
 export const IntentSchema = v.variant('kind', [
-  v.object({ kind: v.literal('task.create'), id: str, title: str, notes: nstr, kickoffNote: nstr, taskType: str }),
-  v.object({ kind: v.literal('task.content'), id: str, title: v.optional(str), notes: v.optional(nstr), kickoffNote: v.optional(nstr), sessionLog: v.optional(nstr) }),
-  v.object({ kind: v.literal('task.type'), id: str, taskType: str }),
-  v.object({ kind: v.literal('task.project'), id: str, projectId: nstr }),
-  v.object({ kind: v.literal('task.schedule'), id: str, dueDate: v.optional(nstr), dueAllDay: v.optional(v.nullable(v.boolean())), recurrence: v.optional(nstr) }),
-  v.object({ kind: v.literal('task.defer'), id: str, defer: v.variant('kind', [v.object({ kind: v.literal('none') }), v.object({ kind: v.literal('someday') }), v.object({ kind: v.literal('until'), until: str })]) }),
-  v.object({ kind: v.literal('task.focus'), id: str, focusedUntil: nstr }),
-  v.object({ kind: v.literal('task.reopen'), id: str }),
-  v.object({ kind: v.literal('task.complete'), id: str, successorId: nstr }),
-  v.object({ kind: v.literal('task.delete'), id: str }),
-  v.object({ kind: v.literal('link.add'), from: str, to: str, linkType }),
-  v.object({ kind: v.literal('link.remove'), from: str, to: str, linkType }),
-  v.object({ kind: v.literal('duty.create'), id: str, title: str, notes: nstr, kickoffNote: nstr, taskType: str, projectId: nstr,
-    catchUp: v.picklist(['next', 'all']), rrule: str, dtstart: str, timezone: nstr, replaces: v.optional(str) }),
-  v.object({ kind: v.literal('duty.content'), id: str, title: str, notes: nstr, taskType: str, catchUp: v.picklist(['next', 'all']) }),
-  v.object({ kind: v.literal('duty.status'), id: str, status: v.picklist(['active', 'paused', 'ended']) }),
+  v.object({ kind: v.literal('task.create'), id: RowTaskIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema }),
+  v.object({ kind: v.literal('task.content'), id: RowTaskIdSchema, title: v.optional(titleSchema), notes: v.optional(ntext), kickoffNote: v.optional(ntext), sessionLog: v.optional(ntext) }),
+  v.object({ kind: v.literal('task.type'), id: RowTaskIdSchema, taskType: TaskTypeSchema }),
+  v.object({ kind: v.literal('task.project'), id: RowTaskIdSchema, projectId: nprojectId }),
+  // `recurrence` is retired: only present on ops queued by an older build. buildEnvelope refuses these so they are retained for review instead of silently becoming a due-date edit.
+  v.object({ kind: v.literal('task.schedule'), id: RowTaskIdSchema, dueDate: v.optional(ndueDate), dueAllDay: v.optional(v.nullable(v.boolean())), recurrence: v.optional(v.nullable(v.string())) }),
+  v.object({ kind: v.literal('task.defer'), id: RowTaskIdSchema, defer: v.variant('kind', [v.object({ kind: v.literal('none') }), v.object({ kind: v.literal('someday') }), v.object({ kind: v.literal('until'), until: MinuteInstantSchema })]) }),
+  v.object({ kind: v.literal('task.focus'), id: RowTaskIdSchema, focusedUntil: nminute }),
+  v.object({ kind: v.literal('task.reopen'), id: RowTaskIdSchema }),
+  v.object({ kind: v.literal('task.complete'), id: RowTaskIdSchema, successorId: v.nullable(RowTaskIdSchema) }),
+  v.object({ kind: v.literal('task.delete'), id: RowTaskIdSchema }),
+  v.object({ kind: v.literal('link.add'), from: RowTaskIdSchema, to: RowTaskIdSchema, linkType: LinkTypeSchema }),
+  v.object({ kind: v.literal('link.remove'), from: RowTaskIdSchema, to: RowTaskIdSchema, linkType: LinkTypeSchema }),
+  /** Start a routine (`duty.create`). `replaces` names the routine a "Change schedule" ended just before, so a refused end holds this create back instead of leaving two running. */
+  v.object({ kind: v.literal('duty.create'), id: DutyIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema, projectId: nprojectId,
+    catchUp: catchUpSchema, rrule: SeriesRruleSchema, dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema), replaces: v.optional(DutyIdSchema) }),
+  /** Rewrite a routine's template for occurrences still to come (`duty.content.set`); its kickoff note and project are kept as the server has them. */
+  v.object({ kind: v.literal('duty.content'), id: DutyIdSchema, title: titleSchema, notes: ntext, taskType: TaskTypeSchema, catchUp: catchUpSchema }),
+  v.object({ kind: v.literal('duty.status'), id: DutyIdSchema, status: dutyStatusSchema }),
 ]);
+
+export type Intent = v.InferOutput<typeof IntentSchema>;
 
 export type DutyIntent = Extract<Intent, { kind: 'duty.create' | 'duty.content' | 'duty.status' }>;
 export const isDutyIntent = (intent: Intent): intent is DutyIntent => intent.kind.startsWith('duty.');
@@ -77,25 +89,29 @@ export function intentHeldBy(intent: Intent): string[] {
 
 export const linkIdentity = (from: string, to: string, type: string): string => `link:${JSON.stringify([from, to, type])}`;
 
-const minute = (iso: string): string => `${new Date(iso).toISOString().slice(0, 16)}:00Z`;
+const minute = (iso: IsoDateTime): MinuteInstant => {
+  const parsed = parseMinuteInstant(iso);
+  if (!parsed.ok) throw new Error(`Expected a valid ISO instant, got ${iso}`);
+  return parsed.value;
+};
 
 /**
  * Split a local edit into the commands that carry it. Only fields that actually differ from the
  * task's current values become commands, so saving an unchanged form queues nothing. A defer change
  * clears focus on the server and a focus change clears defer, so each is a single command.
  */
-export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?: string }): Intent[] {
+export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?: TaskStatus }): Intent[] {
   const out: Intent[] = [];
   const differs = <K extends keyof Task>(key: K): boolean => key in patch && (patch as Record<string, unknown>)[key] !== task[key];
 
   const content: Extract<Intent, { kind: 'task.content' }> = { kind: 'task.content', id: task.id };
-  if (differs('title')) content.title = patch.title as string;
+  if (differs('title') && patch.title !== undefined) content.title = patch.title;
   if (differs('notes')) content.notes = patch.notes ?? null;
   if (differs('kickoff_note')) content.kickoffNote = patch.kickoff_note ?? null;
   if (differs('session_log')) content.sessionLog = patch.session_log ?? null;
   if (Object.keys(content).length > 2) out.push(content);
 
-  if (differs('task_type')) out.push({ kind: 'task.type', id: task.id, taskType: patch.task_type as string });
+  if (differs('task_type') && patch.task_type !== undefined) out.push({ kind: 'task.type', id: task.id, taskType: patch.task_type });
   if (differs('project_id')) out.push({ kind: 'task.project', id: task.id, projectId: patch.project_id ?? null });
 
   if (differs('due_date') || differs('due_all_day')) {
@@ -121,27 +137,27 @@ export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?:
 }
 
 /** Apply one task-scoped intent to a task, as the server would, for the optimistic view. */
-export function applyIntentToTask(task: Task, intent: Intent, at: string): Task {
-  const touched = { ...task, updated_at: at };
+export function applyIntentToTask(task: Task, intent: Intent, at: IsoDateTime): Task {
+  const touched: Task = { ...task, updated_at: at };
   switch (intent.kind) {
     case 'task.content':
       return { ...touched,
         ...(intent.title !== undefined ? { title: intent.title } : {}),
         ...(intent.notes !== undefined ? { notes: intent.notes } : {}),
         ...(intent.kickoffNote !== undefined ? { kickoff_note: intent.kickoffNote } : {}),
-        ...(intent.sessionLog !== undefined ? { session_log: intent.sessionLog } : {}) } as Task;
-    case 'task.type': return { ...touched, task_type: intent.taskType } as Task;
-    case 'task.project': return { ...touched, project_id: intent.projectId } as Task;
+        ...(intent.sessionLog !== undefined ? { session_log: intent.sessionLog } : {}) };
+    case 'task.type': return { ...touched, task_type: intent.taskType };
+    case 'task.project': return { ...touched, project_id: intent.projectId };
     case 'task.schedule':
       return { ...touched,
         ...(intent.dueDate !== undefined ? { due_date: intent.dueDate } : {}),
-        ...(intent.dueAllDay !== undefined ? { due_all_day: intent.dueAllDay } : {}) } as Task;
+        ...(intent.dueAllDay !== undefined ? { due_all_day: intent.dueAllDay } : {}) };
     case 'task.defer':
-      return { ...touched, defer_kind: intent.defer.kind, defer_until: intent.defer.kind === 'until' ? intent.defer.until : null, focused_until: null } as Task;
+      return { ...touched, defer_kind: intent.defer.kind, defer_until: intent.defer.kind === 'until' ? intent.defer.until : null, focused_until: null };
     case 'task.focus':
-      return { ...touched, focused_until: intent.focusedUntil, ...(intent.focusedUntil ? { defer_kind: 'none', defer_until: null } : {}) } as Task;
-    case 'task.reopen': return { ...touched, status: 'pending' } as Task;
-    case 'task.complete': return { ...touched, status: 'done', defer_kind: 'none', defer_until: null, focused_until: null } as Task;
+      return { ...touched, focused_until: intent.focusedUntil, ...(intent.focusedUntil ? { defer_kind: 'none', defer_until: null } : {}) };
+    case 'task.reopen': return { ...touched, status: 'pending' };
+    case 'task.complete': return { ...touched, status: 'done', defer_kind: 'none', defer_until: null, focused_until: null };
     default: return task;
   }
 }

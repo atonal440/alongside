@@ -8,7 +8,7 @@ import { projectColor } from '../../utils/design';
 import { SchedulePicker } from '../routines/SchedulePicker';
 import type { Duty, Project } from '../../types';
 import type { Result } from '@shared/result';
-import { boundedStringSchema, nonEmptyStringSchema, parseSchema } from '@shared/parse';
+import { boundedStringSchema, nonEmptyStringSchema, parseProjectId, parseSchema } from '@shared/parse';
 import { TASK_NOTES_MAX, TASK_TITLE_MAX } from '@shared/wire/rows';
 
 /**
@@ -109,7 +109,13 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
 
   const create = () => run(async () => {
     if (!schedule.ok || !template) return;
-    const id = await createRoutineAction({ ...template, projectId: projectId || null }, schedule.value, config, dispatch);
+    let parsedProjectId = null;
+    if (projectId) {
+      const parsed = parseProjectId(projectId);
+      if (!parsed.ok) return;
+      parsedProjectId = parsed.value;
+    }
+    const id = await createRoutineAction({ ...template, projectId: parsedProjectId }, schedule.value, config, dispatch);
     dispatch({ type: 'SET_TOAST', message: 'Routine started' });
     onDone(id);
   });
@@ -128,7 +134,7 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
     if (!duty || !schedule.ok || !template) return;
     // Save any template edits first, so the new routine starts from what is on screen.
     if (templateChanged) await updateRoutineAction(duty.id, template, config, dispatch);
-    const id = await changeRoutineScheduleAction({ ...duty, title: template.title, notes: template.notes, task_type: template.taskType, catch_up: template.catchUp } as Duty, schedule.value, config, dispatch);
+    const id = await changeRoutineScheduleAction({ ...duty, title: template.title, notes: template.notes, task_type: template.taskType, catch_up: template.catchUp }, schedule.value, config, dispatch);
     dispatch({ type: 'SET_TOAST', message: 'Old routine ended; new schedule started' });
     setChangingSchedule(false);
     onDone(id);

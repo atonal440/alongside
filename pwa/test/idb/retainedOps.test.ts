@@ -4,6 +4,7 @@ import { resetIdb } from '../helpers/idb';
 import { closeDb, getDB } from '../../src/idb/db';
 import { idbRetainOp, idbGetRetainedOps, idbDeleteRetainedOp, idbClearRetainedOps } from '../../src/idb/retainedOps';
 import { parseRetainedOp } from '../../src/api/retainedOps';
+import type { CommandId, IsoDateTime, TaskId } from '@shared/parse';
 import type { PendingOp } from '../../src/api/pendingOps';
 
 beforeEach(async () => { closeDb(); await resetIdb(); });
@@ -11,10 +12,10 @@ beforeEach(async () => { closeDb(); await resetIdb(); });
 const op: PendingOp = {
   id: 7,
   op: 'command',
-  commandId: 'c_abc001',
-  intent: { kind: 'task.complete', id: 't_abc001', successorId: null },
+  commandId: 'c_abc001' as CommandId,
+  intent: { kind: 'task.complete', id: 't_abc001' as TaskId, successorId: null },
   base: 1,
-  created_at: '2026-10-02T09:00:00.000Z',
+  created_at: '2026-10-02T09:00:00.000Z' as IsoDateTime,
   attempts: 2,
 };
 

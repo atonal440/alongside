@@ -10,16 +10,17 @@ import { idbRetainOp, idbGetRetainedOps } from '../../src/idb/retainedOps';
 import { RetainedOps } from '../../src/components/layout/RetainedOps';
 import { makeTask } from '../helpers/fixtures';
 import { idbGetPendingOps } from '../../src/idb/pendingOps';
+import type { CommandId, IsoDateTime } from '@shared/parse';
 import type { PendingOp } from '../../src/api/pendingOps';
 
 beforeEach(async () => { closeDb(); await resetIdb(); });
 
-const cmd = (intent: PendingOp['intent']): PendingOp => ({
+const cmd = (intent: Record<string, unknown>): PendingOp => ({
   op: 'command',
-  commandId: 'c_old001',
-  intent,
+  commandId: 'c_old001' as CommandId,
+  intent: intent as PendingOp['intent'],
   base: 1,
-  created_at: '2026-10-02T09:00:00.000Z',
+  created_at: '2026-10-02T09:00:00.000Z' as IsoDateTime,
   attempts: 0,
 });
 

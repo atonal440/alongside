@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString } from '@shared/parse';
+import type { BoundedString, NonEmptyString, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import {
   registerSyncCallback,
@@ -21,6 +21,7 @@ import { resetPullCache, pullWorkspace } from '../../src/sync/pull';
 import { config as syncConfig, snapshot, taskImage } from '../helpers/syncFixtures';
 
 const config: ApiConfig = syncConfig;
+const tid = (id: string) => id as TaskId;
 
 function makeDispatch() {
   const actions: AppAction[] = [];
@@ -61,7 +62,7 @@ describe('actions queue commands and show canonical + queue', () => {
   test('updateTaskAction queues only the patch and the view reflects it', async () => {
     const stub = await seed([taskImage('t_abc001', 1, { title: 'Old' })]);
     const { actions, dispatch } = makeDispatch();
-    await updateTaskAction('t_abc001', { title: 'New' as NonEmptyString<200> }, config, dispatch);
+    await updateTaskAction(tid('t_abc001'), { title: 'New' as NonEmptyString<200> }, config, dispatch);
     stub.restore();
     expect(await idbGetPendingOps()).toMatchObject([{ op: 'command', base: 1, intent: { kind: 'task.content', id: 't_abc001', title: 'New' } }]);
     expect(lastData(actions)?.tasks.find(t => t.id === 't_abc001')?.title).toBe('New');
@@ -71,7 +72,7 @@ describe('actions queue commands and show canonical + queue', () => {
   test('a refused local mutation toasts and queues nothing', async () => {
     const stub = await seed([taskImage('t_abc001', 1, { status: 'done' })]);
     const { actions, dispatch } = makeDispatch();
-    await focusTaskAction('t_abc001', config, dispatch);
+    await focusTaskAction(tid('t_abc001'), config, dispatch);
     stub.restore();
     expect(actions.some(a => a.type === 'SET_TOAST')).toBe(true);
     expect(await idbGetPendingOps()).toHaveLength(0);
@@ -80,8 +81,8 @@ describe('actions queue commands and show canonical + queue', () => {
   test('unknown task ids are ignored', async () => {
     const stub = await seed([]);
     const { actions, dispatch } = makeDispatch();
-    await updateTaskAction('t_missing', { title: 'x' as NonEmptyString<200> }, config, dispatch);
-    expect(await completeTaskAction('t_missing', config, dispatch)).toBeNull();
+    await updateTaskAction(tid('t_missing'), { title: 'x' as NonEmptyString<200> }, config, dispatch);
+    expect(await completeTaskAction(tid('t_missing'), config, dispatch)).toBeNull();
     stub.restore();
     expect(actions).toEqual([]);
     expect(await idbGetPendingOps()).toHaveLength(0);
@@ -90,8 +91,8 @@ describe('actions queue commands and show canonical + queue', () => {
   test('completeTaskAction queues the completion with successorId: null', async () => {
     const stub = await seed([taskImage('t_once01', 1), taskImage('t_rec001', 1, { due_date: '2026-10-03T12:00:00Z', due_all_day: true, recurrence: 'FREQ=DAILY' })]);
     const { actions, dispatch } = makeDispatch();
-    expect(await completeTaskAction('t_once01', config, dispatch)).toBeNull();
-    expect(await completeTaskAction('t_rec001', config, dispatch)).toBeNull();
+    expect(await completeTaskAction(tid('t_once01'), config, dispatch)).toBeNull();
+    expect(await completeTaskAction(tid('t_rec001'), config, dispatch)).toBeNull();
     stub.restore();
     const ops = await idbGetPendingOps();
     expect(ops.map(o => o.intent.kind)).toEqual(['task.complete', 'task.complete']);
@@ -102,7 +103,7 @@ describe('actions queue commands and show canonical + queue', () => {
   test('completing an already-done task toasts and queues nothing', async () => {
     const stub = await seed([taskImage('t_abc001', 1, { status: 'done' })]);
     const { actions, dispatch } = makeDispatch();
-    await completeTaskAction('t_abc001', config, dispatch);
+    await completeTaskAction(tid('t_abc001'), config, dispatch);
     stub.restore();
     expect(actions.some(a => a.type === 'SET_TOAST')).toBe(true);
     expect(await idbGetPendingOps()).toHaveLength(0);
@@ -112,7 +113,7 @@ describe('actions queue commands and show canonical + queue', () => {
     const link = { entity: 'link', key: JSON.stringify(['t_aaaaa1', 't_bbbbb1', 'blocks']), revision: 1, deletedAt: null, row: { from_task_id: 't_aaaaa1', to_task_id: 't_bbbbb1', link_type: 'blocks' } };
     const stub = await seed([taskImage('t_aaaaa1', 1), taskImage('t_bbbbb1', 1), link]);
     const { actions, dispatch } = makeDispatch();
-    await deleteTaskAction('t_aaaaa1', config, dispatch);
+    await deleteTaskAction(tid('t_aaaaa1'), config, dispatch);
     stub.restore();
     const data = lastData(actions)!;
     expect(data.tasks.map(t => t.id)).toEqual(['t_bbbbb1']);
@@ -123,9 +124,9 @@ describe('actions queue commands and show canonical + queue', () => {
   test('link actions queue link ops and the view follows', async () => {
     const stub = await seed([taskImage('t_aaaaa1', 1), taskImage('t_bbbbb1', 1)]);
     const { actions, dispatch } = makeDispatch();
-    await createLinkAction('t_aaaaa1', 't_bbbbb1', 'blocks', config, dispatch);
+    await createLinkAction(tid('t_aaaaa1'), tid('t_bbbbb1'), 'blocks', config, dispatch);
     expect(lastData(actions)?.links).toHaveLength(1);
-    await deleteLinkAction('t_aaaaa1', 't_bbbbb1', 'blocks', config, dispatch);
+    await deleteLinkAction(tid('t_aaaaa1'), tid('t_bbbbb1'), 'blocks', config, dispatch);
     stub.restore();
     expect(lastData(actions)?.links).toEqual([]);
     expect((await idbGetPendingOps()).map(o => o.op === 'command' ? [o.intent.kind, o.base] : o.op)).toEqual([['link.add', null], ['link.remove', 1]]);
@@ -147,7 +148,7 @@ describe('actions queue commands and show canonical + queue', () => {
   test('a multi-field edit becomes one command per family, chained one revision apart', async () => {
     const stub = await seed([taskImage('t_abc001', 4, { title: 'Old' })]);
     const { dispatch } = makeDispatch();
-    await updateTaskAction('t_abc001', { title: 'New' as NonEmptyString<200>, task_type: 'plan' }, config, dispatch);
+    await updateTaskAction(tid('t_abc001'), { title: 'New' as NonEmptyString<200>, task_type: 'plan' }, config, dispatch);
     stub.restore();
     expect((await idbGetPendingOps()).map(o => o.op === 'command' ? [o.intent.kind, o.base] : o.op)).toEqual([['task.content', 4], ['task.type', 5]]);
   });
@@ -155,8 +156,8 @@ describe('actions queue commands and show canonical + queue', () => {
   test('two edits to one task chain their guards through the queue', async () => {
     const stub = await seed([taskImage('t_abc001', 4)]);
     const { dispatch } = makeDispatch();
-    await updateTaskAction('t_abc001', { title: 'One' as NonEmptyString<200> }, config, dispatch);
-    await updateTaskAction('t_abc001', { title: 'Two' as NonEmptyString<200> }, config, dispatch);
+    await updateTaskAction(tid('t_abc001'), { title: 'One' as NonEmptyString<200> }, config, dispatch);
+    await updateTaskAction(tid('t_abc001'), { title: 'Two' as NonEmptyString<200> }, config, dispatch);
     stub.restore();
     expect((await idbGetPendingOps()).map(o => o.op === 'command' ? o.base : null)).toEqual([4, 5]);
   });
@@ -166,7 +167,7 @@ describe('actions queue commands and show canonical + queue', () => {
     let syncs = 0;
     registerSyncCallback(() => { syncs++; });
     const { dispatch } = makeDispatch();
-    await updateTaskAction('t_abc001', { title: 'Same' as NonEmptyString<200> }, config, dispatch);
+    await updateTaskAction(tid('t_abc001'), { title: 'Same' as NonEmptyString<200> }, config, dispatch);
     stub.restore();
     expect(await idbGetPendingOps()).toHaveLength(0);
     expect(syncs).toBe(0);
@@ -176,9 +177,9 @@ describe('actions queue commands and show canonical + queue', () => {
     const stored = { entity: 'link', key: JSON.stringify(['t_zzzzz1', 't_aaaaa1', 'related']), revision: 2, deletedAt: null, row: { from_task_id: 't_zzzzz1', to_task_id: 't_aaaaa1', link_type: 'related' } };
     const stub = await seed([taskImage('t_aaaaa1', 1), taskImage('t_zzzzz1', 1), stored]);
     const { dispatch } = makeDispatch();
-    await deleteLinkAction('t_aaaaa1', 't_zzzzz1', 'related', config, dispatch);
-    await createLinkAction('t_zzzzz1', 't_aaaaa1', 'blocks', config, dispatch);
-    await createLinkAction('t_zzzzz1', 't_aaaaa1', 'related', config, dispatch);
+    await deleteLinkAction(tid('t_aaaaa1'), tid('t_zzzzz1'), 'related', config, dispatch);
+    await createLinkAction(tid('t_zzzzz1'), tid('t_aaaaa1'), 'blocks', config, dispatch);
+    await createLinkAction(tid('t_zzzzz1'), tid('t_aaaaa1'), 'related', config, dispatch);
     stub.restore();
     const intents = (await idbGetPendingOps()).map(o => o.op === 'command' ? o.intent : null);
     expect(intents).toMatchObject([

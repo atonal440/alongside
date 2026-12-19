@@ -3,7 +3,7 @@ import type { Duty, Task, TaskLink } from '../types';
 import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
-import type { BoundedString, IsoDateTime, NonEmptyString } from '@shared/parse';
+import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, ProjectId, TaskId, TaskStatus } from '@shared/parse';
 import { idbQueueOps } from '../idb/pendingOps';
 import type { PendingOpPayload } from '../api/pendingOps';
 import { opsAhead } from '../sync/ledger';
@@ -76,7 +76,7 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function mutate(
-  id: string,
+  id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
   apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
@@ -90,7 +90,7 @@ function mutate(
       dispatch({ type: 'SET_TOAST', message: mutation.error.message });
       return false;
     }
-    await commit(intentsFromPatch(task, mutation.value.body as TaskUpdatePatch & { status?: string }), config, dispatch);
+    await commit(intentsFromPatch(task, mutation.value.body as TaskUpdatePatch & { status?: TaskStatus }), config, dispatch);
     return true;
   });
 }
@@ -100,7 +100,7 @@ export async function createTaskAction(
   title: NonEmptyString<200>,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-): Promise<string> {
+): Promise<TaskId> {
   const id = genId('t');
   await commit([{ kind: 'task.create', id, title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
   return id;
@@ -111,7 +111,7 @@ export async function createTaskAction(
  * so it leaves alone anything the user changed meanwhile. Null means nothing to apply.
  */
 export async function refineTaskAction(
-  id: string,
+  id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
   patchFor: (task: Task) => TaskUpdatePatch | null,
@@ -123,7 +123,7 @@ export async function refineTaskAction(
 }
 
 export async function updateTaskAction(
-  id: string,
+  id: TaskId,
   updates: TaskUpdatePatch,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
@@ -131,7 +131,7 @@ export async function updateTaskAction(
   await mutate(id, config, dispatch, task => applyUpdate(task, updates, nowIso()));
 }
 
-export function deleteTaskAction(id: string, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   return serialized(async () => {
     const { tasks } = await loadView(config.apiBase);
     if (!tasks.some(t => t.id === id)) return;
@@ -143,7 +143,7 @@ export function deleteTaskAction(id: string, config: ApiConfig, dispatch: Dispat
   });
 }
 
-export function completeTaskAction(id: string, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string | null> {
+export function completeTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string | null> {
   return serialized(async () => {
     const { tasks } = await loadView(config.apiBase);
     const task = tasks.find(t => t.id === id);
@@ -163,7 +163,7 @@ export function completeTaskAction(id: string, config: ApiConfig, dispatch: Disp
 }
 
 export async function deferTaskAction(
-  id: string,
+  id: TaskId,
   defer: DeferInput,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
@@ -172,7 +172,7 @@ export async function deferTaskAction(
 }
 
 export async function clearDeferAction(
-  id: string,
+  id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
 ): Promise<void> {
@@ -180,7 +180,7 @@ export async function clearDeferAction(
 }
 
 export async function focusTaskAction(
-  id: string,
+  id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
   hours = 3,
@@ -189,7 +189,7 @@ export async function focusTaskAction(
 }
 
 export async function unfocusTaskAction(
-  id: string,
+  id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
 ): Promise<void> {
@@ -197,7 +197,7 @@ export async function unfocusTaskAction(
 }
 
 export async function reopenTaskAction(
-  id: string,
+  id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
 ): Promise<void> {
@@ -205,8 +205,8 @@ export async function reopenTaskAction(
 }
 
 export async function createLinkAction(
-  fromId: string,
-  toId: string,
+  fromId: TaskId,
+  toId: TaskId,
   linkType: TaskLink['link_type'],
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
@@ -216,8 +216,8 @@ export async function createLinkAction(
 }
 
 export async function deleteLinkAction(
-  fromId: string,
-  toId: string,
+  fromId: TaskId,
+  toId: TaskId,
   linkType: TaskLink['link_type'],
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
@@ -240,22 +240,22 @@ export interface RoutineTemplate {
 
 /** Start a routine. The worker makes each task when its occurrence comes due. */
 export async function createRoutineAction(
-  template: RoutineTemplate & { projectId: string | null },
+  template: RoutineTemplate & { projectId: ProjectId | null },
   schedule: Schedule,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-): Promise<string> {
+): Promise<DutyId> {
   const id = genId('d');
   await commit([{ kind: 'duty.create', id, ...template, kickoffNote: null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
   return id;
 }
 
 /** Rewrite a routine's template; tasks it already made are not touched. */
-export async function updateRoutineAction(id: string, template: RoutineTemplate, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+export async function updateRoutineAction(id: DutyId, template: RoutineTemplate, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   await commit([{ kind: 'duty.content', id, ...template }], config, dispatch);
 }
 
-export async function setRoutineStatusAction(id: string, status: 'active' | 'paused' | 'ended', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+export async function setRoutineStatusAction(id: DutyId, status: 'active' | 'paused' | 'ended', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   await commit([{ kind: 'duty.status', id, status }], config, dispatch);
 }
 
@@ -263,12 +263,12 @@ export async function setRoutineStatusAction(id: string, status: 'active' | 'pau
  * A routine's schedule is fixed once it exists, so changing it ends this routine and starts a new one with the same
  * template. Two commands, queued in that order; the new one names the old so a refused end holds it back.
  */
-export async function changeRoutineScheduleAction(duty: Duty, schedule: Schedule, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string> {
+export async function changeRoutineScheduleAction(duty: Duty, schedule: Schedule, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<DutyId> {
   const id = genId('d');
   await commit([
     { kind: 'duty.status', id: duty.id, status: 'ended' },
     { kind: 'duty.create', id, title: duty.title, notes: duty.notes, kickoffNote: duty.kickoff_note, taskType: duty.task_type, projectId: duty.project_id,
-      catchUp: duty.catch_up as RoutineTemplate['catchUp'], rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id },
+      catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id },
   ], config, dispatch);
   return id;
 }

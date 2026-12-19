@@ -4,7 +4,7 @@ import type { ApiResult } from './result';
 import { api } from './endpoints';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../sync/envelope';
 import { parseCommandEnvelope, type CommandEnvelope, type ChangesResult } from '@shared/wire/commands';
-import { parseDutyId, parseProjectId, parseTaskId } from '@shared/parse';
+import { parseProjectId, parseTaskId } from '@shared/parse';
 import type { RetainedReason } from './retainedOps';
 import type { StoredPendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
@@ -118,7 +118,7 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
   if (isDutyIntent(intent)) {
     const img = ws.entities.get(`duty:${intent.id}`);
     if (!img || img.entity !== 'duty' || img.row === null || img.revision !== op.base) return null;
-    duty = img.row as Duty;
+    duty = img.row;
     // A content edit names the template's project at the server's current revision, which the cached copy
     // can be behind (a rename on another device), so that one is read fresh.
     if (intent.kind === 'duty.content' && duty.project_id) return null;
@@ -150,11 +150,9 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
         let duty: Duty | null = null;
         let structuralRevision: number;
         if (isDutyIntent(op.intent)) {
-          const dutyId = parseDutyId(op.intent.id);
-          if (!dutyId.ok) return { result: synthetic(422, 'The change refers to an invalid routine ID.'), op };
-          const target = await api.entity({ entity: 'duty', id: dutyId.value }, config);
+          const target = await api.entity({ entity: 'duty', id: op.intent.id }, config);
           if (target.kind !== 'ok') return { result: target, op };
-          duty = target.value.entity === 'duty' ? target.value.row as Duty | null : null;
+          duty = target.value.entity === 'duty' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         } else {
           const taskId = parseTaskId(lookupTaskId(op));

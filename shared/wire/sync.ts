@@ -1,14 +1,13 @@
 import * as v from 'valibot';
 import { hierarchyProblems } from '../hierarchy';
 import { CommandIdSchema, DutyIdSchema, PREFERENCE_KEYS, ReminderIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
-  ProjectIdSchema, RevisionSchema, TaskIdSchema, TimezoneSchema, ActionNameSchema, boundedStringSchema, parseSchema } from '../parse';
-import { DutyRowSchema, ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
-export { DutyRowSchema, ReminderRowSchema };
+  ProjectIdSchema, RevisionSchema, TaskIdSchema, TimezoneSchema, parseSchema } from '../parse';
+import { ActionLogRowSchema as SyncActionLogRowSchema, DutyRowSchema, ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
+export { DutyRowSchema, ReminderRowSchema, SyncActionLogRowSchema };
 import { PlanningSettingsSchema, WorkingHoursSchema } from './planning';
 import { ChangeDiffSchema } from './commands';
 import { SyncCursorSchema } from './syncCursor';
 export { SyncCursorSchema, parseSyncCursor, type SyncCursor } from './syncCursor';
-const positiveId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const logKey = v.pipe(v.string(), v.regex(/^[1-9][0-9]*$/), v.check(value => Number.isSafeInteger(Number(value))));
 const linkKey = v.pipe(v.string(), v.check(value => {
   try {
@@ -27,16 +26,13 @@ export const PreferenceRowSchema = v.variant('key', [
   v.strictObject({ key: v.literal('planning_prompt'), value: v.picklist(['auto', 'always', 'never', 'manual']) }),
   v.strictObject({ key: v.literal('last_session_at'), value: IsoDateTimeSchema }),
 ]);
-export const SyncActionLogRowSchema = v.strictObject({
-  id: positiveId, tool_name: ActionNameSchema, task_id: v.nullable(TaskIdSchema), duty_id: v.nullable(DutyIdSchema),
-  title: boundedStringSchema(500), detail: v.nullable(boundedStringSchema(2_000)), created_at: IsoDateTimeSchema,
-});
 export const SyncAuditRowSchema = v.strictObject({
   command_id: CommandIdSchema, actor: v.picklist(['user', 'llm', 'import', 'system']), reason: v.nullable(v.string()),
   changes_json: v.pipe(v.string(), v.check(value => {
     try { return v.safeParse(v.array(ChangeDiffSchema), JSON.parse(value)).success; } catch { return false; }
   }, 'Expected a validated command change array.')), created_at: IsoDateTimeSchema,
 });
+export type SyncAuditRow = v.InferOutput<typeof SyncAuditRowSchema>;
 export const SyncPlanningRowSchema = v.strictObject({
   id: v.literal(1), timezone: TimezoneSchema, buffer_minutes: PlanningSettingsSchema.entries.bufferMinutes,
   revision: RevisionSchema, created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,

@@ -4,19 +4,19 @@ import {
   MinuteInstantSchema,
   parseSchema,
   ReminderIdSchema,
-  TaskIdSchema,
   type ValidationError,
 } from '@shared/parse';
 import type { Result } from '@shared/result';
-import type { ActionLog, Duty, Reminder } from '@shared/types';
 import {
+  ActionLogRowSchema,
   DutyRowSchema,
   ProjectRowSchema,
   ReminderRowSchema,
+  RowTaskIdSchema,
   TaskLinkRowSchema,
   TaskRowSchema,
 } from '@shared/wire/rows';
-import { SyncActionLogRowSchema, SyncAuditRowSchema } from '@shared/wire/sync';
+import { SyncAuditRowSchema } from '@shared/wire/sync';
 import { StoredRowValidationError, type SyncSchema } from './db';
 import type { WorkspaceTableName } from './migrations';
 import type { SqlDriver, SqlRow, SqlValue } from './sqlDriver';
@@ -46,7 +46,7 @@ export const sqlNullableBool: ColumnCodec<boolean | null> = {
   jsonSql: column => `CASE ${column} WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE ${column} END`,
 };
 
-export interface TableDef<Name extends string, Row extends object> {
+export interface TableDef<Name extends string, Row extends Record<string, unknown>> {
   readonly name: Name;
   readonly schema: SyncSchema<Row>;
   readonly columns: readonly (keyof Row & string)[];
@@ -70,7 +70,7 @@ export interface TableDef<Name extends string, Row extends object> {
 
 export function defineTable<
   Name extends string,
-  Row extends object,
+  Row extends Record<string, unknown>,
 >(spec: {
   name: Name;
   schema: SyncSchema<Row>;
@@ -164,7 +164,7 @@ export const PROJECTS_TABLE = defineTable({
   },
 });
 
-export const DUTIES_TABLE = defineTable<'duties', Duty>({
+export const DUTIES_TABLE = defineTable({
   name: 'duties',
   schema: DutyRowSchema,
   columns: {
@@ -225,7 +225,7 @@ export const TASK_LINKS_TABLE = defineTable({
   },
 });
 
-export const REMINDERS_TABLE_DEF = defineTable<'reminders', Reminder>({
+export const REMINDERS_TABLE_DEF = defineTable({
   name: 'reminders',
   schema: ReminderRowSchema,
   columns: {
@@ -244,9 +244,9 @@ export const REMINDERS_TABLE_DEF = defineTable<'reminders', Reminder>({
   },
 });
 
-export const ACTION_LOG_TABLE = defineTable<'action_log', ActionLog>({
+export const ACTION_LOG_TABLE = defineTable({
   name: 'action_log',
-  schema: SyncActionLogRowSchema,
+  schema: ActionLogRowSchema,
   columns: {
     id: sqlIdentity,
     tool_name: sqlIdentity,
@@ -291,7 +291,7 @@ export type FiringOutcome = v.InferOutput<typeof FiringOutcomeSchema>;
 export const ReminderFiringRowSchema = v.strictObject({
   id: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   reminder_id: ReminderIdSchema,
-  task_id: v.nullable(TaskIdSchema),
+  task_id: v.nullable(RowTaskIdSchema),
   title: v.string(),
   fire_at: MinuteInstantSchema,
   due_at: MinuteInstantSchema,

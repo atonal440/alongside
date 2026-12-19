@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { TaskId } from '@shared/parse';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { completeTaskAction, focusTaskAction } from '../../context/actions';
@@ -72,7 +73,7 @@ function DetailBody({ task }: { task: Task }) {
     dispatch({ type: 'SET_DETAIL', id: null });
   }
 
-  async function handleStepDone(id: string) {
+  async function handleStepDone(id: TaskId) {
     const msg = await completeTaskAction(id, config, dispatch);
     if (msg) dispatch({ type: 'SET_TOAST', message: msg });
   }

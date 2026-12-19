@@ -1,5 +1,4 @@
 import * as v from 'valibot';
-import type { Brand } from '../brand';
 import type { Result } from '../result';
 import { parseSchema, type ValidationError } from './primitives';
 
@@ -59,57 +58,33 @@ export const USER_PREFERENCE_KEYS = [
 export const INTERNAL_PREFERENCE_KEYS = ['last_session_at'] as const;
 export const PREFERENCE_KEYS = [...USER_PREFERENCE_KEYS, ...INTERNAL_PREFERENCE_KEYS] as const;
 
-export type PendingTaskStatus = Brand<'pending', 'TaskStatus'>;
-export type DoneTaskStatus = Brand<'done', 'TaskStatus'>;
+export type PendingTaskStatus = 'pending';
+export type DoneTaskStatus = 'done';
 export type TaskStatus = PendingTaskStatus | DoneTaskStatus;
-export type TaskType = Brand<(typeof TASK_TYPES)[number], 'TaskType'>;
-export type DeferKind = Brand<(typeof DEFER_KINDS)[number], 'DeferKind'>;
-export type LinkType = Brand<(typeof LINK_TYPES)[number], 'LinkType'>;
-export type ProjectStatus = Brand<(typeof PROJECT_STATUSES)[number], 'ProjectStatus'>;
-export type ToolName = Brand<(typeof TOOL_NAMES)[number], 'ToolName'>;
-export type UserPreferenceKey = Brand<(typeof USER_PREFERENCE_KEYS)[number], 'UserPreferenceKey'>;
-export type InternalPreferenceKey = Brand<(typeof INTERNAL_PREFERENCE_KEYS)[number], 'InternalPreferenceKey'>;
+export type TaskType = (typeof TASK_TYPES)[number];
+export type DeferKind = (typeof DEFER_KINDS)[number];
+export type LinkType = (typeof LINK_TYPES)[number];
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+export type ToolName = (typeof TOOL_NAMES)[number];
+export type UserPreferenceKey = (typeof USER_PREFERENCE_KEYS)[number];
+export type InternalPreferenceKey = (typeof INTERNAL_PREFERENCE_KEYS)[number];
 export type PreferenceKey = UserPreferenceKey | InternalPreferenceKey;
 
-export const TaskStatusSchema = v.pipe(
-  v.picklist(TASK_STATUSES),
-  v.transform(value => value as TaskStatus),
-);
+export const TaskStatusSchema = v.picklist(TASK_STATUSES);
 
-export const PendingTaskStatusSchema = v.pipe(
-  v.literal('pending'),
-  v.transform(value => value as PendingTaskStatus),
-);
+export const PendingTaskStatusSchema = v.literal('pending');
 
-export const DoneTaskStatusSchema = v.pipe(
-  v.literal('done'),
-  v.transform(value => value as DoneTaskStatus),
-);
+export const DoneTaskStatusSchema = v.literal('done');
 
-export const TaskTypeSchema = v.pipe(
-  v.picklist(TASK_TYPES),
-  v.transform(value => value as TaskType),
-);
+export const TaskTypeSchema = v.picklist(TASK_TYPES);
 
-export const DeferKindSchema = v.pipe(
-  v.picklist(DEFER_KINDS),
-  v.transform(value => value as DeferKind),
-);
+export const DeferKindSchema = v.picklist(DEFER_KINDS);
 
-export const LinkTypeSchema = v.pipe(
-  v.picklist(LINK_TYPES),
-  v.transform(value => value as LinkType),
-);
+export const LinkTypeSchema = v.picklist(LINK_TYPES);
 
-export const ProjectStatusSchema = v.pipe(
-  v.picklist(PROJECT_STATUSES),
-  v.transform(value => value as ProjectStatus),
-);
+export const ProjectStatusSchema = v.picklist(PROJECT_STATUSES);
 
-export const ToolNameSchema = v.pipe(
-  v.picklist(TOOL_NAMES),
-  v.transform(value => value as ToolName),
-);
+export const ToolNameSchema = v.picklist(TOOL_NAMES);
 
 /**
  * Everything an `action_log.tool_name` may hold when read back: current tool names, retired names
@@ -119,20 +94,11 @@ export const ToolNameSchema = v.pipe(
 export const ActionNameSchema = v.union([ToolNameSchema, v.picklist(RETIRED_TOOL_NAMES), v.picklist(COMMAND_KINDS)]);
 export type ActionName = v.InferOutput<typeof ActionNameSchema>;
 
-export const UserPreferenceKeySchema = v.pipe(
-  v.picklist(USER_PREFERENCE_KEYS),
-  v.transform(value => value as UserPreferenceKey),
-);
+export const UserPreferenceKeySchema = v.picklist(USER_PREFERENCE_KEYS);
 
-export const InternalPreferenceKeySchema = v.pipe(
-  v.picklist(INTERNAL_PREFERENCE_KEYS),
-  v.transform(value => value as InternalPreferenceKey),
-);
+export const InternalPreferenceKeySchema = v.picklist(INTERNAL_PREFERENCE_KEYS);
 
-export const PreferenceKeySchema = v.pipe(
-  v.picklist(PREFERENCE_KEYS),
-  v.transform(value => value as PreferenceKey),
-);
+export const PreferenceKeySchema = v.picklist(PREFERENCE_KEYS);
 
 export function parseTaskStatus(input: unknown): Result<TaskStatus, ValidationError[]> {
   return parseSchema(TaskStatusSchema, input);

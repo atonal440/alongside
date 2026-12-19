@@ -7,6 +7,7 @@ import { config, dutyRow, taskRow } from '../helpers/syncFixtures';
 import { flushPendingOps, _resetStuckNotice } from '../../src/api/sync';
 import { idbGetPendingOps, idbQueueOp } from '../../src/idb/pendingOps';
 import { idbGetRetainedOps } from '../../src/idb/retainedOps';
+import type { CommandId } from '@shared/parse';
 import type { Intent } from '../../src/sync/intent';
 import { idbGetLandedOps } from '../../src/idb/landedOps';
 import { opsAhead } from '../../src/sync/ledger';
@@ -16,7 +17,8 @@ let stub: FetchStub;
 beforeEach(async () => { closeDb(); await resetIdb(); _resetStuckNotice(); stub = installFetchStub(); });
 afterEach(() => stub.restore());
 
-const queue = (intent: Intent, base: number | null, commandId = 'c_cmd0001') => idbQueueOp({ op: 'command', commandId, intent, base });
+const queue = (intent: Record<string, unknown>, base: number | null, commandId = 'c_cmd0001') =>
+  idbQueueOp({ op: 'command', commandId: commandId as CommandId, intent: intent as Intent, base });
 const entityBody = (id: string, revision: number | null, extra: Record<string, unknown> = {}, structuralRevision = 7) => ({
   contractVersion: 2, entity: 'task', id, structuralRevision,
   row: revision === null ? null : taskRow(id, extra), version: revision === null ? null : { revision, deletedAt: null },

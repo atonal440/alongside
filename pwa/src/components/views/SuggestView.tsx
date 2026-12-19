@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { TaskId } from '@shared/parse';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { suggestQueue } from '../../utils/suggestQueue';
@@ -67,27 +68,27 @@ export function SuggestView() {
     if (captureTask(text, config, dispatch).accepted) setDraft('');
   }
 
-  async function handleDone(id: string) {
+  async function handleDone(id: TaskId) {
     const msg = await completeTaskAction(id, config, dispatch);
     if (msg) dispatch({ type: 'SET_TOAST', message: msg });
   }
 
-  async function handleStart(id: string) {
+  async function handleStart(id: TaskId) {
     await focusTaskAction(id, config, dispatch);
     setSelectedTaskId(id);
   }
 
-  async function handleUnfocus(id: string) {
+  async function handleUnfocus(id: TaskId) {
     await unfocusTaskAction(id, config, dispatch);
   }
 
-  async function handleDefer(id: string, choice: DeferInput) {
+  async function handleDefer(id: TaskId, choice: DeferInput) {
     await deferTaskAction(id, choice, config, dispatch);
     setSelectedTaskId(null);
     setDeferOpenForTaskId(null);
   }
 
-  async function handleReopen(id: string) {
+  async function handleReopen(id: TaskId) {
     await reopenTaskAction(id, config, dispatch);
   }
 

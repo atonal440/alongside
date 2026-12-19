@@ -1,6 +1,14 @@
+import type { Brand } from '@shared/brand';
 import type { Task, Project, TaskLink } from '@shared/types';
 
-export function makeTask(overrides: Partial<Task> = {}): Task {
+type Unbrand<T> =
+  T extends Brand<string, never> ? string
+  : T extends Brand<number, never> ? number
+  : T;
+
+export type FixtureOverrides<T> = { [K in keyof T]?: Unbrand<T[K]> };
+
+export function makeTask(overrides: FixtureOverrides<Task> = {}): Task {
   return {
     id: 't_test1',
     title: 'Test task',
@@ -23,10 +31,10 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     available_from: null,
     deadline: null, parent_id: null, position: null,
     ...overrides,
-  };
+  } as Task;
 }
 
-export function makeProject(overrides: Partial<Project> = {}): Project {
+export function makeProject(overrides: FixtureOverrides<Project> = {}): Project {
   return {
     id: 'p_test1',
     title: 'Test project',
@@ -36,14 +44,14 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     created_at: '2026-06-09T10:00:00.000Z',
     updated_at: '2026-06-09T10:00:00.000Z',
     ...overrides,
-  };
+  } as Project;
 }
 
-export function makeLink(overrides: Partial<TaskLink> = {}): TaskLink {
+export function makeLink(overrides: FixtureOverrides<TaskLink> = {}): TaskLink {
   return {
     from_task_id: 't_from1',
     to_task_id: 't_to001',
     link_type: 'blocks',
     ...overrides,
-  };
+  } as TaskLink;
 }

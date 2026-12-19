@@ -12,8 +12,9 @@ export interface ValidationError {
 export type IsoDate = Brand<string, 'IsoDate'>;
 export type IsoDateTime = Brand<string, 'IsoDateTime'>;
 export type IanaTimezone = Brand<string, 'IanaTimezone'>;
+export type StoredText = Brand<string, 'StoredText'>;
 export type NonEmptyString<Max extends number = number> = Brand<string, `NonEmptyString:${Max}`>;
-export type BoundedString<Max extends number = number> = Brand<string, `BoundedString:${Max}`>;
+export type BoundedString<Max extends number = number> = StoredText & Brand<string, `BoundedString:${Max}`>;
 export type PositiveInt<Max extends number = number> = Brand<number, `PositiveInt:${Max}`>;
 export type PositiveFiniteNumber<Max extends number = number> = Brand<number, `PositiveFiniteNumber:${Max}`>;
 

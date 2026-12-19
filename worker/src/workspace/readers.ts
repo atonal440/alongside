@@ -1,8 +1,18 @@
 import * as v from 'valibot';
-import { parseTaskId, TaskIdSchema, TaskStatusSchema, type CommandId, type Revision, type Timezone } from '@shared/parse';
+import {
+  TaskStatusSchema,
+  type CommandId,
+  type DutyId,
+  type ProjectId,
+  type ReminderId,
+  type Revision,
+  type TaskId,
+  type Timezone,
+} from '@shared/parse';
 import { parsePlanningSettings, type PlanningSettings } from '@shared/wire/planning';
 import { StoredReceiptSchema, type ChangesResult } from '@shared/wire/commands';
 import { parseStoredResult, type StoredResult } from '@shared/wire/receipts';
+import { RowTaskIdSchema } from '@shared/wire/rows';
 import {
   entityStorageKey,
   parseEntitySnapshot,
@@ -87,9 +97,9 @@ const MemberVersionRowSchema = v.strictObject({
 });
 
 const ChildRowSchema = v.strictObject({
-  id: TaskIdSchema,
+  id: RowTaskIdSchema,
   status: TaskStatusSchema,
-  parent_id: TaskIdSchema,
+  parent_id: RowTaskIdSchema,
 });
 
 const PreferenceStateRowSchema = v.strictObject({
@@ -130,7 +140,13 @@ export function readEntityVersionSync(driver: SqlDriver, key: EntityKey): Entity
   return parsed.value;
 }
 
-export function readEntitySnapshotSync(driver: SqlDriver, key: EntityReadKey): EntitySnapshot {
+export type EntityLookupKey =
+  | { entity: 'task'; id: TaskId }
+  | { entity: 'project'; id: ProjectId }
+  | { entity: 'duty'; id: DutyId }
+  | { entity: 'reminder'; id: ReminderId };
+
+export function readEntitySnapshotSync(driver: SqlDriver, key: EntityLookupKey): EntitySnapshot {
   const table = ENTITY_TABLES[key.entity];
   const stored = queryOne(
     driver,
@@ -405,14 +421,12 @@ export function validateBatchGraphSync(
  * What a reminder's firing time depends on: its task and that task's ancestors (for inherited
  * availability and deadlines), and the planning zone (for all-day targets).
  */
-export function readReminderContextSync(driver: SqlDriver, taskId: string | null): { tasks: Task[]; planningZone: Timezone | null } {
+export function readReminderContextSync(driver: SqlDriver, taskId: TaskId | null): { tasks: Task[]; planningZone: Timezone | null } {
   const tasks: Task[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<TaskId>();
   for (let next = taskId; next !== null && !seen.has(next) && tasks.length <= 33;) {
     seen.add(next);
-    const parsed = parseTaskId(next);
-    if (!parsed.ok) break;
-    const snapshot = readEntitySnapshotSync(driver, { entity: 'task', id: parsed.value });
+    const snapshot = readEntitySnapshotSync(driver, { entity: 'task', id: next });
     if (snapshot.entity !== 'task' || snapshot.row === null) break;
     tasks.push(snapshot.row);
     next = snapshot.row.parent_id;

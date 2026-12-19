@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TaskId } from '@shared/parse';
 import { createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
@@ -35,7 +36,7 @@ export function AllView() {
   const [sort, setSort] = useState<SortMode>('readiness');
   // The keyboard cursor (j/k); it starts on the first ready task and follows the task last opened.
   const [cursorId, setCursorId] = useState<string | null>(null);
-  const [deferTargetId, setDeferTargetId] = useState<string | null>(null);
+  const [deferTargetId, setDeferTargetId] = useState<TaskId | null>(null);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const selectedProject = state.selectedProjectId
     ? state.projects.find(project => project.id === state.selectedProjectId)
@@ -98,7 +99,7 @@ export function AllView() {
     return captureTask(text, config, dispatch).accepted;
   }
 
-  async function handleComplete(id: string) {
+  async function handleComplete(id: TaskId) {
     const msg = await completeTaskAction(id, config, dispatch);
     if (msg) dispatch({ type: 'SET_TOAST', message: msg });
   }
@@ -114,14 +115,14 @@ export function AllView() {
     else await handleComplete(task.id);
   }
 
-  async function handleFocus(id: string) {
+  async function handleFocus(id: TaskId) {
     await focusTaskAction(id, config, dispatch);
     dispatch({ type: 'SET_PROJECT_FILTER', id: null });
     dispatch({ type: 'SET_VIEW', view: 'suggest' });
     pushNav({ view: 'suggest', detailId: null, editId: null });
   }
 
-  async function handleDefer(id: string, choice: DeferInput) {
+  async function handleDefer(id: TaskId, choice: DeferInput) {
     await deferTaskAction(id, choice, config, dispatch);
     setDeferTargetId(null);
   }

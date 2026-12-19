@@ -1,3 +1,4 @@
+import { nowUtc } from '@shared/parse';
 import { type PendingOp, type PendingOpPayload, type StoredPendingOp, parseStoredPendingOp } from '../api/pendingOps';
 import { idbTx } from './db';
 
@@ -20,7 +21,7 @@ export async function idbQueueOp(payload: PendingOpPayload): Promise<void> {
 /** Queue one or more commands atomically in a single IndexedDB transaction. */
 export async function idbQueueOps(payloads: readonly PendingOpPayload[]): Promise<void> {
   if (payloads.length === 0) return;
-  const now = new Date().toISOString();
+  const now = nowUtc();
   await idbTx('pending_ops', 'readwrite', store => {
     for (const payload of payloads) {
       const op: PendingOp = { ...payload, created_at: now, attempts: 0 };

@@ -1,6 +1,6 @@
 # shared/types.ts
 
-Thin re-export layer consumed by both the worker and the PWA via the `@shared/types` path alias. The row types (`Task`, `Project`, `TaskLink`, `ActionLog`, `Duty`, `Reminder`) are re-exported from `shared/schema.ts`, where they are plain hand-written interfaces matching the `WorkspaceDO` DDL in `worker/src/workspace/migrations/index.ts`; `shared/wire/rows.ts` parses them at every boundary. This file adds the input shapes below.
+Thin re-export layer consumed by both the worker and the PWA via the `@shared/types` path alias. The row types (`Task`, `Project`, `TaskLink`, `ActionLog`, `Duty`, `Reminder`) are re-exported from `shared/schema.ts`, which derives them via Valibot `InferOutput` from the branded row schemas in `shared/wire/rows.ts` (matching the `WorkspaceDO` DDL in `worker/src/workspace/migrations/index.ts`, enforced by `worker/src/workspace/tables.ts` and `db.ts`). This file adds the input shapes below.
 
 ## Types
 

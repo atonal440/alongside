@@ -1,8 +1,13 @@
 import type { Task } from '@shared/types';
-import type {
-  BoundedString,
-  IsoDateTime,
-  NonEmptyString,
+import {
+  parseIsoDateTime,
+  type BoundedString,
+  type DeferKind,
+  type IsoDateTime,
+  type NonEmptyString,
+  type ProjectId,
+  type TaskId,
+  type TaskType,
 } from '@shared/parse';
 import { ok, err, type Result } from '@shared/result';
 
@@ -42,11 +47,11 @@ export interface TaskUpdatePatch {
   notes?: BoundedString<10000> | null;
   due_date?: IsoDateTime | null;
   due_all_day?: boolean;
-  task_type?: string;
-  project_id?: string | null;
+  task_type?: TaskType;
+  project_id?: ProjectId | null;
   kickoff_note?: BoundedString<2000> | null;
   session_log?: BoundedString<10000> | null;
-  defer_kind?: 'none' | 'until' | 'someday';
+  defer_kind?: DeferKind;
   defer_until?: IsoDateTime | null;
   focused_until?: IsoDateTime | null;
 }
@@ -57,7 +62,7 @@ const MAX_FOCUS_HOURS = 24;
 export function newLocalTask(
   title: NonEmptyString<200>,
   nowIso: IsoDateTime,
-  id: string,
+  id: TaskId,
 ): Task {
   return {
     id,
@@ -97,7 +102,7 @@ export function applyUpdate(
   patch: TaskUpdatePatch,
   nowIso: IsoDateTime,
 ): Result<TaskWrite, LocalMutationError> {
-  const updated: Task = { ...task, ...patch, updated_at: nowIso } as Task;
+  const updated: Task = { ...task, ...patch, updated_at: nowIso };
 
   // Guard done-task invariants so the IDB decoder never quarantines an
   // optimistically written row. Done tasks cannot be deferred or focused.
@@ -184,7 +189,12 @@ export function applyFocus(
       message: `Focus hours must be greater than 0 and no more than ${MAX_FOCUS_HOURS}.`,
     });
   }
-  const focused_until = new Date(Date.parse(nowIso) + hours * 3_600_000).toISOString();
+  const focusedRaw = new Date(Date.parse(nowIso) + hours * 3_600_000).toISOString();
+  const parsedFocus = parseIsoDateTime(focusedRaw);
+  if (!parsedFocus.ok) {
+    return err({ code: 'invalid_hours', message: 'Focus end time is out of range.' });
+  }
+  const focused_until = parsedFocus.value;
   // Mirror worker's focusTaskPlan: focusing a deferred task clears the defer.
   const clearDefer = task.defer_kind !== 'none';
   const updated: Task = {

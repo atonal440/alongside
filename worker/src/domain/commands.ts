@@ -1,4 +1,4 @@
-import { parseRevision, type EventInstant } from '@shared/parse';
+import { parseRevision, type EventInstant, type TaskId, type TaskStatus } from '@shared/parse';
 import { MAX_TASK_DEPTH } from '@shared/hierarchy';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import type { FoundationErrorDetail, PlanningSettings } from '@shared/wire/planning';
@@ -335,7 +335,7 @@ export function planCompleteCommand(input: CommandEnvelope, current: EntitySnaps
 
 export { MAX_TASK_DEPTH };
 /** A subtask as the hierarchy rules see it: identity and lifecycle only. */
-export interface ChildState { id: string; status: string; parent_id: string }
+export interface ChildState { id: TaskId; status: TaskStatus; parent_id: TaskId }
 
 export function planTaskParentCommand(input: CommandEnvelope, current: EntitySnapshot, parent: EntitySnapshot | null, ancestors: EntitySnapshot[], subtreeHeight: number, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;

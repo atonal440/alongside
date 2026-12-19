@@ -5,7 +5,8 @@ import {
   nextOccurrenceAfter,
   occurrencesBetween,
 } from '@shared/parse/recurrence';
-import type { IsoDateTime } from '@shared/parse/primitives';
+import type { IsoDateTime, StoredText } from '@shared/parse/primitives';
+import type { TaskId } from '@shared/parse/ids';
 import { type DutySeries } from '../duty';
 import type { AppError } from '../errors';
 import { emptyPlan, type Op, type Plan, type TaskRow } from '../Op';
@@ -14,8 +15,8 @@ export interface MaterializeCtx {
   /** The current UTC instant: the upper bound for due occurrences and the spawn timestamp. */
   now: IsoDateTime;
   /** session_log of the duty's most recently completed instance, carried into the next kickoff note. */
-  priorSessionLog: string | null;
-  mintTaskId: () => string;
+  priorSessionLog: StoredText | null;
+  mintTaskId: () => TaskId;
   /** Bounds the instances one run creates under `catch_up: 'all'`. */
   maxPerRun: number;
 }
