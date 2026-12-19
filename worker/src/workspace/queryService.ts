@@ -46,7 +46,7 @@ export function listTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['
   if (statuses.length === 0) return [];
   const ts = nowIso();
   const placeholders = statuses.map(() => '?').join(',');
-  return TASKS_TABLE.selectAll(
+  return TASKS_TABLE.selectAllLenient(
     driver,
     `WHERE status IN (${placeholders})
        AND (defer_kind = 'none' OR (defer_kind = 'until' AND defer_until <= ?))
@@ -59,7 +59,7 @@ export function listTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['
 export function listAllTasksSync(driver: SqlDriver, statuses: Task['status'][] = ['pending', 'done']): Task[] {
   if (statuses.length === 0) return [];
   const placeholders = statuses.map(() => '?').join(',');
-  return TASKS_TABLE.selectAll(
+  return TASKS_TABLE.selectAllLenient(
     driver,
     `WHERE status IN (${placeholders}) ORDER BY due_date ASC, created_at ASC`,
     ...statuses,
@@ -75,7 +75,7 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
     const rows = chunkedIn(wanted, (chunk, placeholders) =>
-      TASKS_TABLE.selectAll(driver, `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
+      TASKS_TABLE.selectAllLenient(driver, `WHERE id IN (${placeholders}) AND status IN ('pending', 'done')`, ...chunk),
     );
     for (const task of rows) found.set(task.id, task);
     wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
@@ -84,7 +84,7 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
 }
 
 export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
-  const rows = TASKS_TABLE.selectAll(driver, 'WHERE parent_id = ?', parentId);
+  const rows = TASKS_TABLE.selectAllLenient(driver, 'WHERE parent_id = ?', parentId);
   return rows.sort(
     (a, b) =>
       (a.position ?? Infinity) - (b.position ?? Infinity) ||
@@ -94,11 +94,11 @@ export function listSubtasksSync(driver: SqlDriver, parentId: string): Task[] {
 }
 
 export function listAllLinksSync(driver: SqlDriver): TaskLink[] {
-  return TASK_LINKS_TABLE.selectAll(driver);
+  return TASK_LINKS_TABLE.selectAllLenient(driver);
 }
 
 export function getTaskLinksSync(driver: SqlDriver, taskId: string): TaskLink[] {
-  return TASK_LINKS_TABLE.selectAll(driver, 'WHERE from_task_id = ? OR to_task_id = ?', taskId, taskId);
+  return TASK_LINKS_TABLE.selectAllLenient(driver, 'WHERE from_task_id = ? OR to_task_id = ?', taskId, taskId);
 }
 
 export function listReadyTasksSync(driver: SqlDriver, projectId?: string): Task[] {
@@ -120,9 +120,9 @@ export function getProjectSync(driver: SqlDriver, id: string): Project | null {
 
 export function listProjectsSync(driver: SqlDriver, status?: Project['status']): Project[] {
   if (status) {
-    return PROJECTS_TABLE.selectAll(driver, 'WHERE status = ? ORDER BY created_at ASC', status);
+    return PROJECTS_TABLE.selectAllLenient(driver, 'WHERE status = ? ORDER BY created_at ASC', status);
   }
-  return PROJECTS_TABLE.selectAll(driver, 'ORDER BY created_at ASC');
+  return PROJECTS_TABLE.selectAllLenient(driver, 'ORDER BY created_at ASC');
 }
 
 export function countProjectTasksSync(driver: SqlDriver, projectId: string): { pending: number; done: number } {
@@ -143,22 +143,22 @@ export function countProjectTasksSync(driver: SqlDriver, projectId: string): { p
 }
 
 export function listDutiesSync(driver: SqlDriver): Duty[] {
-  return DUTIES_TABLE.selectAll(driver, 'ORDER BY created_at DESC, id DESC');
+  return DUTIES_TABLE.selectAllLenient(driver, 'ORDER BY created_at DESC, id DESC');
 }
 
 /** Reminders, newest first; with a task id, only that task's. */
 export function listRemindersSync(driver: SqlDriver, taskId?: string): Reminder[] {
   return taskId === undefined
-    ? REMINDERS_TABLE_DEF.selectAll(driver, 'ORDER BY created_at DESC, id DESC')
-    : REMINDERS_TABLE_DEF.selectAll(driver, 'WHERE task_id = ? ORDER BY created_at DESC, id DESC', taskId);
+    ? REMINDERS_TABLE_DEF.selectAllLenient(driver, 'ORDER BY created_at DESC, id DESC')
+    : REMINDERS_TABLE_DEF.selectAllLenient(driver, 'WHERE task_id = ? ORDER BY created_at DESC, id DESC', taskId);
 }
 
 export function listDutyInstancesSync(driver: SqlDriver, dutyId: string, limit: number): Task[] {
-  return TASKS_TABLE.selectAll(driver, 'WHERE duty_id = ? ORDER BY occurrence_at DESC LIMIT ?', dutyId, limit);
+  return TASKS_TABLE.selectAllLenient(driver, 'WHERE duty_id = ? ORDER BY occurrence_at DESC LIMIT ?', dutyId, limit);
 }
 
 export function getAllPreferencesSync(driver: SqlDriver): Record<string, string> {
-  const rows = PREFERENCES_TABLE.selectAll(driver);
+  const rows = PREFERENCES_TABLE.selectAllLenient(driver);
   const prefs: Record<string, string> = { ...DEFAULT_PREFERENCES };
   for (const row of rows) {
     prefs[row.key] = row.value;
@@ -167,9 +167,9 @@ export function getAllPreferencesSync(driver: SqlDriver): Record<string, string>
 }
 
 export function getActionLogSync(driver: SqlDriver, limit = 50): ActionLog[] {
-  return ACTION_LOG_TABLE.selectAll(driver, 'ORDER BY id DESC LIMIT ?', limit);
+  return ACTION_LOG_TABLE.selectAllLenient(driver, 'ORDER BY id DESC LIMIT ?', limit);
 }
 
 export function listCommandAuditSync(driver: SqlDriver, limit = 50): SyncAuditRow[] {
-  return COMMAND_AUDIT_TABLE.selectAll(driver, 'ORDER BY created_at DESC, command_id DESC LIMIT ?', limit);
+  return COMMAND_AUDIT_TABLE.selectAllLenient(driver, 'ORDER BY created_at DESC, command_id DESC LIMIT ?', limit);
 }

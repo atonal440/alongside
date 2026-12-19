@@ -57,6 +57,8 @@ export interface TableDef<Name extends string, Row extends object> {
   decodeSqlRow(raw: SqlRow): Row;
   encodeRow(row: Row, cols?: readonly (keyof Row & string)[]): SqlValue[];
   selectAll(driver: SqlDriver, clause?: string, ...params: readonly SqlValue[]): Row[];
+  /** Like selectAll, but a row that fails validation is logged and skipped instead of throwing. For list reads and background work. */
+  selectAllLenient(driver: SqlDriver, clause?: string, ...params: readonly SqlValue[]): Row[];
   selectFirst(driver: SqlDriver, clause: string, ...params: readonly SqlValue[]): Row | null;
   insert(driver: SqlDriver, row: Row): void;
   updateById<IdColumn extends keyof Row & string>(
@@ -127,6 +129,16 @@ export function defineTable<
     selectAll(driver, clause = '', ...params) {
       const suffix = clause.trim().length > 0 ? ` ${clause.trim()}` : '';
       return driver.exec(`SELECT ${selectSql} FROM ${spec.name}${suffix}`, ...params).map(decodeSqlRow);
+    },
+    selectAllLenient(driver, clause = '', ...params) {
+      const suffix = clause.trim().length > 0 ? ` ${clause.trim()}` : '';
+      const rows: Row[] = [];
+      for (const raw of driver.exec(`SELECT ${selectSql} FROM ${spec.name}${suffix}`, ...params)) {
+        const parsed = safeDecodeSqlRow(raw);
+        if (parsed.ok) rows.push(parsed.value);
+        else console.error(`${spec.name} row ${String(raw.id ?? '?')} skipped, failed validation: ${parsed.error.map(issue => issue.message).join('; ')}`);
+      }
+      return rows;
     },
     selectFirst(driver, clause, ...params) {
       const suffix = clause.trim().length > 0 ? ` ${clause.trim()}` : '';

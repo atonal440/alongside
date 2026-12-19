@@ -60,7 +60,7 @@ function loadFiringsByKey(driver: SqlDriver, reminderIds: readonly string[]): Ma
  * existing firings in a single query.
  */
 function pendingFirings(driver: SqlDriver): Pending[] {
-  const reminders = REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' ORDER BY id`);
+  const reminders = REMINDERS_TABLE_DEF.selectAllLenient(driver, `WHERE status = 'active' ORDER BY id`);
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
@@ -96,8 +96,8 @@ export interface UpcomingReminder {
  */
 export function listUpcomingRemindersSync(driver: SqlDriver, now: Date, horizonHours: number, onlyReminderId?: string): UpcomingReminder[] {
   const reminders = onlyReminderId === undefined
-    ? REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' ORDER BY id`)
-    : REMINDERS_TABLE_DEF.selectAll(driver, `WHERE status = 'active' AND id = ?`, onlyReminderId);
+    ? REMINDERS_TABLE_DEF.selectAllLenient(driver, `WHERE status = 'active' ORDER BY id`)
+    : REMINDERS_TABLE_DEF.selectAllLenient(driver, `WHERE status = 'active' AND id = ?`, onlyReminderId);
   if (reminders.length === 0) return [];
   const taskIds = reminders.map(reminder => reminder.task_id).filter((id): id is string => id !== null);
   const tasks: Task[] = taskIds.length > 0 ? listTasksWithAncestorsSync(driver, taskIds) : [];
