@@ -184,7 +184,7 @@ describe('workspace SQLite migrations', () => {
     }
   });
 
-  it('throws StoredRowValidationError when reading corrupt rows directly from SQLite', () => {
+  it('throws on corrupt task/link rows and skips corrupt rows in plain list reads', () => {
     // Task with due_all_day = 2
     {
       const driver = new NodeSqlDriver();
@@ -254,7 +254,7 @@ describe('workspace SQLite migrations', () => {
       driver.run(
         `INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_aaa01', 't_bbb01', 'parent')`,
       );
-      expect(listAllLinksSync(driver)).toEqual([]);
+      expect(() => listAllLinksSync(driver)).toThrow(StoredRowValidationError); // derived reads stay strict
     }
   });
 });

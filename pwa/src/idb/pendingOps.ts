@@ -16,7 +16,14 @@ export async function idbGetPendingOps(): Promise<StoredPendingOp[]> {
     const queueId = (item as { id?: unknown } | null)?.id;
     if (typeof queueId === 'number') {
       const message = `Queued by an older version and no longer readable: ${parsed.error.map(issue => issue.message).join('; ')}`;
-      await idbQuarantineUnreadable(queueId, item, message);
+      try {
+        await idbQuarantineUnreadable(queueId, item, message);
+      } catch (cause) {
+        // Leave it in the queue; a storage failure here must not hide the healthy ops.
+        console.error('[idb] could not move unreadable pending op to review', queueId, cause);
+      }
+    } else {
+      console.error('[idb] unreadable pending record has no numeric id and cannot be kept', item);
     }
   }
   return ops;
