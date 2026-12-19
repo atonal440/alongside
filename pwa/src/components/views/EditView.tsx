@@ -84,6 +84,7 @@ interface EditFormProps {
 type DeferKind = EditFormProps['task']['defer_kind'];
 
 function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
+  const { dispatch } = useAppState();
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [kickoff, setKickoff] = useState(task.kickoff_note ?? '');
@@ -250,7 +251,10 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
           <button onClick={async () => {
             if (!linkToId) return;
             const parsed = parseTaskId(linkToId);
-            if (!parsed.ok) return;
+            if (!parsed.ok) {
+              dispatch({ type: 'SET_TOAST', message: 'That task could not be found. Pick it again.' });
+              return;
+            }
             await onAddLink(parsed.value, linkType);
             setLinkToId('');
           }}>

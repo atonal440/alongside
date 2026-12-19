@@ -112,7 +112,10 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
     let parsedProjectId = null;
     if (projectId) {
       const parsed = parseProjectId(projectId);
-      if (!parsed.ok) return;
+      if (!parsed.ok) {
+        dispatch({ type: 'SET_TOAST', message: 'That project could not be found. Pick it again.' });
+        return;
+      }
       parsedProjectId = parsed.value;
     }
     const id = await createRoutineAction({ ...template, projectId: parsedProjectId }, schedule.value, config, dispatch);

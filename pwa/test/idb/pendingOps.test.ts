@@ -4,6 +4,7 @@ import type { CommandId, TaskId } from '@shared/parse';
 import { resetIdb } from '../helpers/idb';
 import { closeDb, getDB } from '../../src/idb/db';
 import { idbQueueOp, idbQueueOps, idbGetPendingOps, idbDeletePendingOp, idbClearPendingOps } from '../../src/idb/pendingOps';
+import { idbGetRetainedOps, idbGetUnreadableOps } from '../../src/idb/retainedOps';
 import type { PendingOpPayload } from '../../src/api/pendingOps';
 
 beforeEach(async () => {
@@ -42,7 +43,7 @@ describe('idbQueueOp / idbQueueOps / idbGetPendingOps', () => {
     expect(ops.map(o => o.intent.kind)).toEqual(['task.create', 'task.complete', 'link.add']);
   });
 
-  test('malformed record is skipped with a console.warn', async () => {
+  test('unreadable record is moved to the review list, not dropped', async () => {
     await idbQueueOp(cmd('c_cmd01', { kind: 'task.delete', id: tid('t_abc001') }, 1));
     const db = await getDB();
     await new Promise<void>((resolve, reject) => {
@@ -64,6 +65,12 @@ describe('idbQueueOp / idbQueueOps / idbGetPendingOps', () => {
     expect(ops[0]!.intent.kind).toBe('task.delete');
     expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
+    // Gone from the queue, but kept for the user to see and discard.
+    expect(await idbGetPendingOps()).toHaveLength(1);
+    const unreadable = await idbGetUnreadableOps();
+    expect(unreadable).toHaveLength(1);
+    expect(unreadable[0]!.raw).toMatchObject({ garbage: true });
+    expect(await idbGetRetainedOps()).toHaveLength(0);
   });
 
   test('idbDeletePendingOp removes by id', async () => {

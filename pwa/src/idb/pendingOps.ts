@@ -1,17 +1,25 @@
 import { nowUtc } from '@shared/parse';
 import { type PendingOp, type PendingOpPayload, type StoredPendingOp, parseStoredPendingOp } from '../api/pendingOps';
 import { idbTx } from './db';
+import { idbQuarantineUnreadable } from './retainedOps';
 
 export async function idbGetPendingOps(): Promise<StoredPendingOp[]> {
   const raw = await idbTx<unknown[]>('pending_ops', 'readonly', store => store.getAll());
-  return raw.flatMap(item => {
+  const ops: StoredPendingOp[] = [];
+  for (const item of raw) {
     const parsed = parseStoredPendingOp(item);
-    if (!parsed.ok) {
-      console.warn('[idb] malformed pending op skipped', item, parsed.error);
-      return [];
+    if (parsed.ok) {
+      ops.push(parsed.value);
+      continue;
     }
-    return [parsed.value];
-  });
+    console.warn('[idb] unreadable pending op moved to review', item, parsed.error);
+    const queueId = (item as { id?: unknown } | null)?.id;
+    if (typeof queueId === 'number') {
+      const message = `Queued by an older version and no longer readable: ${parsed.error.map(issue => issue.message).join('; ')}`;
+      await idbQuarantineUnreadable(queueId, item, message);
+    }
+  }
+  return ops;
 }
 
 export async function idbQueueOp(payload: PendingOpPayload): Promise<void> {

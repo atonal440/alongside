@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { RetainedOp } from '../../api/retainedOps';
-import { idbGetRetainedOps } from '../../idb/retainedOps';
+import { idbDeleteRetainedOp, idbGetRetainedOps, idbGetUnreadableOps, type UnreadableOp } from '../../idb/retainedOps';
 import { canRetryRetainedOp, describeRetainedOp, discardRetainedOp, retryRetainedOp } from '../../sync/retained';
 import { useAppState } from '../../hooks/useAppState';
 import { requestSync } from '../../context/actions';
@@ -9,10 +9,14 @@ import { requestSync } from '../../context/actions';
 export function RetainedOps() {
   const { state } = useAppState();
   const [items, setItems] = useState<RetainedOp[]>([]);
-  const refresh = useCallback(() => { idbGetRetainedOps().then(setItems, () => setItems([])); }, []);
+  const [unreadable, setUnreadable] = useState<UnreadableOp[]>([]);
+  const refresh = useCallback(() => {
+    idbGetRetainedOps().then(setItems, () => setItems([]));
+    idbGetUnreadableOps().then(setUnreadable, () => setUnreadable([]));
+  }, []);
   // Re-read after each sync cycle: that is when the flush can retain new ops.
   useEffect(refresh, [refresh, state.syncStatus]);
-  if (items.length === 0) return null;
+  if (items.length === 0 && unreadable.length === 0) return null;
 
   const act = (run: (id: number) => Promise<number>, id: number, after?: () => void) => {
     run(id).then(() => { refresh(); after?.(); }, () => refresh());
@@ -20,7 +24,7 @@ export function RetainedOps() {
 
   return (
     <div className="sidebar-section retained-ops">
-      <div className="sidebar-label">Needs attention ({items.length})</div>
+      <div className="sidebar-label">Needs attention ({items.length + unreadable.length})</div>
       {items.map(item => (
         <div className="retained-op" key={item.id}>
           <div className="retained-op-title">{describeRetainedOp(item)}</div>
@@ -30,6 +34,15 @@ export function RetainedOps() {
               <button onClick={() => act(id => retryRetainedOp(id, state.apiBase), item.id!, requestSync)}>Retry</button>
             )}
             <button onClick={() => act(discardRetainedOp, item.id!)}>Discard</button>
+          </div>
+        </div>
+      ))}
+      {unreadable.map(item => (
+        <div className="retained-op" key={`unreadable-${item.id}`}>
+          <div className="retained-op-title">A queued change could not be read</div>
+          <div className="retained-op-reason">{item.reason.message}</div>
+          <div className="retained-op-actions">
+            <button onClick={() => { idbDeleteRetainedOp(item.id!).then(refresh, refresh); }}>Discard</button>
           </div>
         </div>
       ))}
