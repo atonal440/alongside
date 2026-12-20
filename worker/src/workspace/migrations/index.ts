@@ -574,6 +574,119 @@ const RECREATE_TRIGGERS: readonly string[] = [
   ...WORKSPACE_TRIGGER_STATEMENTS,
 ];
 
+/**
+ * 008 rebuilds the 5 core domain tables with STRICT typing and CHECK constraints for enums,
+ * ID prefixes, non-blank required text, finite position, and cross-column invariants.
+ * Triggers are dropped first so copying/dropping/renaming does not emit sync feed entries or
+ * advance entity revisions. Copy runs parent-to-child, drop runs child-to-parent, and rename
+ * runs parent-to-child so FOREIGN KEY constraints remain valid with PRAGMA foreign_keys = ON.
+ * Related self-links remain permitted for legacy restore round-trips.
+ */
+const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
+  ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  `CREATE TABLE projects_008 (
+    id           TEXT PRIMARY KEY CHECK (id GLOB 'p_*'),
+    title        TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    notes        TEXT,
+    kickoff_note TEXT,
+    status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+    created_at   TEXT NOT NULL CHECK (length(created_at) > 0),
+    updated_at   TEXT NOT NULL CHECK (length(updated_at) > 0)
+  ) STRICT`,
+  `CREATE TABLE duties_008 (
+    id                 TEXT PRIMARY KEY CHECK (id GLOB 'd_*'),
+    title              TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    notes              TEXT,
+    kickoff_note       TEXT,
+    task_type          TEXT NOT NULL DEFAULT 'action' CHECK (task_type IN ('action','plan')),
+    project_id         TEXT REFERENCES projects_008(id),
+    rrule              TEXT NOT NULL CHECK (length(trim(rrule)) > 0),
+    dtstart            TEXT NOT NULL CHECK (length(dtstart) > 0),
+    timezone           TEXT,
+    status             TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','ended')),
+    catch_up           TEXT NOT NULL DEFAULT 'next' CHECK (catch_up IN ('next','all')),
+    last_spawned_at    TEXT,
+    next_occurrence_at TEXT,
+    created_at         TEXT NOT NULL CHECK (length(created_at) > 0),
+    updated_at         TEXT NOT NULL CHECK (length(updated_at) > 0),
+    CHECK (status != 'ended' OR next_occurrence_at IS NULL)
+  ) STRICT`,
+  `CREATE TABLE tasks_008 (
+    id             TEXT PRIMARY KEY CHECK (id GLOB 't_*'),
+    title          TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    notes          TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done')),
+    due_date       TEXT,
+    due_all_day    INTEGER CHECK (due_all_day IS NULL OR due_all_day IN (0, 1)),
+    recurrence     TEXT,
+    created_at     TEXT NOT NULL CHECK (length(created_at) > 0),
+    updated_at     TEXT NOT NULL CHECK (length(updated_at) > 0),
+    defer_until    TEXT,
+    defer_kind     TEXT NOT NULL DEFAULT 'none' CHECK (defer_kind IN ('none','until','someday')),
+    task_type      TEXT NOT NULL DEFAULT 'action' CHECK (task_type IN ('action','plan')),
+    project_id     TEXT REFERENCES projects_008(id),
+    kickoff_note   TEXT,
+    session_log    TEXT,
+    focused_until  TEXT,
+    duty_id        TEXT REFERENCES duties_008(id),
+    occurrence_at  TEXT,
+    available_from TEXT CHECK (available_from IS NULL OR (json_valid(available_from) AND json_type(available_from) = 'object')),
+    deadline       TEXT CHECK (deadline IS NULL OR (json_valid(deadline) AND json_type(deadline) = 'object')),
+    parent_id      TEXT CHECK (parent_id IS NULL OR (parent_id GLOB 't_*' AND parent_id != id)),
+    position       REAL CHECK (position IS NULL OR (position > -9e999 AND position < 9e999)),
+    CHECK ((defer_kind = 'until') = (defer_until IS NOT NULL)),
+    CHECK (status != 'done' OR (defer_kind = 'none' AND defer_until IS NULL AND focused_until IS NULL)),
+    CHECK (defer_kind = 'none' OR focused_until IS NULL),
+    CHECK ((duty_id IS NULL) = (occurrence_at IS NULL))
+  ) STRICT`,
+  `CREATE TABLE task_links_008 (
+    from_task_id TEXT NOT NULL REFERENCES tasks_008(id) ON DELETE CASCADE,
+    to_task_id   TEXT NOT NULL REFERENCES tasks_008(id) ON DELETE CASCADE,
+    link_type    TEXT NOT NULL CHECK (link_type IN ('blocks','related')),
+    PRIMARY KEY (from_task_id, to_task_id, link_type),
+    CHECK (link_type != 'blocks' OR from_task_id != to_task_id)
+  ) STRICT`,
+  `CREATE TABLE reminders_008 (
+    id                    TEXT PRIMARY KEY CHECK (id GLOB 'r_*'),
+    title                 TEXT CHECK (title IS NULL OR length(trim(title)) > 0),
+    notes                 TEXT,
+    task_id               TEXT CHECK (task_id IS NULL OR task_id GLOB 't_*'),
+    trigger_json          TEXT NOT NULL CHECK (json_valid(trigger_json) AND json_type(trigger_json) = 'object'),
+    status                TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','acknowledged','cancelled')),
+    past_due              TEXT NOT NULL CHECK (past_due IN ('send_now','inbox_only','skip')),
+    expires_after_minutes INTEGER NOT NULL DEFAULT 1440 CHECK (expires_after_minutes BETWEEN 1 AND 10080),
+    snoozed_until         TEXT,
+    snoozed_fire_at       TEXT,
+    created_at            TEXT NOT NULL CHECK (length(created_at) > 0),
+    updated_at            TEXT NOT NULL CHECK (length(updated_at) > 0),
+    CHECK ((snoozed_until IS NULL) = (snoozed_fire_at IS NULL)),
+    CHECK (task_id IS NOT NULL OR (title IS NOT NULL AND json_extract(trigger_json,'$.kind') = 'at'))
+  ) STRICT`,
+  'INSERT INTO projects_008(id,title,notes,kickoff_note,status,created_at,updated_at) SELECT id,title,notes,kickoff_note,status,created_at,updated_at FROM projects',
+  'INSERT INTO duties_008(id,title,notes,kickoff_note,task_type,project_id,rrule,dtstart,timezone,status,catch_up,last_spawned_at,next_occurrence_at,created_at,updated_at) SELECT id,title,notes,kickoff_note,task_type,project_id,rrule,dtstart,timezone,status,catch_up,last_spawned_at,next_occurrence_at,created_at,updated_at FROM duties',
+  'INSERT INTO tasks_008(id,title,notes,status,due_date,due_all_day,recurrence,created_at,updated_at,defer_until,defer_kind,task_type,project_id,kickoff_note,session_log,focused_until,duty_id,occurrence_at,available_from,deadline,parent_id,position) SELECT id,title,notes,status,due_date,due_all_day,recurrence,created_at,updated_at,defer_until,defer_kind,task_type,project_id,kickoff_note,session_log,focused_until,duty_id,occurrence_at,available_from,deadline,parent_id,position FROM tasks',
+  'INSERT INTO task_links_008(from_task_id,to_task_id,link_type) SELECT from_task_id,to_task_id,link_type FROM task_links',
+  'INSERT INTO reminders_008(id,title,notes,task_id,trigger_json,status,past_due,expires_after_minutes,snoozed_until,snoozed_fire_at,created_at,updated_at) SELECT id,title,notes,task_id,trigger_json,status,past_due,expires_after_minutes,snoozed_until,snoozed_fire_at,created_at,updated_at FROM reminders',
+  'DROP TABLE task_links',
+  'DROP TABLE tasks',
+  'DROP TABLE duties',
+  'DROP TABLE projects',
+  'DROP TABLE reminders',
+  'ALTER TABLE projects_008 RENAME TO projects',
+  'ALTER TABLE duties_008 RENAME TO duties',
+  'ALTER TABLE tasks_008 RENAME TO tasks',
+  'ALTER TABLE task_links_008 RENAME TO task_links',
+  'ALTER TABLE reminders_008 RENAME TO reminders',
+  'CREATE INDEX IF NOT EXISTS duties_next_occurrence_at ON duties(next_occurrence_at)',
+  'CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)',
+  'CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date)',
+  'CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks(project_id)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS tasks_duty_occurrence ON tasks(duty_id, occurrence_at)',
+  "CREATE INDEX IF NOT EXISTS tasks_legacy_recurrence ON tasks(id) WHERE status = 'pending' AND recurrence IS NOT NULL AND duty_id IS NULL",
+  'CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)',
+  ...WORKSPACE_TRIGGER_STATEMENTS,
+];
+
 export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   {
     id: '001_workspace_baseline',
@@ -585,6 +698,7 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '005_oauth_and_quota', statements: OAUTH_AND_QUOTA_STATEMENTS },
   { id: '006_perf_triggers', statements: RECREATE_TRIGGERS },
   { id: '007_drop_push', statements: DROP_PUSH_STATEMENTS },
+  { id: '008_strict_domain_tables', statements: STRICT_DOMAIN_TABLES_MIGRATION },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {
