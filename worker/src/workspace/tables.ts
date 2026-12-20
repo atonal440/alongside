@@ -63,13 +63,12 @@ export interface TableDef<Name extends string, Row extends Record<string, unknow
   selectAllReporting(driver: SqlDriver, clause?: string, ...params: readonly SqlValue[]): { rows: Row[]; skipped: number };
   selectFirst(driver: SqlDriver, clause: string, ...params: readonly SqlValue[]): Row | null;
   insert(driver: SqlDriver, row: Row): void;
-  updateById<IdColumn extends keyof Row & string>(
+  replaceById<IdColumn extends keyof Row & string>(
     driver: SqlDriver,
     idColumn: IdColumn,
-    id: Row[IdColumn],
-    allowedColumns: readonly (keyof Row & string)[],
-    patch: Partial<Row>,
-  ): { rowsWritten: number; columnsUpdated: number };
+    row: Row,
+    mutableColumns: readonly (keyof Row & string)[],
+  ): { rowsWritten: number };
 }
 
 export function defineTable<
@@ -156,16 +155,13 @@ export function defineTable<
     insert(driver, row) {
       driver.run(insertSql, ...encodeRow(row));
     },
-    updateById(driver, idColumn, id, allowedColumns, patch) {
-      const cols = allowedColumns.filter(
-        column => Object.prototype.hasOwnProperty.call(patch, column) && patch[column] !== undefined,
-      );
-      if (cols.length === 0) return { rowsWritten: 0, columnsUpdated: 0 };
-      const setClause = cols.map(column => `${column} = ?`).join(', ');
-      const values = cols.map(column => getCodec(column).toSql(patch[column]));
-      const encodedId = getCodec(idColumn).toSql(id);
+    replaceById(driver, idColumn, row, mutableColumns) {
+      if (mutableColumns.length === 0) return { rowsWritten: 0 };
+      const setClause = mutableColumns.map(column => `${column} = ?`).join(', ');
+      const values = mutableColumns.map(column => getCodec(column).toSql(row[column]));
+      const encodedId = getCodec(idColumn).toSql(row[idColumn]);
       const res = driver.run(`UPDATE ${spec.name} SET ${setClause} WHERE ${idColumn} = ?`, ...values, encodedId);
-      return { rowsWritten: res.rowsWritten, columnsUpdated: cols.length };
+      return { rowsWritten: res.rowsWritten };
     },
   };
 }

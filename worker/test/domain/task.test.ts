@@ -125,15 +125,9 @@ describe('completeTaskPlan', () => {
     const plan = expectOk(completeTaskPlan(task, { completedAt: timestamp() }));
 
     expect(plan.ops).toEqual([{
-      kind: 'task.update',
+      kind: 'task.complete',
       id: 't_abc12',
-      patch: {
-        status: 'done',
-        defer_kind: 'none',
-        defer_until: null,
-        focused_until: null,
-        updated_at: '2026-05-15T13:00:00.000Z',
-      },
+      completedAt: '2026-05-15T13:00:00.000Z',
     }]);
   });
 

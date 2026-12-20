@@ -54,7 +54,7 @@ export function materializeDutyPlan(series: DutySeries, ctx: MaterializeCtx): Re
     if (latest === null || (cursor !== null && Date.parse(latest) <= Date.parse(cursor))) {
       if (!isSeriesExhausted(parts, dtstart, timezone, cursor)) return ok(emptyPlan());
       return ok({ assertions: [{ kind: 'duty.exists', id: duty.id }], ops: [
-        { kind: 'duty.update', id: duty.id, ifStatus: 'active', patch: { status: 'ended', next_occurrence_at: null, updated_at: ctx.now } },
+        { kind: 'duty.end_if_active', id: duty.id, updatedAt: ctx.now },
       ] });
     }
     spawn = duty.catch_up === 'all'
@@ -74,6 +74,6 @@ export function materializeDutyPlan(series: DutySeries, ctx: MaterializeCtx): Re
   }
   const ops: Op[] = spawn.map(occurrenceAt => ({ kind: 'task.insert', row: instanceFromTemplate(series, occurrenceAt, ctx) }));
   ops.push({ kind: 'duty.update_cursor', id: duty.id, lastSpawnedAt: newCursor, nextOccurrenceAt: next, updatedAt: ctx.now });
-  if (next === null) ops.push({ kind: 'duty.update', id: duty.id, ifStatus: 'active', patch: { status: 'ended', updated_at: ctx.now } });
+  if (next === null) ops.push({ kind: 'duty.end_if_active', id: duty.id, updatedAt: ctx.now });
   return ok({ ops, assertions: [{ kind: 'duty.exists', id: duty.id }] });
 }
