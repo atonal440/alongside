@@ -46,7 +46,7 @@ class TaskEditTest {
             notes = "Body",
             kickoff_note = "Start here",
             session_log = "Carry forward",
-            task_type = "plan",
+            task_type = com.atonal440.alongside.data.TaskType.PLAN,
             project_id = "p_1",
             due_date = "2026-11-05T17:00:00Z", // 9:00 AM PST
             due_all_day = false,
@@ -61,9 +61,9 @@ class TaskEditTest {
             tasks = listOf(parent, child, blocker, unlocked, peer),
             projects = listOf(Project("p_1", "Work")),
             links = listOf(
-                TaskLink("t_block", "t_child", "blocks"),
-                TaskLink("t_child", "t_unlock", "blocks"),
-                TaskLink("t_child", "t_peer", "related"),
+                TaskLink("t_block", "t_child", com.atonal440.alongside.data.LinkType.BLOCKS),
+                TaskLink("t_child", "t_unlock", com.atonal440.alongside.data.LinkType.BLOCKS),
+                TaskLink("t_child", "t_peer", com.atonal440.alongside.data.LinkType.RELATED),
             ),
         )
 
@@ -163,7 +163,7 @@ class TaskEditTest {
         // Optimistic view updates immediately before sync.
         val optimistic = engine.workspace.value.task("t_main")!!
         assertEquals("Updated title", optimistic.title)
-        assertEquals("plan", optimistic.task_type)
+        assertEquals(com.atonal440.alongside.data.TaskType.PLAN, optimistic.task_type)
         assertEquals(listOf("t_other"), engine.workspace.value.blockersOf("t_main").map { it.id })
         assertEquals(listOf("t_peer"), engine.workspace.value.relatedTo("t_main").map { it.id })
 
@@ -174,7 +174,7 @@ class TaskEditTest {
         assertEquals("Check [docs](https://example.com)", synced.notes)
         assertEquals("Open folder", synced.kickoff_note)
         assertEquals("Carry note", synced.session_log)
-        assertEquals("plan", synced.task_type)
+        assertEquals(com.atonal440.alongside.data.TaskType.PLAN, synced.task_type)
         assertNotNull(synced.deadline)
         assertNotNull(synced.available_from)
         assertNotNull(server.linkRow("t_other", "t_main", "blocks"))
@@ -236,7 +236,10 @@ class TaskEditTest {
         // a blocks b, b blocks c
         val ws = Workspace(
             tasks = listOf(a, b, c, d),
-            links = listOf(TaskLink("t_a", "t_b", "blocks"), TaskLink("t_b", "t_c", "blocks")),
+            links = listOf(
+                TaskLink("t_a", "t_b", com.atonal440.alongside.data.LinkType.BLOCKS),
+                TaskLink("t_b", "t_c", com.atonal440.alongside.data.LinkType.BLOCKS),
+            ),
         )
         val draft = TaskEditDraft.from(a, ws, pacific)
         // a already blocks c transitively, so c can't block a; d is fine either way.

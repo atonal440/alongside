@@ -34,7 +34,7 @@ class CreateIntentsTest {
         buildEnvelope(QueuedOp(1, "c_abcde", intent, base, "t"), BuildContext(row, structuralRevision = 7, projectRevision = projectRev))
 
     @Test fun `a simple create carries its kickoff note and project in one command without envelope structural guard`() {
-        val env = envelope(Intent.Create("t_aaaaa", "Taxes", null, "plan", kickoffNote = "Start with the W-2s", projectId = "p_1"), null, null)
+        val env = envelope(Intent.Create("t_aaaaa", "Taxes", null, com.atonal440.alongside.data.TaskType.PLAN, kickoffNote = "Start with the W-2s", projectId = "p_1"), null, null)
         assertNull(env["expectedStructuralRevision"])
         val cmd = env["commands"]!!.jsonArray.single().jsonObject
         val values = cmd["values"]!!.jsonObject
@@ -49,7 +49,7 @@ class CreateIntentsTest {
                 taskId = "t_new01",
                 title = "Taxes",
                 notes = null,
-                taskType = "plan",
+                taskType = com.atonal440.alongside.data.TaskType.PLAN,
                 kickoffNote = "Start with W-2s",
                 projectId = "p_1",
                 dueDate = "2026-11-10T12:00:00Z",
@@ -106,7 +106,7 @@ class CreateIntentsTest {
                     taskId = "t_new01",
                     title = "Taxes",
                     notes = null,
-                    taskType = "plan",
+                    taskType = com.atonal440.alongside.data.TaskType.PLAN,
                     kickoffNote = "Start with W-2s",
                     projectId = "p_1",
                     dueDate = "2026-11-10T12:00:00Z",

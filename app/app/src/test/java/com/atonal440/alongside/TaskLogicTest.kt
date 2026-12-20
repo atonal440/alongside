@@ -1,10 +1,13 @@
 package com.atonal440.alongside
 
 import com.atonal440.alongside.data.AlongsideApi
+import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
+import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Filters
@@ -18,6 +21,7 @@ import com.atonal440.alongside.domain.friendlyTime
 import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.parseTemporalPoint
 import com.atonal440.alongside.domain.recurrenceLabel
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -26,6 +30,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -38,17 +43,27 @@ class TaskLogicTest {
         Task(id = id, title = id, created_at = "2026-01-01T00:00:00Z", updated_at = "2026-01-01T00:00:00Z").block()
 
     @Test
-    fun `task rows parse with unknown fields and 0-1 booleans`() {
-        val json = """[{"id":"t_1","title":"A","status":"pending","due_all_day":1,"defer_kind":"none","task_type":"plan","future_column":42,"created_at":"x","updated_at":"x"},
+    fun `task rows parse with unknown fields and reject non-boolean due_all_day or non-numeric position`() {
+        val json = """[{"id":"t_1","title":"A","status":"pending","due_all_day":true,"defer_kind":"none","task_type":"plan","future_column":42,"created_at":"x","updated_at":"x"},
             {"id":"t_2","title":"B","due_all_day":null,"created_at":"x","updated_at":"x"},
             {"id":"t_3","title":"C","due_all_day":false,"created_at":"x","updated_at":"x"}]"""
         val rows = AlongsideApi.json.decodeFromString<List<Task>>(json)
         assertEquals(listOf(true, null, false), rows.map { it.due_all_day })
         val positions = AlongsideApi.json.decodeFromString<List<Task>>(
-            """[{"id":"a","title":"A","position":2.5},{"id":"b","title":"B","position":"position"},{"id":"c","title":"C","position":null}]""",
+            """[{"id":"a","title":"A","position":2.5},{"id":"b","title":"B","position":null}]""",
         ).map { it.position }
-        assertEquals(listOf(2.5, null, null), positions)
+        assertEquals(listOf(2.5, null), positions)
         assertTrue(rows[0].isPlan)
+
+        try {
+            AlongsideApi.json.decodeFromString<Task>("""{"id":"t_bad1","title":"A","due_all_day":1}""")
+            fail("Expected integer due_all_day to be rejected")
+        } catch (_: SerializationException) {}
+
+        try {
+            AlongsideApi.json.decodeFromString<Task>("""{"id":"t_bad2","title":"A","position":"position"}""")
+            fail("Expected string position to be rejected")
+        } catch (_: SerializationException) {}
     }
 
     @Test
@@ -74,14 +89,14 @@ class TaskLogicTest {
             tasks = listOf(
                 task("ready"),
                 task("focused") { copy(focused_until = future) },
-                task("napping") { copy(defer_kind = "until", defer_until = future) },
-                task("woke") { copy(defer_kind = "until", defer_until = now.minusSeconds(60).toString()) },
-                task("someday") { copy(defer_kind = "someday") },
+                task("napping") { copy(defer_kind = DeferKind.UNTIL, defer_until = future) },
+                task("woke") { copy(defer_kind = DeferKind.UNTIL, defer_until = now.minusSeconds(60).toString()) },
+                task("someday") { copy(defer_kind = DeferKind.SOMEDAY) },
                 task("blocked"),
-                task("done") { copy(status = "done") },
+                task("done") { copy(status = TaskStatus.DONE) },
                 task("child") { copy(parent_id = "ready") },
             ),
-            links = listOf(TaskLink("ready", "blocked", "blocks")),
+            links = listOf(TaskLink("ready", "blocked", LinkType.BLOCKS)),
         )
         val board = Board(ws, now, ZoneOffset.UTC)
         fun ids(show: Show) = board.filtered(Filters(show = setOf(show))).map { it.task.id }.toSet()
@@ -97,8 +112,8 @@ class TaskLogicTest {
     @Test
     fun `a finished blocker stops blocking`() {
         val ws = Workspace(
-            tasks = listOf(task("first") { copy(status = "done") }, task("second")),
-            links = listOf(TaskLink("first", "second", "blocks")),
+            tasks = listOf(task("first") { copy(status = TaskStatus.DONE) }, task("second")),
+            links = listOf(TaskLink("first", "second", LinkType.BLOCKS)),
         )
         assertFalse(Board(ws, now, ZoneOffset.UTC).facts("second")!!.isWaiting)
     }
@@ -152,7 +167,7 @@ class TaskLogicTest {
     fun `a blocker on a parent makes its subtasks wait`() {
         val ws = Workspace(
             tasks = listOf(task("first"), task("parent"), task("child") { copy(parent_id = "parent") }),
-            links = listOf(TaskLink("first", "parent", "blocks")),
+            links = listOf(TaskLink("first", "parent", LinkType.BLOCKS)),
         )
         val child = Board(ws, now, ZoneOffset.UTC).facts("child")!!
         assertTrue(child.isBlocked)
@@ -201,9 +216,9 @@ class TaskLogicTest {
                 Task(
                     id = obj["id"]!!.jsonPrimitive.content,
                     title = obj["id"]!!.jsonPrimitive.content,
-                    status = obj["status"]?.jsonPrimitive?.content ?: "pending",
+                    status = obj["status"]?.let { AlongsideApi.json.decodeFromJsonElement(TaskStatus.serializer(), it) } ?: TaskStatus.PENDING,
                     parent_id = obj["parent_id"]?.jsonPrimitive?.content,
-                    defer_kind = obj["defer_kind"]?.jsonPrimitive?.content ?: "none",
+                    defer_kind = obj["defer_kind"]?.let { AlongsideApi.json.decodeFromJsonElement(DeferKind.serializer(), it) } ?: DeferKind.NONE,
                     defer_until = obj["defer_until"]?.jsonPrimitive?.content,
                     available_from = obj["available_from"]?.jsonPrimitive?.content,
                     deadline = obj["deadline"]?.jsonPrimitive?.content,
@@ -218,7 +233,7 @@ class TaskLogicTest {
                 TaskLink(
                     from_task_id = obj["from_task_id"]!!.jsonPrimitive.content,
                     to_task_id = obj["to_task_id"]!!.jsonPrimitive.content,
-                    link_type = obj["link_type"]!!.jsonPrimitive.content,
+                    link_type = AlongsideApi.json.decodeFromJsonElement(LinkType.serializer(), obj["link_type"]!!),
                 )
             }
             val targetId = c["target"]!!.jsonPrimitive.content
@@ -259,7 +274,7 @@ class TaskLogicTest {
                 task("c1") { copy(parent_id = "parent", position = 1.0, created_at = "2026-01-03T00:00:00Z") },
             ),
             projects = listOf(p1),
-            links = listOf(TaskLink("c1", "c2", "blocks")),
+            links = listOf(TaskLink("c1", "c2", LinkType.BLOCKS)),
             syncedAtMillis = 100L,
             duties = listOf(d1),
         )
@@ -282,7 +297,7 @@ class TaskLogicTest {
         val dueToday = now.toString()
         val tasks = (0 until 300).map { i ->
             when {
-                i < 50 -> task("t_$i") { copy(status = "done", updated_at = dueToday) }
+                i < 50 -> task("t_$i") { copy(status = TaskStatus.DONE, updated_at = dueToday) }
                 i < 100 -> task("t_$i") { copy(due_date = dueToday) }
                 else -> task("t_$i")
             }
@@ -290,7 +305,7 @@ class TaskLogicTest {
             task("sub_$i") { copy(parent_id = "t_${50 + i}") }
         }
         val links = (0 until 100).map { i ->
-            TaskLink("t_${100 + i}", "t_${200 + i}", "blocks")
+            TaskLink("t_${100 + i}", "t_${200 + i}", LinkType.BLOCKS)
         }
         val board = Board(Workspace(tasks = tasks, links = links), now, ZoneOffset.UTC)
         assertEquals(300, board.facts.size)
@@ -318,10 +333,10 @@ class TaskLogicTest {
         val ws = Workspace(
             tasks = listOf(parent, child, blocker, unlocked, peer),
             links = listOf(
-                TaskLink("blocker", "child", "blocks"),
-                TaskLink("blocker", "child", "blocks"), // duplicate link
-                TaskLink("child", "unlocked", "blocks"),
-                TaskLink("child", "peer", "related"),
+                TaskLink("blocker", "child", LinkType.BLOCKS),
+                TaskLink("blocker", "child", LinkType.BLOCKS), // duplicate link
+                TaskLink("child", "unlocked", LinkType.BLOCKS),
+                TaskLink("child", "peer", LinkType.RELATED),
             ),
         )
         assertEquals(listOf("blocker"), ws.blockersOf("child").map { it.id })

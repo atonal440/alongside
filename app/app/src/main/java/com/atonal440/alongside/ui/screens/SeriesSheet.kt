@@ -21,7 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.DutyCatchUp
+import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.TaskLimits
+import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.domain.nextOccurrenceLabel
 import com.atonal440.alongside.domain.recurrenceLabel
 import com.atonal440.alongside.ui.components.AppIcons
@@ -41,18 +44,18 @@ import com.atonal440.alongside.ui.theme.Type
 fun SeriesSheet(
     duty: Duty,
     onSave: (title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) -> Unit,
-    onStatus: (String) -> Unit,
+    onStatus: (DutyStatus) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalColors.current
     var title by remember(duty.id) { mutableStateOf(duty.title) }
     var notes by remember(duty.id) { mutableStateOf(duty.notes.orEmpty()) }
-    var plan by remember(duty.id) { mutableStateOf(duty.task_type == "plan") }
-    var catchUpAll by remember(duty.id) { mutableStateOf(duty.catch_up == "all") }
+    var plan by remember(duty.id) { mutableStateOf(duty.task_type == TaskType.PLAN) }
+    var catchUpAll by remember(duty.id) { mutableStateOf(duty.catch_up == DutyCatchUp.ALL) }
     var confirmEnd by remember(duty.id) { mutableStateOf(false) }
     val titleTooLong = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong = notes.trim().length > TaskLimits.NOTES_MAX
-    val changed = title.trim() != duty.title || notes.trim() != duty.notes.orEmpty() || plan != (duty.task_type == "plan") || catchUpAll != (duty.catch_up == "all")
+    val changed = title.trim() != duty.title || notes.trim() != duty.notes.orEmpty() || plan != (duty.task_type == TaskType.PLAN) || catchUpAll != (duty.catch_up == DutyCatchUp.ALL)
     val canSave = title.isNotBlank() && !titleTooLong && !notesTooLong && changed
 
     AlongsideSheet(onDismiss) {
@@ -102,7 +105,7 @@ fun SeriesSheet(
             if (!duty.isEnded) {
                 TonalButton(
                     text = if (duty.isPaused) "Resume repeat" else "Pause repeat",
-                    onClick = { onStatus(if (duty.isPaused) "active" else "paused"); onDismiss() },
+                    onClick = { onStatus(if (duty.isPaused) DutyStatus.ACTIVE else DutyStatus.PAUSED); onDismiss() },
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 )
             }
@@ -124,7 +127,7 @@ fun SeriesSheet(
                 )
                 OutlineButton(
                     text = "Yes, end it",
-                    onClick = { onStatus("ended"); onDismiss() },
+                    onClick = { onStatus(DutyStatus.ENDED); onDismiss() },
                     destructive = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp),
                 )

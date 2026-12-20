@@ -154,7 +154,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.editTask(task, initial, draft)
     }
 
-    fun setSeriesStatus(id: String, status: String) = viewModelScope.launch { repo.setSeriesStatus(id, status) }
+    fun setSeriesStatus(id: String, status: com.atonal440.alongside.data.DutyStatus) = viewModelScope.launch { repo.setSeriesStatus(id, status) }
 
     /** The on-device model behind the "Say it your way" field on the new-task sheet. */
     val quickAdd = OnDeviceQuickAdd()
