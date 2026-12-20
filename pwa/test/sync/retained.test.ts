@@ -6,15 +6,16 @@ import { idbRetainOp, idbGetRetainedOps } from '../../src/idb/retainedOps';
 import { idbGetPendingOps } from '../../src/idb/pendingOps';
 import { makeTask } from '../helpers/fixtures';
 import { canRetryRetainedOp, describeRetainedOp, discardRetainedOp, retryRetainedOp } from '../../src/sync/retained';
+import type { CommandId, IsoDateTime } from '@shared/parse';
 import type { PendingOp } from '../../src/api/pendingOps';
 
-const at = '2026-10-02T09:00:00.000Z';
-const command = (intent: PendingOp['intent'], commandId = 'c_old0001'): PendingOp => ({
+const at = '2026-10-02T09:00:00.000Z' as IsoDateTime;
+const command = (intent: Record<string, unknown>, commandId = 'c_old0001'): PendingOp => ({
   op: 'command',
-  commandId,
+  commandId: commandId as CommandId,
   base: 3,
   sent: { stale: true },
-  intent,
+  intent: intent as PendingOp['intent'],
   created_at: at,
   attempts: 3,
 });

@@ -1,7 +1,8 @@
 import * as v from 'valibot';
-import { boundedStringSchema, parseSchema } from '@shared/parse';
+import { unsafeBrand } from '@shared/brand';
+import { parseSchema } from '@shared/parse';
 import { parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
-import { ROW_TEXT_READ_MAX } from '@shared/wire/rows';
+import { RowTextSchema } from '@shared/wire/rows';
 import { nanoid } from 'nanoid';
 import { dutyFromRow } from '../domain/duty';
 import { materializeDutyPlan } from '../domain/ops/duty';
@@ -14,7 +15,7 @@ export const DUTIES_PER_RUN = 50;
 export const INSTANCES_PER_DUTY = 30;
 const MAX_PAGES = 5;
 
-const PriorSessionLogRowSchema = v.strictObject({ session_log: boundedStringSchema(ROW_TEXT_READ_MAX) });
+const PriorSessionLogRowSchema = v.strictObject({ session_log: RowTextSchema });
 const MinNextOccurrenceRowSchema = v.strictObject({ at: v.nullable(v.string()) });
 const DutyPageCursorSchema = v.object({
   id: v.string(),
@@ -58,7 +59,7 @@ function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, su
     const plan = materializeDutyPlan(series.value, {
       now,
       priorSessionLog: prior?.session_log ?? null,
-      mintTaskId: () => `t_${nanoid(5)}`,
+      mintTaskId: () => unsafeBrand<string, 'TaskId'>(`t_${nanoid(5)}`),
       maxPerRun: INSTANCES_PER_DUTY,
     });
     if (!plan.ok) {

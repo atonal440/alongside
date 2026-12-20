@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid';
-import { parseCommandId, parseEventInstant, parseSchema, parseTaskId, type CommandId, type EventInstant } from '@shared/parse';
+import { parseCommandId, parseEventInstant, parseSchema, type CommandId, type EventInstant } from '@shared/parse';
 import { parseTemporalPoint, temporalPointText } from '@shared/temporal';
 import { CommandEnvelopeSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import type { ReceiptTool } from '@shared/wire/receipts';
@@ -150,9 +150,7 @@ export function planCommandSync(
     const parentOf = (snapshot: EntitySnapshot | null) => (snapshot?.entity === 'task' ? snapshot.row?.parent_id ?? null : null);
     let next = parentOf(parent);
     while (next !== null && ancestors.length < MAX_TASK_DEPTH) {
-      const parsedId = parseTaskId(next);
-      if (!parsedId.ok) break;
-      const above = reader.entity({ entity: 'task', id: parsedId.value });
+      const above = reader.entity({ entity: 'task', id: next });
       ancestors.push(above);
       if (above.id === command.id) break;
       next = parentOf(above);

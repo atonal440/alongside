@@ -8,12 +8,20 @@ import { INSTANCES_PER_DUTY, materializeDueDutiesSync } from '../src/workspace/d
 import type { SqlDriver } from '../src/workspace/sqlDriver';
 import { createTestWorkspace, type TestWorkspace } from './helpers/testWorkspace';
 
+import type { Brand } from '@shared/brand';
+
+type Unbrand<T> =
+  T extends Brand<string, never> ? string
+  : T extends Brand<number, never> ? number
+  : T;
+type DutyOverrides = { [K in keyof Duty]?: Unbrand<Duty[K]> };
+
 const at = (iso: string) => iso as never;
-const duty = (over: Partial<Duty> = {}): Duty => ({
+const duty = (over: DutyOverrides = {}): Duty => ({
   id: 'd_daily', title: 'Water plants', notes: 'Keep this', kickoff_note: 'Check soil', task_type: 'action', project_id: null,
   rrule: 'FREQ=DAILY', dtstart: '2026-01-01T09:00:00Z', timezone: null, status: 'active', catch_up: 'next',
   last_spawned_at: null, next_occurrence_at: '2026-01-01T09:00:00Z', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...over,
-});
+}) as Duty;
 function insert(sql: TestWorkspace['sql'], row: Duty) {
   const columns = Object.keys(row);
   sql.prepare(`INSERT INTO duties(${columns.join(',')}) VALUES(${columns.map(() => '?').join(',')})`).run(...columns.map(column => (row as never)[column]));

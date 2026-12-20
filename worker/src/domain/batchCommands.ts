@@ -2,14 +2,14 @@ import { parseRevision, type Revision, type EventInstant } from '@shared/parse';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import { entityStorageKey, parseEntitySnapshot, parseLinkKey, type EntityReadKey, type EntitySnapshot, type LinkSnapshot, type LinkKey } from '@shared/wire/versions';
 import type { Op, Plan } from './Op';
-import type { DeleteContext, LinkPlanningContext } from '../workspace/readers';
-import { CommandError } from './commands';
+import type { DeleteContext, EntityLookupKey, LinkPlanningContext } from '../workspace/readers';
+import { CommandError, type ChildState } from './commands';
 export interface SyncCommandReader {
-  entity(key: EntityReadKey): EntitySnapshot;
+  entity(key: EntityLookupKey): EntitySnapshot;
   link(key: LinkKey): LinkPlanningContext;
   deletion(key: EntityReadKey): DeleteContext;
   /** Direct subtasks of a task, identity and status only. */
-  children(ids: string[]): { id: string; status: string; parent_id: string }[];
+  children(ids: string[]): ChildState[];
 }
 type Planned = {
   plan: Plan;

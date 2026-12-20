@@ -1,6 +1,6 @@
 import type { Duty } from '@shared/types';
-import type { IsoDateTime, Timezone } from '@shared/parse';
-import { parseTimezone } from '@shared/parse/time';
+import type { IsoDateTime, MinuteInstant, SeriesRrule, Timezone } from '@shared/parse';
+import { parseMinuteInstant, parseTimezone } from '@shared/parse';
 import { nextOccurrenceAfter, parseSeriesRrule } from '@shared/parse/recurrence';
 import type { Result } from '@shared/result';
 import { err, ok } from '@shared/result';
@@ -85,7 +85,7 @@ export function ruleLabel(rrule: string): string {
 }
 
 /** A series' calendar in the spelling `duty.create` takes. */
-export interface Schedule { rrule: string; dtstart: IsoDateTime; timezone: Timezone | null }
+export interface Schedule { rrule: SeriesRrule; dtstart: MinuteInstant; timezone: Timezone | null }
 
 /** The browser's zone in a spelling the worker accepts, else UTC. */
 export function browserZone(): Timezone {
@@ -97,7 +97,10 @@ export function browserZone(): Timezone {
   return utc.value;
 }
 
-const minute = (date: Date): IsoDateTime => `${date.toISOString().slice(0, 16)}:00Z` as IsoDateTime;
+const minute = (date: Date): Result<MinuteInstant, string> => {
+  const parsed = parseMinuteInstant(`${date.toISOString().slice(0, 16)}:00Z`);
+  return parsed.ok ? ok(parsed.value) : err('That date is out of range.');
+};
 
 /** Wall-clock `time` on `day` in `zone`, as an instant; null when that time does not exist there (spring forward). */
 export function zonedInstant(day: string, time: string, zone: string): Date | null {
@@ -130,22 +133,35 @@ export function scheduleFor(rrule: string, day: string, time: string | null, zon
   const rule = parseSeriesRrule(rrule);
   if (!rule.ok) return err('That repeat rule is not one Alongside supports.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return err('Choose a start date.');
-  if (time === null) return ok({ rrule, dtstart: `${day}T12:00:00Z` as IsoDateTime, timezone: null });
+  if (time === null) {
+    const dtstart = parseMinuteInstant(`${day}T12:00:00Z`);
+    if (!dtstart.ok) return err('Choose a valid start date.');
+    return ok({ rrule: rule.value.parts.source, dtstart: dtstart.value, timezone: null });
+  }
   if (!/^\d{2}:\d{2}$/.test(time)) return err('Choose a time, or leave it empty for all day.');
   let start = day;
   for (let i = 0; i < 3; i++) {
     const at = zonedInstant(start, time, zone);
-    if (at) return ok({ rrule, dtstart: minute(at), timezone: zone });
+    if (at) {
+      const dtstart = minute(at);
+      if (!dtstart.ok) return err(dtstart.error);
+      return ok({ rrule: rule.value.parts.source, dtstart: dtstart.value, timezone: zone });
+    }
     start = addDays(start, 1);
   }
   return err('That time does not exist in your timezone around that date.');
 }
 
 /** The first occurrence at or after the start, as the worker computes it for `duty.create`; null if there is none. */
-export function firstOccurrence(schedule: Schedule): IsoDateTime | null {
+export function firstOccurrence(schedule: Schedule): MinuteInstant | null {
   const rule = parseSeriesRrule(schedule.rrule);
   if (!rule.ok) return null;
-  try { return nextOccurrenceAfter(rule.value.parts, schedule.dtstart, schedule.timezone, null); } catch { return null; }
+  try {
+    const next = nextOccurrenceAfter(rule.value.parts, schedule.dtstart, schedule.timezone, null);
+    if (next === null) return null;
+    const parsed = parseMinuteInstant(next);
+    return parsed.ok ? parsed.value : null;
+  } catch { return null; }
 }
 
 /** The next few occurrences, for the preview under the schedule picker. */

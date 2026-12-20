@@ -1,5 +1,6 @@
 import { type StoredPendingOp, parseStoredPendingOp } from '../api/pendingOps';
 import { getDB, idbTx } from './db';
+import { idbQuarantineUnreadable } from './retainedOps';
 
 /**
  * A command the server accepted. `revisions` maps each identity it wrote (`task:t_…`, `link:[…]`) to the
@@ -19,7 +20,7 @@ const parseLanded = (raw: unknown[]): LandedOp[] => raw.flatMap(item => {
   const parsed = parseStoredPendingOp(record.op);
   const revisions = parseRevisions(record.revisions);
   if (!parsed.ok || revisions === null) {
-    console.warn('[idb] malformed landed op skipped', item, parsed.ok ? 'bad revisions' : parsed.error);
+    console.error('[idb] unreadable landed op ignored; it will be absorbed by the next full refresh', item, parsed.ok ? 'bad revisions' : parsed.error);
     return [];
   }
   return [{ op: parsed.value, revisions }];
@@ -27,11 +28,15 @@ const parseLanded = (raw: unknown[]): LandedOp[] => raw.flatMap(item => {
 
 const parseQueue = (raw: unknown[]): StoredPendingOp[] => raw.flatMap(item => {
   const parsed = parseStoredPendingOp(item);
-  if (!parsed.ok) {
-    console.warn('[idb] malformed pending op skipped', item, parsed.error);
-    return [];
+  if (parsed.ok) return [parsed.value];
+  // Left out of the queue view, and moved to the review list in the background so it is not lost.
+  console.warn('[idb] unreadable pending op moved to review', item, parsed.error);
+  const queueId = (item as { id?: unknown } | null)?.id;
+  if (typeof queueId === 'number') {
+    const message = `Queued by an older version and no longer readable: ${parsed.error.map(issue => issue.message).join('; ')}`;
+    idbQuarantineUnreadable(queueId, item, message).catch(cause => console.error('[idb] could not move unreadable pending op to review', queueId, cause));
   }
-  return [parsed.value];
+  return [];
 });
 
 /** Move an accepted command from the queue to the ledger in one transaction, so it is never in both or neither. */

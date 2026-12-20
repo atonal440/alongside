@@ -1,7 +1,6 @@
 import { parseRevision, type EventInstant } from '@shared/parse';
 import type { ChangesResult, CommandEnvelope } from '@shared/wire/commands';
 import type { EntitySnapshot } from '@shared/wire/versions';
-import type { Duty } from '@shared/types';
 import { DutyRowSchema } from '@shared/wire/rows';
 import { parseSchema } from '@shared/parse';
 import { nextOccurrenceAfter, parseSeriesRrule } from '@shared/parse/recurrence';
@@ -23,7 +22,7 @@ const exhausted = (path: string[]) => new CommandError({ code: 'revision_exhaust
 function validRow(candidate: unknown, path: string[]) {
   const row = parseSchema(DutyRowSchema, candidate);
   if (!row.ok) throw new CommandError(invalidInput(row.error.map(issue => ({ ...issue, path: [...path, ...issue.path] }))), 400);
-  const series = dutyFromRow(row.value as Duty);
+  const series = dutyFromRow(row.value);
   if (!series.ok) throw new CommandError(invalidInput(series.error.map(issue => ({ ...issue, path: [...path, ...issue.path] }))), 400);
   return row.value;
 }

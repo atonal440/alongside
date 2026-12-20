@@ -7,12 +7,16 @@ import { refreshFromCanonical } from '../../src/sync/refresh';
 import { loadView } from '../../src/sync/view';
 import { idbQueueOp, idbGetPendingOps } from '../../src/idb/pendingOps';
 import { idbLandOp, idbGetLandedOps } from '../../src/idb/landedOps';
+import type { CommandId } from '@shared/parse';
+import type { Intent } from '../../src/sync/intent';
 import { installFetchStub, type FetchStub } from '../helpers/fetchStub';
 import { config, page, projectImage, snapshot, taskImage } from '../helpers/syncFixtures';
 
 let stub: FetchStub;
 beforeEach(async () => { closeDb(); await resetIdb(); resetPullCache(); stub = installFetchStub(); });
 afterEach(() => stub.restore());
+const queue = (commandId: string, intent: Record<string, unknown>, base: number | null) =>
+  idbQueueOp({ op: 'command', commandId: commandId as CommandId, intent: intent as Intent, base });
 const snap = (entities: unknown[]) => stub.respondWith({ method: 'GET', path: '/api/v2/sync/snapshot' }, { type: 'json', status: 200, body: snapshot({ epoch: 1, sequence: 3 }, entities) });
 const link = { entity: 'link', key: JSON.stringify(['t_aaaaa1', 't_bbbbb1', 'blocks']), revision: 1, deletedAt: null, row: { from_task_id: 't_aaaaa1', to_task_id: 't_bbbbb1', link_type: 'blocks' } };
 
@@ -37,9 +41,9 @@ describe('refreshFromCanonical', () => {
   });
 
   it('keeps offline-created tasks (and their queued edits) because pending ops are replayed', async () => {
-    await idbQueueOp({ op: 'command', commandId: 'c_1', intent: { kind: 'task.create', id: 't_local0a', title: 'Same title', notes: null, kickoffNote: null, taskType: 'action' }, base: null });
-    await idbQueueOp({ op: 'command', commandId: 'c_2', intent: { kind: 'task.create', id: 't_local0b', title: 'Same title', notes: null, kickoffNote: null, taskType: 'action' }, base: null });
-    await idbQueueOp({ op: 'command', commandId: 'c_3', intent: { kind: 'task.content', id: 't_local0a', notes: 'edited' }, base: 1 });
+    await queue('c_cmd01', { kind: 'task.create', id: 't_local0a', title: 'Same title', notes: null, kickoffNote: null, taskType: 'action' }, null);
+    await queue('c_cmd02', { kind: 'task.create', id: 't_local0b', title: 'Same title', notes: null, kickoffNote: null, taskType: 'action' }, null);
+    await queue('c_cmd03', { kind: 'task.content', id: 't_local0a', notes: 'edited' }, 1);
     snap([taskImage('t_remote1', 1)]);
     const result = await refreshFromCanonical(config);
     expect(result.tasks?.map(t => t.id).sort()).toEqual(['t_local0a', 't_local0b', 't_remote1']);
@@ -47,7 +51,7 @@ describe('refreshFromCanonical', () => {
   });
 
   it('a failed pull keeps the landed ledger; the ledger is tidied one successful pull after canonical shows it', async () => {
-    await idbQueueOp({ op: 'command', commandId: 'c_land001', intent: { kind: 'task.focus', id: 't_aaaaa1', focusedUntil: '2026-10-05T12:00:00Z' }, base: 1 });
+    await queue('c_land001', { kind: 'task.focus', id: 't_aaaaa1', focusedUntil: '2026-10-05T12:00:00Z' }, 1);
     await idbLandOp((await idbGetPendingOps())[0]!, { 'task:t_aaaaa1': 2 });
     stub.networkError({ method: 'GET', path: '/api/v2/sync/snapshot' });
     expect(await refreshFromCanonical(config)).toEqual({ online: false });
@@ -70,7 +74,7 @@ describe('refreshFromCanonical', () => {
 
 describe('loadView', () => {
   it('is just the queue before the first pull', async () => {
-    await idbQueueOp({ op: 'command', commandId: 'c_1', intent: { kind: 'task.create', id: 't_local01', title: 'Offline first', notes: null, kickoffNote: null, taskType: 'action' }, base: null });
+    await queue('c_cmd01', { kind: 'task.create', id: 't_local01', title: 'Offline first', notes: null, kickoffNote: null, taskType: 'action' }, null);
     const view = await loadView(config.apiBase);
     expect(view.tasks.map(t => t.title)).toEqual(['Offline first']);
   });
@@ -78,7 +82,7 @@ describe('loadView', () => {
   it('reads the stored canonical workspace plus the queue without the network', async () => {
     snap([taskImage('t_aaaaa1', 1, { title: 'Server' })]);
     await refreshFromCanonical(config);
-    await idbQueueOp({ op: 'command', commandId: 'c_2', intent: { kind: 'task.content', id: 't_aaaaa1', title: 'Mine' }, base: 1 });
+    await queue('c_cmd02', { kind: 'task.content', id: 't_aaaaa1', title: 'Mine' }, 1);
     resetPullCache();
     const view = await loadView(config.apiBase);
     expect(view.tasks.map(t => t.title)).toEqual(['Mine']);

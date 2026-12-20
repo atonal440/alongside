@@ -45,7 +45,7 @@ export function useHistory() {
       dispatch({ type: 'SET_VIEW', view: s.view satisfies AppState['currentView'] });
       if (s.editId || s.detailId) {
         const { tasks } = await loadView(state.apiBase);
-        const taskIds = new Set(tasks.map(t => t.id));
+        const taskIds = new Set<string>(tasks.map(t => t.id));
         if (s.editId && taskIds.has(s.editId)) {
           dispatch({ type: 'SET_EDITING', id: s.editId });
           dispatch({ type: 'SET_DETAIL', id: null });

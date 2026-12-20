@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString } from '@shared/parse';
+import type { BoundedString, NonEmptyString, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import { deleteTaskAction, registerSyncCallback, updateTaskAction } from '../../src/context/actions';
 import type { AppAction } from '../../src/context/reducer';
@@ -73,7 +73,7 @@ describe('captureTask', () => {
       interpret: async () => { await gate; return { title: 'Call Mom', notes: 'about the trip', task_type: 'plan' }; },
     }, NOW);
     await vi.waitFor(async () => expect(await intents()).toHaveLength(1));
-    const id = (await idbGetPendingOps()).map(o => (o as { intent: { id: string } }).intent.id)[0]!;
+    const id = (await idbGetPendingOps()).map(o => (o as { intent: { id: TaskId } }).intent.id)[0]!;
     await updateTaskAction(id, { title: 'Phone Mom' as NonEmptyString<200>, notes: 'mine' as BoundedString<10000> }, config, dispatch);
     release();
     await handle.refined;
@@ -92,7 +92,7 @@ describe('captureTask', () => {
       interpret: async () => { await gate; return null; },
     }, NOW);
     await vi.waitFor(async () => expect(await intents()).toHaveLength(1));
-    const id = (await idbGetPendingOps()).map(o => (o as { intent: { id: string } }).intent.id)[0]!;
+    const id = (await idbGetPendingOps()).map(o => (o as { intent: { id: TaskId } }).intent.id)[0]!;
     await deleteTaskAction(id, config, dispatch);
     release();
     await handle.refined;

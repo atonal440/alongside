@@ -32,11 +32,13 @@ The PWA never imports schema directly; it uses the re-exported types from `share
 
 ## Exported types
 
-Plain interfaces, one per row shape: **`Project`**, **`Duty`**, **`Task`**, **`TaskLink`**, **`ActionLog`** and **`Reminder`**. They are written by hand to match the migration DDL; `shared/wire/rows.ts` holds the valibot schemas that parse them at every boundary.
+Type-only re-exports of the branded row types inferred directly from the Valibot schemas in `shared/wire/rows.ts`: **`Project`**, **`Duty`**, **`Task`**, **`TaskLink`**, **`ActionLog`** and **`Reminder`**. There are no hand-written duplicate row interfaces; `worker/src/workspace/tables.ts` binds each table to its schema via `defineTable` codecs and `worker/src/workspace/db.ts` validates ad-hoc SQLite queries.
 
 ## See Also
 
-- [[types|shared/types.ts]] — re-exported row types and `PendingOp` used by the PWA
+- [[types|shared/types.ts]] — re-exported row types and input shapes
+- `shared/wire/rows.ts` — canonical Valibot row schemas (single source of truth)
+- `worker/src/workspace/tables.ts` and `worker/src/workspace/db.ts` — typed SQLite row codecs and query decoders
 - `worker/src/workspace/migrations/index.ts` — the SQLite DDL these rows come from
 - [[readiness]] — predicates that operate on `Task` and `TaskLink` rows
 - [[idb-db|pwa/src/idb/db.ts]] — client-side IDB stores (canonical images, queued, landed and retained ops)

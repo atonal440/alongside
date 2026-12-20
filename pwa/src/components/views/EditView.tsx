@@ -4,6 +4,7 @@ import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction 
 import { parseTaskForm, type FieldErrors } from '../../domain/taskForm';
 import { localDateOf } from '../../utils/design';
 import type { TaskUpdatePatch } from '../../domain/taskMutations';
+import { parseTaskId, type TaskId } from '@shared/parse';
 import type { TaskLink } from '../../types';
 
 export function EditView() {
@@ -60,7 +61,7 @@ export function EditView() {
 
 interface EditFormProps {
   task: {
-    id: string;
+    id: TaskId;
     title: string;
     notes: string | null;
     kickoff_note: string | null;
@@ -71,18 +72,19 @@ interface EditFormProps {
     defer_until: string | null;
   };
   taskLinks: TaskLink[];
-  otherTasks: { id: string; title: string }[];
-  taskMap: Record<string, { id: string; title: string }>;
+  otherTasks: { id: TaskId; title: string }[];
+  taskMap: Record<string, { id: TaskId; title: string }>;
   onSave: (updates: TaskUpdatePatch) => Promise<void>;
   onCancel: () => void;
   onDelete: () => Promise<void>;
-  onAddLink: (toId: string, linkType: TaskLink['link_type']) => Promise<void>;
-  onRemoveLink: (fromId: string, toId: string, linkType: TaskLink['link_type']) => Promise<void>;
+  onAddLink: (toId: TaskId, linkType: TaskLink['link_type']) => Promise<void>;
+  onRemoveLink: (fromId: TaskId, toId: TaskId, linkType: TaskLink['link_type']) => Promise<void>;
 }
 
 type DeferKind = EditFormProps['task']['defer_kind'];
 
 function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
+  const { dispatch } = useAppState();
   const [title, setTitle] = useState(task.title);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [kickoff, setKickoff] = useState(task.kickoff_note ?? '');
@@ -248,7 +250,12 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
           </select>
           <button onClick={async () => {
             if (!linkToId) return;
-            await onAddLink(linkToId, linkType);
+            const parsed = parseTaskId(linkToId);
+            if (!parsed.ok) {
+              dispatch({ type: 'SET_TOAST', message: 'That task could not be found. Pick it again.' });
+              return;
+            }
+            await onAddLink(parsed.value, linkType);
             setLinkToId('');
           }}>
             Add

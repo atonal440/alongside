@@ -1,8 +1,8 @@
 import * as v from 'valibot';
 import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
 import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
-import { parseIsoDateTime, TaskStatusSchema, type IsoDateTime } from '@shared/parse';
-import type { SyncAuditRowSchema } from '@shared/wire/sync';
+import { parseIsoDateTime, TaskStatusSchema, type IsoDateTime, type TaskId } from '@shared/parse';
+import type { SyncAuditRow } from '@shared/wire/sync';
 import { queryRows } from './db';
 import { chunkedIn, type SqlDriver } from './sqlDriver';
 import {
@@ -15,8 +15,6 @@ import {
   TASKS_TABLE,
   TASK_LINKS_TABLE,
 } from './tables';
-
-type SyncAuditRow = v.InferOutput<typeof SyncAuditRowSchema>;
 
 const DEFAULT_PREFERENCES: Record<string, string> = {
   sort_by: 'readiness',
@@ -74,7 +72,7 @@ export function listAllTasksSync(driver: SqlDriver, statuses: Task['status'][] =
  * the cost follows the tasks asked for rather than the size of the workspace.
  */
 export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly string[], onSkipped?: (count: number) => void): Task[] {
-  const found = new Map<string, Task>();
+  const found = new Map<TaskId, Task>();
   let wanted = [...new Set(ids)];
   while (wanted.length > 0) {
     // With onSkipped (the reminder path) a corrupt task is skipped and counted, so one bad row cannot
@@ -87,7 +85,7 @@ export function listTasksWithAncestorsSync(driver: SqlDriver, ids: readonly stri
       return read.rows;
     });
     for (const task of rows) found.set(task.id, task);
-    wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is string => id !== null && !found.has(id)))];
+    wanted = [...new Set(rows.map(task => task.parent_id).filter((id): id is TaskId => id !== null && !found.has(id)))];
   }
   return [...found.values()];
 }

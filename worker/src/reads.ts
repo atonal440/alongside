@@ -2,7 +2,7 @@
  * Read tools: `find`, `get_context`, `get_history` and `describe_commands`.
  * Never write.
  */
-import type { Timezone } from '@shared/parse';
+import type { TaskId, Timezone } from '@shared/parse';
 import { createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { resolveReminder } from '@shared/reminders';
 import type { Reminder, Task } from '@shared/types';
@@ -244,7 +244,7 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
       (taskFilter === undefined || reminder.task_id === taskFilter),
     );
     const { items, nextCursor } = sortAndPage(reminders, limit, args.cursor, r => [tag, r.created_at, r.id], dir, tag);
-    const taskIds = items.map(r => r.task_id).filter((id): id is string => id !== null);
+    const taskIds = items.map(r => r.task_id).filter((id): id is TaskId => id !== null);
     const { tasks, zone } = await reminderInputs(db, taskIds);
     return { entity: 'reminder', items: items.map(reminder => withResolution(reminder, tasks, zone)), nextCursor };
   }

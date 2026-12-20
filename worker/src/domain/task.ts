@@ -7,7 +7,6 @@ import type {
   PendingTaskStatus,
   ProjectId,
   TaskId,
-  TaskStatus,
   TaskType,
   ValidationError,
 } from '../parse';
@@ -109,7 +108,7 @@ function nullableProjectId(path: string, input: string | null): Result<ProjectId
 }
 
 function deferStateFromRow(kind: DeferKind, until: IsoDateTime | null): Result<DeferState, ValidationError[]> {
-  switch (kind as string) {
+  switch (kind) {
     case 'none':
       if (until !== null) {
         return err([{ path: ['defer_until'], code: 'invalid_state', message: 'defer_until must be null when defer_kind is none.' }]);
@@ -207,8 +206,7 @@ export function taskFromRow(row: Task): Result<TaskDomain, ValidationError[]> {
   const focus = focusedUntil.ok ? focusFromRow(focusedUntil.value) : null;
 
   if (status.ok && defer?.ok && focus) {
-    const parsedStatus = status.value as TaskStatus;
-    if ((parsedStatus as string) === 'done') {
+    if (status.value === 'done') {
       if (defer.value.kind !== 'none') {
         errors.push({ path: ['defer_kind'], code: 'invalid_state', message: 'Done tasks cannot be deferred.' });
       }
@@ -239,7 +237,7 @@ export function taskFromRow(row: Task): Result<TaskDomain, ValidationError[]> {
     dueDate: dueDate.value,
     availableFrom: availableFrom.value,
     deadline: deadline.value,
-    parentId: parentId.value as TaskId | null,
+    parentId: parentId.value,
     position,
     kickoffNote: kickoffNote.value,
     sessionLog: sessionLog.value,
@@ -247,12 +245,11 @@ export function taskFromRow(row: Task): Result<TaskDomain, ValidationError[]> {
     updatedAt: updatedAt.value,
   };
 
-  const parsedStatus = status.value as TaskStatus;
-  if ((parsedStatus as string) === 'done') {
+  if (status.value === 'done') {
     return ok({
       ...base,
       lifecycle: 'done',
-      status: parsedStatus as DoneTaskStatus,
+      status: status.value,
       defer: { kind: 'none' },
       focus: { kind: 'unfocused' },
     });
@@ -261,7 +258,7 @@ export function taskFromRow(row: Task): Result<TaskDomain, ValidationError[]> {
   return ok({
     ...base,
     lifecycle: 'pending',
-    status: parsedStatus as PendingTaskStatus,
+    status: status.value,
     defer: defer.value,
     focus,
   });

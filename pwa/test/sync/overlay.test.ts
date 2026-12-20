@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalFromSnapshot } from '../../src/sync/canonical';
 import { overlayPendingOps } from '../../src/sync/overlay';
+import type { CommandId, IsoDateTime } from '@shared/parse';
 import type { PendingOp } from '../../src/api/pendingOps';
 import { dutyImage, projectImage, snapshot, taskImage } from '../helpers/syncFixtures';
 
-const at = '2026-10-02T09:00:00.000Z';
-const cmd = (intent: PendingOp['intent']): PendingOp => ({ op: 'command', commandId: 'c_x00001', base: 1, created_at: at, attempts: 0, intent });
+const at = '2026-10-02T09:00:00.000Z' as IsoDateTime;
+const cmd = (intent: Record<string, unknown>): PendingOp => ({ op: 'command', commandId: 'c_x00001' as CommandId, base: 1, created_at: at, attempts: 0, intent: intent as PendingOp['intent'] });
 const base = () => canonicalFromSnapshot(snapshot({ epoch: 1, sequence: 5 }, [
   taskImage('t_aaaaa1', 1), taskImage('t_bbbbb1', 1), projectImage('p_first1', 1),
   { entity: 'link', key: JSON.stringify(['t_aaaaa1', 't_bbbbb1', 'blocks']), revision: 1, deletedAt: null, row: { from_task_id: 't_aaaaa1', to_task_id: 't_bbbbb1', link_type: 'blocks' } },

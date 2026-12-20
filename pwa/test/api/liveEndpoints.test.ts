@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { api } from '../../src/api/endpoints';
 import { installFetchStub, type FetchStub } from '../helpers/fetchStub';
 import { parseCommandEnvelope } from '@shared/wire/commands';
-import { parseTaskId } from '@shared/parse';
+import { parseTaskId, type CommandId, type DutyId, type NonEmptyString, type TaskId } from '@shared/parse';
 import { resetIdb } from '../helpers/idb';
 import { closeDb } from '../../src/idb/db';
 import { resetPullCache } from '../../src/sync/pull';
@@ -52,7 +52,7 @@ describe('live PWA API boundaries', () => {
     stub.respondWith({ method: 'GET', path: '/api/v2/sync/snapshot' }, { type: 'json', status: 200, body: snapshot({ epoch: 1, sequence: 2 }, [taskImage('t_abc001', 3, { notes: 'keep' })]) });
     await refreshFromCanonical(config);
 
-    await idbQueueOp({ op: 'command', commandId: 'c_fast01', intent: { kind: 'task.content', id: 't_abc001', title: 'Updated' }, base: 3 });
+    await idbQueueOp({ op: 'command', commandId: 'c_fast01' as CommandId, intent: { kind: 'task.content', id: 't_abc001' as TaskId, title: 'Updated' as NonEmptyString<200> }, base: 3 });
     const row = taskRow('t_abc001', { notes: 'keep' });
     stub.respondWith({ method: 'POST', path: '/api/v2/changes' }, {
       type: 'json', status: 200, body: {
@@ -72,7 +72,7 @@ describe('live PWA API boundaries', () => {
     ]) });
     await refreshFromCanonical(config);
 
-    await idbQueueOp({ op: 'command', commandId: 'c_duty01', intent: { kind: 'duty.content', id: 'd_abc001', title: 'Renamed', notes: null, taskType: 'action', catchUp: 'next' }, base: 3 });
+    await idbQueueOp({ op: 'command', commandId: 'c_duty01' as CommandId, intent: { kind: 'duty.content', id: 'd_abc001' as DutyId, title: 'Renamed' as NonEmptyString<200>, notes: null, taskType: 'action', catchUp: 'next' }, base: 3 });
     const project = projectImage('p_proj01', 5);
     stub.respondWith({ method: 'POST', path: '/api/v2/entity' }, { type: 'json', status: 200, body: {
       contractVersion: 2, entity: 'duty', id: 'd_abc001', structuralRevision: 7, row: dutyRow('d_abc001', { project_id: 'p_proj01' }), version: { revision: 3, deletedAt: null },
