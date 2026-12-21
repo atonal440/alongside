@@ -22,7 +22,7 @@ All three call the same idempotent function; cadence is a latency knob, not a co
 
 ## Ops added
 
-`duty.insert`, `duty.update` (with `ifStatus` so a stale transition is a successful no-op) and the `duty.exists` precheck join the existing `duty.update_cursor` and duty-bound `task.insert` guards in `storage/apply.ts`.
+`duty.insert`, `duty.replace` and `duty.end_if_active` (the end transition only applies to an active duty, so a stale one is a successful no-op) and the `duty.exists` precheck join the existing `duty.update_cursor` and duty-bound `task.insert` guards in `storage/apply.ts`.
 
 ## Commands and reads (R2)
 
