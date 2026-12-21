@@ -28,7 +28,7 @@ const FeedTailRowSchema = v.strictObject({ seq: v.number(), entity: v.string(), 
 const RevisionValueRowSchema = v.strictObject({ revision: v.number() });
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 22 tables, 66 triggers, and singletons', () => {
+  it('is idempotent and creates all 23 tables, 66 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
@@ -42,6 +42,7 @@ describe('workspace SQLite migrations', () => {
       '005_oauth_and_quota',
       '006_perf_triggers',
       '007_drop_push',
+      '008_strict_domain_tables',
     ]);
 
     const tables = queryRows(
@@ -143,7 +144,7 @@ describe('workspace SQLite migrations', () => {
     ).toThrow(/FOREIGN KEY/i);
   });
 
-  it('matches PRAGMA table_info column names and order for all 22 workspace tables', () => {
+  it('matches PRAGMA table_info column names and order for all 23 workspace tables', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
 
@@ -184,34 +185,195 @@ describe('workspace SQLite migrations', () => {
     }
   });
 
+  it('upgrades a pre-008 workspace with STRICT/CHECK tables without emitting sync feed churn', () => {
+    const driver = new NodeSqlDriver();
+    driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const migration of WORKSPACE_MIGRATIONS.filter(m => m.id < '008')) {
+      for (const sql of migration.statements) driver.run(sql);
+      driver.run('INSERT INTO _schema_migrations VALUES (?, ?)', migration.id, '2026-01-01T00:00:00Z');
+    }
+    driver.run(
+      `INSERT INTO projects (id, title, status, created_at, updated_at)
+       VALUES ('p_mig01', 'Project', 'active', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+    );
+    driver.run(
+      `INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at, project_id)
+       VALUES ('d_mig01', 'Duty', 'action', 'FREQ=DAILY', '2026-10-01T09:00:00Z', 'active', 'next', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', 'p_mig01')`,
+    );
+    driver.run(
+      `INSERT INTO tasks (id, title, status, created_at, updated_at, project_id, duty_id, occurrence_at)
+       VALUES ('t_mig01', 'Parent', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', 'p_mig01', 'd_mig01', '2026-10-01T09:00:00Z')`,
+    );
+    driver.run(
+      `INSERT INTO tasks (id, title, status, created_at, updated_at, project_id, parent_id, position)
+       VALUES ('t_mig02', 'Child', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', 'p_mig01', 't_mig01', 1.5)`,
+    );
+    driver.run(
+      `INSERT INTO task_links (from_task_id, to_task_id, link_type)
+       VALUES ('t_mig01', 't_mig02', 'blocks'), ('t_mig01', 't_mig01', 'related')`,
+    );
+    driver.run(
+      `INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at)
+       VALUES ('r_mig01', 'Ping', 't_mig01', '{"kind":"at","at":"2026-10-02T09:00:00Z"}', 'active', 'send_now', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+    );
+
+    const beforeProjects = driver.exec('SELECT * FROM projects ORDER BY id');
+    const beforeDuties = driver.exec('SELECT * FROM duties ORDER BY id');
+    const beforeTasks = driver.exec('SELECT * FROM tasks ORDER BY id');
+    const beforeLinks = driver.exec('SELECT * FROM task_links ORDER BY from_task_id, to_task_id, link_type');
+    const beforeReminders = driver.exec('SELECT * FROM reminders ORDER BY id');
+    const feedBefore = driver.exec('SELECT * FROM sync_feed ORDER BY seq');
+    const versionsBefore = driver.exec('SELECT * FROM entity_versions ORDER BY entity, entity_key');
+
+    applyWorkspaceMigrations(driver);
+
+    expect(driver.exec('SELECT * FROM projects ORDER BY id')).toEqual(beforeProjects);
+    expect(driver.exec('SELECT * FROM duties ORDER BY id')).toEqual(beforeDuties);
+    expect(driver.exec('SELECT * FROM tasks ORDER BY id')).toEqual(beforeTasks);
+    expect(driver.exec('SELECT * FROM task_links ORDER BY from_task_id, to_task_id, link_type')).toEqual(beforeLinks);
+    expect(driver.exec('SELECT * FROM reminders ORDER BY id')).toEqual(beforeReminders);
+    expect(driver.exec('SELECT * FROM sync_feed ORDER BY seq')).toEqual(feedBefore);
+    expect(driver.exec('SELECT * FROM entity_versions ORDER BY entity, entity_key')).toEqual(versionsBefore);
+    expect(driver.exec('PRAGMA foreign_key_check')).toEqual([]);
+
+    const ddl = queryRows(
+      driver,
+      TriggerSqlRowSchema,
+      'sqlite_master:strict_tables',
+      "SELECT name, sql FROM sqlite_master WHERE type='table' AND name IN ('projects','duties','tasks','task_links','reminders') ORDER BY name",
+    );
+    expect(ddl).toHaveLength(5);
+    for (const row of ddl) {
+      expect(row.sql, `${row.name} should be STRICT`).toMatch(/\bSTRICT\s*$/);
+      expect(row.sql, `${row.name} should not reference _008`).not.toContain('_008');
+    }
+  });
+
+  it('saves and repairs legacy rows that would violate 008 instead of aborting the upgrade', () => {
+    const driver = new NodeSqlDriver();
+    driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const migration of WORKSPACE_MIGRATIONS.filter(m => m.id < '008')) {
+      for (const sql of migration.statements) driver.run(sql);
+      driver.run('INSERT INTO _schema_migrations VALUES (?, ?)', migration.id, '2026-01-01T00:00:00Z');
+    }
+    const ts = "'2026-10-01T00:00:00Z'";
+    driver.run(`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('p_good1', 'Good', 'active', ${ts}, ${ts}), ('bad_project', 'Bad id', 'active', ${ts}, ${ts}), ('p_del001', 'Deleted', 'deleted', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at, project_id) VALUES ('d_bad001', 'Broken', 'action', 'FREQ=DAILY', ${ts}, 'broken', 'next', ${ts}, ${ts}, 'bad_project'), ('d_norule', 'No rule', 'action', char(10,9), ${ts}, 'active', 'next', ${ts}, ${ts}, NULL)`);
+    driver.run(`INSERT INTO tasks (id, title, status, created_at, updated_at, due_all_day, defer_kind, focused_until, project_id, duty_id, occurrence_at) VALUES
+      ('t_flag01', 'All day 2', 'pending', ${ts}, ${ts}, 2, 'none', NULL, NULL, NULL, NULL),
+      ('t_done01', 'Done focused', 'done', ${ts}, ${ts}, NULL, 'none', '2026-11-01T00:00:00Z', 'bad_project', NULL, NULL),
+      ('t_blank1', char(9,10,160), 'pending', ${ts}, ${ts}, NULL, 'until', NULL, NULL, 'd_norule', '2026-10-01T09:00:00Z'),
+      ('no_prefix', 'No prefix', 'pending', ${ts}, ${ts}, NULL, 'none', NULL, NULL, NULL, NULL)`);
+    driver.run(`INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_flag01', 't_flag01', 'blocks'), ('t_flag01', 't_done01', 'parent'), ('t_flag01', 'no_prefix', 'blocks'), ('t_flag01', 't_done01', 'blocks')`);
+
+    applyWorkspaceMigrations(driver);
+
+    expect(driver.exec('SELECT id FROM _schema_migrations WHERE id = \'008_strict_domain_tables\'')).toHaveLength(1);
+    expect(driver.exec('SELECT id, status FROM projects ORDER BY id')).toEqual([
+      { id: 'p_del001', status: 'archived' },
+      { id: 'p_good1', status: 'active' },
+    ]);
+    expect(driver.exec('SELECT id, status, project_id FROM duties')).toEqual([{ id: 'd_bad001', status: 'paused', project_id: null }]);
+    expect(driver.exec('SELECT id, title, due_all_day, defer_kind, focused_until, project_id, duty_id, occurrence_at FROM tasks ORDER BY id')).toEqual([
+      { id: 't_blank1', title: 'Untitled', due_all_day: null, defer_kind: 'none', focused_until: null, project_id: null, duty_id: null, occurrence_at: null },
+      { id: 't_done01', title: 'Done focused', due_all_day: null, defer_kind: 'none', focused_until: null, project_id: null, duty_id: null, occurrence_at: null },
+      { id: 't_flag01', title: 'All day 2', due_all_day: 1, defer_kind: 'none', focused_until: null, project_id: null, duty_id: null, occurrence_at: null },
+    ]);
+    expect(driver.exec('SELECT from_task_id, to_task_id, link_type FROM task_links')).toEqual([
+      { from_task_id: 't_flag01', to_task_id: 't_done01', link_type: 'blocks' },
+    ]);
+    const saved = driver.exec('SELECT entity, entity_key FROM legacy_invalid_rows ORDER BY id') as { entity: string; entity_key: string }[];
+    expect(saved.map(r => `${r.entity}:${r.entity_key}`)).toEqual(expect.arrayContaining(['project:bad_project', 'project:p_del001', 'duty:d_norule', 'duty:d_bad001', 'task:no_prefix', 'task:t_blank1', 'task:t_done01', 'task:t_flag01']));
+    expect(driver.exec('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('enforces 008 STRICT types and CHECK constraints on core domain tables', () => {
+    const driver = new NodeSqlDriver();
+    applyWorkspaceMigrations(driver);
+    const ts = "'2026-10-01T00:00:00Z'";
+    driver.run(`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('p_ok001', 'Ok', 'active', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at) VALUES ('d_ok001', 'Ok', 'action', 'FREQ=DAILY', ${ts}, 'active', 'next', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('t_ok001', 'Ok', 'pending', ${ts}, ${ts})`);
+
+    const badTasks = [
+      [`INSERT INTO tasks (id, title, status, due_all_day, created_at, updated_at) VALUES ('t_b01', 'A', 'pending', 2, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, due_all_day, created_at, updated_at) VALUES ('t_b02', 'A', 'pending', 'yes', ${ts}, ${ts})`, /INT|datatype|cannot store/i],
+      [`INSERT INTO tasks (id, title, status, position, created_at, updated_at) VALUES ('t_b03', 'A', 'pending', 'bad', ${ts}, ${ts})`, /REAL|datatype|cannot store/i],
+      [`INSERT INTO tasks (id, title, status, position, created_at, updated_at) VALUES ('t_b04', 'A', 'pending', 9e999, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, position, created_at, updated_at) VALUES ('t_b05', 'A', 'pending', -9e999, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('t_b06', 'A', 'open', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, task_type, created_at, updated_at) VALUES ('t_b07', 'A', 'pending', 'chore', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, defer_kind, created_at, updated_at) VALUES ('t_b08', 'A', 'pending', 'later', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, defer_kind, defer_until, created_at, updated_at) VALUES ('t_b09', 'A', 'pending', 'until', NULL, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, defer_kind, defer_until, created_at, updated_at) VALUES ('t_b10', 'A', 'pending', 'none', ${ts}, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, defer_kind, created_at, updated_at) VALUES ('t_b11', 'A', 'done', 'someday', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, focused_until, created_at, updated_at) VALUES ('t_b12', 'A', 'done', ${ts}, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, defer_kind, focused_until, created_at, updated_at) VALUES ('t_b13', 'A', 'pending', 'someday', ${ts}, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, duty_id, occurrence_at, created_at, updated_at) VALUES ('t_b14', 'A', 'pending', 'd_ok001', NULL, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, duty_id, occurrence_at, created_at, updated_at) VALUES ('t_b15', 'A', 'pending', NULL, ${ts}, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, parent_id, created_at, updated_at) VALUES ('t_b16', 'A', 'pending', 't_b16', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('t_b17', '   ', 'pending', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('x_b18', 'A', 'pending', ${ts}, ${ts})`, /CHECK/i],
+    ] as const;
+    for (const [sql, pattern] of badTasks) expect(() => driver.run(sql), sql).toThrow(pattern);
+
+    const badProjects = [
+      [`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('p_b01', 'A', 'deleted', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('p_b02', '  ', 'active', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('x_b03', 'A', 'active', ${ts}, ${ts})`, /CHECK/i],
+    ] as const;
+    for (const [sql, pattern] of badProjects) expect(() => driver.run(sql), sql).toThrow(pattern);
+
+    const badDuties = [
+      [`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at) VALUES ('d_b01', 'A', 'action', 'FREQ=DAILY', ${ts}, 'broken', 'next', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at) VALUES ('d_b02', 'A', 'chore', 'FREQ=DAILY', ${ts}, 'active', 'next', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at) VALUES ('d_b03', 'A', 'action', 'FREQ=DAILY', ${ts}, 'active', 'latest', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, next_occurrence_at, created_at, updated_at) VALUES ('d_b04', 'A', 'action', 'FREQ=DAILY', ${ts}, 'ended', 'next', ${ts}, ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at) VALUES ('x_b05', 'A', 'action', 'FREQ=DAILY', ${ts}, 'active', 'next', ${ts}, ${ts})`, /CHECK/i],
+    ] as const;
+    for (const [sql, pattern] of badDuties) expect(() => driver.run(sql), sql).toThrow(pattern);
+
+    expect(() => driver.run("INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_ok001', 't_ok001', 'parent')")).toThrow(/CHECK/i);
+    expect(() => driver.run("INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_ok001', 't_ok001', 'blocks')")).toThrow(/CHECK/i);
+    // Legacy related self-links stay allowed for restore round-trips.
+    driver.run("INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_ok001', 't_ok001', 'related')");
+
+    const badReminders = [
+      [`INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at) VALUES ('x_b01', 'A', NULL, '{"kind":"at","at":"2026-10-01T09:00:00Z"}', 'active', 'send_now', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, created_at, updated_at) VALUES ('r_b02', '  ', 't_ok001', '{"kind":"at","at":"2026-10-01T09:00:00Z"}', 'active', 'send_now', ${ts}, ${ts})`, /CHECK/i],
+      [`INSERT INTO reminders (id, title, task_id, trigger_json, status, past_due, expires_after_minutes, created_at, updated_at) VALUES ('r_b03', 'A', NULL, '{"kind":"at","at":"2026-10-01T09:00:00Z"}', 'active', 'send_now', 'sixty', ${ts}, ${ts})`, /INT|datatype|cannot store/i],
+    ] as const;
+    for (const [sql, pattern] of badReminders) expect(() => driver.run(sql), sql).toThrow(pattern);
+  });
+
   it('throws on corrupt task/link rows and skips corrupt rows in plain list reads', () => {
-    // Task with due_all_day = 2
+    // Task with malformed timestamp (passes SQLite CHECK, fails Valibot schema)
     {
       const driver = new NodeSqlDriver();
       applyWorkspaceMigrations(driver);
       driver.run(
-        `INSERT INTO tasks (id, title, status, due_all_day, created_at, updated_at)
-         VALUES ('t_bad01', 'Corrupt', 'pending', 2, '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+        `INSERT INTO tasks (id, title, status, created_at, updated_at)
+         VALUES ('t_bad01', 'Corrupt', 'pending', 'not-a-timestamp', '2026-10-01T00:00:00Z')`,
       );
       expect(() => getTaskSync(driver, 't_bad01')).toThrow(StoredRowValidationError);
     }
-    // Project with invalid status
+    // Project with malformed timestamp (passes SQLite CHECK, fails Valibot schema)
     {
       const driver = new NodeSqlDriver();
       applyWorkspaceMigrations(driver);
       driver.run(
         `INSERT INTO projects (id, title, status, created_at, updated_at)
-         VALUES ('p_bad01', 'Corrupt', 'deleted', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+         VALUES ('p_bad01', 'Corrupt', 'active', 'not-a-timestamp', '2026-10-01T00:00:00Z')`,
       );
       expect(listProjectsSync(driver)).toEqual([]); // list reads skip the corrupt row instead of failing
     }
-    // Duty with invalid status
+    // Duty with malformed rrule (passes SQLite CHECK, fails Valibot schema)
     {
       const driver = new NodeSqlDriver();
       applyWorkspaceMigrations(driver);
       driver.run(
         `INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at)
-         VALUES ('d_bad01', 'Corrupt', 'action', 'FREQ=DAILY', '2026-10-01T09:00:00Z', 'broken', 'next', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+         VALUES ('d_bad01', 'Corrupt', 'action', 'NOT_AN_RRULE', '2026-10-01T09:00:00Z', 'active', 'next', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
       );
       expect(listDutiesSync(driver)).toEqual([]); // list reads skip the corrupt row instead of failing
     }
@@ -252,17 +414,17 @@ describe('workspace SQLite migrations', () => {
       );
       expect(() => listReminderFiringsSync(driver, { limit: 10 })).toThrow(StoredRowValidationError);
     }
-    // Task link with invalid link_type
+    // Task link with short task IDs (passes SQLite GLOB 't_*', fails TaskIdSchema regex)
     {
       const driver = new NodeSqlDriver();
       applyWorkspaceMigrations(driver);
       driver.run(
         `INSERT INTO tasks (id, title, status, created_at, updated_at)
-         VALUES ('t_aaa01', 'A', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z'),
-                ('t_bbb01', 'B', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+         VALUES ('t_a', 'A', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z'),
+                ('t_b', 'B', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
       );
       driver.run(
-        `INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_aaa01', 't_bbb01', 'parent')`,
+        `INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_a', 't_b', 'blocks')`,
       );
       expect(() => listAllLinksSync(driver)).toThrow(StoredRowValidationError); // derived reads stay strict
     }

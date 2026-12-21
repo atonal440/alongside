@@ -74,6 +74,6 @@ export function materializeDutyPlan(series: DutySeries, ctx: MaterializeCtx): Re
   }
   const ops: Op[] = spawn.map(occurrenceAt => ({ kind: 'task.insert', row: instanceFromTemplate(series, occurrenceAt, ctx) }));
   ops.push({ kind: 'duty.update_cursor', id: duty.id, lastSpawnedAt: newCursor, nextOccurrenceAt: next, updatedAt: ctx.now });
-  if (next === null) ops.push({ kind: 'duty.update', id: duty.id, ifStatus: 'active', patch: { status: 'ended', updated_at: ctx.now } });
+  if (next === null) ops.push({ kind: 'duty.update', id: duty.id, ifStatus: 'active', patch: { status: 'ended', next_occurrence_at: null, updated_at: ctx.now } });
   return ok({ ops, assertions: [{ kind: 'duty.exists', id: duty.id }] });
 }

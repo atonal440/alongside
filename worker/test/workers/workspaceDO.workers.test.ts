@@ -362,4 +362,42 @@ describe('WorkspaceDO on Workers Pool + Miniflare', () => {
     expect(regRes.status).toBe(201);
     expect((await regRes.json<{ client_id: string }>()).client_id).toMatch(/^c_/);
   });
+
+  it('applies migration 008 STRICT and CHECK constraints in Durable Object SQLite', async () => {
+    const stub = resolveWorkspaceStub(makeEnv(), 'test:do-strict-008');
+    await runInDurableObject(stub, async (_instance, state) => {
+      const migrations = state.storage.sql
+        .exec('SELECT id FROM _schema_migrations ORDER BY id')
+        .toArray()
+        .map(row => row.id);
+      expect(migrations).toContain('008_strict_domain_tables');
+
+      expect(() =>
+        state.storage.sql.exec(
+          `INSERT INTO tasks (id, title, status, due_all_day, created_at, updated_at)
+           VALUES ('t_bad01', 'Bad bool', 'pending', 2, '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+        ),
+      ).toThrow(/CHECK/i);
+
+      expect(() =>
+        state.storage.sql.exec(
+          `INSERT INTO tasks (id, title, status, position, created_at, updated_at)
+           VALUES ('t_bad02', 'Bad pos', 'pending', 'bad', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+        ),
+      ).toThrow(/REAL|datatype|cannot store/i);
+
+      state.storage.sql.exec(
+        `INSERT INTO tasks (id, title, status, created_at, updated_at)
+         VALUES ('t_ok001', 'Ok', 'pending', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z')`,
+      );
+      expect(() =>
+        state.storage.sql.exec(
+          "INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_ok001', 't_ok001', 'blocks')",
+        ),
+      ).toThrow(/CHECK/i);
+      state.storage.sql.exec(
+        "INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_ok001', 't_ok001', 'related')",
+      );
+    });
+  });
 });
