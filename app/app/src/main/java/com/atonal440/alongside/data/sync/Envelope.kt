@@ -55,7 +55,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                     put("title", intent.title)
                     put("notes", intent.notes.json())
                     put("kickoffNote", intent.kickoffNote.json())
-                    put("taskType", intent.taskType)
+                    put("taskType", intent.taskType.wireValue)
                     put("project", intent.projectId?.let { pid ->
                         buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) }
                     } ?: JsonNull)
@@ -103,7 +103,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("kind", "link.add")
             put("from", intent.canonicalFrom)
             put("to", intent.canonicalTo)
-            put("linkType", intent.linkType)
+            put("linkType", intent.linkType.wireValue)
             put("expectedRevision", op.base)
             put("expectedStructuralRevision", structural)
         })
@@ -119,9 +119,9 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                 put("title", intent.title)
                 put("notes", intent.notes.json())
                 put("kickoffNote", intent.kickoffNote.json())
-                put("taskType", intent.taskType)
+                put("taskType", intent.taskType.wireValue)
                 put("project", intent.projectId?.let { pid -> buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) } } ?: JsonNull)
-                put("catchUp", intent.catchUp)
+                put("catchUp", intent.catchUp.wireValue)
                 put("schedule", buildJsonObject {
                     put("rrule", intent.rrule)
                     put("dtstart", intent.dtstart)
@@ -136,7 +136,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("kind", "link.remove")
             put("from", intent.canonicalFrom)
             put("to", intent.canonicalTo)
-            put("linkType", intent.linkType)
+            put("linkType", intent.linkType.wireValue)
             put("expectedRevision", base)
             put("expectedStructuralRevision", structural)
         })
@@ -147,7 +147,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             when (intent) {
                 is Intent.SetDutyStatus -> buildJsonObject {
                     put("kind", "duty.status.set"); put("id", intent.taskId); put("expectedRevision", base)
-                    put("status", intent.status)
+                    put("status", intent.status.wireValue)
                 }
                 is Intent.SetDutyContent -> buildJsonObject {
                     put("kind", "duty.content.set"); put("id", intent.taskId); put("expectedRevision", base)
@@ -156,9 +156,9 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                         put("title", intent.title)
                         put("notes", intent.notes.json())
                         put("kickoffNote", duty.kickoff_note.json())
-                        put("taskType", intent.taskType)
+                        put("taskType", intent.taskType.wireValue)
                         put("project", duty.project_id?.let { pid -> buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) } } ?: JsonNull)
-                        put("catchUp", intent.catchUp)
+                        put("catchUp", intent.catchUp.wireValue)
                     })
                 }
                 else -> error("handled above")
@@ -182,7 +182,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             }
             is Intent.SetType -> buildJsonObject {
                 put("kind", "task.type.set"); put("id", id); put("expectedRevision", base)
-                put("taskType", intent.taskType)
+                put("taskType", intent.taskType.wireValue)
             }
             is Intent.SetProject -> buildJsonObject {
                 put("kind", "task.project.set"); put("id", id); put("expectedRevision", base)
@@ -225,8 +225,10 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             is Intent.Defer -> buildJsonObject {
                 put("kind", "task.defer.set"); put("id", id); put("expectedRevision", base)
                 put("defer", buildJsonObject {
-                    put("kind", intent.kind)
-                    if (intent.kind == "until") put("until", intent.until ?: throw EnvelopeRefused("A nap needs a time to end."))
+                    put("kind", intent.kind.wireValue)
+                    if (intent.kind == com.atonal440.alongside.data.DeferKind.UNTIL) {
+                        put("until", intent.until ?: throw EnvelopeRefused("A nap needs a time to end."))
+                    }
                 })
             }
             is Intent.Focus -> buildJsonObject {

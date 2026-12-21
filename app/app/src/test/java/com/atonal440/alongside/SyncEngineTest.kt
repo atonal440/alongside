@@ -135,12 +135,12 @@ class SyncEngineTest {
         // The server committed it, but the phone doesn't know, so it must not pull the result in yet.
         assertEquals(2L, server.revision("t_aaaaa"))
         assertEquals(deltasBefore, server.deltaRequests)
-        e.commit(listOf(Intent.Defer("t_aaaaa", "someday")))
+        e.commit(listOf(Intent.Defer("t_aaaaa", com.atonal440.alongside.data.DeferKind.SOMEDAY)))
         assertEquals(listOf(1L, 2L), store.state!!.queue.map { it.base })
         e.sync()
         assertTrue(e.retained.value.isEmpty())
         assertFalse(e.hasPendingWrites)
-        assertEquals("someday", e.task("t_aaaaa")!!.defer_kind)
+        assertEquals(com.atonal440.alongside.data.DeferKind.SOMEDAY, e.task("t_aaaaa")!!.defer_kind)
         assertEquals(3L, server.revision("t_aaaaa"))
     }
 
@@ -190,7 +190,7 @@ class SyncEngineTest {
                     taskId = "t_batch",
                     title = "File taxes",
                     notes = "Use savings",
-                    taskType = "plan",
+                    taskType = com.atonal440.alongside.data.TaskType.PLAN,
                     kickoffNote = "Open blue folder",
                     dueDate = "2026-11-10T12:00:00Z",
                     dueAllDay = true,
@@ -228,7 +228,7 @@ class SyncEngineTest {
     fun `a refused create retains the commands queued on its task`() = runBlocking {
         val e = loaded()
         e.sync()
-        e.commit(listOf(Intent.Create("t_newnew", "Fig", null, "action"), Intent.SetProject("t_newnew", "p_x"), Intent.Create("t_fine1", "Ok", null, "action")))
+        e.commit(listOf(Intent.Create("t_newnew", "Fig", null, com.atonal440.alongside.data.TaskType.ACTION), Intent.SetProject("t_newnew", "p_x"), Intent.Create("t_fine1", "Ok", null, com.atonal440.alongside.data.TaskType.ACTION)))
         // The create is refused for good; the project move behind it can never apply.
         server.failNext = ApiException(422, "Title is not allowed.", "validation_failed")
         e.sync()
@@ -248,7 +248,7 @@ class SyncEngineTest {
         e.commit(listOf(Intent.Complete("t_aaaaa", null)))
         server.bumpStructuralAfterRead = true
         e.sync()
-        assertEquals("done", e.task("t_aaaaa")!!.status)
+        assertEquals(com.atonal440.alongside.data.TaskStatus.DONE, e.task("t_aaaaa")!!.status)
         assertTrue(e.retained.value.isEmpty())
         assertEquals(server.structural, server.applied.single()["commands"]!!.jsonArray.single().jsonObject["expectedStructuralRevision"]!!.jsonPrimitive.content.toLong())
     }
@@ -262,7 +262,7 @@ class SyncEngineTest {
         assertEquals(listOf(1L, 2L), store.state!!.queue.map { it.base })
         e.sync()
         assertTrue(e.retained.value.isEmpty())
-        assertEquals("pending", e.task("t_aaaaa")!!.status)
+        assertEquals(com.atonal440.alongside.data.TaskStatus.PENDING, e.task("t_aaaaa")!!.status)
         assertEquals(3L, server.revision("t_aaaaa"))
     }
 
@@ -314,7 +314,7 @@ class SyncEngineTest {
         e.load("https://old.example")
         e.sync()
         old.offline = true
-        e.commit(listOf(Intent.Create("t_newnew", "Fig", null, "action")))
+        e.commit(listOf(Intent.Create("t_newnew", "Fig", null, com.atonal440.alongside.data.TaskType.ACTION)))
         e.reset("https://next.example") { current = next }
         e.sync()
         assertTrue(next.applied.isEmpty())
@@ -391,7 +391,7 @@ class SyncEngineTest {
     }
 
     private fun createDuty(id: String = "d_series1", title: String = "Water the plants") =
-        Intent.CreateDuty(id, title, null, "action", null, "next", "FREQ=WEEKLY;BYDAY=MO", "2026-11-02T12:00:00Z", null)
+        Intent.CreateDuty(id, title, null, com.atonal440.alongside.data.TaskType.ACTION, null, com.atonal440.alongside.data.DutyCatchUp.NEXT, "FREQ=WEEKLY;BYDAY=MO", "2026-11-02T12:00:00Z", null)
 
     @Test
     fun `a new series shows in the workspace at once and is created once online`() = runBlocking {
@@ -413,12 +413,12 @@ class SyncEngineTest {
     @Test
     fun `a series edited in the same session it was created is created first and then changed at revision 1`() = runBlocking {
         val e = loaded()
-        e.commit(listOf(createDuty(), Intent.SetDutyContent("d_series1", "Water the ferns", null, "action", "next"), Intent.SetDutyStatus("d_series1", "paused")))
+        e.commit(listOf(createDuty(), Intent.SetDutyContent("d_series1", "Water the ferns", null, com.atonal440.alongside.data.TaskType.ACTION, com.atonal440.alongside.data.DutyCatchUp.NEXT), Intent.SetDutyStatus("d_series1", com.atonal440.alongside.data.DutyStatus.PAUSED)))
         e.sync()
         val kinds = server.applied.map { it["commands"]!!.jsonArray.single().jsonObject["kind"]!!.jsonPrimitive.content }
         assertEquals(listOf("duty.create", "duty.content.set", "duty.status.set"), kinds)
         assertEquals(3L, server.dutyRevision("d_series1"))
-        assertEquals("paused", e.workspace.value.duty("d_series1")?.status)
+        assertEquals(com.atonal440.alongside.data.DutyStatus.PAUSED, e.workspace.value.duty("d_series1")?.status)
         assertTrue(e.retained.value.isEmpty())
     }
 
@@ -427,9 +427,9 @@ class SyncEngineTest {
         server.putDuty("d_series1", "Water the plants")
         val e = loaded()
         e.sync()
-        e.commit(listOf(Intent.SetDutyContent("d_series1", "Water the ferns", "Mist them too", "plan", "all"), Intent.SetDutyStatus("d_series1", "paused")))
+        e.commit(listOf(Intent.SetDutyContent("d_series1", "Water the ferns", "Mist them too", com.atonal440.alongside.data.TaskType.PLAN, com.atonal440.alongside.data.DutyCatchUp.ALL), Intent.SetDutyStatus("d_series1", com.atonal440.alongside.data.DutyStatus.PAUSED)))
         assertEquals("Water the ferns", e.workspace.value.duty("d_series1")?.title)
-        assertEquals("paused", e.workspace.value.duty("d_series1")?.status)
+        assertEquals(com.atonal440.alongside.data.DutyStatus.PAUSED, e.workspace.value.duty("d_series1")?.status)
         e.sync()
         val kinds = server.applied.map { it["commands"]!!.jsonArray.single().jsonObject["kind"]!!.jsonPrimitive.content }
         assertEquals(listOf("duty.content.set", "duty.status.set"), kinds)
@@ -446,12 +446,12 @@ class SyncEngineTest {
         server.putDuty("d_series1", status = "ended")
         val e = loaded()
         e.sync()
-        e.commit(listOf(Intent.SetDutyStatus("d_series1", "active")))
-        assertEquals("ended", e.workspace.value.duty("d_series1")?.status)
+        e.commit(listOf(Intent.SetDutyStatus("d_series1", com.atonal440.alongside.data.DutyStatus.ACTIVE)))
+        assertEquals(com.atonal440.alongside.data.DutyStatus.ENDED, e.workspace.value.duty("d_series1")?.status)
         e.sync()
         val kept = e.retained.value.single()
         assertTrue(kept.reason is RetainedReason.Rejected)
-        assertEquals("ended", e.workspace.value.duty("d_series1")?.status)
+        assertEquals(com.atonal440.alongside.data.DutyStatus.ENDED, e.workspace.value.duty("d_series1")?.status)
     }
 
     @Test
@@ -459,7 +459,7 @@ class SyncEngineTest {
         server.putDuty("d_series1")
         val e = loaded()
         e.sync()
-        e.commit(listOf(createDuty("d_series1"), Intent.SetDutyStatus("d_series1", "paused")))
+        e.commit(listOf(createDuty("d_series1"), Intent.SetDutyStatus("d_series1", com.atonal440.alongside.data.DutyStatus.PAUSED)))
         e.sync()
         assertEquals(2, e.retained.value.size)
         assertTrue(e.retained.value.last().reason is RetainedReason.Dependency)
@@ -480,7 +480,7 @@ class SyncEngineTest {
         assertEquals("3", move["project"]!!.jsonObject["expectedRevision"]!!.jsonPrimitive.content)
         try { env(Intent.Reopen("t_aaaaa"), null); fail("a command with no base is refused") } catch (_: com.atonal440.alongside.data.sync.EnvelopeRefused) {}
 
-        val series = Intent.CreateDuty("d_aaaaa", "Rent", "Pay it", "action", "p_1", "next", "FREQ=MONTHLY;BYMONTHDAY=1", "2026-11-01T17:00:00Z", "America/Los_Angeles")
+        val series = Intent.CreateDuty("d_aaaaa", "Rent", "Pay it", com.atonal440.alongside.data.TaskType.ACTION, "p_1", com.atonal440.alongside.data.DutyCatchUp.NEXT, "FREQ=MONTHLY;BYMONTHDAY=1", "2026-11-01T17:00:00Z", "America/Los_Angeles")
         val create = env(series, null)["commands"]!!.jsonArray.single().jsonObject
         assertEquals("duty.create", create["kind"]!!.jsonPrimitive.content)
         assertEquals(JsonNull, create["expectedRevision"])
@@ -492,13 +492,13 @@ class SyncEngineTest {
 
         val dutyRow = com.atonal440.alongside.data.AlongsideApi.json.decodeFromJsonElement(com.atonal440.alongside.data.Duty.serializer(), server.dutyRow("d_aaaaa"))
         val dutyCtx = com.atonal440.alongside.data.sync.BuildContext(null, structuralRevision = 7, projectRevision = null, duty = dutyRow)
-        val edit = com.atonal440.alongside.data.sync.buildEnvelope(QueuedOp(1, "c_abcde", Intent.SetDutyContent("d_aaaaa", "Rent", null, "action", "all"), 4, "t"), dutyCtx)["commands"]!!.jsonArray.single().jsonObject
+        val edit = com.atonal440.alongside.data.sync.buildEnvelope(QueuedOp(1, "c_abcde", Intent.SetDutyContent("d_aaaaa", "Rent", null, com.atonal440.alongside.data.TaskType.ACTION, com.atonal440.alongside.data.DutyCatchUp.ALL), 4, "t"), dutyCtx)["commands"]!!.jsonArray.single().jsonObject
         assertEquals("duty.content.set", edit["kind"]!!.jsonPrimitive.content)
         assertEquals("4", edit["expectedRevision"]!!.jsonPrimitive.content)
         assertEquals("all", edit["values"]!!.jsonObject["catchUp"]!!.jsonPrimitive.content)
         assertEquals(JsonNull, edit["values"]!!.jsonObject["project"])
         assertFalse("duty commands are standalone", "expectedStructuralRevision" in edit)
-        try { com.atonal440.alongside.data.sync.buildEnvelope(QueuedOp(1, "c_abcde", Intent.SetDutyStatus("d_aaaaa", "paused"), 4, "t"), ctx); fail("a missing duty row is refused") } catch (_: com.atonal440.alongside.data.sync.EnvelopeRefused) {}
+        try { com.atonal440.alongside.data.sync.buildEnvelope(QueuedOp(1, "c_abcde", Intent.SetDutyStatus("d_aaaaa", com.atonal440.alongside.data.DutyStatus.PAUSED), 4, "t"), ctx); fail("a missing duty row is refused") } catch (_: com.atonal440.alongside.data.sync.EnvelopeRefused) {}
     }
 
     @Test

@@ -140,7 +140,7 @@ class Repository private constructor(private val context: Context) {
         ensureLoaded()
         val ws = workspace.value
         ws.task(id) ?: return null
-        if (ws.tasks.any { it.parent_id == id && it.status == "pending" }) {
+        if (ws.tasks.any { it.parent_id == id && it.status == TaskStatus.PENDING }) {
             extraMessages.tryEmit(OPEN_SUBTASKS_BLOCK_COMPLETE)
             return null
         }
@@ -160,11 +160,11 @@ class Repository private constructor(private val context: Context) {
 
     /** Snoozes a task until [until], or to someday when null. */
     suspend fun nap(id: String, until: Instant?) {
-        write(if (until == null) Intent.Defer(id, "someday") else Intent.Defer(id, "until", until.toWire()))
+        write(if (until == null) Intent.Defer(id, DeferKind.SOMEDAY) else Intent.Defer(id, DeferKind.UNTIL, until.toWire()))
     }
 
     suspend fun wake(id: String) {
-        write(Intent.Defer(id, "none"))
+        write(Intent.Defer(id, DeferKind.NONE))
     }
 
     /**
@@ -200,7 +200,7 @@ class Repository private constructor(private val context: Context) {
             // A repeat is a series (`duty.create`), starting at the first occurrence; the worker makes each task when it is due.
             // With no date the series starts today (or at the next matching day, which the rule decides).
             val s = dutySchedule(repeat, due ?: Clock.today(), dueTime, Clock.zone)
-            write(Intent.CreateDuty(mintId("d"), title, notes, if (plan) "plan" else "action", projectId, "next", s.rrule, s.dtstart, s.timezone, kickoffNote))
+            write(Intent.CreateDuty(mintId("d"), title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, projectId, DutyCatchUp.NEXT, s.rrule, s.dtstart, s.timezone, kickoffNote))
             return null
         }
         val id = mintId("t")
@@ -213,7 +213,7 @@ class Repository private constructor(private val context: Context) {
                 taskId = id,
                 title = title,
                 notes = notes,
-                taskType = if (plan) "plan" else "action",
+                taskType = if (plan) TaskType.PLAN else TaskType.ACTION,
                 kickoffNote = kickoffNote,
                 projectId = projectId,
                 dueDate = schedule?.dueDate,
@@ -227,7 +227,7 @@ class Repository private constructor(private val context: Context) {
 
     /** Rewrites a series' title, notes, kind and catch-up for the occurrences still to come (`duty.content.set`). */
     suspend fun editSeries(id: String, title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) {
-        write(Intent.SetDutyContent(id, title, notes, if (plan) "plan" else "action", if (catchUpAll) "all" else "next"))
+        write(Intent.SetDutyContent(id, title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, if (catchUpAll) DutyCatchUp.ALL else DutyCatchUp.NEXT))
     }
 
     /** Queues minimal guarded commands for every changed task field and link. */
@@ -237,7 +237,7 @@ class Repository private constructor(private val context: Context) {
     }
 
     /** Pauses, resumes or ends a series. Ending is final. */
-    suspend fun setSeriesStatus(id: String, status: String) = write(Intent.SetDutyStatus(id, status))
+    suspend fun setSeriesStatus(id: String, status: DutyStatus) = write(Intent.SetDutyStatus(id, status))
 
     /** Put every refused change back at the end of the queue as a new command, and send it. */
     suspend fun retryNeedsAttention() {

@@ -115,7 +115,7 @@ jobs:
         id: changes
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- app/ shared/quickadd/ shared/readiness-parity-cases.json shared/palettes.json .github/workflows/checks.yml)"
+            CHANGED="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- app/ shared/quickadd/ shared/readiness-parity-cases.json shared/wire-row-parity-cases.json shared/palettes.json .github/workflows/checks.yml)"
           elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
             CHANGED="initial"
           else

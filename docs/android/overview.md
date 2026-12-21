@@ -82,6 +82,8 @@ wrapper over `data/sync/SyncEngine.kt`, which is a port of the PWA's sync engine
 - **Widgets** render from the same state and sync in the background when the last pull is more than
   15 minutes old or writes are waiting.
 
+- **Wire models** in `data/Models.kt` use `@Serializable` enums for status, kind, defer, catch-up, and link types, `StrictBooleanSerializer` for `due_all_day`, and `FiniteDoubleSerializer` for `position`, verified against `shared/wire-row-parity-cases.json` in both TypeScript and Kotlin (`WireRowParityTest`).
+
 Files are written through a temp file and rename.
 
 ## Quick add with the on-device model (experiment)

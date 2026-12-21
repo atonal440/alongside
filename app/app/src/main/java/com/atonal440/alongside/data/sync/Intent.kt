@@ -1,6 +1,12 @@
 package com.atonal440.alongside.data.sync
 
+import com.atonal440.alongside.data.DeferKind
+import com.atonal440.alongside.data.DutyCatchUp
+import com.atonal440.alongside.data.DutyStatus
+import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Task
+import com.atonal440.alongside.data.TaskStatus
+import com.atonal440.alongside.data.TaskType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.security.SecureRandom
@@ -43,7 +49,7 @@ sealed interface Intent {
         override val taskId: String,
         val title: String,
         val notes: String?,
-        val taskType: String,
+        val taskType: TaskType,
         val kickoffNote: String? = null,
         val projectId: String? = null,
         val dueDate: String? = null,
@@ -56,7 +62,7 @@ sealed interface Intent {
         override val writes: List<String>
             get() = buildList {
                 add(taskIdentity(taskId))
-                waitingOn.distinct().forEach { add(identity("link", linkKey(it, taskId, "blocks"))) }
+                waitingOn.distinct().forEach { add(identity("link", linkKey(it, taskId, LinkType.BLOCKS))) }
             }
         override fun describe() = "Create “$title”"
     }
@@ -70,9 +76,9 @@ sealed interface Intent {
         override val taskId: String,
         val title: String,
         val notes: String?,
-        val taskType: String,
+        val taskType: TaskType,
         val projectId: String?,
-        val catchUp: String,
+        val catchUp: DutyCatchUp,
         val rrule: String,
         val dtstart: String,
         val timezone: String?,
@@ -93,8 +99,8 @@ sealed interface Intent {
         override val taskId: String,
         val title: String,
         val notes: String?,
-        val taskType: String,
-        val catchUp: String,
+        val taskType: TaskType,
+        val catchUp: DutyCatchUp,
     ) : Intent {
         override val entity get() = "duty"
         override fun describe() = "Edit a repeat"
@@ -102,12 +108,12 @@ sealed interface Intent {
 
     /** Pauses, resumes or ends a series (`duty.status.set`). [status] is `active`, `paused` or `ended`; ended is final. */
     @Serializable @SerialName("duty.status")
-    data class SetDutyStatus(override val taskId: String, val status: String) : Intent {
+    data class SetDutyStatus(override val taskId: String, val status: DutyStatus) : Intent {
         override val entity get() = "duty"
         override fun describe() = when (status) {
-            "paused" -> "Pause a repeat"
-            "ended" -> "End a repeat"
-            else -> "Resume a repeat"
+            DutyStatus.PAUSED -> "Pause a repeat"
+            DutyStatus.ENDED -> "End a repeat"
+            DutyStatus.ACTIVE -> "Resume a repeat"
         }
     }
 
@@ -142,7 +148,7 @@ sealed interface Intent {
     }
 
     @Serializable @SerialName("task.type")
-    data class SetType(override val taskId: String, val taskType: String) : Intent {
+    data class SetType(override val taskId: String, val taskType: TaskType) : Intent {
         override fun apply(task: Task, at: String) = task.copy(task_type = taskType, updated_at = at)
         override fun describe() = "Change task type"
     }
@@ -190,13 +196,13 @@ sealed interface Intent {
         override val taskId: String,
         val fromId: String,
         val toId: String,
-        val linkType: String,
+        val linkType: LinkType,
     ) : Intent {
         override val isStructural get() = true
-        val canonicalFrom get() = if (linkType == "related" && fromId > toId) toId else fromId
-        val canonicalTo get() = if (linkType == "related" && fromId > toId) fromId else toId
+        val canonicalFrom get() = if (linkType == LinkType.RELATED && fromId > toId) toId else fromId
+        val canonicalTo get() = if (linkType == LinkType.RELATED && fromId > toId) fromId else toId
         override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
-        override fun describe() = if (linkType == "related") "Link related tasks" else "Link tasks"
+        override fun describe() = if (linkType == LinkType.RELATED) "Link related tasks" else "Link tasks"
     }
 
     @Serializable @SerialName("link.remove")
@@ -204,24 +210,24 @@ sealed interface Intent {
         override val taskId: String,
         val fromId: String,
         val toId: String,
-        val linkType: String,
+        val linkType: LinkType,
     ) : Intent {
         override val isStructural get() = true
-        val canonicalFrom get() = if (linkType == "related" && fromId > toId) toId else fromId
-        val canonicalTo get() = if (linkType == "related" && fromId > toId) fromId else toId
+        val canonicalFrom get() = if (linkType == LinkType.RELATED && fromId > toId) toId else fromId
+        val canonicalTo get() = if (linkType == LinkType.RELATED && fromId > toId) fromId else toId
         override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
-        override fun describe() = if (linkType == "related") "Unlink related tasks" else "Unlink tasks"
+        override fun describe() = if (linkType == LinkType.RELATED) "Unlink related tasks" else "Unlink tasks"
     }
 
-    /** [kind] is `none`, `someday` or `until`; deferring clears focus on the server, so it does here. */
+    /** Deferring clears focus on the server, so it does here. */
     @Serializable @SerialName("task.defer")
-    data class Defer(override val taskId: String, val kind: String, val until: String? = null) : Intent {
+    data class Defer(override val taskId: String, val kind: DeferKind, val until: String? = null) : Intent {
         override fun apply(task: Task, at: String) =
-            task.copy(defer_kind = kind, defer_until = until.takeIf { kind == "until" }, focused_until = null, updated_at = at)
+            task.copy(defer_kind = kind, defer_until = until.takeIf { kind == DeferKind.UNTIL }, focused_until = null, updated_at = at)
         override fun describe() = when (kind) {
-            "none" -> "Wake a task"
-            "someday" -> "Move a task to someday"
-            else -> "Nap a task"
+            DeferKind.NONE -> "Wake a task"
+            DeferKind.SOMEDAY -> "Move a task to someday"
+            DeferKind.UNTIL -> "Nap a task"
         }
     }
 
@@ -230,7 +236,7 @@ sealed interface Intent {
     data class Focus(override val taskId: String, val focusedUntil: String?) : Intent {
         override fun apply(task: Task, at: String) = task.copy(
             focused_until = focusedUntil,
-            defer_kind = if (focusedUntil != null) "none" else task.defer_kind,
+            defer_kind = if (focusedUntil != null) DeferKind.NONE else task.defer_kind,
             defer_until = if (focusedUntil != null) null else task.defer_until,
             updated_at = at,
         )
@@ -239,7 +245,7 @@ sealed interface Intent {
 
     @Serializable @SerialName("task.reopen")
     data class Reopen(override val taskId: String, val spawnedId: String? = null) : Intent {
-        override fun apply(task: Task, at: String) = task.copy(status = "pending", updated_at = at)
+        override fun apply(task: Task, at: String) = task.copy(status = TaskStatus.PENDING, updated_at = at)
         override fun describe() = "Reopen a task"
     }
 
@@ -248,7 +254,7 @@ sealed interface Intent {
         override val isStructural get() = true
         override val writes get() = listOfNotNull(taskIdentity(taskId), successorId?.let(::taskIdentity))
         override fun apply(task: Task, at: String) =
-            task.copy(status = "done", defer_kind = "none", defer_until = null, focused_until = null, updated_at = at)
+            task.copy(status = TaskStatus.DONE, defer_kind = DeferKind.NONE, defer_until = null, focused_until = null, updated_at = at)
         override fun describe() = "Complete a task"
     }
 

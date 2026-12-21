@@ -20,12 +20,12 @@ object SampleData {
         fun task(
             id: String, title: String, project: String? = null, due: String? = null, allDay: Boolean? = null,
             deadline: String? = null, focused: Boolean = false, recurrence: String? = null, plan: Boolean = false,
-            parent: String? = null, position: Double? = null, done: Boolean = false, deferKind: String = "none",
+            parent: String? = null, position: Double? = null, done: Boolean = false, deferKind: DeferKind = DeferKind.NONE,
             deferUntil: String? = null, kickoff: String? = null, notes: String? = null,
         ) = Task(
-            id = id, title = title, notes = notes, status = if (done) "done" else "pending",
+            id = id, title = title, notes = notes, status = if (done) TaskStatus.DONE else TaskStatus.PENDING,
             due_date = due, due_all_day = allDay ?: due?.let { true }, recurrence = recurrence, deadline = deadline,
-            task_type = if (plan) "plan" else "action", project_id = project, kickoff_note = kickoff,
+            task_type = if (plan) TaskType.PLAN else TaskType.ACTION, project_id = project, kickoff_note = kickoff,
             defer_kind = deferKind, defer_until = deferUntil,
             focused_until = if (focused) Clock.endOfToday().toWire() else null,
             parent_id = parent, position = position, created_at = created, updated_at = stamp,
@@ -66,18 +66,18 @@ object SampleData {
             task("t_duties_3", "Decide on catch-up wording", "p_alongside", parent = "t_duties", position = 3.0),
             task("t_duties_4", "Prototype the editor", "p_alongside", parent = "t_duties", position = 4.0),
             task("t_key", "Get a spare practice-room key cut"),
-            task("t_tuner", "Book the piano tuner", "p_home", deferKind = "until", deferUntil = at(2, 9)),
-            task("t_library", "Return the library scores", deferKind = "until", deferUntil = at(2, 9)),
+            task("t_tuner", "Book the piano tuner", "p_home", deferKind = DeferKind.UNTIL, deferUntil = at(2, 9)),
+            task("t_library", "Return the library scores", deferKind = DeferKind.UNTIL, deferUntil = at(2, 9)),
             task("t_schedule", "Send the quartet rehearsal schedule"),
-            task("t_poulenc", "Learn the Poulenc trio", "p_reeds", deferKind = "someday"),
-            task("t_repot", "Repot the snake plant", "p_home", deferKind = "someday"),
-            task("t_shelves", "Put up the music shelves", "p_home", deferKind = "someday"),
+            task("t_poulenc", "Learn the Poulenc trio", "p_reeds", deferKind = DeferKind.SOMEDAY),
+            task("t_repot", "Repot the snake plant", "p_home", deferKind = DeferKind.SOMEDAY),
+            task("t_shelves", "Put up the music shelves", "p_home", deferKind = DeferKind.SOMEDAY),
             task("t_cane", "Pick up reed cane", "p_reeds", done = true),
             task("t_bill", "Pay the electric bill", "p_home", done = true),
         )
         val links = listOf(
-            TaskLink("t_marta", "t_schedule", "blocks"),
-            TaskLink("t_duties", "t_tax", "related"),
+            TaskLink("t_marta", "t_schedule", LinkType.BLOCKS),
+            TaskLink("t_duties", "t_tax", LinkType.RELATED),
         )
         return Workspace(tasks, projects, links, syncedAtMillis = null)
     }

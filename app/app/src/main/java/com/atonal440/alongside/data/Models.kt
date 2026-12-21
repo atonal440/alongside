@@ -3,7 +3,9 @@ package com.atonal440.alongside.data
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -13,11 +15,54 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
+
+@Serializable
+enum class TaskStatus(val wireValue: String) {
+    @SerialName("pending") PENDING("pending"),
+    @SerialName("done") DONE("done"),
+}
+
+@Serializable
+enum class TaskType(val wireValue: String) {
+    @SerialName("action") ACTION("action"),
+    @SerialName("plan") PLAN("plan"),
+}
+
+@Serializable
+enum class DeferKind(val wireValue: String) {
+    @SerialName("none") NONE("none"),
+    @SerialName("until") UNTIL("until"),
+    @SerialName("someday") SOMEDAY("someday"),
+}
+
+@Serializable
+enum class ProjectStatus(val wireValue: String) {
+    @SerialName("active") ACTIVE("active"),
+    @SerialName("archived") ARCHIVED("archived"),
+}
+
+@Serializable
+enum class DutyStatus(val wireValue: String) {
+    @SerialName("active") ACTIVE("active"),
+    @SerialName("paused") PAUSED("paused"),
+    @SerialName("ended") ENDED("ended"),
+}
+
+@Serializable
+enum class DutyCatchUp(val wireValue: String) {
+    @SerialName("next") NEXT("next"),
+    @SerialName("all") ALL("all"),
+}
+
+@Serializable
+enum class LinkType(val wireValue: String) {
+    @SerialName("blocks") BLOCKS("blocks"),
+    @SerialName("related") RELATED("related"),
+}
 
 /**
  * Wire shapes for the worker's REST API (docs/api.md). Field names match the
- * D1 columns in shared/schema.ts so rows round-trip without mapping.
+ * SQLite columns in shared/schema.ts so rows round-trip without mapping.
  */
 @Immutable
 @Serializable
@@ -25,29 +70,30 @@ data class Task(
     val id: String,
     val title: String,
     val notes: String? = null,
-    val status: String = "pending",
+    val status: TaskStatus = TaskStatus.PENDING,
     val due_date: String? = null,
-    @Serializable(with = LenientBooleanSerializer::class)
+    @Serializable(with = StrictBooleanSerializer::class)
     val due_all_day: Boolean? = null,
     val recurrence: String? = null,
     val available_from: String? = null,
     val deadline: String? = null,
-    val task_type: String = "action",
+    val task_type: TaskType = TaskType.ACTION,
     val project_id: String? = null,
     val kickoff_note: String? = null,
     val session_log: String? = null,
     val defer_until: String? = null,
-    val defer_kind: String = "none",
+    val defer_kind: DeferKind = DeferKind.NONE,
     val focused_until: String? = null,
     val duty_id: String? = null,
     val parent_id: String? = null,
-    @Serializable(with = LenientDoubleSerializer::class)
+    @Serializable(with = FiniteDoubleSerializer::class)
     val position: Double? = null,
     val created_at: String = "",
     val updated_at: String = "",
+    val occurrence_at: String? = null,
 ) {
-    val isDone get() = status == "done"
-    val isPlan get() = task_type == "plan"
+    val isDone get() = status == TaskStatus.DONE
+    val isPlan get() = task_type == TaskType.PLAN
 }
 
 @Immutable
@@ -57,11 +103,11 @@ data class Project(
     val title: String,
     val notes: String? = null,
     val kickoff_note: String? = null,
-    val status: String = "active",
+    val status: ProjectStatus = ProjectStatus.ACTIVE,
     val created_at: String = "",
     val updated_at: String = "",
 ) {
-    val isActive get() = status == "active"
+    val isActive get() = status == ProjectStatus.ACTIVE
 }
 
 /**
@@ -75,13 +121,13 @@ data class Duty(
     val title: String,
     val notes: String? = null,
     val kickoff_note: String? = null,
-    val task_type: String = "action",
+    val task_type: TaskType = TaskType.ACTION,
     val project_id: String? = null,
     val rrule: String,
     val dtstart: String,
     val timezone: String? = null,
-    val status: String = "active",
-    val catch_up: String = "next",
+    val status: DutyStatus = DutyStatus.ACTIVE,
+    val catch_up: DutyCatchUp = DutyCatchUp.NEXT,
     val last_spawned_at: String? = null,
     val next_occurrence_at: String? = null,
     val created_at: String = "",
@@ -89,8 +135,8 @@ data class Duty(
 ) {
     /** The worker's test for an all-day occurrence (`allDay` in ops/duty.ts): no zone and noon UTC. Other occurrences of a zoneless series are timed. */
     val isAllDay get() = timezone == null && (next_occurrence_at ?: dtstart).endsWith("T12:00:00Z")
-    val isEnded get() = status == "ended"
-    val isPaused get() = status == "paused"
+    val isEnded get() = status == DutyStatus.ENDED
+    val isPaused get() = status == DutyStatus.PAUSED
 }
 
 @Immutable
@@ -98,7 +144,7 @@ data class Duty(
 data class TaskLink(
     val from_task_id: String,
     val to_task_id: String,
-    val link_type: String,
+    val link_type: LinkType,
 )
 
 /**
@@ -136,20 +182,20 @@ data class Workspace(
     }
     private val blockersByTarget: Map<String, List<String>> by lazy {
         links.asSequence()
-            .filter { it.link_type == "blocks" }
+            .filter { it.link_type == LinkType.BLOCKS }
             .groupBy({ it.to_task_id }, { it.from_task_id })
             .mapValues { (_, ids) -> ids.distinct() }
     }
     private val blockingBySource: Map<String, List<String>> by lazy {
         links.asSequence()
-            .filter { it.link_type == "blocks" }
+            .filter { it.link_type == LinkType.BLOCKS }
             .groupBy({ it.from_task_id }, { it.to_task_id })
             .mapValues { (_, ids) -> ids.distinct() }
     }
     private val relatedByTask: Map<String, List<String>> by lazy {
         val grouped = LinkedHashMap<String, MutableList<String>>()
         for (link in links) {
-            if (link.link_type != "related") continue
+            if (link.link_type != LinkType.RELATED) continue
             grouped.getOrPut(link.from_task_id) { mutableListOf() }.add(link.to_task_id)
             grouped.getOrPut(link.to_task_id) { mutableListOf() }.add(link.from_task_id)
         }
@@ -169,15 +215,24 @@ data class Workspace(
         tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties
 }
 
-/** due_all_day is a boolean column, but older D1 reads can surface it as 0/1. */
-object LenientBooleanSerializer : KSerializer<Boolean?> {
-    override val descriptor = PrimitiveSerialDescriptor("LenientBoolean", PrimitiveKind.BOOLEAN)
+/**
+ * Strict nullable boolean serializer for `due_all_day`: accepts only JSON `true`, `false`, or
+ * `null` (rejects string `"true"`/`"false"`, which kotlinx.serialization's default Boolean
+ * serializer otherwise accepts, and rejects integers like `0`/`1`).
+ */
+object StrictBooleanSerializer : KSerializer<Boolean?> {
+    override val descriptor = PrimitiveSerialDescriptor("StrictBoolean", PrimitiveKind.BOOLEAN)
 
     override fun deserialize(decoder: Decoder): Boolean? {
         val element = (decoder as? JsonDecoder)?.decodeJsonElement() ?: return decoder.decodeBoolean()
         if (element is JsonNull) return null
-        val primitive = element as? JsonPrimitive ?: return null
-        return primitive.booleanOrNull ?: primitive.intOrNull?.let { it != 0 }
+        val primitive = element as? JsonPrimitive
+            ?: throw SerializationException("Expected a boolean or null for due_all_day.")
+        if (primitive.isString) {
+            throw SerializationException("Expected a boolean for due_all_day, got string.")
+        }
+        return primitive.booleanOrNull
+            ?: throw SerializationException("Expected a boolean or null for due_all_day.")
     }
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -187,22 +242,42 @@ object LenientBooleanSerializer : KSerializer<Boolean?> {
 }
 
 /**
- * `position` is a sort hint, not worth failing a whole sync over: anything that isn't a number
- * reads as unpositioned. (A local database missing the column returns the literal string
- * "position", because SQLite treats an unknown double-quoted identifier as a string.)
+ * Strict nullable finite double serializer for `position`: accepts only JSON `null` or a
+ * non-string JSON number that parses as a finite Double. Strings, booleans, objects/arrays,
+ * and non-finite numbers fail deserialization.
  */
-object LenientDoubleSerializer : KSerializer<Double?> {
-    override val descriptor = PrimitiveSerialDescriptor("LenientDouble", PrimitiveKind.DOUBLE)
+object FiniteDoubleSerializer : KSerializer<Double?> {
+    override val descriptor = PrimitiveSerialDescriptor("FiniteDouble", PrimitiveKind.DOUBLE)
 
     override fun deserialize(decoder: Decoder): Double? {
-        val element = (decoder as? JsonDecoder)?.decodeJsonElement() ?: return decoder.decodeDouble()
-        val primitive = element as? JsonPrimitive ?: return null
-        if (primitive is JsonNull || primitive.isString) return null
-        return primitive.doubleOrNull?.takeIf { it.isFinite() }
+        val element = (decoder as? JsonDecoder)?.decodeJsonElement()
+            ?: return decoder.decodeDouble().takeIf { it.isFinite() }
+                ?: throw SerializationException("Expected a finite number for position.")
+        if (element is JsonNull) return null
+        val primitive = element as? JsonPrimitive
+            ?: throw SerializationException("Expected a finite number or null for position.")
+        if (primitive.isString) {
+            throw SerializationException("Expected a numeric value for position, got string.")
+        }
+        val content = primitive.content
+        if (content == "true" || content == "false") {
+            throw SerializationException("Expected a numeric value for position, got boolean.")
+        }
+        val value = primitive.doubleOrNull
+            ?: throw SerializationException("Expected a finite number for position.")
+        if (!value.isFinite()) {
+            throw SerializationException("Expected a finite number for position.")
+        }
+        return value
     }
 
     @OptIn(ExperimentalSerializationApi::class)
     override fun serialize(encoder: Encoder, value: Double?) {
-        if (value == null) encoder.encodeNull() else encoder.encodeDouble(value)
+        if (value == null) {
+            encoder.encodeNull()
+        } else {
+            if (!value.isFinite()) throw SerializationException("Cannot serialize non-finite position.")
+            encoder.encodeDouble(value)
+        }
     }
 }

@@ -83,7 +83,7 @@ class TaskFacts(
                 task.id in directlyBlockedIds
             } else {
                 ws.links.any { link ->
-                    link.link_type == "blocks" && link.to_task_id == task.id && ws.task(link.from_task_id)?.isDone == false
+                    link.link_type == com.atonal440.alongside.data.LinkType.BLOCKS && link.to_task_id == task.id && ws.task(link.from_task_id)?.isDone == false
                 }
             }
         } else {
@@ -115,7 +115,7 @@ class TaskFacts(
                     member.id in directlyBlockedIds
                 } else {
                     ws.links.any { link ->
-                        link.link_type == "blocks" && link.to_task_id == member.id && ws.task(link.from_task_id)?.isDone == false
+                        link.link_type == com.atonal440.alongside.data.LinkType.BLOCKS && link.to_task_id == member.id && ws.task(link.from_task_id)?.isDone == false
                     }
                 }
             }
@@ -125,8 +125,8 @@ class TaskFacts(
     val deferUntil: Instant? = parseInstant(task.defer_until)
 
     val isDone = task.isDone
-    val isSomeday = !isDone && task.defer_kind == "someday"
-    val isNapping = !isDone && task.defer_kind == "until" && deferUntil != null && deferUntil > now
+    val isSomeday = !isDone && task.defer_kind == com.atonal440.alongside.data.DeferKind.SOMEDAY
+    val isNapping = !isDone && task.defer_kind == com.atonal440.alongside.data.DeferKind.UNTIL && deferUntil != null && deferUntil > now
     val isDeferred = isSomeday || isNapping
     val isFocused = !isDone && !isDeferred && !hasDoneAncestor && parseInstant(task.focused_until)?.let { it > now } == true
     val notYetOpen = opensAt != null && opensAt > now
@@ -257,7 +257,7 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
     private val today: LocalDate = now.atZone(zone).toLocalDate()
     private val directlyBlockedIds: Set<String> = buildSet {
         for (link in ws.links) {
-            if (link.link_type == "blocks" && ws.task(link.from_task_id)?.isDone == false) {
+            if (link.link_type == com.atonal440.alongside.data.LinkType.BLOCKS && ws.task(link.from_task_id)?.isDone == false) {
                 add(link.to_task_id)
             }
         }

@@ -42,7 +42,7 @@ class SyncStoreTest {
             """.trimIndent(),
         )
         val state = FileSyncStore(temp.root).loadState()!!
-        assertEquals(Intent.AddLink("t_1", fromId = "t_2", toId = "t_1", linkType = "blocks"), state.queue[0].intent)
+        assertEquals(Intent.AddLink("t_1", fromId = "t_2", toId = "t_1", linkType = com.atonal440.alongside.data.LinkType.BLOCKS), state.queue[0].intent)
         assertEquals(
             Intent.SetDates("t_1", setAvailableFrom = true, availableFrom = """{"kind":"date","date":"2026-10-25","timezone":"Europe/Paris"}"""),
             state.queue[1].intent,
@@ -75,7 +75,7 @@ class SyncStoreTest {
         val state = SyncState(
             source = "https://example.com",
             nextId = 2,
-            queue = listOf(QueuedOp(1, "c_12345", Intent.Create("t_1", "Test", null, "action"), null, "2026-06-09T12:00:00Z")),
+            queue = listOf(QueuedOp(1, "c_12345", Intent.Create("t_1", "Test", null, com.atonal440.alongside.data.TaskType.ACTION), null, "2026-06-09T12:00:00Z")),
             syncedAtMillis = 12345L,
         )
         store.saveState(state)
