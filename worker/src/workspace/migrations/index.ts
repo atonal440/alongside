@@ -26,6 +26,7 @@ export const WORKSPACE_TABLES = [
   'oauth_codes',
   'oauth_tokens',
   'quick_add_quota',
+  'legacy_invalid_rows',
 ] as const;
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
@@ -574,6 +575,138 @@ const RECREATE_TRIGGERS: readonly string[] = [
   ...WORKSPACE_TRIGGER_STATEMENTS,
 ];
 
+const LEGACY_INVALID_ROWS_TABLE = `CREATE TABLE IF NOT EXISTS legacy_invalid_rows (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    migration   TEXT NOT NULL,
+    entity      TEXT NOT NULL,
+    entity_key  TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    row_json    TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+  )`;
+
+interface LegacyRule {
+  readonly reason: string;
+  /** Matches rows (in the pre-008 table) that would violate a 008 constraint. */
+  readonly where: string;
+  /** Repairs matching rows in place; omit to delete them instead. */
+  readonly set?: string;
+}
+
+/**
+ * Pre-008 tables had no enum, ID-prefix, non-blank or cross-column CHECKs, so legacy rows may break
+ * them. Copying such rows would abort the migration and leave the workspace unable to start. For
+ * each rule the original row is first saved to legacy_invalid_rows, then repaired in place (or
+ * deleted when there is no safe repair). Captures all run before any repair so each row is saved
+ * exactly as it was.
+ */
+function legacyRepairStatements(
+  entity: string,
+  table: string,
+  keyExpr: string,
+  columns: readonly string[],
+  rules: readonly LegacyRule[],
+): { capture: string[]; repair: string[] } {
+  const json = `json_object(${columns.map(c => `'${c}', ${c}`).join(', ')})`;
+  const capture = rules.map(
+    r =>
+      `INSERT INTO legacy_invalid_rows(migration,entity,entity_key,reason,row_json,recorded_at) SELECT '008_strict_domain_tables','${entity}',${keyExpr},'${r.reason}',${json},strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ${table} WHERE ${r.where}`,
+  );
+  const repair = rules.map(r => (r.set ? `UPDATE ${table} SET ${r.set} WHERE ${r.where}` : `DELETE FROM ${table} WHERE ${r.where}`));
+  return { capture, repair };
+}
+
+const BLANK = (col: string): string => `COALESCE(length(trim(${col}, ' ' || char(9,10,11,12,13,160))),0) = 0`;
+const EPOCH = "'1970-01-01T00:00:00.000Z'";
+const NOT_IN = (col: string, values: string): string => `${col} IS NULL OR ${col} NOT IN (${values})`;
+
+const PROJECT_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'status', 'created_at', 'updated_at'];
+const DUTY_COLUMNS = ['id', 'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'rrule', 'dtstart', 'timezone', 'status', 'catch_up', 'last_spawned_at', 'next_occurrence_at', 'created_at', 'updated_at'];
+const TASK_COLUMNS = ['id', 'title', 'notes', 'status', 'due_date', 'due_all_day', 'recurrence', 'created_at', 'updated_at', 'defer_until', 'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until', 'duty_id', 'occurrence_at', 'available_from', 'deadline', 'parent_id', 'position'];
+const REMINDER_COLUMNS = ['id', 'title', 'notes', 'task_id', 'trigger_json', 'status', 'past_due', 'expires_after_minutes', 'snoozed_until', 'snoozed_fire_at', 'created_at', 'updated_at'];
+
+const timestampRules = (stamp: string): LegacyRule[] => [
+  { reason: 'created_at blank', where: `COALESCE(length(created_at),0) = 0`, set: `created_at = COALESCE(NULLIF(updated_at,''), ${EPOCH})` },
+  { reason: 'updated_at blank', where: `COALESCE(length(updated_at),0) = 0`, set: `updated_at = created_at` },
+].map(r => ({ ...r, reason: `${stamp}: ${r.reason}` }));
+
+const PROJECT_RULES: LegacyRule[] = [
+  { reason: 'id missing p_ prefix', where: "id NOT GLOB 'p_*'" },
+  { reason: 'title blank', where: BLANK('title'), set: "title = 'Untitled'" },
+  { reason: 'status invalid', where: NOT_IN('status', "'active','archived'"), set: "status = 'archived'" },
+  ...timestampRules('project'),
+];
+const DUTY_RULES: LegacyRule[] = [
+  ...timestampRules('duty'),
+  { reason: 'id missing d_ prefix', where: "id NOT GLOB 'd_*'" },
+  { reason: 'rrule blank', where: BLANK('rrule') },
+  { reason: 'title blank', where: BLANK('title'), set: "title = 'Untitled'" },
+  { reason: 'task_type invalid', where: NOT_IN('task_type', "'action','plan'"), set: "task_type = 'action'" },
+  { reason: 'status invalid', where: NOT_IN('status', "'active','paused','ended'"), set: "status = 'paused'" },
+  { reason: 'catch_up invalid', where: NOT_IN('catch_up', "'next','all'"), set: "catch_up = 'next'" },
+  { reason: 'dtstart blank', where: 'COALESCE(length(dtstart),0) = 0', set: 'dtstart = created_at' },
+  { reason: 'ended with next_occurrence_at', where: "status = 'ended' AND next_occurrence_at IS NOT NULL", set: 'next_occurrence_at = NULL' },
+];
+const TASK_RULES: LegacyRule[] = [
+  { reason: 'id missing t_ prefix', where: "id NOT GLOB 't_*'" },
+  { reason: 'title blank', where: BLANK('title'), set: "title = 'Untitled'" },
+  { reason: 'status invalid', where: NOT_IN('status', "'pending','done'"), set: "status = 'pending'" },
+  { reason: 'task_type invalid', where: NOT_IN('task_type', "'action','plan'"), set: "task_type = 'action'" },
+  { reason: 'defer_kind invalid', where: NOT_IN('defer_kind', "'none','until','someday'"), set: "defer_kind = 'none'" },
+  { reason: 'due_all_day not 0/1', where: 'due_all_day IS NOT NULL AND (typeof(due_all_day) != \'integer\' OR due_all_day NOT IN (0, 1))', set: 'due_all_day = CASE WHEN due_all_day = 0 THEN 0 ELSE 1 END' },
+  { reason: 'defer_until without until kind', where: "defer_kind != 'until' AND defer_until IS NOT NULL", set: 'defer_until = NULL' },
+  { reason: 'until kind without defer_until', where: "defer_kind = 'until' AND defer_until IS NULL", set: "defer_kind = 'none'" },
+  { reason: 'done task still deferred or focused', where: "status = 'done' AND (defer_kind != 'none' OR defer_until IS NOT NULL OR focused_until IS NOT NULL)", set: "defer_kind = 'none', defer_until = NULL, focused_until = NULL" },
+  { reason: 'deferred task focused', where: "defer_kind != 'none' AND focused_until IS NOT NULL", set: 'focused_until = NULL' },
+  { reason: 'duty_id and occurrence_at disagree', where: '(duty_id IS NULL) != (occurrence_at IS NULL)', set: 'duty_id = NULL, occurrence_at = NULL' },
+  { reason: 'parent_id invalid', where: "parent_id IS NOT NULL AND (parent_id NOT GLOB 't_*' OR parent_id = id)", set: 'parent_id = NULL' },
+  { reason: 'position not finite', where: 'position IS NOT NULL AND (position <= -9e999 OR position >= 9e999)', set: 'position = NULL' },
+  ...timestampRules('task'),
+];
+const REMINDER_RULES: LegacyRule[] = [
+  { reason: 'id missing r_ prefix', where: "id NOT GLOB 'r_*'" },
+  { reason: 'task_id missing t_ prefix', where: "task_id IS NOT NULL AND task_id NOT GLOB 't_*'" },
+  { reason: 'trigger_json not an object', where: "NOT json_valid(trigger_json) OR json_type(trigger_json) != 'object'" },
+  { reason: 'standalone reminder without title or at trigger', where: "task_id IS NULL AND (COALESCE(length(trim(title, ' ' || char(9,10,11,12,13,160))),0) = 0 OR json_extract(trigger_json,'$.kind') IS NOT 'at')" },
+  { reason: 'title blank', where: "title IS NOT NULL AND COALESCE(length(trim(title, ' ' || char(9,10,11,12,13,160))),0) = 0", set: 'title = NULL' },
+  { reason: 'status invalid', where: NOT_IN('status', "'active','paused','acknowledged','cancelled'"), set: "status = 'cancelled'" },
+  { reason: 'past_due invalid', where: NOT_IN('past_due', "'send_now','inbox_only','skip'"), set: "past_due = 'skip'" },
+  { reason: 'expires_after_minutes out of range', where: "typeof(expires_after_minutes) != 'integer' OR expires_after_minutes NOT BETWEEN 1 AND 10080", set: "expires_after_minutes = 1440" },
+  { reason: 'snooze columns disagree', where: '(snoozed_until IS NULL) != (snoozed_fire_at IS NULL)', set: 'snoozed_until = NULL, snoozed_fire_at = NULL' },
+  ...timestampRules('reminder'),
+];
+const LINK_RULES: LegacyRule[] = [
+  { reason: 'link_type invalid', where: NOT_IN('link_type', "'blocks','related'") },
+  { reason: 'blocks self-link', where: "link_type = 'blocks' AND from_task_id = to_task_id" },
+  { reason: 'endpoint missing', where: "from_task_id NOT IN (SELECT id FROM tasks WHERE id GLOB 't_*') OR to_task_id NOT IN (SELECT id FROM tasks WHERE id GLOB 't_*')" },
+];
+
+const projectFixes = legacyRepairStatements('project', 'projects', 'id', PROJECT_COLUMNS, PROJECT_RULES);
+const dutyFixes = legacyRepairStatements('duty', 'duties', 'id', DUTY_COLUMNS, DUTY_RULES);
+const taskFixes = legacyRepairStatements('task', 'tasks', 'id', TASK_COLUMNS, TASK_RULES);
+const reminderFixes = legacyRepairStatements('reminder', 'reminders', 'id', REMINDER_COLUMNS, REMINDER_RULES);
+const linkFixes = legacyRepairStatements('task_link', 'task_links', "from_task_id || '>' || to_task_id || ':' || COALESCE(link_type,'')", ['from_task_id', 'to_task_id', 'link_type'], LINK_RULES);
+
+const LEGACY_INVALID_ROW_STATEMENTS: readonly string[] = [
+  LEGACY_INVALID_ROWS_TABLE,
+  ...projectFixes.capture,
+  ...dutyFixes.capture,
+  ...taskFixes.capture,
+  ...reminderFixes.capture,
+  ...linkFixes.capture,
+  // Detach references to rows about to be deleted (or already dangling) before deleting them.
+  "UPDATE duties SET project_id = NULL WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM projects WHERE id GLOB 'p_*')",
+  "UPDATE tasks SET project_id = NULL WHERE project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM projects WHERE id GLOB 'p_*')",
+  "UPDATE tasks SET duty_id = NULL, occurrence_at = NULL WHERE duty_id IS NOT NULL AND duty_id NOT IN (SELECT id FROM duties WHERE id GLOB 'd_*' AND COALESCE(length(trim(rrule, ' ' || char(9,10,11,12,13,160))),0) > 0)",
+  ...linkFixes.repair,
+  ...projectFixes.repair,
+  ...dutyFixes.repair,
+  ...taskFixes.repair,
+  ...reminderFixes.repair,
+  // Deleting a task for a bad id can strand links that were valid when captured.
+  "DELETE FROM task_links WHERE from_task_id NOT IN (SELECT id FROM tasks) OR to_task_id NOT IN (SELECT id FROM tasks)",
+];
+
 /**
  * 008 rebuilds the 5 core domain tables with STRICT typing and CHECK constraints for enums,
  * ID prefixes, non-blank required text, finite position, and cross-column invariants.
@@ -581,12 +714,15 @@ const RECREATE_TRIGGERS: readonly string[] = [
  * advance entity revisions. Copy runs parent-to-child, drop runs child-to-parent, and rename
  * runs parent-to-child so FOREIGN KEY constraints remain valid with PRAGMA foreign_keys = ON.
  * Related self-links remain permitted for legacy restore round-trips.
+ * Legacy rows that would violate the new constraints are saved to legacy_invalid_rows and then
+ * repaired or removed first, so the copy can never abort the migration.
  */
 const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
   ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  ...LEGACY_INVALID_ROW_STATEMENTS,
   `CREATE TABLE projects_008 (
     id           TEXT PRIMARY KEY CHECK (id GLOB 'p_*'),
-    title        TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    title        TEXT NOT NULL CHECK (length(trim(title, ' ' || char(9,10,11,12,13,160))) > 0),
     notes        TEXT,
     kickoff_note TEXT,
     status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
@@ -595,12 +731,12 @@ const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
   ) STRICT`,
   `CREATE TABLE duties_008 (
     id                 TEXT PRIMARY KEY CHECK (id GLOB 'd_*'),
-    title              TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    title              TEXT NOT NULL CHECK (length(trim(title, ' ' || char(9,10,11,12,13,160))) > 0),
     notes              TEXT,
     kickoff_note       TEXT,
     task_type          TEXT NOT NULL DEFAULT 'action' CHECK (task_type IN ('action','plan')),
     project_id         TEXT REFERENCES projects_008(id),
-    rrule              TEXT NOT NULL CHECK (length(trim(rrule)) > 0),
+    rrule              TEXT NOT NULL CHECK (length(trim(rrule, ' ' || char(9,10,11,12,13,160))) > 0),
     dtstart            TEXT NOT NULL CHECK (length(dtstart) > 0),
     timezone           TEXT,
     status             TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','ended')),
@@ -613,7 +749,7 @@ const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
   ) STRICT`,
   `CREATE TABLE tasks_008 (
     id             TEXT PRIMARY KEY CHECK (id GLOB 't_*'),
-    title          TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    title          TEXT NOT NULL CHECK (length(trim(title, ' ' || char(9,10,11,12,13,160))) > 0),
     notes          TEXT,
     status         TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done')),
     due_date       TEXT,
@@ -648,7 +784,7 @@ const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
   ) STRICT`,
   `CREATE TABLE reminders_008 (
     id                    TEXT PRIMARY KEY CHECK (id GLOB 'r_*'),
-    title                 TEXT CHECK (title IS NULL OR length(trim(title)) > 0),
+    title                 TEXT CHECK (title IS NULL OR length(trim(title, ' ' || char(9,10,11,12,13,160))) > 0),
     notes                 TEXT,
     task_id               TEXT CHECK (task_id IS NULL OR task_id GLOB 't_*'),
     trigger_json          TEXT NOT NULL CHECK (json_valid(trigger_json) AND json_type(trigger_json) = 'object'),
