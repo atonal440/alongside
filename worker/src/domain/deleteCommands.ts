@@ -42,7 +42,7 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
     const after = {...member.row,project_id:null,updated_at:now};
     if (!taskFromRow(after).ok) throw new Error('Invalid detached task.');
     changes.push({entity:'task',id:member.id,before:{row:member.row,revision:member.version.revision},after:{row:after,revision:next(member.version.revision)}});
-    mutations.push({kind:'task.update',id:member.id,patch:{project_id:null,updated_at:now}});
+    mutations.push({kind:'task.replace',row:after});
   }
   mutations.push(command.kind === 'task.delete' ? {kind:'task.delete',id:command.id} : {kind:'project.delete_empty',id:command.id});
   if (changes.length > MAX_RESULT_CHANGES) {

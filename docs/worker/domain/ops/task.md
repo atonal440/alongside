@@ -18,7 +18,7 @@ Task planner helpers for task lifecycle mutations.
 
 ## Functions
 
-**`completeTaskPlan(task, input)`** — Returns a mutation `Plan` for completing a pending task. One-shot tasks produce a single `task.update`; recurring tasks also produce a `task.insert` for the next occurrence using parsed `RruleParts` and carrying `sessionLog` forward as the next `kickoff_note`.
+**`completeTaskPlan(task, input)`** — Returns a mutation `Plan` for completing a pending task. One-shot tasks produce a single `task.complete`; recurring tasks also produce a `task.insert` for the next occurrence using parsed `RruleParts` and carrying `sessionLog` forward as the next `kickoff_note`.
 
 **`deferTaskPlan(task, input)`** — Plans an atomic deferral update for a pending task. Timed deferrals write branded `defer_until`; someday deferrals clear it. Both variants clear `focused_until`.
 

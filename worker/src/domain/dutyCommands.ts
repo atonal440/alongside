@@ -8,7 +8,7 @@ import { parseIsoDateTimeMinute } from '@shared/parse/primitives';
 import { invalidInput } from './temporalFoundation';
 import { CommandError, creationConflict, entityCommandConflict } from './commands';
 import { dutyFromRow } from './duty';
-import type { DutyRowPatch, Plan } from './Op';
+import type { DutyRow, Plan } from './Op';
 
 type Command = CommandEnvelope['commands'][number];
 type DutyCommand = Extract<Command, { kind: 'duty.create' | 'duty.content.set' | 'duty.status.set' }>;
@@ -80,19 +80,21 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
   if (!next.ok || !parseRevision(current.structuralRevision + 1).ok) throw exhausted(['commands', '0', 'expectedRevision']);
   const reject = (message: string): never => { throw new CommandError({ code: 'invalid_transition', path: ['commands', '0'], message, retryable: false, currentEntity: current,
     recoveryHint: 'Keep the intended change and inspect currentEntity before choosing a valid transition with a new command ID.' }); };
-  let patch: DutyRowPatch;
+  let candidate: DutyRow;
   let assertions: Plan['assertions'] = [{ kind: 'entity.revision', key, expected: command.expectedRevision }];
   if (command.kind === 'duty.content.set') {
     const { title, notes, kickoffNote, taskType, project: selected, catchUp } = command.values;
-    patch = { title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null, catch_up: catchUp, updated_at: now };
+    candidate = { ...before, title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null, catch_up: catchUp, updated_at: now };
     if (selected !== null && selected.id !== before.project_id) assertions = [...assertions, ...projectAssertions(project, selected, ['commands', '0', 'values', 'project'])];
   } else {
     if (before.status === 'ended') reject('An ended duty cannot change status; create a new duty to start the series again.');
     if (before.status === command.status) reject(`The duty is already ${command.status}.`);
-    patch = command.status === 'ended' ? { status: 'ended', next_occurrence_at: null, updated_at: now } : { status: command.status, updated_at: now };
+    candidate = command.status === 'ended'
+      ? { ...before, status: 'ended', next_occurrence_at: null, updated_at: now }
+      : { ...before, status: command.status, updated_at: now };
   }
-  const row = validRow({ ...before, ...patch }, ['commands', '0']);
+  const row = validRow(candidate, ['commands', '0']);
   const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, applied: true,
     changes: [{ entity: 'duty', id: current.id, before: { revision: current.version.revision, row: before }, after: { revision: next.value, row } }], warnings: [], refs: {} };
-  return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result }, { kind: 'duty.update', id: current.id, patch }, ...bookkeeping(result).slice(1)] } };
+  return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result }, { kind: 'duty.replace', row }, ...bookkeeping(result).slice(1)] } };
 }

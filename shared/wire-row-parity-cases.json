@@ -1,0 +1,413 @@
+{
+  "valid": {
+    "tasks": [
+      {
+        "name": "pending action task with all-day due and temporal points",
+        "row": {
+          "id": "t_abc01",
+          "title": "Water tomatoes",
+          "notes": "Check soil first",
+          "status": "pending",
+          "due_date": "2026-11-05T12:00:00Z",
+          "due_all_day": true,
+          "recurrence": null,
+          "available_from": "{\"kind\":\"date\",\"date\":\"2026-11-01\",\"timezone\":\"UTC\"}",
+          "deadline": "{\"kind\":\"instant\",\"at\":\"2026-11-10T18:00:00Z\",\"timezone\":\"UTC\"}",
+          "task_type": "action",
+          "project_id": "p_abc01",
+          "kickoff_note": "Use the green can",
+          "session_log": null,
+          "defer_until": null,
+          "defer_kind": "none",
+          "focused_until": "2026-11-05T23:59:59Z",
+          "duty_id": "d_abc01",
+          "occurrence_at": "2026-11-05T12:00:00Z",
+          "parent_id": "t_par01",
+          "position": 1.5,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "done plan task with timed due and integer position",
+        "row": {
+          "id": "t_abc02",
+          "title": "Plan garden beds",
+          "notes": null,
+          "status": "done",
+          "due_date": "2026-11-06T17:30:00Z",
+          "due_all_day": false,
+          "recurrence": null,
+          "available_from": null,
+          "deadline": null,
+          "task_type": "plan",
+          "project_id": null,
+          "kickoff_note": null,
+          "session_log": "Done",
+          "defer_until": null,
+          "defer_kind": "none",
+          "focused_until": null,
+          "duty_id": null,
+          "occurrence_at": null,
+          "parent_id": null,
+          "position": 2,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-02T00:00:00Z"
+        }
+      },
+      {
+        "name": "deferred until task with null due_all_day and null position",
+        "row": {
+          "id": "t_abc03",
+          "title": "Call landscaper",
+          "notes": null,
+          "status": "pending",
+          "due_date": null,
+          "due_all_day": null,
+          "recurrence": null,
+          "available_from": null,
+          "deadline": null,
+          "task_type": "action",
+          "project_id": null,
+          "kickoff_note": null,
+          "session_log": null,
+          "defer_until": "2026-11-09T09:00:00Z",
+          "defer_kind": "until",
+          "focused_until": null,
+          "duty_id": null,
+          "occurrence_at": null,
+          "parent_id": null,
+          "position": null,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "someday task",
+        "row": {
+          "id": "t_abc04",
+          "title": "Build greenhouse",
+          "notes": null,
+          "status": "pending",
+          "due_date": null,
+          "due_all_day": null,
+          "recurrence": null,
+          "available_from": null,
+          "deadline": null,
+          "task_type": "plan",
+          "project_id": null,
+          "kickoff_note": null,
+          "session_log": null,
+          "defer_until": null,
+          "defer_kind": "someday",
+          "focused_until": null,
+          "duty_id": null,
+          "occurrence_at": null,
+          "parent_id": null,
+          "position": null,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      }
+    ],
+    "projects": [
+      {
+        "name": "active project",
+        "row": {
+          "id": "p_abc01",
+          "title": "Garden",
+          "notes": "Spring planting",
+          "kickoff_note": "Start with soil test",
+          "status": "active",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "archived project",
+        "row": {
+          "id": "p_abc02",
+          "title": "Old patio",
+          "notes": null,
+          "kickoff_note": null,
+          "status": "archived",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-02T00:00:00Z"
+        }
+      }
+    ],
+    "duties": [
+      {
+        "name": "active next duty",
+        "row": {
+          "id": "d_abc01",
+          "title": "Water plants",
+          "notes": null,
+          "kickoff_note": null,
+          "task_type": "action",
+          "project_id": "p_abc01",
+          "rrule": "FREQ=DAILY",
+          "dtstart": "2026-11-01T12:00:00Z",
+          "timezone": null,
+          "status": "active",
+          "catch_up": "next",
+          "last_spawned_at": null,
+          "next_occurrence_at": "2026-11-01T12:00:00Z",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "paused all plan duty",
+        "row": {
+          "id": "d_abc02",
+          "title": "Review garden plan",
+          "notes": "Quarterly",
+          "kickoff_note": "Check notes",
+          "task_type": "plan",
+          "project_id": null,
+          "rrule": "FREQ=WEEKLY;BYDAY=MO",
+          "dtstart": "2026-11-02T17:00:00Z",
+          "timezone": "America/Los_Angeles",
+          "status": "paused",
+          "catch_up": "all",
+          "last_spawned_at": "2026-11-02T17:00:00Z",
+          "next_occurrence_at": "2026-11-09T17:00:00Z",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-02T00:00:00Z"
+        }
+      },
+      {
+        "name": "ended duty",
+        "row": {
+          "id": "d_abc03",
+          "title": "Winterize irrigation",
+          "notes": null,
+          "kickoff_note": null,
+          "task_type": "action",
+          "project_id": null,
+          "rrule": "FREQ=YEARLY",
+          "dtstart": "2026-11-01T12:00:00Z",
+          "timezone": "UTC",
+          "status": "ended",
+          "catch_up": "next",
+          "last_spawned_at": "2026-11-01T12:00:00Z",
+          "next_occurrence_at": null,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-02T00:00:00Z"
+        }
+      }
+    ],
+    "links": [
+      {
+        "name": "blocks link",
+        "row": {
+          "from_task_id": "t_abc01",
+          "to_task_id": "t_abc02",
+          "link_type": "blocks"
+        }
+      },
+      {
+        "name": "related link",
+        "row": {
+          "from_task_id": "t_abc01",
+          "to_task_id": "t_abc03",
+          "link_type": "related"
+        }
+      }
+    ]
+  },
+  "invalid": {
+    "tasks": [
+      {
+        "name": "invalid status enum",
+        "row": {
+          "id": "t_bad01",
+          "title": "Bad",
+          "status": "open",
+          "defer_kind": "none",
+          "task_type": "action",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "invalid task_type enum",
+        "row": {
+          "id": "t_bad02",
+          "title": "Bad",
+          "status": "pending",
+          "defer_kind": "none",
+          "task_type": "chore",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "invalid defer_kind enum",
+        "row": {
+          "id": "t_bad03",
+          "title": "Bad",
+          "status": "pending",
+          "defer_kind": "later",
+          "task_type": "action",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "integer due_all_day",
+        "row": {
+          "id": "t_bad04",
+          "title": "Bad",
+          "status": "pending",
+          "due_all_day": 1,
+          "defer_kind": "none",
+          "task_type": "action",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "string due_all_day",
+        "row": {
+          "id": "t_bad05",
+          "title": "Bad",
+          "status": "pending",
+          "due_all_day": "true",
+          "defer_kind": "none",
+          "task_type": "action",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "string position",
+        "row": {
+          "id": "t_bad06",
+          "title": "Bad",
+          "status": "pending",
+          "position": "position",
+          "defer_kind": "none",
+          "task_type": "action",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "missing title",
+        "row": {
+          "id": "t_bad07",
+          "status": "pending",
+          "defer_kind": "none",
+          "task_type": "action",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      }
+    ],
+    "projects": [
+      {
+        "name": "invalid project status",
+        "row": {
+          "id": "p_bad01",
+          "title": "Bad",
+          "notes": null,
+          "kickoff_note": null,
+          "status": "deleted",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "missing project title",
+        "row": {
+          "id": "p_bad02",
+          "notes": null,
+          "kickoff_note": null,
+          "status": "active",
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      }
+    ],
+    "duties": [
+      {
+        "name": "invalid duty status",
+        "row": {
+          "id": "d_bad01",
+          "title": "Bad",
+          "notes": null,
+          "kickoff_note": null,
+          "task_type": "action",
+          "project_id": null,
+          "rrule": "FREQ=DAILY",
+          "dtstart": "2026-11-01T12:00:00Z",
+          "timezone": null,
+          "status": "broken",
+          "catch_up": "next",
+          "last_spawned_at": null,
+          "next_occurrence_at": null,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "invalid duty catch_up",
+        "row": {
+          "id": "d_bad02",
+          "title": "Bad",
+          "notes": null,
+          "kickoff_note": null,
+          "task_type": "action",
+          "project_id": null,
+          "rrule": "FREQ=DAILY",
+          "dtstart": "2026-11-01T12:00:00Z",
+          "timezone": null,
+          "status": "active",
+          "catch_up": "latest",
+          "last_spawned_at": null,
+          "next_occurrence_at": null,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      },
+      {
+        "name": "missing duty rrule",
+        "row": {
+          "id": "d_bad03",
+          "title": "Bad",
+          "notes": null,
+          "kickoff_note": null,
+          "task_type": "action",
+          "project_id": null,
+          "dtstart": "2026-11-01T12:00:00Z",
+          "timezone": null,
+          "status": "active",
+          "catch_up": "next",
+          "last_spawned_at": null,
+          "next_occurrence_at": null,
+          "created_at": "2026-11-01T00:00:00Z",
+          "updated_at": "2026-11-01T00:00:00Z"
+        }
+      }
+    ],
+    "links": [
+      {
+        "name": "invalid link_type",
+        "row": {
+          "from_task_id": "t_abc01",
+          "to_task_id": "t_abc02",
+          "link_type": "parent"
+        }
+      },
+      {
+        "name": "missing link_type",
+        "row": {
+          "from_task_id": "t_abc01",
+          "to_task_id": "t_abc02"
+        }
+      }
+    ]
+  }
+}

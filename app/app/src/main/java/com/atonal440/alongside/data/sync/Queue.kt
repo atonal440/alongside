@@ -109,7 +109,7 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
     base?.duties?.forEach { duties[it.id] = it }
 
     fun hasSubtasks(id: String) = tasks.values.any { it.parent_id == id }
-    fun hasOpenSubtasks(id: String) = tasks.values.any { it.parent_id == id && it.status == "pending" }
+    fun hasOpenSubtasks(id: String) = tasks.values.any { it.parent_id == id && it.status == com.atonal440.alongside.data.TaskStatus.PENDING }
 
     val outcomes = ops.map { op ->
         val intent = op.intent
@@ -132,7 +132,8 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 )
                 for (blockerId in intent.waitingOn.distinct()) {
                     if (blockerId in tasks && blockerId != intent.taskId) {
-                        links[linkKey(blockerId, intent.taskId, "blocks")] = TaskLink(blockerId, intent.taskId, "blocks")
+                        links[linkKey(blockerId, intent.taskId, com.atonal440.alongside.data.LinkType.BLOCKS)] =
+                            TaskLink(blockerId, intent.taskId, com.atonal440.alongside.data.LinkType.BLOCKS)
                     }
                 }
                 null
@@ -158,7 +159,7 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 if (duty.isEnded || duty.status == intent.status) return@map SkipReason.Invalid
                 duties[intent.taskId] = duty.copy(
                     status = intent.status,
-                    next_occurrence_at = if (intent.status == "ended") null else duty.next_occurrence_at,
+                    next_occurrence_at = if (intent.status == com.atonal440.alongside.data.DutyStatus.ENDED) null else duty.next_occurrence_at,
                     updated_at = at,
                 )
                 null

@@ -40,6 +40,7 @@ fun taskIdentity(id: String) = identity("task", id)
 
 /** A link is keyed by its JSON tuple, the same spelling the worker stores. */
 fun linkKey(from: String, to: String, type: String) = JsonArray(listOf(JsonPrimitive(from), JsonPrimitive(to), JsonPrimitive(type))).toString()
+fun linkKey(from: String, to: String, type: com.atonal440.alongside.data.LinkType) = linkKey(from, to, type.wireValue)
 
 /**
  * Entities the app keeps. Planning settings, preferences, the action log and command audit are

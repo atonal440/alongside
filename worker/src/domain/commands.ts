@@ -2,7 +2,7 @@ import { parseRevision, type EventInstant, type TaskId, type TaskStatus } from '
 import { MAX_TASK_DEPTH } from '@shared/hierarchy';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import type { FoundationErrorDetail, PlanningSettings } from '@shared/wire/planning';
-import type { Plan, TaskRowPatch, ProjectRowPatch } from './Op';
+import type { Plan, TaskRow, ProjectRow } from './Op';
 import type { EntitySnapshot, EntityReadKey } from '@shared/wire/versions';
 import { taskFromRow } from './task';
 import { projectFromRow } from './project';
@@ -185,12 +185,15 @@ export function planContentCommand(input: CommandEnvelope, current: EntitySnapsh
   const conflict = entityCommandConflict(input, current);
   if (conflict) throw conflict;
   const common = { title: command.values.title, notes: command.values.notes, kickoff_note: command.values.kickoffNote, updated_at: now };
-  return planEntityUpdate(input, current, command.kind === 'task.content.set'
-    ? { entity: 'task', patch: { ...common, session_log: command.values.sessionLog } }
-    : { entity: 'project', patch: common }, hash, now);
+  if (command.kind === 'task.content.set') {
+    if (current.entity !== 'task' || current.row === null) throw new Error('Update snapshot identity mismatch.');
+    return planEntityUpdate(input, current, { entity: 'task', row: { ...current.row, ...common, session_log: command.values.sessionLog } }, hash, now);
+  }
+  if (current.entity !== 'project' || current.row === null) throw new Error('Update snapshot identity mismatch.');
+  return planEntityUpdate(input, current, { entity: 'project', row: { ...current.row, ...common } }, hash, now);
 }
 
-type EntityUpdate = { entity: 'task'; patch: TaskRowPatch } | { entity: 'project'; patch: ProjectRowPatch };
+type EntityUpdate = { entity: 'task'; row: TaskRow } | { entity: 'project'; row: ProjectRow };
 function planEntityUpdate(input: CommandEnvelope, current: EntitySnapshot, update: EntityUpdate, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (command.kind === 'planning.set' || command.kind === 'preference.set' || command.kind === 'link.add' || command.kind === 'link.remove' || command.kind === 'task.create' || command.kind === 'project.create') throw new Error('Expected an existing-entity command.');
@@ -207,20 +210,18 @@ function planEntityUpdate(input: CommandEnvelope, current: EntitySnapshot, updat
   let change: ChangesResult['changes'][number];
   const identity: Extract<Plan['assertions'][number], { kind: 'entity.revision' }> = { kind: 'entity.revision', key: current.entity === 'task' ? { entity: 'task', id: current.id } : { entity: 'project', id: current.id }, expected: command.expectedRevision };
   if (current.entity === 'task' && update.entity === 'task') {
-    const patch = update.patch;
-    const row = { ...current.row!, ...patch };
+    const row = update.row;
     const parsed = taskFromRow(row);
     if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
-    op = { kind: 'task.update', id: current.id, patch };
+    op = { kind: 'task.replace', row };
     change = { entity: 'task', id: current.id, before: { row: current.row!, revision: current.version!.revision }, after: { row, revision: next.value } };
   } else if (current.entity === 'project' && update.entity === 'project') {
-    const patch = update.patch;
-    const row = { ...current.row!, ...patch };
+    const row = update.row;
     const parsed = projectFromRow(row);
     if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
-    op = { kind: 'project.update', id: current.id, patch };
+    op = { kind: 'project.replace', row };
     change = { entity: 'project', id: current.id, before: { row: current.row!, revision: current.version!.revision }, after: { row, revision: next.value } };
-  } else throw new Error('Update patch entity mismatch.');
+  } else throw new Error('Update entity mismatch.');
   const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, applied: true,
     changes: [change], warnings: [], refs: {},
   };
@@ -239,53 +240,54 @@ export function planStateCommand(input: CommandEnvelope, current: EntitySnapshot
   }); };
   if (current.id !== command.id || current.entity !== commandEntityKey(command).entity) throw new Error('State snapshot identity mismatch.');
   if (current.entity === 'task') {
-    let patch: TaskRowPatch = { updated_at: now };
+    let row: TaskRow = { ...current.row!, updated_at: now };
     switch (command.kind) {
       case 'task.type.set':
-        patch = { ...patch, task_type: command.taskType };
+        row = { ...row, task_type: command.taskType };
         break;
       case 'task.due.set':
-        patch = { ...patch, due_date: command.values.dueDate, due_all_day: command.values.dueAllDay };
+        row = { ...row, due_date: command.values.dueDate, due_all_day: command.values.dueAllDay };
         break;
       case 'task.dates.set': {
         const problem = taskDateRoleProblem(command.values);
         if (problem) throw new CommandError(invalidInput([{ code: 'invalid_input', path: ['commands', '0', 'values', ...problem.path], message: problem.message }]), 400);
-        patch = { ...patch, available_from: command.values.availableFrom === null ? null : temporalPointText(command.values.availableFrom),
+        row = { ...row, available_from: command.values.availableFrom === null ? null : temporalPointText(command.values.availableFrom),
           deadline: command.values.deadline === null ? null : temporalPointText(command.values.deadline) };
         break;
       }
       case 'task.focus.set':
         if (current.row!.status !== 'pending') reject('Only pending tasks can change focus.');
-        patch = { ...patch, focused_until: command.focusedUntil,
-          ...(command.focusedUntil === null ? {} : { defer_kind: 'none', defer_until: null }) };
+        row = { ...row, focused_until: command.focusedUntil,
+          ...(command.focusedUntil === null ? {} : { defer_kind: 'none' as const, defer_until: null }) };
         break;
       case 'task.defer.set':
         if (current.row!.status !== 'pending') reject('Only pending tasks can change deferral.');
-        patch = { ...patch, defer_kind: command.defer.kind, defer_until: command.defer.kind === 'until' ? command.defer.until : null,
+        row = { ...row, defer_kind: command.defer.kind, defer_until: command.defer.kind === 'until' ? command.defer.until : null,
           ...(command.defer.kind === 'none' ? {} : { focused_until: null }) };
         break;
       case 'task.reopen':
         if (current.row!.status !== 'done' && current.row!.defer_kind === 'none') reject('Only done or deferred pending tasks can be reopened.');
-        patch = { ...patch, status: 'pending', defer_kind: 'none', defer_until: null, focused_until: null };
+        row = { ...row, status: 'pending', defer_kind: 'none', defer_until: null, focused_until: null };
         break;
       default: throw new Error('Expected a task state command.');
     }
-    return planEntityUpdate(input, current, { entity: 'task', patch }, hash, now);
-  } else {
-    let patch: ProjectRowPatch = { updated_at: now };
+    return planEntityUpdate(input, current, { entity: 'task', row }, hash, now);
+  } else if (current.entity === 'project') {
+    let row: ProjectRow = { ...current.row!, updated_at: now };
     switch (command.kind) {
       case 'project.archive':
         if (current.row!.status !== 'active') reject('Only active projects can be archived.');
-        patch = { ...patch, status: 'archived' };
+        row = { ...row, status: 'archived' };
         break;
       case 'project.reopen':
         if (current.row!.status !== 'archived') reject('Only archived projects can be reopened.');
-        patch = { ...patch, status: 'active' };
+        row = { ...row, status: 'active' };
         break;
       default: throw new Error('Expected a project state command.');
     }
-    return planEntityUpdate(input, current, { entity: 'project', patch }, hash, now);
+    return planEntityUpdate(input, current, { entity: 'project', row }, hash, now);
   }
+  throw new Error('Expected a task or project state command.');
 }
 
 export function planCompleteCommand(input: CommandEnvelope, current: EntitySnapshot, children: ChildState[], hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
@@ -320,8 +322,8 @@ export function planCompleteCommand(input: CommandEnvelope, current: EntitySnaps
   const planned = completeTaskPlan(task.value, { completedAt: clock.value });
   if (!planned.ok) throw new Error('Completion planning failed.');
   const op = planned.value.ops[0];
-  if (!op || op.kind !== 'task.update') throw new Error('Unexpected completion operation.');
-  const row = { ...current.row!, ...op.patch };
+  if (!op || op.kind !== 'task.complete') throw new Error('Unexpected completion operation.');
+  const row: TaskRow = { ...current.row!, status: 'done', defer_kind: 'none', defer_until: null, focused_until: null, updated_at: op.completedAt };
   const parsed = taskFromRow(row);
   if (!parsed.ok) throw new CommandError(invalidInput(parsed.error), 400);
   const changes: ChangesResult['changes'] = [
@@ -367,7 +369,7 @@ export function planTaskParentCommand(input: CommandEnvelope, current: EntitySna
     if (chain.length + 1 + subtreeHeight > MAX_TASK_DEPTH) reject(`Tasks nest at most ${MAX_TASK_DEPTH} levels deep.`, 'Choose a shallower parent.');
     assertions.push({ kind: 'entity.revision', key: { entity: 'task', id: command.parent.id }, expected: command.parent.expectedRevision }, { kind: 'task.exists', id: command.parent.id });
   }
-  const planned = planEntityUpdate(input, current, { entity: 'task', patch: { parent_id: command.parent?.id ?? null, position: command.parent === null ? null : command.position, updated_at: now } }, hash, now);
+  const planned = planEntityUpdate(input, current, { entity: 'task', row: { ...current.row!, parent_id: command.parent?.id ?? null, position: command.parent === null ? null : command.position, updated_at: now } }, hash, now);
   return { result: planned.result, plan: { ...planned.plan, assertions: [...planned.plan.assertions, ...assertions] } };
 }
 
@@ -399,6 +401,6 @@ export function planTaskProjectCommand(input: CommandEnvelope, current: EntitySn
     });
     assertions.push({ kind: 'entity.revision', key: { entity: 'project', id: command.project.id }, expected: command.project.expectedRevision }, { kind: 'project.exists', id: command.project.id });
   }
-  const planned = planEntityUpdate(input, current, { entity: 'task', patch: { project_id: command.project?.id ?? null, updated_at: now } }, hash, now);
+  const planned = planEntityUpdate(input, current, { entity: 'task', row: { ...current.row!, project_id: command.project?.id ?? null, updated_at: now } }, hash, now);
   return { result: planned.result, plan: { ...planned.plan, assertions: [...planned.plan.assertions, ...assertions] } };
 }

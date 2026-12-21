@@ -254,15 +254,19 @@ function composeChange(first: Change, next: Change, index: number): Change {
 
 function opIdentity(op: Op): string | null {
   switch (op.kind) {
-    case 'task.insert': return `task:${op.row.id}`;
-    case 'project.insert': return `project:${op.row.id}`;
-    case 'task.update': case 'task.delete': return `task:${op.id}`;
-    case 'project.update': case 'project.delete': case 'project.delete_empty': return `project:${op.id}`;
+    case 'task.insert':
+    case 'task.replace': return `task:${op.row.id}`;
+    case 'project.insert':
+    case 'project.replace': return `project:${op.row.id}`;
+    case 'task.complete':
+    case 'task.delete': return `task:${op.id}`;
+    case 'project.delete':
+    case 'project.delete_empty': return `project:${op.id}`;
     default: return null;
   }
 }
 
-/** One statement per identity, so the revision trigger fires once: merge patches into the first op. */
+/** One statement per identity, so the revision trigger fires once: merge later writes into the first op. */
 function composeOps(ops: Op[]): Op[] {
   const out: (Op | null)[] = [];
   const at = new Map<string, number>();
@@ -275,11 +279,18 @@ function composeOps(ops: Op[]): Op[] {
       continue;
     }
     const prev = out[i]!;
-    if (op.kind === 'task.update' || op.kind === 'project.update') {
-      if (prev.kind === 'task.insert' && op.kind === 'task.update') out[i] = { ...prev, row: { ...prev.row, ...op.patch } as typeof prev.row };
-      else if (prev.kind === 'project.insert' && op.kind === 'project.update') out[i] = { ...prev, row: { ...prev.row, ...op.patch } as typeof prev.row };
-      else if (prev.kind === 'task.update' && op.kind === 'task.update') out[i] = { ...prev, patch: { ...prev.patch, ...op.patch } };
-      else if (prev.kind === 'project.update' && op.kind === 'project.update') out[i] = { ...prev, patch: { ...prev.patch, ...op.patch } };
+    if (op.kind === 'task.replace') {
+      if (prev.kind === 'task.insert') out[i] = { kind: 'task.insert', row: op.row };
+      else if (prev.kind === 'task.replace' || prev.kind === 'task.complete') out[i] = op;
+      else throw new Error('Unsupported same-identity operation pair.');
+    } else if (op.kind === 'task.complete') {
+      const done = { status: 'done' as const, defer_kind: 'none' as const, defer_until: null, focused_until: null, updated_at: op.completedAt };
+      if (prev.kind === 'task.insert') out[i] = { kind: 'task.insert', row: { ...prev.row, ...done } };
+      else if (prev.kind === 'task.replace') out[i] = { kind: 'task.replace', row: { ...prev.row, ...done } };
+      else throw new Error('Unsupported same-identity operation pair.');
+    } else if (op.kind === 'project.replace') {
+      if (prev.kind === 'project.insert') out[i] = { kind: 'project.insert', row: op.row };
+      else if (prev.kind === 'project.replace') out[i] = op;
       else throw new Error('Unsupported same-identity operation pair.');
     } else if (op.kind === 'task.delete' || op.kind === 'project.delete' || op.kind === 'project.delete_empty') {
       out[i] = null;

@@ -153,7 +153,7 @@ fun buildEditIntents(
     }
 
     if (draft.plan != initial.plan) {
-        add(Intent.SetType(task.id, if (draft.plan) "plan" else "action"))
+        add(Intent.SetType(task.id, if (draft.plan) com.atonal440.alongside.data.TaskType.PLAN else com.atonal440.alongside.data.TaskType.ACTION))
     }
 
     if (draft.projectId != initial.projectId) {
@@ -197,29 +197,29 @@ fun buildEditIntents(
     val initialWaiting = initial.waitingOn.distinct().filter { it != task.id }.toSet()
     val nextWaiting = draft.waitingOn.distinct().filter { it != task.id }.toSet()
     for (other in initialWaiting - nextWaiting) {
-        add(Intent.RemoveLink(task.id, fromId = other, toId = task.id, linkType = "blocks"))
+        add(Intent.RemoveLink(task.id, fromId = other, toId = task.id, linkType = com.atonal440.alongside.data.LinkType.BLOCKS))
     }
 
     val initialBlocking = initial.blocking.distinct().filter { it != task.id }.toSet()
     val nextBlocking = draft.blocking.distinct().filter { it != task.id }.toSet()
     for (other in initialBlocking - nextBlocking) {
-        add(Intent.RemoveLink(task.id, fromId = task.id, toId = other, linkType = "blocks"))
+        add(Intent.RemoveLink(task.id, fromId = task.id, toId = other, linkType = com.atonal440.alongside.data.LinkType.BLOCKS))
     }
 
     val initialRelated = initial.related.distinct().filter { it != task.id }.toSet()
     val nextRelated = draft.related.distinct().filter { it != task.id }.toSet()
     for (other in initialRelated - nextRelated) {
-        add(Intent.RemoveLink(task.id, fromId = task.id, toId = other, linkType = "related"))
+        add(Intent.RemoveLink(task.id, fromId = task.id, toId = other, linkType = com.atonal440.alongside.data.LinkType.RELATED))
     }
 
     for (other in nextWaiting - initialWaiting) {
-        add(Intent.AddLink(task.id, fromId = other, toId = task.id, linkType = "blocks"))
+        add(Intent.AddLink(task.id, fromId = other, toId = task.id, linkType = com.atonal440.alongside.data.LinkType.BLOCKS))
     }
     for (other in nextBlocking - initialBlocking) {
-        add(Intent.AddLink(task.id, fromId = task.id, toId = other, linkType = "blocks"))
+        add(Intent.AddLink(task.id, fromId = task.id, toId = other, linkType = com.atonal440.alongside.data.LinkType.BLOCKS))
     }
     for (other in nextRelated - initialRelated) {
-        add(Intent.AddLink(task.id, fromId = task.id, toId = other, linkType = "related"))
+        add(Intent.AddLink(task.id, fromId = task.id, toId = other, linkType = com.atonal440.alongside.data.LinkType.RELATED))
     }
 }
 

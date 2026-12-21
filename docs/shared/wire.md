@@ -20,7 +20,7 @@ The file also exports `taskRowEntries` (the valibot `ObjectEntries` map for `Tas
 
 Rules like `defer_kind === 'until'` ↔ `defer_until` present, recurrence requires `due_date`, and done tasks can't be focused are enforced downstream:
 
-- **Worker:** `taskFromRow` in `worker/src/domain/task.ts`
+- **Worker:** `taskFromRow` in `shared/domain/task.ts` (re-exported from `worker/src/domain/task.ts`)
 - **PWA writes:** stage 6 local mutation guards (`pwa/src/domain/taskMutations.ts`)
 - **PWA IDB reads:** canonical store parsing (`pwa/src/idb/canonical.ts`)
 

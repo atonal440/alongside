@@ -235,13 +235,13 @@ describe('task.parent.set', () => {
       ws.sql.prepare('UPDATE tasks SET parent_id=? WHERE id=?').run(parent.id, child.id);
       const guardedComplete = applyPlanSync(ws.driver, {
         assertions: [{ kind: 'task.no_open_children', id: parent.id as never }],
-        ops: [{ kind: 'task.update', id: parent.id as never, patch: { status: 'done' } }],
+        ops: [{ kind: 'task.complete', id: parent.id as never, completedAt: '2026-10-01T00:00:00Z' as never }],
       });
       expect(guardedComplete.ok).toBe(false);
       expect((await ws.engine.getTask(parent.id))!.status).toBe('pending');
       const guardedMove = applyPlanSync(ws.driver, {
         assertions: [{ kind: 'task.unattached', id: child.id as never }],
-        ops: [{ kind: 'task.update', id: child.id as never, patch: { project_id: project.id as never } }],
+        ops: [{ kind: 'task.replace', row: { ...child, project_id: project.id } as never }],
       });
       expect(guardedMove.ok).toBe(false);
       expect((await ws.engine.getTask(child.id))!.project_id).toBeNull();

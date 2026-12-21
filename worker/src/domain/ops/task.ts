@@ -14,15 +14,9 @@ export interface CompleteTaskPlanInput {
 export function completeTaskPlan(task: PendingTaskDomain, input: CompleteTaskPlanInput): TaskPlanResult {
   return ok({
     ops: [{
-      kind: 'task.update',
+      kind: 'task.complete',
       id: task.id,
-      patch: {
-        status: 'done',
-        defer_kind: 'none',
-        defer_until: null,
-        focused_until: null,
-        updated_at: input.completedAt,
-      },
+      completedAt: input.completedAt,
     }],
     assertions: [{ kind: 'task.exists', id: task.id }],
   });
