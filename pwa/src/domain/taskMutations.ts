@@ -9,6 +9,7 @@ import {
   type TaskId,
   type TaskType,
 } from '@shared/parse';
+import { taskFromRow } from '@shared/domain/task';
 import { ok, err, type Result } from '@shared/result';
 
 export type TaskUpdateBody = Partial<{
@@ -95,28 +96,18 @@ export function subtasksOf(tasks: readonly Task[], id: string): Task[] {
   return tasks.filter(task => task.parent_id === id);
 }
 
-// General-purpose content update. Enforces done-task cross-field invariants
-// (mirrors taskFromRow in worker/src/domain/task.ts).
+// General-purpose content update. Validates the resulting row with shared taskFromRow
+// so done/defer/focus and other cross-field invariants stay single-sourced.
 export function applyUpdate(
   task: Task,
   patch: TaskUpdatePatch,
   nowIso: IsoDateTime,
 ): Result<TaskWrite, LocalMutationError> {
   const updated: Task = { ...task, ...patch, updated_at: nowIso };
-
-  // Guard done-task invariants so the IDB decoder never quarantines an
-  // optimistically written row. Done tasks cannot be deferred or focused.
-  if (updated.status === 'done') {
-    if (updated.defer_kind !== 'none') {
-      return err({ code: 'invalid_state', message: 'Cannot defer a completed task.' });
-    }
-    if (updated.focused_until !== null) {
-      return err({ code: 'invalid_state', message: 'Cannot focus a completed task.' });
-    }
-  }
-  // Deferred tasks cannot also be focused.
-  if (updated.defer_kind !== 'none' && updated.focused_until !== null) {
-    return err({ code: 'invalid_state', message: 'Cannot focus a deferred task.' });
+  const parsed = taskFromRow(updated);
+  if (!parsed.ok) {
+    const first = parsed.error[0]!;
+    return err({ code: first.code, message: first.message });
   }
 
   const body: TaskUpdateBody = { ...patch };

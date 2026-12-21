@@ -11,12 +11,8 @@ export type TaskRow = Task;
 export type ProjectRow = Project;
 export type TaskLinkRow = TaskLink;
 export type ActionLogRow = ActionLog;
-export type TaskRowPatch = Partial<Omit<TaskRow, 'id' | 'created_at'>>;
 export type DutyRow = Duty;
-export type DutyRowPatch = Partial<Omit<DutyRow, 'id' | 'created_at'>>;
 export type ReminderRow = Reminder;
-export type ReminderRowPatch = Partial<Omit<ReminderRow, 'id' | 'created_at'>>;
-export type ProjectRowPatch = Partial<Omit<ProjectRow, 'id' | 'created_at'>>;
 
 export type PreCheck =
   | { kind: 'task.exists'; id: TaskId }
@@ -37,16 +33,18 @@ export type PreCheck =
 
 export type Op =
   | { kind: 'task.insert'; row: TaskRow }
-  | { kind: 'task.update'; id: TaskId; patch: TaskRowPatch }
+  | { kind: 'task.replace'; row: TaskRow }
+  | { kind: 'task.complete'; id: TaskId; completedAt: IsoDateTime }
   | { kind: 'task.delete'; id: TaskId }
   | { kind: 'duty.insert'; row: DutyRow }
-  /** `ifStatus` makes the update a no-op unless the duty is still in that status. */
-  | { kind: 'duty.update'; id: Duty['id']; patch: DutyRowPatch; ifStatus?: Duty['status'] }
+  | { kind: 'duty.replace'; row: DutyRow }
+  /** Marks the duty ended and clears `next_occurrence_at` only if it is still active. */
+  | { kind: 'duty.end_if_active'; id: Duty['id']; updatedAt: IsoDateTime }
   | { kind: 'reminder.insert'; row: ReminderRow }
-  | { kind: 'reminder.update'; id: Reminder['id']; patch: ReminderRowPatch }
+  | { kind: 'reminder.replace'; row: ReminderRow }
   | { kind: 'duty.update_cursor'; id: Duty['id']; lastSpawnedAt: IsoDateTime; nextOccurrenceAt: IsoDateTime | null; updatedAt: IsoDateTime }
   | { kind: 'project.insert'; row: ProjectRow }
-  | { kind: 'project.update'; id: ProjectId; patch: ProjectRowPatch }
+  | { kind: 'project.replace'; row: ProjectRow }
   | { kind: 'project.delete'; id: ProjectId }
   | { kind: 'project.delete_empty'; id: ProjectId }
   | { kind: 'link.insert'; row: TaskLinkRow }

@@ -25,7 +25,12 @@ if (!taskId.ok) throw new Error();
 const id = taskId.value;
 const patchPlan = (expected: number | null): Plan => ({
   assertions: [{ kind: 'entity.revision', key: taskKey, expected: expected === null ? null : revision(expected) }],
-  ops: [{ kind: 'task.update', id, patch: { title: 'Planned' } }],
+  ops: [{ kind: 'task.replace', row: {
+    id, title: 'Planned', notes: null, status: 'pending', due_date: null, due_all_day: null, recurrence: null,
+    created_at: stamp, updated_at: stamp, defer_until: null, defer_kind: 'none', task_type: 'action',
+    project_id: null, kickoff_note: null, session_log: null, focused_until: null, duty_id: null,
+    occurrence_at: null, available_from: null, deadline: null, parent_id: null, position: null,
+  } as never }],
 });
 
 describe('revision ledger', () => {
