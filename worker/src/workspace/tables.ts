@@ -341,7 +341,7 @@ export const ENTITY_TABLES = {
 /**
  * Expected column order for every table created by `WORKSPACE_MIGRATIONS`.
  * Entity/sync tables derive directly from their `TableDef`; infra tables are
- * listed explicitly so `PRAGMA table_info` parity tests cover all 22 tables.
+ * listed explicitly so `PRAGMA table_info` parity tests cover all 23 tables.
  */
 export const WORKSPACE_TABLE_COLUMN_SPEC: Record<WorkspaceTableName, readonly string[]> = {
   projects: PROJECTS_TABLE.columns,
@@ -366,4 +366,5 @@ export const WORKSPACE_TABLE_COLUMN_SPEC: Record<WorkspaceTableName, readonly st
   oauth_codes: ['code', 'client_id', 'redirect_uri', 'code_challenge', 'expires_at', 'scope'],
   oauth_tokens: ['token_hash', 'kind', 'client_id', 'scope', 'family_id', 'expires_at', 'used_at'],
   quick_add_quota: ['id', 'day', 'used'],
+  legacy_invalid_rows: ['id', 'migration', 'entity', 'entity_key', 'reason', 'row_json', 'recorded_at'],
 };

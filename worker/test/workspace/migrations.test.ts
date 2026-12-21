@@ -28,7 +28,7 @@ const FeedTailRowSchema = v.strictObject({ seq: v.number(), entity: v.string(), 
 const RevisionValueRowSchema = v.strictObject({ revision: v.number() });
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 22 tables, 66 triggers, and singletons', () => {
+  it('is idempotent and creates all 23 tables, 66 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
@@ -144,7 +144,7 @@ describe('workspace SQLite migrations', () => {
     ).toThrow(/FOREIGN KEY/i);
   });
 
-  it('matches PRAGMA table_info column names and order for all 22 workspace tables', () => {
+  it('matches PRAGMA table_info column names and order for all 23 workspace tables', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
 
@@ -247,6 +247,44 @@ describe('workspace SQLite migrations', () => {
       expect(row.sql, `${row.name} should be STRICT`).toMatch(/\bSTRICT\s*$/);
       expect(row.sql, `${row.name} should not reference _008`).not.toContain('_008');
     }
+  });
+
+  it('saves and repairs legacy rows that would violate 008 instead of aborting the upgrade', () => {
+    const driver = new NodeSqlDriver();
+    driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const migration of WORKSPACE_MIGRATIONS.filter(m => m.id < '008')) {
+      for (const sql of migration.statements) driver.run(sql);
+      driver.run('INSERT INTO _schema_migrations VALUES (?, ?)', migration.id, '2026-01-01T00:00:00Z');
+    }
+    const ts = "'2026-10-01T00:00:00Z'";
+    driver.run(`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('p_good1', 'Good', 'active', ${ts}, ${ts}), ('bad_project', 'Bad id', 'active', ${ts}, ${ts}), ('p_del001', 'Deleted', 'deleted', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO duties (id, title, task_type, rrule, dtstart, status, catch_up, created_at, updated_at, project_id) VALUES ('d_bad001', 'Broken', 'action', 'FREQ=DAILY', ${ts}, 'broken', 'next', ${ts}, ${ts}, 'bad_project'), ('d_norule', 'No rule', 'action', char(10,9), ${ts}, 'active', 'next', ${ts}, ${ts}, NULL)`);
+    driver.run(`INSERT INTO tasks (id, title, status, created_at, updated_at, due_all_day, defer_kind, focused_until, project_id, duty_id, occurrence_at) VALUES
+      ('t_flag01', 'All day 2', 'pending', ${ts}, ${ts}, 2, 'none', NULL, NULL, NULL, NULL),
+      ('t_done01', 'Done focused', 'done', ${ts}, ${ts}, NULL, 'none', '2026-11-01T00:00:00Z', 'bad_project', NULL, NULL),
+      ('t_blank1', char(9,10,160), 'pending', ${ts}, ${ts}, NULL, 'until', NULL, NULL, 'd_norule', '2026-10-01T09:00:00Z'),
+      ('no_prefix', 'No prefix', 'pending', ${ts}, ${ts}, NULL, 'none', NULL, NULL, NULL, NULL)`);
+    driver.run(`INSERT INTO task_links (from_task_id, to_task_id, link_type) VALUES ('t_flag01', 't_flag01', 'blocks'), ('t_flag01', 't_done01', 'parent'), ('t_flag01', 'no_prefix', 'blocks'), ('t_flag01', 't_done01', 'blocks')`);
+
+    applyWorkspaceMigrations(driver);
+
+    expect(driver.exec('SELECT id FROM _schema_migrations WHERE id = \'008_strict_domain_tables\'')).toHaveLength(1);
+    expect(driver.exec('SELECT id, status FROM projects ORDER BY id')).toEqual([
+      { id: 'p_del001', status: 'archived' },
+      { id: 'p_good1', status: 'active' },
+    ]);
+    expect(driver.exec('SELECT id, status, project_id FROM duties')).toEqual([{ id: 'd_bad001', status: 'paused', project_id: null }]);
+    expect(driver.exec('SELECT id, title, due_all_day, defer_kind, focused_until, project_id, duty_id, occurrence_at FROM tasks ORDER BY id')).toEqual([
+      { id: 't_blank1', title: 'Untitled', due_all_day: null, defer_kind: 'none', focused_until: null, project_id: null, duty_id: null, occurrence_at: null },
+      { id: 't_done01', title: 'Done focused', due_all_day: null, defer_kind: 'none', focused_until: null, project_id: null, duty_id: null, occurrence_at: null },
+      { id: 't_flag01', title: 'All day 2', due_all_day: 1, defer_kind: 'none', focused_until: null, project_id: null, duty_id: null, occurrence_at: null },
+    ]);
+    expect(driver.exec('SELECT from_task_id, to_task_id, link_type FROM task_links')).toEqual([
+      { from_task_id: 't_flag01', to_task_id: 't_done01', link_type: 'blocks' },
+    ]);
+    const saved = driver.exec('SELECT entity, entity_key FROM legacy_invalid_rows ORDER BY id') as { entity: string; entity_key: string }[];
+    expect(saved.map(r => `${r.entity}:${r.entity_key}`)).toEqual(expect.arrayContaining(['project:bad_project', 'project:p_del001', 'duty:d_norule', 'duty:d_bad001', 'task:no_prefix', 'task:t_blank1', 'task:t_done01', 'task:t_flag01']));
+    expect(driver.exec('PRAGMA foreign_key_check')).toEqual([]);
   });
 
   it('enforces 008 STRICT types and CHECK constraints on core domain tables', () => {
