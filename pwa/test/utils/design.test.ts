@@ -170,11 +170,11 @@ describe('localDateOf — viewer-zone rendering of a noon-UTC migrated value', (
 
 describe('projectColor', () => {
   test('null → default color', () => {
-    expect(projectColor(null)).toBe('#9C8472');
+    expect(projectColor(null)).toBe('var(--project-4)');
   });
 
   test('undefined → default color', () => {
-    expect(projectColor(undefined)).toBe('#9C8472');
+    expect(projectColor(undefined)).toBe('var(--project-4)');
   });
 
   test('same id → same color deterministically', () => {
@@ -182,7 +182,7 @@ describe('projectColor', () => {
   });
 
   test('falls within the palette', () => {
-    const palette = ['#3A6280', '#4A7C5A', '#8B6BAE', '#9C8472', '#C0622A'];
+    const palette = [1, 2, 3, 4, 5].map(n => `var(--project-${n})`);
     expect(palette).toContain(projectColor('p_abc'));
   });
 });

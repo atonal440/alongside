@@ -16,7 +16,11 @@ One job per lever:
 - **Shape is a consistent corner scale.** 8, 14, 20, 28 and 36px plus the pill (`--r-*` tokens). The check circle morphs through a rounder square on press and a pop on completion, then settles back to a filled lime circle.
 - **Motion is feedback.** `--spring*` tokens give a small overshoot for movement and size; color uses a plain ease. `prefers-reduced-motion` turns it all off.
 
-Tokens (colors, light and dark via `prefers-color-scheme`, shapes, motion) live at the top of `index.css`. Fonts are `pwa/public/fonts/` (copies of the Android font files) and are precached by the service worker.
+Tokens (colors, type scale, shapes, motion) live at the top of `index.css`. Below them, and in `layouts.css`, a color or text size is always a token, and `test/styles.test.ts` checks that. Spacing is still plain pixels.
+
+`domain/theme.ts` sets the palette colors from Settings > Appearance over the defaults in `index.css`. A few colors mean the same thing in every palette, so themes leave them alone: `--on-lime` (the tick on a finished task), `--online` and the `--project-*` dots.
+
+ Fonts are `pwa/public/fonts/` (copies of the Android font files) and are precached by the service worker.
 
 ## Layout
 

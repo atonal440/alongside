@@ -223,7 +223,7 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
       <label>Relationships</label>
       <div id="link-list">
         {taskLinks.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>None</div>
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--muted)', marginBottom: 6 }}>None</div>
         ) : (
           taskLinks.map(l => {
             const otherId = l.from_task_id === task.id ? l.to_task_id : l.from_task_id;

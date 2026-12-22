@@ -9,7 +9,9 @@ import {
   type ReadinessIndex,
 } from '@shared/readiness';
 
-const PROJECT_COLORS = ['#3A6280', '#4A7C5A', '#8B6BAE', '#9C8472', '#C0622A'];
+// CSS tokens, defined in index.css.
+const PROJECT_COLORS = ['var(--project-1)', 'var(--project-2)', 'var(--project-3)', 'var(--project-4)', 'var(--project-5)'] as const;
+const NO_PROJECT_COLOR = 'var(--project-4)';
 
 // Cache Intl.DateTimeFormat per active local timezone (avoids per-render allocation while
 // remaining accurate if the system timezone changes or TZ is overridden in tests).
@@ -45,12 +47,12 @@ export function projectTitle(task: Task, projects: readonly Project[]): string {
 }
 
 export function projectColor(projectId: string | null | undefined): string {
-  if (!projectId) return '#9C8472';
+  if (!projectId) return NO_PROJECT_COLOR;
   let hash = 0;
   for (let i = 0; i < projectId.length; i += 1) {
     hash = (hash * 31 + projectId.charCodeAt(i)) >>> 0;
   }
-  return PROJECT_COLORS[hash % PROJECT_COLORS.length] ?? '#9C8472';
+  return PROJECT_COLORS[hash % PROJECT_COLORS.length] ?? NO_PROJECT_COLOR;
 }
 
 // due_date is a UTC instant (Decision 4). Displaying it as a plain date means

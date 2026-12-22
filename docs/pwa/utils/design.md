@@ -18,7 +18,7 @@ Shared presentation helpers for task status, project labels, due-date copy, and 
 
 **`projectTitle(task, projects)`** — Returns the project name for a task, or `'No project'`.
 
-**`projectColor(projectId)`** — Deterministic color from a fixed palette based on project ID hash.
+**`projectColor(projectId)`** — A CSS color token (`--project-1` to `--project-5`) picked by project ID hash.
 
 **`localDateOf(iso)`** — Converts a stored UTC instant to `YYYY-MM-DD` in the *viewer's* local zone (`Intl`/`toLocaleDateString('en-CA')`). `due_date` is a UTC instant (Decision 4); a date-only value migrates to noon UTC specifically so this conversion lands back on the original calendar date for viewer zones UTC−12..+11.
 
