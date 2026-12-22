@@ -48,4 +48,19 @@ describe('RetainedOps', () => {
     await waitFor(async () => expect(await idbGetPendingOps()).toMatchObject([{ op: 'command', intent: { kind: 'task.content', title: 'Mine', notes: 'n' } }]));
     expect(await idbGetRetainedOps()).toEqual([]);
   });
+
+  test('a change held behind a refused edit gets its Retry once that edit is dealt with', async () => {
+    await idbRetainOp(cmd({ kind: 'task.content', id: 't_abc001', title: 'Mine' }), { kind: 'conflict', status: 409, message: 'stale', currentRevision: 2 });
+    await idbRetainOp(cmd({ kind: 'task.complete', id: 't_abc001', successorId: null }), { kind: 'dependency', dependsOn: 't_abc001', message: 'Held back.' });
+    renderWithState(<RetainedOps />, { tasks: [makeTask({ id: 't_abc001' })] });
+    expect(await screen.findByText('Held back. Retry or discard that one first.')).toBeTruthy();
+    expect(screen.getAllByText('Retry')).toHaveLength(1);
+    await userEvent.click(screen.getAllByText('Discard')[0]!);
+    expect(await screen.findByText('Held back.')).toBeTruthy();
+    // It moved up under the pointer, so the second half of a double click must not reach it.
+    expect(screen.getByText('Retry')).toBeDisabled();
+    await waitFor(() => expect(screen.getByText('Retry')).toBeEnabled(), { timeout: 2000 });
+    await userEvent.click(screen.getByText('Retry'));
+    await waitFor(async () => expect(await idbGetPendingOps()).toMatchObject([{ intent: { kind: 'task.complete' } }]));
+  });
 });

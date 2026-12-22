@@ -39,7 +39,7 @@ export async function idbQueueOps(payloads: readonly PendingOpPayload[]): Promis
   const now = nowUtc();
   await idbTx('pending_ops', 'readwrite', store => {
     for (const payload of payloads) {
-      const op: PendingOp = { ...payload, created_at: now, attempts: 0 };
+      const op: PendingOp = { created_at: now, ...payload, attempts: 0 };
       store.put(op);
     }
   });

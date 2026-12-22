@@ -88,7 +88,8 @@ The sidebar's "Needs attention" list (`RetainedOps`) shows each retained op with
 reason. **Retry** (`retryRetainedOp`) re-queues the op with fresh attempts and requests a
 sync; retrying a refused create re-queues it together with the dependents retained
 because of it, in original order, and restores its local placeholder task. **Discard**
-abandons the op (and those dependents).
+abandons the op (and those dependents). The buttons pause briefly after each action, since the next
+change moves up under the pointer.
 
 **Review** (refused task edits only) is the inspectable rebase. `rebaseView` diffs the
 edit against the task as the app now holds it (already resynced to server truth after the
@@ -159,7 +160,13 @@ identity it was made against.
   `base` was predicted assuming the refused command would land, so it no longer means anything, and
   another device's write could make it match by coincidence (focus, then delete, a task at rev 1; a
   second device edits it to rev 2; the focus conflicts and the delete's base 2 would match and delete
-  unseen changes). They wait for an explicit retry, which predicts a fresh base.
+  unseen changes). They wait for an explicit retry, which predicts a fresh base. Each held command gets its
+  own Retry in "Needs attention" once the refused command, and anything else held before it, has been
+  retried or discarded (`isWaitingBehindRefusal`). They are never re-queued as a group the way a refused
+  create's dependents are, so retrying a rename cannot also send a delete made after it. A retried
+  change keeps its `created_at`, so one that is refused again still comes before the changes made after it.
+  The exception is a routine's schedule change (`retainedGroup`): the end and the create that replaces it are
+  retried or discarded together, and the create is never offered alone, so two are not left side by side.
 - **Unresolved sends.** When the flush halts (5xx, network, 426) the sync cycle does not pull: a
   command the server committed whose reply was lost (a gateway 502/504 after the write) would be
   absorbed into canonical while still queued, `predictBase` would count it twice, and the next edit

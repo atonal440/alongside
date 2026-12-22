@@ -22,7 +22,8 @@ const PendingOpSchema = v.object({ id: v.optional(v.number()), ...commandEntries
 const StoredPendingOpSchema = v.object({ id: v.number(), ...commandEntries });
 
 export type PendingOp = v.InferOutput<typeof PendingOpSchema>;
-export type PendingOpPayload = Omit<PendingOp, 'id' | 'created_at' | 'attempts'>;
+/** What a caller queues. `created_at` is given only when re-queueing a change made earlier, so it keeps its place in time. */
+export type PendingOpPayload = Omit<PendingOp, 'id' | 'created_at' | 'attempts'> & Partial<Pick<PendingOp, 'created_at'>>;
 
 /** A PendingOp that has been persisted in IndexedDB and therefore has an assigned numeric key. */
 export type StoredPendingOp = v.InferOutput<typeof StoredPendingOpSchema>;
