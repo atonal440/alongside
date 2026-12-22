@@ -11,54 +11,8 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 /** The views a task can show up in. A task can be in several (a focused task is also ready). */
-enum class Show(val label: String, val chip: Boolean) {
-    Ready("Ready", true),
-    Focus("Focus", true),
-    DueSoon("Due soon", true),
-    Waiting("Waiting", true),
-    Napping("Napping", false),
-    Someday("Someday", true),
-    Done("Done", false),
-}
-
-enum class When(val label: String) { Overdue("Overdue"), ThisWeek("This week"), HasDeadline("Has a deadline"), NoDate("No date") }
-enum class Kind(val label: String) { Actions("Actions"), Plans("Plans"), Repeating("Repeating"), HasSubtasks("Has subtasks") }
-enum class Order(val label: String) { Soonest("Soonest"), Newest("Newest"), AtoZ("A to Z") }
-
-/** Project filter key for tasks with no project. */
+/** Stands for tasks with no project where a project id is asked for. */
 const val INBOX = "inbox"
-
-@Immutable
-data class Filters(
-    val show: Set<Show> = setOf(Show.Ready),
-    val whens: Set<When> = emptySet(),
-    val projects: Set<String> = emptySet(),
-    val kinds: Set<Kind> = emptySet(),
-    val order: Order = Order.Soonest,
-    val query: String = "",
-    /** Any of these tags. */
-    val tags: Set<String> = emptySet(),
-    val priorities: Set<Priority> = emptySet(),
-    /** Tasks without an estimate don't match. */
-    val maxEstimateMinutes: Int? = null,
-) {
-    val narrowsPlanning get() = tags.isNotEmpty() || priorities.isNotEmpty() || maxEstimateMinutes != null
-
-    /** Badge count on the filter button: refinements beyond the chip row. */
-    val refinementCount get() = whens.size + projects.size + kinds.size + tags.size + priorities.size +
-        (if (maxEstimateMinutes != null) 1 else 0) + (if (order != Order.Soonest) 1 else 0) +
-        (if (show.size > 1 || show.any { !it.chip }) 1 else 0)
-
-    val isPlainReady get() = show == setOf(Show.Ready) && whens.isEmpty() && projects.isEmpty() && kinds.isEmpty() && !narrowsPlanning && query.isBlank()
-
-    fun cleared() = Filters(order = Order.Soonest)
-
-    /** Without the tags [ws] does not have: a deleted tag would hide everything and has no chip to turn off. */
-    fun knownIn(ws: Workspace): Filters = if (tags.all { ws.tag(it) != null }) this else copy(tags = tags.filterTo(mutableSetOf()) { ws.tag(it) != null })
-}
-
-/** Every unfinished task that carries a tag, whatever is holding it up. */
-fun taggedWith(tagId: String) = Filters(show = setOf(Show.Ready, Show.Waiting, Show.Napping, Show.Someday), tags = setOf(tagId))
 
 /** Everything the list and widgets need to know about one task, worked out once per frame. */
 @Immutable
@@ -150,7 +104,8 @@ class TaskFacts(
     val isWaiting = !isDone && !isDeferred && (isBlocked || notYetOpen)
     /** Unfinished, and in a project that is archived or under an archived one. */
     val isHidden = !isDone && ws.isHidden(task.project_id)
-    private val isReadyButForArchiving = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
+    /** Lists only hold a hidden task when its project was asked for, and there it is sorted as if that were open. */
+    val isReadyButForArchiving = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
     val isReady = isReadyButForArchiving && !isHidden
     val isRepeating = task.recurrence != null || task.duty_id != null
 
@@ -163,35 +118,6 @@ class TaskFacts(
             (target != null && targetDay!! < today) ||
             (target != null && !targetAllDay && target < now)
         )
-    private val soonestDay: LocalDate? = listOfNotNull(targetDay, deadlinePoint?.displayDate()).minOrNull()
-    val isDueSoon = !isDone && !isDeferred && soonestDay != null &&
-        ChronoUnit.DAYS.between(today, soonestDay) <= 3
-
-    fun shows(show: Show) = when (show) {
-        // Lists only hold a hidden task when its project was asked for, and there it is sorted as if that were open.
-        Show.Ready -> isReadyButForArchiving
-        Show.Focus -> isFocused
-        Show.DueSoon -> isDueSoon
-        // An open step of finished work is not ready and shows nowhere else.
-        Show.Waiting -> isWaiting || (!isDone && !isDeferred && hasDoneAncestor)
-        Show.Napping -> isNapping
-        Show.Someday -> isSomeday
-        Show.Done -> isDone
-    }
-
-    fun matches(w: When, now: Instant) = when (w) {
-        When.Overdue -> isOverdue
-        When.ThisWeek -> soonest != null && soonest < now.plus(7, ChronoUnit.DAYS)
-        When.HasDeadline -> deadline != null
-        When.NoDate -> soonest == null
-    }
-
-    fun matches(k: Kind) = when (k) {
-        Kind.Actions -> !task.isPlan
-        Kind.Plans -> task.isPlan
-        Kind.Repeating -> isRepeating
-        Kind.HasSubtasks -> subtasks.isNotEmpty()
-    }
 }
 
 /** A dated label on a task row. [urgent] ones get the peach tag; the rest are plain text. */
@@ -264,14 +190,8 @@ fun projectColor(projectId: String?): Long {
 
 @Immutable
 data class Counts(
-    val ready: Int, val focus: Int, val dueSoon: Int, val waiting: Int,
-    val napping: Int, val someday: Int, val done: Int, val overdue: Int, val pending: Int,
-) {
-    fun of(show: Show) = when (show) {
-        Show.Ready -> ready; Show.Focus -> focus; Show.DueSoon -> dueSoon; Show.Waiting -> waiting
-        Show.Napping -> napping; Show.Someday -> someday; Show.Done -> done
-    }
-}
+    val ready: Int, val waiting: Int, val napping: Int, val done: Int, val overdue: Int, val pending: Int,
+)
 
 /** Precomputed facts for every top-level task; subtasks live inside their parent's detail. [facts] leaves out what archiving hides. */
 @Immutable
@@ -287,46 +207,24 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId 
     private val allFacts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
         .map { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
     val facts: List<TaskFacts> = allFacts.filterNot { it.isHidden }
-    /** Subtasks too: a short errand is often a step of something bigger, so searching and narrowing by tag, priority or estimate look at these. */
-    private val everyTask: List<TaskFacts> by lazy { ws.tasks.mapNotNull { facts(it.id) } }
     private val byId = allFacts.associateBy { it.task.id }
+    private val subtasksById: Map<String, TaskFacts> by lazy {
+        ws.tasks.filter { it.id !in byId }.associate { it.id to TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
+    }
 
-    fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
+    fun facts(id: String): TaskFacts? = byId[id] ?: subtasksById[id]
 
     val counts = Counts(
         ready = facts.count { it.isReady },
-        focus = facts.count { it.isFocused },
-        dueSoon = facts.count { it.isDueSoon },
         waiting = facts.count { it.isWaiting },
         napping = facts.count { it.isNapping },
-        someday = facts.count { it.isSomeday },
         done = facts.count { it.isDone },
         overdue = facts.count { it.isOverdue && !it.isDeferred },
         pending = facts.count { !it.isDone },
     )
 
-    fun filtered(filters: Filters): List<TaskFacts> {
-        val q = filters.query.trim()
-        // A project means its subprojects too. Archived ones stay out unless one of them is what was picked.
-        // One deleted since it was picked no longer narrows the list: the sheet has nothing left to unpick.
-        val picked = filters.projects.filter { it == INBOX || ws.project(it) != null }.flatMapTo(mutableSetOf(), ws::projectTree)
-        val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf(), ws::projectTree)
-        return (if (filters.narrowsPlanning || q.isNotEmpty()) everyTask else allFacts).asSequence()
-            .filter { f -> !f.isHidden || f.task.project_id in opened }
-            .filter { f -> filters.show.any { f.shows(it) } }
-            .filter { f -> filters.whens.isEmpty() || filters.whens.any { f.matches(it, now) } }
-            .filter { f -> picked.isEmpty() || (f.task.project_id ?: INBOX) in picked }
-            .filter { f -> filters.kinds.isEmpty() || filters.kinds.any { f.matches(it) } }
-            .filter { f -> filters.tags.isEmpty() || f.tags.any { it.id in filters.tags } }
-            .filter { f -> filters.priorities.isEmpty() || f.task.priority in filters.priorities }
-            .filter { f -> filters.maxEstimateMinutes.let { most -> most == null || f.task.estimate_minutes?.let { it <= most } == true } }
-            .filter { f ->
-                q.isEmpty() || f.task.title.contains(q, ignoreCase = true) || f.task.notes?.contains(q, ignoreCase = true) == true ||
-                    f.tags.any { "@${it.title}".contains(q, ignoreCase = true) }
-            }
-            .sortedWith(comparator(filters.order, filters.show == setOf(Show.Done)))
-            .toList()
-    }
+    /** The numbers on the chips. They count rows as [listed] has them, some of which are subtasks; [counts] is of top-level tasks. */
+    val showCounts: Map<QueryShow, Int> by lazy { QueryShow.entries.associateWith { listed(READY.copy(show = listOf(it))).tasks.size } }
 
     private val cachedTodayProgress: Pair<Int, Int> by lazy {
         fun dueToday(f: TaskFacts) = f.isOverdue || f.targetDay?.let { it <= today } == true ||
@@ -340,30 +238,28 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId 
     fun todayProgress(): Pair<Int, Int> = cachedTodayProgress
 
     /** The headline task for the focus widget: a focused one, else the most pressing ready one. */
-    fun headline(): TaskFacts? = facts.filter { it.isFocused }.minWithOrNull(comparator(Order.Soonest, false))
-        ?: facts.filter { it.isReady }.minWithOrNull(comparator(Order.Soonest, false))
+    fun headline(): TaskFacts? = facts.filter { it.isFocused }.minWithOrNull(SOONEST)
+        ?: facts.filter { it.isReady }.minWithOrNull(SOONEST)
 
     companion object {
-        fun comparator(order: Order, doneView: Boolean): Comparator<TaskFacts> = when {
-            doneView -> compareByDescending { it.task.updated_at }
-            order == Order.Newest -> compareByDescending { it.task.created_at }
-            order == Order.AtoZ -> compareBy { it.task.title.lowercase() }
-            else -> compareBy<TaskFacts> { !it.isFocused }
-                .thenBy(nullsLast()) { it.soonest }
-                .thenBy { it.task.created_at }
-        }
+        val SOONEST: Comparator<TaskFacts> = compareBy<TaskFacts> { !it.isFocused }
+            .thenBy(nullsLast()) { it.soonest }
+            .thenBy { it.task.created_at }
+        val LAST_CHANGED: Comparator<TaskFacts> = compareByDescending { it.task.updated_at }
     }
 }
 
 /** Header line under the greeting: "6 ready, 2 napping, nothing on fire." */
-fun Counts.summary(): String {
-    val parts = mutableListOf("$ready ready")
+fun Board.summary(): String {
+    val napping = showCounts.getValue(QueryShow.Deferred)
+    val waiting = showCounts.getValue(QueryShow.Waiting)
+    val parts = mutableListOf("${counts.ready} ready")
     if (napping > 0) parts += "$napping napping"
     if (waiting > 0) parts += "$waiting waiting"
-    val fire = when (overdue) {
+    val fire = when (counts.overdue) {
         0 -> "nothing on fire."
         1 -> "1 thing overdue."
-        else -> "$overdue things overdue."
+        else -> "${counts.overdue} things overdue."
     }
     return parts.joinToString(", ") + ", " + fire
 }

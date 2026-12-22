@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.domain.namedByLine
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.MAX_PROJECT_DEPTH
 import com.atonal440.alongside.domain.ProjectFacts
@@ -312,7 +313,7 @@ fun ProjectScreen(board: Board, projectId: String, actions: ProjectActions) {
         ProjectQuestion.Delete -> {
             val blocker = board.ws.deleteBlocker(project.id)
             ConfirmDialog(
-                if (blocker == null) "Delete ${project.title}?" else "${project.title} can't be deleted yet", blocker ?: board.ws.deleteEffects(project.id),
+                if (blocker == null) "Delete ${project.title}?" else "${project.title} can't be deleted yet", blocker ?: listOfNotNull(board.ws.deleteEffects(project.id), board.ws.namedByLine(project.id)).joinToString(" "),
                 "Delete".takeIf { blocker == null }, danger = true, onConfirm = actions.onDelete, onDismiss = { question = null },
             )
         }

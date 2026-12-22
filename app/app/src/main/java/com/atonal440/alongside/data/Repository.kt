@@ -12,12 +12,15 @@ import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.TaskEditDraft
+import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.buildEditIntents
 import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.placeAt
+import com.atonal440.alongside.domain.placesFor
 import com.atonal440.alongside.domain.projectSiblings
 import com.atonal440.alongside.domain.planningChanges
 import com.atonal440.alongside.domain.tagTitleProblem
@@ -272,6 +275,38 @@ class Repository private constructor(private val context: Context) {
     suspend fun deleteTag(id: String) {
         ensureLoaded()
         if (workspace.value.tag(id) != null) write(Intent.DeleteTag(id))
+    }
+
+    // ---------- Saved filters ----------
+
+    /** Saves a filter last in the list. The caller mints [id], so it can open it. */
+    suspend fun createFilter(id: String, title: String, query: TaskQuery) {
+        ensureLoaded()
+        val places = workspace.value.filters.map { it.position }
+        // Without a place it follows the others that have none, which come after the rest.
+        val position = if (null in places) null else (places.filterNotNull().maxOrNull() ?: 0.0) + 1
+        write(Intent.CreateFilter(id, title, position, query))
+    }
+
+    /** Changes what a filter is called or asks. False when it was deleted on another device meanwhile. */
+    suspend fun editFilter(id: String, title: String? = null, query: TaskQuery? = null): Boolean {
+        ensureLoaded()
+        val filter = workspace.value.filter(id) ?: return false
+        // The command carries the query too, so one that can't be read can't be sent back.
+        if (query == null && !filter.isReadable) return true
+        write(Intent.EditFilter(id, title = title, query = query))
+        return true
+    }
+
+    /** Moves a filter one place up (-1) or down (1). */
+    suspend fun moveFilter(id: String, by: Int) = moves.withLock {
+        val places = workspace.value.savedFilters.placesFor(id, by) ?: return@withLock
+        write(*places.map { Intent.EditFilter(it.id, position = it.position, after = it.after) }.toTypedArray())
+    }
+
+    suspend fun deleteFilter(id: String) {
+        ensureLoaded()
+        if (workspace.value.filter(id) != null) write(Intent.DeleteFilter(id))
     }
 
     /** Queues minimal guarded commands for every changed task field and link. */

@@ -155,7 +155,7 @@ fun Board.projectView(id: String): ProjectView? {
     val nodes = projectTreeOf(shown.filter { it.id in scope }).flatten()
     val mine = ws.tasks.filter { it.project_id in scope }
     val listed = mine.filter { ws.isListed(it) }.mapNotNull { facts(it.id) }.groupBy { it.task.project_id }
-    val order = compareBy<TaskFacts> { it.isDeferred }.then(Board.comparator(Order.Soonest, false))
+    val order = compareBy<TaskFacts> { it.isDeferred }.then(Board.SOONEST)
     val depth = ws.projectPath(id).size
     return ProjectView(
         project = project,
@@ -167,7 +167,7 @@ fun Board.projectView(id: String): ProjectView? {
             val tasks = listed[p.id] ?: return@mapNotNull null
             ProjectSection(p, if (p.id == id) null else ws.projectPath(p.id).drop(depth).joinToString(" / ") { it.title }, tasks.sortedWith(order))
         },
-        done = mine.filter { it.isDone && it.parent_id?.let(ws::task) == null }.mapNotNull { facts(it.id) }.sortedWith(Board.comparator(Order.Soonest, true)),
+        done = mine.filter { it.isDone && it.parent_id?.let(ws::task) == null }.mapNotNull { facts(it.id) }.sortedWith(Board.LAST_CHANGED),
         series = ws.duties.filter { it.project_id in scope && !it.isEnded }.sortedBy { it.title.lowercase() },
     )
 }

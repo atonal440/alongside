@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.SampleData
 import com.atonal440.alongside.data.ai.ModelAvailability
 import com.atonal440.alongside.data.ai.ModelOutcome
@@ -15,7 +16,9 @@ import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.EditSection
-import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.ChosenFilter
+import com.atonal440.alongside.domain.on
+import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.ui.ExpressiveBottomDock
@@ -29,6 +32,7 @@ import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddCanvas
 import com.atonal440.alongside.ui.screens.RoutinesScreen
 import com.atonal440.alongside.ui.screens.TagsScreen
+import com.atonal440.alongside.ui.screens.ViewActions
 import com.atonal440.alongside.ui.theme.LocalColors
 import java.time.LocalTime
 
@@ -51,14 +55,22 @@ private fun WithDock(tab: Tab, content: @Composable () -> Unit) {
     }
 }
 
+@Composable
+private fun TaskList(chosen: ChosenFilter) = ListScreen(
+    board = board, filter = chosen.on(board.ws), name = "Alex", sync = SyncStatus.Idle,
+    onRefresh = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {}, onComplete = {}, onOpenSettings = {}, onOpenTags = {},
+    views = ViewActions(onQuickView = {}, onOpen = {}, onSave = {}, onDiscard = {}, onEdit = {}, onChange = {}),
+)
+
 val screenCases: List<ScreenCase> = listOf(
     ScreenCase("tasks") {
         WithDock(Tab.Tasks) {
-            ListScreen(
-                board = board, filters = Filters(), name = "Alex", sync = SyncStatus.Idle,
-                onRefresh = {}, onQuickView = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {},
-                onComplete = {}, onOpenSettings = {}, onOpenTags = {},
-            )
+            TaskList(ChosenFilter())
+        }
+    },
+    ScreenCase("saved-filter") {
+        WithDock(Tab.Tasks) {
+            TaskList(ChosenFilter("f_errands", taggedWith("g_errand").copy(priority = listOf(Priority.URGENT, Priority.NONE))))
         }
     },
     ScreenCase("detail") {
@@ -81,7 +93,7 @@ val screenCases: List<ScreenCase> = listOf(
     },
     ScreenCase("project") {
         ProjectScreen(
-            board, "p_home",
+            board, "p_house",
             ProjectActions(
                 onBack = {}, onOpenProject = {}, onEdit = {}, onAddSubproject = {}, onMove = {}, onArchive = {}, onReopen = {},
                 onDelete = {}, onOpenTask = {}, onComplete = {}, onOpenSeries = {},

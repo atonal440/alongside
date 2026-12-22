@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.atonal440.alongside.appearance.LauncherIcon
 import com.atonal440.alongside.appearance.ThemePrefs
 import com.atonal440.alongside.appearance.ThemeStore
+import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
@@ -14,12 +15,20 @@ import com.atonal440.alongside.data.sync.mintId
 import com.atonal440.alongside.data.ai.OnDeviceQuickAdd
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
-import com.atonal440.alongside.domain.Filters
-import com.atonal440.alongside.domain.INBOX
+import com.atonal440.alongside.domain.ChosenFilter
+import com.atonal440.alongside.domain.INBOX_QUERY
+import com.atonal440.alongside.domain.QUERY_TEXT_MAX
+import com.atonal440.alongside.domain.QueryShow
+import com.atonal440.alongside.domain.READY
+import com.atonal440.alongside.domain.TaskQuery
+import com.atonal440.alongside.domain.changedTo
+import com.atonal440.alongside.domain.on
+import com.atonal440.alongside.domain.settled
+import com.atonal440.alongside.domain.showing
+import com.atonal440.alongside.domain.tidied
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.SeriesDraft
-import com.atonal440.alongside.domain.Show
 import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.TaskEditDraft
 import kotlinx.coroutines.Dispatchers
@@ -71,13 +80,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val board: StateFlow<Board> = combine(repo.board, minuteTicks) { b, _ ->
         // Rebuild only when the board is a minute old (a tick); a board just built for a data change is used as is.
-        if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
+        val fresh = if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
+        // Worked out here, off the main thread; the list needs it at once.
+        fresh.also { it.showCounts }
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.board.value)
 
-    private val _filters = MutableStateFlow(Filters())
-    val filters: StateFlow<Filters> = _filters.asStateFlow()
+    private val _filter = MutableStateFlow(ChosenFilter())
+    /** What was picked over the task list. [on] says what that comes to now. */
+    val filter: StateFlow<ChosenFilter> = _filter.asStateFlow()
 
     private val _tab = MutableStateFlow(Tab.Tasks)
     val tab: StateFlow<Tab> = _tab.asStateFlow()
@@ -121,18 +133,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openSettings(open: Boolean) { _showSettings.value = open }
     fun openTags(open: Boolean) { _showTags.value = open }
 
-    fun setFilters(filters: Filters) { _filters.value = filters }
-    fun quickView(show: Show) { _filters.update { it.copy(show = setOf(show)) } }
-    fun search(query: String) { _filters.update { it.copy(query = query) } }
+    /** Narrows the list to [query], as a change to the saved filter if one is open. */
+    fun setQuery(query: TaskQuery) = _filter.update { it.changedTo(query, board.value.ws) }
+    fun search(text: String) = _filter.value.on(board.value.ws).query?.let { setQuery(it.copy(text = text.take(QUERY_TEXT_MAX).ifEmpty { null })) }
+
+    /** Changes the status alone, unless a saved filter is open: that is left for the plain view. */
+    fun quickView(show: QueryShow) = _filter.update {
+        val current = it.on(board.value.ws)
+        ChosenFilter(draft = (current.query.takeIf { current.saved == null } ?: READY).showing(listOf(show)))
+    }
+
+    /** Opens a saved filter, or closes it when it is the open one. */
+    fun openFilter(id: String) = _filter.update { if (it.openId == id) ChosenFilter() else ChosenFilter(id) }
+    fun discardFilterChanges() = _filter.update { it.copy(draft = null) }
+
+    private var followed: Workspace? = null
+
+    /** The list now shows [ws]. A draft that has become what the open filter asks, by saving it say, has done its work. */
+    fun follow(ws: Workspace) {
+        _filter.update { it.settled(followed, ws) }
+        followed = ws
+    }
+
+    /** Saves [query] as a new filter and opens it. */
+    fun createFilter(title: String, query: TaskQuery) = viewModelScope.launch {
+        val id = mintId("f")
+        val stored = query.tidied()
+        _filter.value = ChosenFilter(id, stored)
+        repo.createFilter(id, title.trim(), stored)
+    }
+
+    /** Stores the changes made to the open filter. One deleted elsewhere meanwhile leaves them as a filter of their own. */
+    fun saveFilterChanges() = viewModelScope.launch {
+        val id = _filter.value.openId ?: return@launch
+        val query = _filter.value.draft?.tidied() ?: return@launch
+        repo.editFilter(id, query = query)
+    }
+
+    fun renameFilter(id: String, title: String) = viewModelScope.launch { repo.editFilter(id, title = title.trim()) }
+    fun moveFilter(id: String, by: Int) = viewModelScope.launch { repo.moveFilter(id, by) }
+    fun deleteFilter(id: String) = viewModelScope.launch {
+        _filter.update { if (it.openId == id) ChosenFilter() else it }
+        repo.deleteFilter(id)
+    }
 
     /** Tasks with no project have no page of their own; the task list narrows to them. */
     fun showInbox() {
-        _filters.value = Filters(projects = setOf(INBOX))
+        _filter.value = ChosenFilter(draft = INBOX_QUERY)
         _tab.value = Tab.Tasks
     }
 
     fun showTag(tagId: String) {
-        _filters.value = taggedWith(tagId)
+        _filter.value = ChosenFilter(draft = taggedWith(tagId))
         _showTags.value = false
         _tab.value = Tab.Tasks
     }
@@ -158,7 +210,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun archiveProject(id: String) = viewModelScope.launch { repo.archiveProject(id) }
     fun deleteProject(id: String) = viewModelScope.launch {
         _project.update { stack -> stack.filterNot { it == id } }
-        _filters.update { it.copy(projects = it.projects - id) }
         repo.deleteProject(id)
     }
 

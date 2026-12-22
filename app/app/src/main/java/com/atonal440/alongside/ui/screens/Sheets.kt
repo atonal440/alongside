@@ -6,23 +6,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,14 +39,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -58,30 +52,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.atonal440.alongside.data.Priority
-import com.atonal440.alongside.domain.Board
-import com.atonal440.alongside.domain.Filters
-import com.atonal440.alongside.domain.INBOX
-import com.atonal440.alongside.domain.Kind
 import com.atonal440.alongside.domain.NapChoice
-import com.atonal440.alongside.domain.Order
-import com.atonal440.alongside.domain.Show
-import com.atonal440.alongside.domain.When
-import com.atonal440.alongside.domain.flatten
-import com.atonal440.alongside.domain.formatEstimate
 import com.atonal440.alongside.domain.label
-import com.atonal440.alongside.domain.pathTitle
-import com.atonal440.alongside.domain.projectTreeOf
-import com.atonal440.alongside.domain.tagOrder
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.ExpressiveBadge
-import com.atonal440.alongside.ui.components.FilterChip
-import com.atonal440.alongside.ui.components.PrimaryButton
-import com.atonal440.alongside.ui.components.ProjectDot
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
-
-private fun <T> Set<T>.toggle(item: T) = if (item in this) this - item else this + item
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,174 +87,6 @@ internal fun AlongsideSheet(onDismiss: () -> Unit, sideMargin: Dp = 0.dp, conten
 @Composable
 internal fun SheetLabel(text: String) {
     Text(text.uppercase(), style = Type.section, color = LocalColors.current.muted, modifier = Modifier.padding(bottom = 10.dp))
-}
-
-/** "Narrow it down": the full filter set, applied when the person taps "Show N tasks". */
-@Composable
-fun FiltersSheet(board: Board, current: Filters, onApply: (Filters) -> Unit, onDismiss: () -> Unit) {
-    val c = LocalColors.current
-    var draft by remember { mutableStateOf(current) }
-    val matching = remember(draft, board) { board.filtered(draft).size }
-
-    AlongsideSheet(onDismiss) {
-        Column(Modifier.navigationBarsPadding()) {
-            Row(
-                Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Narrow it down", style = Type.sheetTitle, color = c.ink, modifier = Modifier.weight(1f))
-                Surface(
-                    onClick = { draft = draft.cleared().copy(query = draft.query) },
-                    shape = CircleShape,
-                    color = c.soft,
-                ) {
-                    Text(
-                        "Clear all",
-                        style = Type.label,
-                        color = c.ink,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
-            Column(
-                Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                Column {
-                    SheetLabel("Show me")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            Show.Ready to "Ready now",
-                            Show.Focus to "Focus",
-                            Show.Waiting to "Waiting on something",
-                            Show.Napping to "Napping",
-                            Show.Someday to "Someday",
-                            Show.Done to "Done",
-                        ).forEach { (show, label) ->
-                            FilterChip(
-                                label,
-                                selected = show in draft.show,
-                                count = board.counts.of(show),
-                                height = 40.dp,
-                                sheetStyle = true,
-                                onClick = { draft = draft.copy(show = draft.show.toggle(show).ifEmpty { setOf(Show.Ready) }) },
-                            )
-                        }
-                    }
-                }
-                Column {
-                    SheetLabel("When")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        When.entries.forEach { w ->
-                            FilterChip(
-                                w.label,
-                                selected = w in draft.whens,
-                                height = 40.dp,
-                                sheetStyle = true,
-                                onClick = { draft = draft.copy(whens = draft.whens.toggle(w)) },
-                            )
-                        }
-                    }
-                }
-                Column {
-                    SheetLabel("Project")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // An archived project is only here while it is picked, so that it can be let go.
-                        val archived = board.ws.projects.filter { it.id in current.projects && board.ws.isHidden(it.id) }
-                        (projectTreeOf(board.ws.openProjects).flatten().map { it.project } + archived).forEach { p ->
-                            FilterChip(
-                                if (p in archived) "${board.ws.pathTitle(p.id)} (Archived)" else board.ws.pathTitle(p.id),
-                                selected = p.id in draft.projects,
-                                height = 40.dp,
-                                sheetStyle = true,
-                                leading = { ProjectDot(p.id, 10.dp) },
-                                onClick = { draft = draft.copy(projects = draft.projects.toggle(p.id)) },
-                            )
-                        }
-                        FilterChip(
-                            "Inbox",
-                            selected = INBOX in draft.projects,
-                            height = 40.dp,
-                            sheetStyle = true,
-                            onClick = { draft = draft.copy(projects = draft.projects.toggle(INBOX)) },
-                        )
-                    }
-                }
-                Column {
-                    SheetLabel("Kind")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Kind.entries.forEach { k ->
-                            FilterChip(
-                                k.label,
-                                selected = k in draft.kinds,
-                                height = 40.dp,
-                                sheetStyle = true,
-                                leading = if (k == Kind.Repeating) ({ Icon(AppIcons.Repeat, null, Modifier.size(16.dp), tint = c.ink) }) else null,
-                                onClick = { draft = draft.copy(kinds = draft.kinds.toggle(k)) },
-                            )
-                        }
-                    }
-                }
-                Column {
-                    SheetLabel("Priority")
-                    ChipFlow {
-                        Priority.entries.reversed().forEach { p ->
-                            FilterChip(
-                                p.label, selected = p in draft.priorities, height = 40.dp, sheetStyle = true,
-                                onClick = { draft = draft.copy(priorities = draft.priorities.toggle(p)) },
-                            )
-                        }
-                    }
-                }
-                Column {
-                    SheetLabel("Takes at most")
-                    ChipFlow {
-                        COMMON_ESTIMATES.forEach { minutes ->
-                            val on = draft.maxEstimateMinutes == minutes
-                            FilterChip(
-                                formatEstimate(minutes), selected = on, height = 40.dp, sheetStyle = true,
-                                onClick = { draft = draft.copy(maxEstimateMinutes = if (on) null else minutes) },
-                            )
-                        }
-                    }
-                }
-                if (board.ws.tags.isNotEmpty()) {
-                    Column {
-                        SheetLabel("Any of these tags")
-                        ChipFlow {
-                            board.ws.tags.sortedWith(tagOrder).forEach { tag ->
-                                FilterChip(
-                                    "@${tag.title}", selected = tag.id in draft.tags, height = 40.dp, sheetStyle = true,
-                                    onClick = { draft = draft.copy(tags = draft.tags.toggle(tag.id)) },
-                                )
-                            }
-                        }
-                    }
-                }
-                Column {
-                    SheetLabel("Order by")
-                    Segmented(Order.entries.map { it.label }, Order.entries.indexOf(draft.order)) {
-                        draft = draft.copy(order = Order.entries[it])
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-            }
-            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp)) {
-                PrimaryButton(
-                    when (matching) {
-                        0 -> "Nothing matches"
-                        1 -> "Show 1 task"
-                        else -> "Show $matching tasks"
-                    },
-                    onClick = { onApply(draft) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
 }
 
 /**
