@@ -38,9 +38,16 @@ const isScheduleChange = (end: RetainedOp, start: RetainedOp): boolean =>
   isReplacement(start) && start.op.intent.kind === 'duty.create' && end.op.intent.kind === 'duty.status' && end.op.intent.status === 'ended'
   && end.op.intent.id === start.op.intent.replaces && end.op.created_at === start.op.created_at;
 
+/** True when `earlier` was made before `r` and writes something `r` writes or needs, so sending `r` first would get it refused, or undone later. */
+const comesFirst = (earlier: RetainedOp, r: RetainedOp): boolean => {
+  if (earlier.id === r.id || byWhenMade(earlier, r) >= 0) return false;
+  const uses = new Set([...intentWrites(r.op.intent), ...intentNeeds(r.op.intent)]);
+  return intentWrites(earlier.op.intent).some(identity => uses.has(identity));
+};
+
 /**
  * True while a held-back change still has the refused change it was held behind, or another change held
- * behind the same one, made before it. Those are decided first so that retries keep the order the changes
+ * behind the same one, or any that writes what it uses, made before it. Those are decided first so that retries keep the order the changes
  * were made in; once they are retried or discarded, this one can be retried on its own.
  */
 export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly RetainedOp[]): boolean {
@@ -49,6 +56,7 @@ export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly Retai
   return all.some(other => other.id !== retained.id && byWhenMade(other, retained) < 0 && (
     (other.reason.kind === 'dependency' && other.reason.dependsOn === reason.dependsOn)
     || refusalKey(other.op) === reason.dependsOn
+    || comesFirst(other, retained)
   ));
 }
 
@@ -84,24 +92,30 @@ const needsCreated = (r: RetainedOp, member: RetainedOp): boolean => {
  * The retained ops to re-queue or discard together for `target`, in the order they were made. A refused create takes
  * the changes that need what it creates, and those that need what they create in turn. Other changes held behind it,
  * such as an edit of a task that was to move into a refused project, stay for the user to decide. Parts of one save go
- * together (`isSameSave`). A retry also leaves out a change made after one that stays undecided and writes something it
- * writes or needs: sent first, it would be refused, or be undone when the other is retried.
+ * together (`isSameSave`). A retry also leaves out a change that another one, still undecided, `comesFirst` for.
  */
 export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, action: 'retry' | 'discard'): RetainedOp[] {
   const ordered = [...all].sort(byWhenMade);
   const group = new Set([target]);
-  const isBlocked = (r: RetainedOp): boolean => {
-    const uses = [...intentWrites(r.op.intent), ...intentNeeds(r.op.intent)];
-    return ordered.slice(0, ordered.indexOf(r)).some(o => !group.has(o) && intentWrites(o.op.intent).some(identity => uses.includes(identity)));
-  };
-  // In the order made, so whatever comes before a change is decided first.
-  for (const r of ordered) {
-    if (group.has(r)) continue;
+  const belongs = (r: RetainedOp): boolean => {
     const members = [...group];
-    if (members.some(member => isSameSave(r, member))
-      || (members.some(member => needsCreated(r, member)) && (action === 'discard' || (!isReplacement(r) && !isBlocked(r))))) group.add(r);
+    if (members.some(member => isSameSave(r, member))) return true;
+    if (!members.some(member => needsCreated(r, member))) return false;
+    return action === 'discard' || (!isReplacement(r) && !all.some(other => !group.has(other) && comesFirst(other, r)));
+  };
+  // Until nothing is added: a member can bring in a change that sorts before it, if the clock was set back in between.
+  for (let size = 0; size !== group.size;) {
+    size = group.size;
+    for (const r of ordered) if (!group.has(r) && belongs(r)) group.add(r);
   }
-  return ordered.filter(r => group.has(r));
+  const sorted = new Set<RetainedOp>();
+  const place = (r: RetainedOp) => {
+    if (sorted.has(r)) return;
+    for (const creator of group) if (creator !== r && needsCreated(r, creator)) place(creator);
+    sorted.add(r);
+  };
+  for (const r of ordered) if (group.has(r)) place(r);
+  return [...sorted];
 }
 
 /** Put the user's intent back in the queue (original order) and forget the retained copies. */

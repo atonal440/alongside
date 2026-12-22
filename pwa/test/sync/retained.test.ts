@@ -119,6 +119,27 @@ describe('retained reliable commands', () => {
       expect(await retryRetainedOp(all[0]!.id!, 'http://localhost:8787')).toBe(2);
     });
 
+    test('still holds a change back once the create it was held behind is gone, if an earlier one is undecided', async () => {
+      const tasks = [makeTask({ id: 't_abc001' })];
+      const all = await retain([project('p_new0001'), refused], [move('t_abc001', 'p_new0001'), held('p_new0001')]);
+      const later = '2026-10-02T09:05:00.000Z' as IsoDateTime;
+      await discardRetainedOp(all[1]!.id!);
+      await idbRetainOp(command(move('t_abc001', 'p_home001'), 'c_home0001'), refused);
+      await idbRetainOp({ ...command(move('t_abc001', 'p_new0001'), 'c_late0001'), created_at: later }, held('p_new0001'));
+      expect(await retryRetainedOp(all[0]!.id!, 'http://localhost:8787')).toBe(1);
+      const left = await idbGetRetainedOps();
+      expect(left.map(r => canRetryRetainedOp(r, tasks, left))).toEqual([true, false]);
+    });
+
+    test('puts a create before what needs it even when the clock was set back in between', async () => {
+      const [root] = await retain([project('p_new0001'), refused]);
+      const p1 = held('p_new0001');
+      await idbRetainOp({ ...command(create('t_new0001', 'p_new0001'), 'c_parent001'), created_at: '2026-10-02T09:05:00.000Z' as IsoDateTime }, p1);
+      await idbRetainOp({ ...command({ ...create('t_new0002'), parentId: 't_new0001' }, 'c_step0001'), created_at: '2026-10-02T09:01:00.000Z' as IsoDateTime }, p1);
+      expect(await retryRetainedOp(root!.id!, 'http://localhost:8787')).toBe(3);
+      expect(await queued()).toMatchObject([{ id: 'p_new0001' }, { id: 't_new0001' }, { id: 't_new0002' }]);
+    });
+
     test('never sends a later change to a task ahead of an earlier one', async () => {
       const p1 = held('p_new0001');
       const all = await retain([project('p_new0001'), refused], [move('t_abc001', 'p_new0001'), p1], [move('t_abc001', 'p_home001'), p1], [move('t_abc001', 'p_new0001'), p1]);
