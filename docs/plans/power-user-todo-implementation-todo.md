@@ -173,6 +173,10 @@ Depends on slices 1–2. Goal: LLM-usable work structure and explainable constra
   leaf-only effort/progress totals.
 - [ ] Update architecture and REST/MCP references as contracts land.
 
+- [ ] Projects as an organizational view, subprojects, steps from both apps and the
+  missing PWA task fields, sharing one migration with tags, priority and
+  estimates: [projects-and-filters.md](projects-and-filters.md), PRs 1 to 7.
+
 Acceptance: an LLM can create/revise a subtask graph with separate targets and
 deadlines, inspect blockers, and preserve existing task context through migration.
 
@@ -270,8 +274,10 @@ completion drives interval series; exceptions preserve identity/history.
 
 Depends on relevant prior slices. Goal: efficient full-model operation by an LLM.
 
-- [ ] Add saved query ASTs, compound filters/context, pagination/sorting, and
-  explainable ranking. No model-authored SQL required.
+- [ ] Add saved filters, compound filters/context, pagination/sorting, and
+  explainable ranking. No model-authored SQL required. Saved filters come
+  forward, right after projects: [projects-and-filters.md](projects-and-filters.md),
+  PRs 8 and 9.
 - [ ] Add append-only session/progress entries, actual work logs, explicit
   remaining estimates, and optional one-live-timer/offline reconciliation.
 - [ ] Add revision-guarded undo; external notification effects remain recorded.
