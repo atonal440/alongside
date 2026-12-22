@@ -80,6 +80,7 @@ import com.atonal440.alongside.ui.screens.QuickAddSheet
 import com.atonal440.alongside.ui.screens.RoutinesScreen
 import com.atonal440.alongside.ui.screens.SeriesSheet
 import com.atonal440.alongside.ui.screens.SettingsScreen
+import com.atonal440.alongside.ui.screens.TagsScreen
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
 import kotlinx.coroutines.launch
@@ -90,9 +91,11 @@ fun AlongsideApp(vm: AppViewModel) {
     val c = LocalColors.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val board by vm.board.collectAsStateWithLifecycle()
-    val filters by vm.filters.collectAsStateWithLifecycle()
+    val chosenFilters by vm.filters.collectAsStateWithLifecycle()
+    val filters = remember(chosenFilters, board) { chosenFilters.knownIn(board.ws) }
     val tab by vm.tab.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
+    val showTags by vm.showTags.collectAsStateWithLifecycle()
     val showSettings by vm.showSettings.collectAsStateWithLifecycle()
     val newTaskRequested by vm.newTaskRequested.collectAsState()
     val needsAttention by vm.needsAttention.collectAsStateWithLifecycle()
@@ -122,7 +125,7 @@ fun AlongsideApp(vm: AppViewModel) {
         vm.messages.collect { message -> scope.launch { snackbar.showSnackbar(message) } }
     }
 
-    BackHandler(enabled = detail.isNotEmpty() || showSettings || tab != Tab.Tasks) { vm.back() }
+    BackHandler(enabled = detail.isNotEmpty() || showTags || showSettings || tab != Tab.Tasks) { vm.back() }
 
     if (!settings.isConfigured) {
         val syncedAtMillis by vm.syncedAtMillis.collectAsStateWithLifecycle()
@@ -155,7 +158,7 @@ fun AlongsideApp(vm: AppViewModel) {
                             board = board, filters = filters, name = settings.name, sync = sync,
                             onRefresh = { vm.refresh() }, onQuickView = vm::quickView, onSearch = vm::search,
                             onOpenFilters = { filtersOpen = true }, onOpenTask = vm::open, onComplete = { vm.complete(it) },
-                            onOpenSettings = { vm.openSettings(true) },
+                            onOpenSettings = { vm.openSettings(true) }, onOpenTags = { vm.openTags(true) },
                         )
                     }
                     Tab.Projects -> ProjectsScreen(board, onOpenProject = vm::showProject)
@@ -227,6 +230,14 @@ fun AlongsideApp(vm: AppViewModel) {
         }
 
         AnimatedVisibility(
+            visible = showTags,
+            enter = slideInHorizontally(spatialSpec) { it / 3 } + fadeIn(effectsSpec),
+            exit = slideOutHorizontally(spatialSpec) { it / 3 } + fadeOut(fastEffectsSpec),
+        ) {
+            TagsScreen(board, onShow = vm::showTag, onSave = vm::saveTag, onDelete = vm::deleteTag, onClose = { vm.openTags(false) })
+        }
+
+        AnimatedVisibility(
             visible = newTaskOpen,
             enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
             exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(fastEffectsSpec),
@@ -248,6 +259,7 @@ fun AlongsideApp(vm: AppViewModel) {
                         d.availableFrom,
                         d.waitingOn,
                         d.recurrence,
+                        d.planning,
                         onCreated = onCreated,
                     )
                 },
@@ -287,8 +299,8 @@ fun AlongsideApp(vm: AppViewModel) {
     if (filtersOpen) FiltersSheet(board, filters, onApply = { vm.setFilters(it); filtersOpen = false }, onDismiss = { filtersOpen = false })
     board.ws.duty(seriesFor)?.let { duty ->
         SeriesSheet(
-            duty,
-            onSave = { title, notes, plan, catchUpAll -> vm.editSeries(duty.id, title, notes, plan, catchUpAll) },
+            duty, board.ws,
+            onSave = { initial, draft -> vm.editSeries(duty.id, initial, draft) },
             onStatus = { vm.setSeriesStatus(duty.id, it) },
             onDismiss = { seriesFor = null },
         )

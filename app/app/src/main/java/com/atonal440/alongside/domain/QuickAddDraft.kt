@@ -1,5 +1,6 @@
 package com.atonal440.alongside.domain
 
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.TaskLimits
 import com.atonal440.alongside.data.ai.ModelFields
 import java.time.LocalDate
@@ -23,11 +24,16 @@ data class QuickAddDraft(
     val kickoff: String = "",
     val availableFrom: LocalDate? = null,
     val waitingOn: List<String> = emptyList(),
+    val planning: PlanningDraft = PlanningDraft(),
 ) {
     val titleTooLong get() = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong get() = notes.trim().length > TaskLimits.NOTES_MAX
     val kickoffTooLong get() = kickoff.trim().length > TaskLimits.KICKOFF_MAX
-    val canSave get() = title.isNotBlank() && !titleTooLong && !notesTooLong && !kickoffTooLong
+    val canSave get() = title.isNotBlank() && !titleTooLong && !notesTooLong && !kickoffTooLong && planning.isValid
+
+    /** Fills in the project, priority, estimate and tags typed as marks ([QuickAddMarks]). */
+    fun applyMarks(marks: QuickAddMarks.Marks, tags: List<Tag>): QuickAddDraft =
+        copy(projectId = marks.projectId ?: projectId, planning = planning.withMarks(marks, tags))
 
     /** Applies the local parser's reading of a natural-language sentence. */
     fun applyParsed(parsed: QuickAddParser.Parsed): QuickAddDraft = copy(

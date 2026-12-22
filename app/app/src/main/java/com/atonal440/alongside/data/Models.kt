@@ -1,6 +1,7 @@
 package com.atonal440.alongside.data
 
 import androidx.compose.runtime.Immutable
+import com.atonal440.alongside.domain.tagOrder
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -218,6 +219,7 @@ data class Workspace(
     private val tasksById: Map<String, Task> by lazy { tasks.asReversed().associateBy { it.id } }
     private val projectsById: Map<String, Project> by lazy { projects.asReversed().associateBy { it.id } }
     private val dutiesById: Map<String, Duty> by lazy { duties.asReversed().associateBy { it.id } }
+    private val tagsById: Map<String, Tag> by lazy { tags.associateBy { it.id } }
     private val childrenByParent: Map<String, List<Task>> by lazy {
         tasks.asSequence()
             .filter { it.parent_id != null }
@@ -251,6 +253,10 @@ data class Workspace(
     fun task(id: String): Task? = tasksById[id]
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
+    fun tag(id: String): Tag? = tagsById[id]
+    /** In list order. An id whose tag is gone is left out. */
+    fun tagsOf(ids: List<String>): List<Tag> = if (ids.isEmpty()) emptyList() else ids.mapNotNull(::tag).sortedWith(tagOrder)
+    fun tagsOf(task: Task): List<Tag> = tagsOf(task.tagIds)
     fun children(parentId: String): List<Task> = childrenByParent[parentId].orEmpty()
     fun blockersOf(taskId: String): List<Task> = blockersByTarget[taskId].orEmpty().mapNotNull(::task)
     fun blockingFrom(taskId: String): List<Task> = blockingBySource[taskId].orEmpty().mapNotNull(::task)

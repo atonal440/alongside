@@ -67,6 +67,15 @@ see [[readiness]].
 - The Tags view renames and deletes. Deleting says first how many tasks and routines the tag comes off.
 - Rows leave out a normal priority, as they do an unset one. The details show it.
 
+## On Android
+
+`domain/Planning.kt` is the same for the phone: `PlanningDraft` is what the task, routine and new-task forms hold, and
+`PlanningChanges` turns it into queued changes under the rules above. `ui/screens/PlanningFields.kt` draws the fields.
+
+- "Say it your way" reads the marks before the dates. Text that is only marks adds to a task already being filled in.
+- Lists show top-level tasks, but searching and narrowing by tag, priority or estimate find subtasks too.
+- A tag that is gone drops out of the filter instead of hiding everything.
+
 ## Quick-add marks
 
 `shared/quickadd/marks.ts` and Android's `QuickAddMarks.kt` read the same marks, checked against

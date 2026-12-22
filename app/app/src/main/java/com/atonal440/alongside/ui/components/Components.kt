@@ -77,12 +77,17 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import com.atonal440.alongside.data.Priority
+import com.atonal440.alongside.data.Tag as TagRow
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.domain.dateLabel
+import com.atonal440.alongside.domain.formatEstimate
 import com.atonal440.alongside.domain.friendlyDay
+import com.atonal440.alongside.domain.label
 import com.atonal440.alongside.domain.projectColor
 import com.atonal440.alongside.domain.recurrenceLabel
+import com.atonal440.alongside.domain.standsOut
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.LocalThemePalette
 import com.atonal440.alongside.ui.theme.Type
@@ -744,6 +749,7 @@ fun TaskRow(
                 }
                 if (facts.isBlocked) MetaWithIcon(AppIcons.Lock, "Blocked")
                 if (task.isPlan) Tag("Plan", c.planBg, c.planFg)
+                PlanningMeta(task.priority, task.estimate_minutes, facts.tags)
                 if (facts.subtasks.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SubtaskSegments(facts.subtasksDone, facts.subtasks.size)
@@ -756,6 +762,28 @@ fun TaskRow(
         }
     }
 }
+
+/** [priority] in a color that says how pressing it is. */
+@Composable
+fun PriorityTag(priority: Priority, modifier: Modifier = Modifier, text: String = priority.label) {
+    val c = LocalColors.current
+    when (priority) {
+        Priority.URGENT -> Tag(text, c.urgentBg, c.urgentFg, modifier)
+        Priority.HIGH -> Tag(text, c.peachContainer, c.onPeachContainer, modifier)
+        else -> Tag(text, c.soft, c.muted, modifier)
+    }
+}
+
+/** Priority, estimate and tags in a list row; a normal or unset priority is left out. */
+@Composable
+fun PlanningMeta(priority: Priority, estimateMinutes: Int?, tags: List<TagRow>) {
+    if (priority.standsOut) PriorityTag(priority)
+    estimateMinutes?.let { MetaWithIcon(AppIcons.Clock, formatEstimate(it)) }
+    tags.take(ROW_TAGS).forEach { MetaText("@${it.title}") }
+    if (tags.size > ROW_TAGS) MetaText("+${tags.size - ROW_TAGS} tags")
+}
+
+private const val ROW_TAGS = 3
 
 @Composable
 private fun MetaText(text: String) {

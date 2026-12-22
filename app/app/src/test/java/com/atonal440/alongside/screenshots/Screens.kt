@@ -14,15 +14,19 @@ import com.atonal440.alongside.data.ai.ModelOutcome
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.EditSection
 import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
 import com.atonal440.alongside.ui.screens.DetailScreen
+import com.atonal440.alongside.ui.screens.EditTaskScreen
 import com.atonal440.alongside.ui.screens.ListScreen
 import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddCanvas
 import com.atonal440.alongside.ui.screens.RoutinesScreen
+import com.atonal440.alongside.ui.screens.TagsScreen
 import com.atonal440.alongside.ui.theme.LocalColors
 import java.time.LocalTime
 
@@ -51,7 +55,7 @@ val screenCases: List<ScreenCase> = listOf(
             ListScreen(
                 board = board, filters = Filters(), name = "Alex", sync = SyncStatus.Idle,
                 onRefresh = {}, onQuickView = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {},
-                onComplete = {}, onOpenSettings = {},
+                onComplete = {}, onOpenSettings = {}, onOpenTags = {},
             )
         }
     },
@@ -60,6 +64,15 @@ val screenCases: List<ScreenCase> = listOf(
             board = board, taskId = "t_tax", onBack = {}, onOpenTask = {}, onComplete = {}, onToggleFocus = {},
             onNap = {}, onWake = {}, onSomeday = {}, onDelete = {},
         )
+    },
+    ScreenCase("edit-planning") {
+        EditTaskScreen(
+            board = board, task = board.ws.task("t_tax")!!, initialSection = EditSection.Planning,
+            onSave = { _, _ -> }, onDismiss = {},
+        )
+    },
+    ScreenCase("tags") {
+        TagsScreen(board = board, onShow = {}, onSave = { _, _ -> }, onDelete = {}, onClose = {})
     },
     ScreenCase("projects") {
         WithDock(Tab.Projects) { ProjectsScreen(board = board, onOpenProject = {}) }
@@ -84,6 +97,7 @@ val screenCases: List<ScreenCase> = listOf(
                 date = Clock.today().plusDays(2),
                 time = LocalTime.of(17, 0),
                 kickoff = "Vouchers are in the blue folder. Pay from savings, not checking.",
+                planning = PlanningDraft(estimate = "30m", tagIds = listOf("g_errand")),
             ),
             autoFocus = false,
         )

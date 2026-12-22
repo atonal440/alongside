@@ -1,6 +1,8 @@
 package com.atonal440.alongside.domain
 
 import androidx.compose.runtime.Immutable
+import com.atonal440.alongside.data.Priority
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
 import java.time.Instant
@@ -34,15 +36,29 @@ data class Filters(
     val kinds: Set<Kind> = emptySet(),
     val order: Order = Order.Soonest,
     val query: String = "",
+    /** Any of these tags. */
+    val tags: Set<String> = emptySet(),
+    val priorities: Set<Priority> = emptySet(),
+    /** Tasks without an estimate don't match. */
+    val maxEstimateMinutes: Int? = null,
 ) {
+    val narrowsPlanning get() = tags.isNotEmpty() || priorities.isNotEmpty() || maxEstimateMinutes != null
+
     /** Badge count on the filter button: refinements beyond the chip row. */
-    val refinementCount get() = whens.size + projects.size + kinds.size + (if (order != Order.Soonest) 1 else 0) +
+    val refinementCount get() = whens.size + projects.size + kinds.size + tags.size + priorities.size +
+        (if (maxEstimateMinutes != null) 1 else 0) + (if (order != Order.Soonest) 1 else 0) +
         (if (show.size > 1 || show.any { !it.chip }) 1 else 0)
 
-    val isPlainReady get() = show == setOf(Show.Ready) && whens.isEmpty() && projects.isEmpty() && kinds.isEmpty() && query.isBlank()
+    val isPlainReady get() = show == setOf(Show.Ready) && whens.isEmpty() && projects.isEmpty() && kinds.isEmpty() && !narrowsPlanning && query.isBlank()
 
     fun cleared() = Filters(order = Order.Soonest)
+
+    /** Without the tags [ws] does not have: a deleted tag would hide everything and has no chip to turn off. */
+    fun knownIn(ws: Workspace): Filters = if (tags.all { ws.tag(it) != null }) this else copy(tags = tags.filterTo(mutableSetOf()) { ws.tag(it) != null })
 }
+
+/** Every unfinished task that carries a tag, whatever is holding it up. */
+fun taggedWith(tagId: String) = Filters(show = setOf(Show.Ready, Show.Waiting, Show.Napping, Show.Someday), tags = setOf(tagId))
 
 /** Everything the list and widgets need to know about one task, worked out once per frame. */
 @Immutable
@@ -56,6 +72,7 @@ class TaskFacts(
 ) {
     val subtasks = ws.children(task.id)
     val subtasksDone = subtasks.count { it.isDone }
+    val tags: List<Tag> = ws.tagsOf(task)
     val target: Instant? = parseInstant(task.due_date)
     val targetAllDay = task.due_all_day ?: true
 
@@ -151,7 +168,8 @@ class TaskFacts(
         Show.Ready -> isReady
         Show.Focus -> isFocused
         Show.DueSoon -> isDueSoon
-        Show.Waiting -> isWaiting
+        // An open step of finished work is not ready and shows nowhere else.
+        Show.Waiting -> isWaiting || (!isDone && !isDeferred && hasDoneAncestor)
         Show.Napping -> isNapping
         Show.Someday -> isSomeday
         Show.Done -> isDone
@@ -264,6 +282,8 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
     }
     val facts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
         .map { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
+    /** Subtasks too: a short errand is often a step of something bigger, so searching and narrowing by tag, priority or estimate look at these. */
+    private val everyTask: List<TaskFacts> by lazy { ws.tasks.mapNotNull { facts(it.id) } }
     private val byId = facts.associateBy { it.task.id }
 
     fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
@@ -282,13 +302,17 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
 
     fun filtered(filters: Filters): List<TaskFacts> {
         val q = filters.query.trim()
-        return facts.asSequence()
+        return (if (filters.narrowsPlanning || q.isNotEmpty()) everyTask else facts).asSequence()
             .filter { f -> filters.show.any { f.shows(it) } }
             .filter { f -> filters.whens.isEmpty() || filters.whens.any { f.matches(it, now) } }
             .filter { f -> filters.projects.isEmpty() || (f.task.project_id ?: INBOX) in filters.projects }
             .filter { f -> filters.kinds.isEmpty() || filters.kinds.any { f.matches(it) } }
+            .filter { f -> filters.tags.isEmpty() || f.tags.any { it.id in filters.tags } }
+            .filter { f -> filters.priorities.isEmpty() || f.task.priority in filters.priorities }
+            .filter { f -> filters.maxEstimateMinutes.let { most -> most == null || f.task.estimate_minutes?.let { it <= most } == true } }
             .filter { f ->
-                q.isEmpty() || f.task.title.contains(q, ignoreCase = true) || f.task.notes?.contains(q, ignoreCase = true) == true
+                q.isEmpty() || f.task.title.contains(q, ignoreCase = true) || f.task.notes?.contains(q, ignoreCase = true) == true ||
+                    f.tags.any { "@${it.title}".contains(q, ignoreCase = true) }
             }
             .sortedWith(comparator(filters.order, filters.show == setOf(Show.Done)))
             .toList()

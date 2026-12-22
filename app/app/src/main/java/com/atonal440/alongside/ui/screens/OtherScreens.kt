@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.Settings
+import com.atonal440.alongside.data.Tag as TagRow
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
@@ -76,6 +77,7 @@ import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.ExpressiveBadge
 import com.atonal440.alongside.ui.components.IconBtn
 import com.atonal440.alongside.ui.components.OutlineButton
+import com.atonal440.alongside.ui.components.PlanningMeta
 import com.atonal440.alongside.ui.components.PrimaryButton
 import com.atonal440.alongside.ui.components.ProjectMeta
 import com.atonal440.alongside.ui.components.Tag
@@ -315,6 +317,7 @@ fun RoutinesScreen(board: Board, onOpenTask: (String) -> Unit, onOpenSeries: (St
             Column {
                 SeriesRow(
                     duty = d,
+                    tags = board.ws.tagsOf(d.tagIds),
                     projectTitle = board.ws.project(d.project_id)?.title,
                     index = index,
                     total = totalCount,
@@ -341,7 +344,7 @@ fun RoutinesScreen(board: Board, onOpenTask: (String) -> Unit, onOpenSeries: (St
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SeriesRow(duty: Duty, projectTitle: String?, index: Int, total: Int, onClick: () -> Unit) {
+private fun SeriesRow(duty: Duty, tags: List<TagRow>, projectTitle: String?, index: Int, total: Int, onClick: () -> Unit) {
     val c = LocalColors.current
     SegmentedListItem(
         onClick = onClick,
@@ -379,6 +382,7 @@ private fun SeriesRow(duty: Duty, projectTitle: String?, index: Int, total: Int,
                 } else {
                     nextOccurrenceLabel(duty)?.let { Text("Next $it", style = Type.meta, color = c.muted) }
                 }
+                PlanningMeta(duty.priority, duty.estimate_minutes, tags)
                 ProjectMeta(duty.project_id, projectTitle)
             }
         }

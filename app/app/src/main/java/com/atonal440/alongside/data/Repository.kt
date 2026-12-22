@@ -9,10 +9,15 @@ import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.data.sync.mintId
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.PlanningDraft
+import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.TaskEditDraft
 import com.atonal440.alongside.domain.buildEditIntents
+import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.planningChanges
+import com.atonal440.alongside.domain.tagTitleProblem
 import com.atonal440.alongside.domain.temporalPointFor
 import com.atonal440.alongside.domain.toWire
 import com.atonal440.alongside.domain.toWireJson
@@ -202,12 +207,19 @@ class Repository private constructor(private val context: Context) {
         availableFrom: LocalDate? = null,
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
+        planning: PlanningDraft = PlanningDraft(),
     ): String? {
+        ensureLoaded()
+        val planned = planningChanges(PlanningDraft(), planning, workspace.value.tags)
         if (repeat != null) {
             // A repeat is a series (`duty.create`), starting at the first occurrence; the worker makes each task when it is due.
             // With no date the series starts today (or at the next matching day, which the rule decides).
             val s = dutySchedule(repeat, due ?: Clock.today(), dueTime, Clock.zone)
-            write(Intent.CreateDuty(mintId("d"), title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, projectId, DutyCatchUp.NEXT, s.rrule, s.dtstart, s.timezone, kickoffNote))
+            val series = Intent.CreateDuty(
+                mintId("d"), title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, projectId, DutyCatchUp.NEXT, s.rrule, s.dtstart, s.timezone, kickoffNote,
+                planned.priority, planned.setEstimate, planned.estimateMinutes, planned.tagIdsFor(emptyList()),
+            )
+            write(*(planned.creates + series).toTypedArray())
             return null
         }
         val id = mintId("t")
@@ -228,18 +240,38 @@ class Repository private constructor(private val context: Context) {
                 availableFrom = openJson,
                 waitingOn = waitingOn.distinct(),
             ),
+            *planned.taskIntents(id).toTypedArray(),
         )
         return id
     }
 
-    /** Rewrites a series' title, notes, kind and catch-up for the occurrences still to come (`duty.content.set`). */
-    suspend fun editSeries(id: String, title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) {
-        write(Intent.SetDutyContent(id, title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, if (catchUpAll) DutyCatchUp.ALL else DutyCatchUp.NEXT))
+    /** Rewrites a series' template for the occurrences still to come (`duty.content.set`). */
+    suspend fun editSeries(id: String, initial: SeriesDraft, draft: SeriesDraft) {
+        ensureLoaded()
+        val ws = workspace.value
+        ws.duty(id)?.let { write(*buildSeriesIntents(it, initial, draft, ws.tags).toTypedArray()) }
+    }
+
+    /** Makes a tag, or renames [id]. A name another tag has is refused here, as the server would. */
+    suspend fun saveTag(id: String?, title: String) {
+        ensureLoaded()
+        val problem = tagTitleProblem(title, workspace.value.tags, except = id)
+        when {
+            problem != null -> extraMessages.tryEmit(problem)
+            id == null -> write(Intent.CreateTag(mintId("g"), title))
+            workspace.value.tag(id) != null -> write(Intent.RenameTag(id, title))
+        }
+    }
+
+    /** Deletes a tag, which takes it off every task and series that carries it. */
+    suspend fun deleteTag(id: String) {
+        ensureLoaded()
+        if (workspace.value.tag(id) != null) write(Intent.DeleteTag(id))
     }
 
     /** Queues minimal guarded commands for every changed task field and link. */
     suspend fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) {
-        val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now(), engine.workspace.value.links)
+        val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now(), engine.workspace.value.links, engine.workspace.value.tags)
         if (intents.isNotEmpty()) write(*intents.toTypedArray())
     }
 

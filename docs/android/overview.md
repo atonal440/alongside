@@ -38,9 +38,10 @@ and device transfer.
 
 - **Tasks**: greeting, a one-line summary, search, quick views (Ready, Focus, Due soon, Waiting,
   Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
-  sheet adds When, Project, Kind and Order by.
-- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
-- **Projects** and **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind and catch-up, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
+  sheet adds When, Project, Kind, Priority, an upper limit on the estimate, tags and Order by. The menu opens **Tags**
+  (`TagsScreen.kt`), where tags are made, renamed and deleted.
+- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, priority, estimate, tags, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
+- **Projects** and **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind, catch-up, priority, estimate and tags, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
 - **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
   cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
   showing today's progress and an Add button, which stays even when nothing is ready), *Focus*
