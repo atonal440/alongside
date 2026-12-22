@@ -11,6 +11,9 @@
   "projects": [],
   "links": [],
   "duties": [],
+  "reminders": [],
+  "tags": [],
+  "filters": [],
   "preferences": [],
   "planning_settings": null,
   "action_log": [],
@@ -37,7 +40,8 @@ preserved as stored; this export does not redact text.
 Both Worker and PWA parse the complete portable document. Identity uniqueness,
 row types, planning intervals and live references must agree. Unknown document
 or portable row fields are rejected instead of silently discarding future user
-data. The source snapshot returns separate D1 rows, so aggregate workspace size
+data. `reminders`, `tags` and `filters` may be missing, as may the row fields added with them, so older exports
+still restore. A tag id on a task need not name a tag in the document. The source snapshot returns separate D1 rows, so aggregate workspace size
 does not hit D1's individual-row/value limit.
 
 ## Restoring a version 2 export
@@ -46,13 +50,13 @@ does not hit D1's individual-row/value limit.
 take `{contractVersion:2, mode, expectedCursor, document}`, where `document` is an
 unmodified export and `expectedCursor` is the `{epoch, sequence}` from a current
 snapshot (or `previousCursor` of an earlier preflight). Restore **replaces** the
-workspace: every task, project, link, duty, preference, planning setting and action
-log row is deleted and the document's rows are inserted.
+workspace: every task, project, link, duty, reminder, tag, saved filter, preference, planning setting and
+action log row is deleted and the document's rows are inserted.
 
 Use it in two steps with identical input:
 
 1. `mode:"preflight"` parses the document, runs the semantic checks (duty
-   occurrence pairing/uniqueness, no self-links, acyclic `blocks` graph), builds the
+   occurrence pairing/uniqueness, no self-links, acyclic `blocks` graph, task and project trees), builds the
    real SQL plan and counts it. It returns what would be replaced and restored and
    writes nothing.
 2. `mode:"apply"` runs the same plan as one atomic D1 batch.

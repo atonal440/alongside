@@ -12,8 +12,8 @@
 }
 ```
 
-Each entity contains `entity`, `key`, `revision`, `deletedAt` and `row`. The eight
-current families are task, project, link, duty, preference, planning_settings,
+Each entity contains `entity`, `key`, `revision`, `deletedAt` and `row`. The current
+families are task, project, link, duty, reminder, tag, filter, preference, planning_settings,
 action_log and command_audit. Deleted identities retain their revision and
 non-null deletion timestamp with a null row. An identity absent from the ledger
 is never recorded. Link keys are canonical JSON tuples of endpoint IDs and type;

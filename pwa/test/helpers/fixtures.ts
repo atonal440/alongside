@@ -1,5 +1,6 @@
 import type { Brand } from '@shared/brand';
 import type { Task, Project, TaskLink } from '@shared/types';
+import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 
 type Unbrand<T> =
   T extends Brand<string, never> ? string
@@ -29,7 +30,7 @@ export function makeTask(overrides: FixtureOverrides<Task> = {}): Task {
     duty_id: null,
     occurrence_at: null,
     available_from: null,
-    deadline: null, parent_id: null, position: null,
+    deadline: null, parent_id: null, position: null, ...EMPTY_PLANNING_FIELDS,
     ...overrides,
   } as Task;
 }

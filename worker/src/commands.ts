@@ -231,9 +231,9 @@ export const COMMAND_TOOLS = [
   { name: 'get_entity', description: 'Read a task/project row and its entity/structural versions together. Missing identities return null row/version; tombstones have null row and retained deleted version.', inputSchema: {
     type: 'object', oneOf: ['task', 'project'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' } }, required: ['entity', 'id'] })),
   } },
-  { name: 'get_entity_version', description: 'Read a task/project/duty/reminder/link revision and workspace structural revision in one snapshot.', inputSchema: {
+  { name: 'get_entity_version', description: 'Read a task/project/duty/reminder/tag/filter/link revision and workspace structural revision in one snapshot.', inputSchema: {
     type: 'object', oneOf: [
-      ...['task', 'project', 'duty', 'reminder'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' } }, required: ['entity', 'id'] })),
+      ...['task', 'project', 'duty', 'reminder', 'tag', 'filter'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' } }, required: ['entity', 'id'] })),
       { type: 'object', additionalProperties: false, properties: { entity: { const: 'link' }, from: { type: 'string' }, to: { type: 'string' }, linkType: { enum: ['blocks', 'related'] } }, required: ['entity', 'from', 'to', 'linkType'] },
     ],
   } },

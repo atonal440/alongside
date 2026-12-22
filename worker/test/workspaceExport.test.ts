@@ -30,7 +30,7 @@ describe('portable workspace export',()=>{
    expect(txSpy).toHaveBeenCalledTimes(1);expect(runSpy).not.toHaveBeenCalled();
    expect(sql.prepare('SELECT * FROM sync_metadata').get()).toEqual(before);
    expect(parseWorkspaceExport(exported).ok).toBe(true);expect(exported).toMatchObject({version:2,exported_at:expect.any(String),tasks:[{id:'t_first1',title:'Exported',duty_id:'d_first1'},{id:'t_other1'}],projects:[{id:'p_first1'}],links:[{from_task_id:'t_first1',to_task_id:'t_other1'}],duties:[{id:'d_first1'}],preferences:[{key:'sort_by',value:'manual'}],action_log:[{tool_name:'snooze_task',task_id:'t_deleted'}],command_audit:[{command_id:'c_export1'}],planning_settings:{timezone:'UTC',bufferMinutes:15,workingHours:[{weekday:1,start:'09:00',end:'17:00'}]}});
-   expect(Object.keys(exported).sort()).toEqual(['version','exported_at','tasks','projects','links','duties','reminders','preferences','action_log','command_audit','planning_settings'].sort());
+   expect(Object.keys(exported).sort()).toEqual(['version','exported_at','tasks','projects','links','duties','reminders','tags','filters','preferences','action_log','command_audit','planning_settings'].sort());
    expect(Object.keys(exported.planning_settings!).sort()).toEqual(['timezone','bufferMinutes','workingHours'].sort());
    expect(JSON.stringify(exported)).not.toMatch(/private-code|private-secret|payload_hash|result_json|deletedAt|structuralRevision|retention_floor/);
    // The pure formatter retains portable timestamps and never emits tombstones.
@@ -40,7 +40,7 @@ describe('portable workspace export',()=>{
  it('returns an explicit empty portable document',async()=>{
   const ws=createTestWorkspace();
   try {
-   const exported=await ws.engine.exportWorkspace();expect(exported).toMatchObject({version:2,tasks:[],projects:[],links:[],duties:[],reminders:[],preferences:[],planning_settings:null,action_log:[],command_audit:[]});
+   const exported=await ws.engine.exportWorkspace();expect(exported).toMatchObject({version:2,tasks:[],projects:[],links:[],duties:[],reminders:[],tags:[],filters:[],preferences:[],planning_settings:null,action_log:[],command_audit:[]});
   }finally{ws.close();}
  });
 });

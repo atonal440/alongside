@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 import { EventInstantSchema, parseSchema } from '../parse';
-import { projectRowEntries, ReminderRowSchema, taskLinkRowEntries, taskRowEntries } from './rows';
+import { FilterRowSchema, projectRowEntries, ReminderRowSchema, TagRowSchema, taskLinkRowEntries, taskRowEntries } from './rows';
 import { DutyRowSchema, PreferenceRowSchema, SyncActionLogRowSchema, SyncAuditRowSchema } from './sync';
 import { PlanningValuesSchema } from './commands';
 
@@ -17,6 +17,9 @@ export const WorkspaceExportSchema = v.pipe(v.strictObject({
   action_log: v.array(SyncActionLogRowSchema), command_audit: v.array(SyncAuditRowSchema),
   // Absent in exports made before reminders existed.
   reminders: v.optional(v.array(ReminderRowSchema), []),
+  // Absent in exports made before tags and saved filters existed.
+  tags: v.optional(v.array(TagRowSchema), []),
+  filters: v.optional(v.array(FilterRowSchema), []),
 }), v.check(value => {
   const tasks = new Set(value.tasks.map(row => row.id));
   const projects = new Set(value.projects.map(row => row.id));
@@ -26,8 +29,11 @@ export const WorkspaceExportSchema = v.pipe(v.strictObject({
     || new Set(value.preferences.map(row => row.key)).size !== value.preferences.length
     || new Set(value.action_log.map(row => row.id)).size !== value.action_log.length
     || new Set(value.command_audit.map(row => row.command_id)).size !== value.command_audit.length
-    || new Set(value.reminders.map(row => row.id)).size !== value.reminders.length) return false;
+    || new Set(value.reminders.map(row => row.id)).size !== value.reminders.length
+    || new Set(value.tags.map(row => row.id)).size !== value.tags.length
+    || new Set(value.filters.map(row => row.id)).size !== value.filters.length) return false;
   return value.tasks.every(row => (row.project_id === null || projects.has(row.project_id)) && (row.duty_id === null || duties.has(row.duty_id)))
+    && value.projects.every(row => row.parent_id === null || projects.has(row.parent_id))
     && value.duties.every(row => row.project_id === null || projects.has(row.project_id))
     && value.links.every(row => tasks.has(row.from_task_id) && tasks.has(row.to_task_id));
 }, 'Portable identities must be unique and live references must resolve.'));

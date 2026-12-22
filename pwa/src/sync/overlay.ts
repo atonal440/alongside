@@ -1,6 +1,7 @@
 import type { Task, TaskLink, Project, Duty, Reminder } from '../types';
 import type { IsoDateTime, Timezone } from '@shared/parse';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
+import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
@@ -109,7 +110,7 @@ function applyDutyIntent(duties: Map<string, Duty>, intent: DutyIntent, at: IsoD
     duties.set(intent.id, {
       id: intent.id, title: intent.title, notes: intent.notes, kickoff_note: intent.kickoffNote, task_type: intent.taskType,
       project_id: intent.projectId, rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone, status: 'active',
-      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at,
+      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at, ...EMPTY_PLANNING_FIELDS,
     });
     return { kind: 'applied' };
   }

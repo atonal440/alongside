@@ -32,7 +32,8 @@ Alongside is a lightweight personal task manager designed around conversational 
  ┌──────────────────────────────────────────────────────────────┐
  │               WorkspaceDO (SQLite + Alarms)                  │
  │  tables: tasks, projects, task_links, duties, reminders,     │
- │          reminder_firings, preferences, planning_settings,   │
+ │          reminder_firings, tags, saved_filters, preferences, │
+ │          planning_settings,                                  │
  │          entity_versions, sync_feed, command_receipts,       │
  │          command_audit, oauth_*, quick_add_quota             │
  └──────────────────────────────────────────────────────────────┘

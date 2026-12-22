@@ -1,11 +1,11 @@
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import {
+  BASELINE_TRIGGER_STATEMENTS,
   WORKSPACE_MIGRATIONS,
   WORKSPACE_TABLE_STATEMENTS,
   WORKSPACE_TABLES,
   WORKSPACE_TRIGGER_NAMES,
-  WORKSPACE_TRIGGER_STATEMENTS,
   applyWorkspaceMigrations,
 } from '../../src/workspace/migrations';
 import { IdRowSchema, StoredRowValidationError, StructuralRevisionRowSchema, SyncCursorRowSchema, queryFirst, queryRows } from '../../src/workspace/db';
@@ -17,7 +17,10 @@ import {
   listRemindersSync,
 } from '../../src/workspace/queryService';
 import { dispatchDueRemindersSync, listReminderFiringsSync, nextReminderDueMs } from '../../src/workspace/reminderDispatcher';
+import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import { WORKSPACE_TABLE_COLUMN_SPEC } from '../../src/workspace/tables';
+import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from '../../src/workspace/syncStore';
+import type { Revision } from '@shared/parse';
 import { WorkspaceEngine } from '../../src/workspace/WorkspaceEngine';
 import { NodeSqlDriver } from '../helpers/nodeSqlDriver';
 
@@ -28,7 +31,7 @@ const FeedTailRowSchema = v.strictObject({ seq: v.number(), entity: v.string(), 
 const RevisionValueRowSchema = v.strictObject({ revision: v.number() });
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 23 tables, 66 triggers, and singletons', () => {
+  it('is idempotent and creates all 25 tables, 78 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
@@ -43,6 +46,7 @@ describe('workspace SQLite migrations', () => {
       '006_perf_triggers',
       '007_drop_push',
       '008_strict_domain_tables',
+      '009_projects_tags_filters',
     ]);
 
     const tables = queryRows(
@@ -60,7 +64,7 @@ describe('workspace SQLite migrations', () => {
       "SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name",
     ).map(r => r.name);
     expect(triggers).toEqual([...WORKSPACE_TRIGGER_NAMES].sort());
-    expect(triggers).toHaveLength(66);
+    expect(triggers).toHaveLength(78);
 
     expect(queryFirst(driver, StructuralRevisionRowSchema, 'workspace_versions', 'SELECT structural_revision FROM workspace_versions WHERE id=1')).toEqual({
       structural_revision: 0,
@@ -85,7 +89,7 @@ describe('workspace SQLite migrations', () => {
     const old = (sql: string) => sql.replace(",'reminder'", '');
     driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
     for (const sql of WORKSPACE_TABLE_STATEMENTS) if (!/reminders|reminder_firings|push_/.test(sql)) driver.run(old(sql));
-    for (const sql of WORKSPACE_TRIGGER_STATEMENTS) if (!/ON reminders|'reminder'/.test(sql)) driver.run(sql);
+    for (const sql of BASELINE_TRIGGER_STATEMENTS) if (!/ON reminders|'reminder'/.test(sql)) driver.run(sql);
     driver.run("INSERT INTO _schema_migrations VALUES ('001_workspace_baseline', '2026-12-01T00:00:00Z')");
     expect(() => driver.run("INSERT INTO entity_versions VALUES ('reminder','r_probe1',1,NULL)")).toThrow(/CHECK/i);
     driver.run("INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('t_old001', 'Old', 'pending', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')");
@@ -144,7 +148,7 @@ describe('workspace SQLite migrations', () => {
     ).toThrow(/FOREIGN KEY/i);
   });
 
-  it('matches PRAGMA table_info column names and order for all 23 workspace tables', () => {
+  it('matches PRAGMA table_info column names and order for all 25 workspace tables', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
 
@@ -163,6 +167,8 @@ describe('workspace SQLite migrations', () => {
       sync_project_insert: 'projects',
       sync_duty_insert: 'duties',
       sync_reminder_insert: 'reminders',
+      sync_tag_insert: 'tags',
+      sync_filter_insert: 'saved_filters',
       sync_link_insert: 'task_links',
       sync_preference_insert: 'user_preferences',
       sync_action_log_insert: 'action_log',
@@ -227,9 +233,10 @@ describe('workspace SQLite migrations', () => {
 
     applyWorkspaceMigrations(driver);
 
-    expect(driver.exec('SELECT * FROM projects ORDER BY id')).toEqual(beforeProjects);
-    expect(driver.exec('SELECT * FROM duties ORDER BY id')).toEqual(beforeDuties);
-    expect(driver.exec('SELECT * FROM tasks ORDER BY id')).toEqual(beforeTasks);
+    // Every old value survives; the columns 009 adds start empty.
+    expect(driver.exec('SELECT * FROM projects ORDER BY id')).toEqual(beforeProjects.map(row => ({ ...row, parent_id: null, position: null })));
+    expect(driver.exec('SELECT * FROM duties ORDER BY id')).toEqual(beforeDuties.map(row => ({ ...row, ...EMPTY_PLANNING_FIELDS })));
+    expect(driver.exec('SELECT * FROM tasks ORDER BY id')).toEqual(beforeTasks.map(row => ({ ...row, ...EMPTY_PLANNING_FIELDS })));
     expect(driver.exec('SELECT * FROM task_links ORDER BY from_task_id, to_task_id, link_type')).toEqual(beforeLinks);
     expect(driver.exec('SELECT * FROM reminders ORDER BY id')).toEqual(beforeReminders);
     expect(driver.exec('SELECT * FROM sync_feed ORDER BY seq')).toEqual(feedBefore);
@@ -247,6 +254,79 @@ describe('workspace SQLite migrations', () => {
       expect(row.sql, `${row.name} should be STRICT`).toMatch(/\bSTRICT\s*$/);
       expect(row.sql, `${row.name} should not reference _008`).not.toContain('_008');
     }
+  });
+
+  it('adds the 009 columns and tables to a live workspace, keeping the feed and its sequence', () => {
+    const driver = new NodeSqlDriver();
+    driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const migration of WORKSPACE_MIGRATIONS.filter(m => m.id < '009')) {
+      for (const sql of migration.statements) driver.run(sql);
+      driver.run('INSERT INTO _schema_migrations VALUES (?, ?)', migration.id, '2026-12-01T00:00:00Z');
+    }
+    const ts = "'2026-12-01T00:00:00Z'";
+    driver.run(`INSERT INTO projects (id, title, status, created_at, updated_at) VALUES ('p_old001', 'Garden', 'active', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO duties (id, title, rrule, dtstart, project_id, created_at, updated_at) VALUES ('d_old001', 'Water', 'FREQ=DAILY', ${ts}, 'p_old001', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO tasks (id, title, project_id, created_at, updated_at) VALUES ('t_old001', 'Dig', 'p_old001', ${ts}, ${ts}), ('t_gone01', 'Gone', NULL, ${ts}, ${ts})`);
+    driver.run("DELETE FROM tasks WHERE id='t_gone01'");
+    driver.run("UPDATE sqlite_sequence SET seq=50 WHERE name='sync_feed'");
+    expect(() => driver.run("INSERT INTO entity_versions VALUES ('tag','g_probe1',1,NULL)")).toThrow(/CHECK/i);
+    const read = () => [
+      'SELECT * FROM sync_feed ORDER BY seq', 'SELECT * FROM entity_versions ORDER BY entity, entity_key',
+      'SELECT * FROM sync_metadata', 'SELECT * FROM workspace_versions',
+    ].map(sql => driver.exec(sql));
+    const before = read();
+
+    applyWorkspaceMigrations(driver);
+    expect(read()).toEqual(before);
+    expect(driver.exec('PRAGMA foreign_key_check')).toEqual([]);
+
+    // The images already in the feed lack the new fields and still parse; the snapshot reads them from the row.
+    const delta = readWorkspaceDeltaSync(driver, { cursor: { epoch: 0 as Revision, sequence: 0 as Revision } });
+    expect(delta.changes.map(change => change.entity)).toEqual([
+      expect.objectContaining({ key: 'p_old001', row: expect.objectContaining({ parent_id: null, position: null }) }),
+      expect.objectContaining({ key: 'd_old001', row: expect.objectContaining(EMPTY_PLANNING_FIELDS) }),
+      expect.objectContaining({ key: 't_old001', row: expect.objectContaining(EMPTY_PLANNING_FIELDS) }),
+      expect.objectContaining({ key: 't_gone01', row: expect.objectContaining(EMPTY_PLANNING_FIELDS) }),
+      expect.objectContaining({ key: 't_gone01', row: null }),
+    ]);
+    expect(readWorkspaceSnapshotSync(driver).entities).toContainEqual(expect.objectContaining({ key: 't_old001', row: expect.objectContaining(EMPTY_PLANNING_FIELDS) }));
+
+    driver.run("UPDATE tasks SET priority='high', estimate_minutes=25, tag_ids='[\"g_out001\"]' WHERE id='t_old001'");
+    driver.run(`INSERT INTO projects (id, title, parent_id, position, created_at, updated_at) VALUES ('p_sub001', 'Beds', 'p_old001', 1.5, ${ts}, ${ts})`);
+    driver.run(`INSERT INTO tags (id, title, created_at, updated_at) VALUES ('g_out001', 'outside', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO saved_filters (id, title, query_json, created_at, updated_at) VALUES ('f_calls1', 'Calls', '{"version":1}', ${ts}, ${ts})`);
+    driver.run("DELETE FROM tags WHERE id='g_out001'");
+    // The sequence continues where it was rather than from the last row, and new images carry the new columns.
+    const after = readWorkspaceDeltaSync(driver, { cursor: { epoch: 0 as Revision, sequence: 5 as Revision } });
+    expect(after.changes).toMatchObject([
+      { sequence: 51, entity: { entity: 'task', revision: 2, row: { priority: 'high', estimate_minutes: 25, tag_ids: '["g_out001"]' } } },
+      { sequence: 52, entity: { entity: 'project', key: 'p_sub001', row: { parent_id: 'p_old001', position: 1.5 } } },
+      { sequence: 53, entity: { entity: 'tag', key: 'g_out001', row: { title: 'outside', position: null } } },
+      { sequence: 54, entity: { entity: 'filter', key: 'f_calls1', row: { query_json: '{"version":1}' } } },
+      { sequence: 55, entity: { entity: 'tag', key: 'g_out001', revision: 2, row: null } },
+    ]);
+  });
+
+  it('refuses values outside the 009 checks', () => {
+    const driver = new NodeSqlDriver();
+    applyWorkspaceMigrations(driver);
+    const ts = "'2026-12-01T00:00:00Z'";
+    driver.run(`INSERT INTO projects (id, title, created_at, updated_at) VALUES ('p_one001', 'One', ${ts}, ${ts})`);
+    driver.run(`INSERT INTO tasks (id, title, created_at, updated_at) VALUES ('t_one001', 'One', ${ts}, ${ts})`);
+    for (const sql of [
+      "UPDATE projects SET parent_id='p_one001'",
+      "UPDATE projects SET parent_id='t_one001'",
+      'UPDATE projects SET position=9e999',
+      "UPDATE tasks SET priority='critical'",
+      'UPDATE tasks SET priority=NULL',
+      'UPDATE tasks SET estimate_minutes=0',
+      'UPDATE tasks SET estimate_minutes=60001',
+      "UPDATE tasks SET tag_ids='{}'",
+      `INSERT INTO tags (id, title, created_at, updated_at) VALUES ('t_tag001', 'x', ${ts}, ${ts})`,
+      `INSERT INTO tags (id, title, created_at, updated_at) VALUES ('g_tag001', ' ', ${ts}, ${ts})`,
+      `INSERT INTO saved_filters (id, title, query_json, created_at, updated_at) VALUES ('f_bad001', 'x', '[]', ${ts}, ${ts})`,
+      `INSERT INTO saved_filters (id, title, query_json, created_at, updated_at) VALUES ('f_bad001', 'x', '{}', ${ts}, ${ts})`,
+    ]) expect(() => driver.run(sql), sql).toThrow(/constraint/i);
   });
 
   it('saves and repairs legacy rows that would violate 008 instead of aborting the upgrade', () => {

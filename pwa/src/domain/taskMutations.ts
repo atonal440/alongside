@@ -9,6 +9,7 @@ import {
   type TaskId,
   type TaskType,
 } from '@shared/parse';
+import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import { taskFromRow } from '@shared/domain/task';
 import { ok, err, type Result } from '@shared/result';
 
@@ -89,6 +90,7 @@ export function newLocalTask(
     deadline: null,
     parent_id: null,
     position: null,
+    ...EMPTY_PLANNING_FIELDS,
   };
 }
 

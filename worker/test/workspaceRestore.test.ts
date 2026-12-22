@@ -151,6 +151,58 @@ describe('version 2 workspace restore', () => {
     } finally { ws.close(); }
   });
 
+  it('round-trips subprojects, tags, priorities, estimates and saved filters', async () => {
+    const ws = createTestWorkspace();
+    const { sql, engine } = ws;
+    try {
+      sql.exec(seed);
+      sql.exec(`INSERT INTO projects(id,title,parent_id,position,created_at,updated_at) VALUES('p_aachild','Child','p_first1',2,'${now}','${now}');
+        INSERT INTO tags(id,title,position,created_at,updated_at) VALUES('g_first1','outside',1.5,'${now}','${now}');
+        INSERT INTO saved_filters(id,title,query_json,created_at,updated_at) VALUES('f_first1','Quick','{"version":7,"later":true}','${now}','${now}');
+        UPDATE tasks SET priority='urgent',estimate_minutes=15,tag_ids='["g_first1"]' WHERE id='t_first1';
+        UPDATE duties SET priority='low',estimate_minutes=5,tag_ids='["g_first1"]';`);
+      const exported = await engine.exportWorkspace();
+      expect(exported).toMatchObject({ tags: [{ id: 'g_first1' }], filters: [{ id: 'f_first1' }] });
+      sql.exec(`DELETE FROM tags; UPDATE saved_filters SET title='Renamed'; UPDATE projects SET parent_id=NULL; UPDATE tasks SET priority='none',tag_ids='[]'; INSERT INTO tags(id,title,created_at,updated_at) VALUES('g_extra1','extra','${now}','${now}');`);
+      const applied = await engine.restoreWorkspace(input(exported, cursorOf(sql)) as never);
+      expect(applied).toMatchObject({ replaces: { tags: 1, filters: 1 }, restores: { tags: 1, filters: 1, projects: 2 } });
+      expect(portable(await engine.exportWorkspace())).toEqual(portable(exported));
+    } finally { ws.close(); }
+  });
+
+  it('restores an export made before tags, filters and subprojects existed', async () => {
+    const ws = createTestWorkspace();
+    const { sql, engine } = ws;
+    try {
+      sql.exec(seed);
+      const exported = await engine.exportWorkspace();
+      const { tags: _tags, filters: _filters, ...rest } = exported;
+      const old = { ...rest,
+        tasks: exported.tasks.map(({ priority: _p, estimate_minutes: _e, tag_ids: _t, ...row }) => row),
+        duties: exported.duties.map(({ priority: _p, estimate_minutes: _e, tag_ids: _t, ...row }) => row),
+        projects: exported.projects.map(({ parent_id: _p, position: _o, ...row }) => row) };
+      const response = (await handleCommandRequest(new Request('https://x/api/v2/restore', { method: 'POST', body: JSON.stringify(input(old, cursorOf(sql))) }), new URL('https://x/api/v2/restore'), engine))!;
+      expect(response.status).toBe(200);
+      expect(portable(await engine.exportWorkspace())).toEqual(portable(exported));
+    } finally { ws.close(); }
+  });
+
+  it('refuses project trees that loop or nest too deep', async () => {
+    const ws = createTestWorkspace();
+    const { sql, engine } = ws;
+    try {
+      sql.exec(seed);
+      const exported = await engine.exportWorkspace();
+      const project = exported.projects[0]!;
+      const chain = Array.from({ length: 6 }, (_, i) => ({ ...project, id: i === 0 ? project.id : `p_level${i}`, parent_id: i === 0 ? null : i === 1 ? project.id : `p_level${i - 1}` }));
+      const loop = [{ ...project, parent_id: 'p_level1' }, { ...project, id: 'p_level1', parent_id: project.id }];
+      for (const projects of [chain, loop]) {
+        await expect(engine.restoreWorkspace(input({ ...exported, projects }, cursorOf(sql)) as never)).rejects.toMatchObject({ status: 400, detail: { code: 'invalid_input' } });
+      }
+      expect(await engine.restoreWorkspace(input({ ...exported, projects: chain.slice(0, 5) }, cursorOf(sql)) as never)).toMatchObject({ applied: true, restores: { projects: 5 } });
+    } finally { ws.close(); }
+  });
+
   it('rolls back a late storage failure completely, including the epoch advance', async () => {
     const ws = createTestWorkspace();
     const { sql, driver, engine } = ws;

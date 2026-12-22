@@ -43,9 +43,9 @@ fun linkKey(from: String, to: String, type: String) = JsonArray(listOf(JsonPrimi
 fun linkKey(from: String, to: String, type: com.atonal440.alongside.data.LinkType) = linkKey(from, to, type.wireValue)
 
 /**
- * Entities the app keeps. Planning settings, preferences, the action log and command audit are
- * never read here (and the last two only grow), so they are dropped on arrival; the sync cursor
- * still advances past them.
+ * Entities the app keeps. Everything else (reminders, tags, saved filters, planning settings,
+ * preferences, the action log, command audit) is not read here, so it is dropped on arrival while
+ * the sync cursor still advances past it. Adding a kind therefore needs a fresh snapshot.
  */
 private val KEPT = setOf("task", "project", "link", "duty")
 
@@ -221,6 +221,7 @@ fun findDanglingReference(images: Collection<SyncImage>): String? {
                 if (!has("duty", row.str("duty_id"))) return "Task ${image.key} references missing duty ${row.str("duty_id")}."
                 if (!has("task", row.str("parent_id"))) return "Task ${image.key} references missing parent ${row.str("parent_id")}."
             }
+            "project" -> if (!has("project", row.str("parent_id"))) return "Project ${image.key} references missing parent ${row.str("parent_id")}."
             "duty" -> if (!has("project", row.str("project_id"))) return "Duty ${image.key} references missing project ${row.str("project_id")}."
             "link" -> if (!has("task", row.str("from_task_id")) || !has("task", row.str("to_task_id"))) return "Link ${image.key} references a missing task."
         }

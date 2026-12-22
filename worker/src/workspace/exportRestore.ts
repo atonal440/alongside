@@ -29,6 +29,8 @@ const RestoreBaselineRowSchema = v.strictObject({
   links: NonNegIntSchema,
   duties: NonNegIntSchema,
   reminders: NonNegIntSchema,
+  tags: NonNegIntSchema,
+  filters: NonNegIntSchema,
   preferences: NonNegIntSchema,
   planning_settings: SqlFlagSchema,
   action_log: NonNegIntSchema,
@@ -45,7 +47,8 @@ function readRestoreBaselineSync(driver: SqlDriver): {
     'sync_metadata:restore_baseline',
     `SELECT m.epoch, m.watermark, (SELECT COALESCE(MAX(revision),0) FROM planning_settings) AS planning_revision,
      (SELECT COUNT(*) FROM tasks) AS tasks, (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM task_links) AS links,
-     (SELECT COUNT(*) FROM duties) AS duties, (SELECT COUNT(*) FROM reminders) AS reminders, (SELECT COUNT(*) FROM user_preferences) AS preferences,
+     (SELECT COUNT(*) FROM duties) AS duties, (SELECT COUNT(*) FROM reminders) AS reminders,
+     (SELECT COUNT(*) FROM tags) AS tags, (SELECT COUNT(*) FROM saved_filters) AS filters, (SELECT COUNT(*) FROM user_preferences) AS preferences,
      (SELECT COUNT(*) FROM planning_settings) AS planning_settings, (SELECT COUNT(*) FROM action_log) AS action_log
      FROM sync_metadata m WHERE m.id=1`,
   );
@@ -58,6 +61,8 @@ function readRestoreBaselineSync(driver: SqlDriver): {
       links: row.links,
       duties: row.duties,
       reminders: row.reminders,
+      tags: row.tags,
+      filters: row.filters,
       preferences: row.preferences,
       planning_settings: row.planning_settings,
       action_log: row.action_log,
