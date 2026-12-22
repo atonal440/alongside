@@ -54,6 +54,21 @@ automation scripting, two-way external calendar sync, attachments, and UI
 redesign are outside this plan. Preserve extension points without implementing
 those systems speculatively.
 
+### Roadmap order (Vee, 2026-12-22)
+
+After reminders and routines in the PWA, work goes in this order:
+
+1. **Projects as an organizational view**, with subprojects, creating and editing projects and adding steps in
+   both apps, and the task fields the PWA is missing. Alongside it: **tags, priority and estimates**.
+2. **Saved filters.** Both items are planned in [projects-and-filters.md](projects-and-filters.md).
+3. **More ways to capture:** the Android share menu, then email.
+4. **Calendar events on the timeline**, read-only.
+5. **Recurrence gaps:** repeat from completion, move or skip one occurrence, and routines that create a linked
+   set of tasks (§7). Vee still wants the last one but has not used routines yet, so it follows real use.
+
+Projects do not hold their own notes. Task links are rarely used, so they are kept but not extended.
+Timeblocks and the scheduler (§5) have no place in this order yet.
+
 ## 2. Checkout baseline and problems to address
 
 Source inspection on 2026-09-30, rather than the older design doc, establishes:
@@ -262,6 +277,8 @@ An empty effective work window is infeasible; it does not corrupt the task.
 `get_ready_tasks` returns pending/in-progress action or milestone tasks with
 open availability, no active deferral, no unresolved prerequisite, and no
 terminal ancestor or archived project. Return reason codes, not just a score.
+(As of 2026-12-22 the archived-project rule is not built; see
+[projects-and-filters.md](projects-and-filters.md).)
 Groups return in context/progress queries, not the actionable queue. Scheduling
 a prerequisite before dependent work is allowed as a planning assumption;
 runtime readiness still waits for actual completion.
@@ -464,6 +481,8 @@ graph atomically, including its internal identities. Absolute one-off task
 dates are not silently copied into every occurrence. Validate template-relative
 offsets, parent/dependency cycles, and size before saving. Single-task templates
 are the degenerate initial case; retain a shape that can expand to graphs.
+As of 2026-12-22 a duty creates a single task per occurrence;
+[projects-and-filters.md](projects-and-filters.md#recurring-sets) lists what linked sets still need.
 Templates have a versioned discriminant `task_graph|standalone_reminder`;
 standalone reminder series materialize reminder occurrences without dummy tasks.
 
@@ -547,9 +566,9 @@ receipts, and audit diffs, with parser/version contracts.
 | --- | --- |
 | `tasks` | Hierarchy/order, node role, lifecycle timestamps, priority, estimates/remaining effort/chunking, waiting reason, revision, soft deletion, occurrence/node identity |
 | `task_dates` | One row per `(task_id, role)`; discriminant, local date or UTC instant, zone, optional derived boundary cache, migration provenance |
-| `projects` | Revision, soft deletion; preserve kickoff/notes and active/archive behavior |
+| `projects` | Revision, soft deletion, parent and order; notes and kickoff are being retired ([plan](projects-and-filters.md)) |
 | `task_links` | Stable relationship identity/revision/tombstone; canonical related endpoints, preserved blocker references |
-| `tags`, `task_tags` | Named normalized tags and queryable membership with revision/tombstone semantics |
+| `tags` | Named normalized tags with revision/tombstone semantics; membership is a list on the task ([plan](projects-and-filters.md)) |
 | `time_blocks` | Task or busy owner, interval, zone, placement/state, explicit override reason, revision |
 | `reminders`, `reminder_channels` | Owner/trigger union columns, message, channel membership, state/generation, resolved time, snooze, expiry policy, revision |
 | `notification_channels` | Inbox/Push adapter configuration and enabled state; sensitive material separated from ordinary exports |
@@ -557,7 +576,7 @@ receipts, and audit diffs, with parser/version contracts.
 | `duties`, `series_templates` | Schedule variant, status/catch-up, immutable anchor, versioned graph/reminder template, current completion occurrence, lookahead cache |
 | `series_occurrences`, `series_skip_ranges` | Durable occurrence/node identity, exceptions, bounded skipped historical coverage |
 | `task_entries`, `work_logs` | Append-only session/progress notes; actual work intervals and optional running timer |
-| `saved_queries`, `planning_settings` | Validated query ASTs; working hours, exceptions, timezone, buffers, quiet hours |
+| `saved_filters`, `planning_settings` | Validated, versioned task queries ([plan](projects-and-filters.md)); working hours, exceptions, timezone, buffers, quiet hours |
 | `command_receipts`, `change_feed`, `workspace_meta` | Idempotency results, sync cursor/tombstones, aggregate structural/calendar revision |
 | `action_log` | Command batch ID, actor/source, affected entity IDs, before/after changes, causal links |
 
