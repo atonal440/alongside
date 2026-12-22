@@ -35,9 +35,9 @@ class ProjectWritesTest {
 
     @Test
     fun `a project is created, renamed, moved, archived and deleted`() = runBlocking {
-        repo.createProject("p_new", "Errands", "p_home")
+        repo.createProject("p_new", "Errands", "p_house")
         assertEquals(listOf("p_garden", "p_music", "p_new"), siblings("p_new"))
-        repo.updateProject("p_new", "Errands", null, "Errands", "p_home")
+        repo.updateProject("p_new", "Errands", null, "Errands", "p_house")
         repo.updateProject("p_new", "Shopping", null, "Errands", null)
         assertEquals("Shopping" to null, ws.project("p_new")!!.let { it.title to it.parent_id })
         repo.archiveProject("p_new")
@@ -45,17 +45,17 @@ class ProjectWritesTest {
         repo.deleteProject("p_new")
         assertNull(ws.project("p_new"))
         // One with subprojects stays: the server would refuse it.
-        repo.deleteProject("p_home")
-        assertEquals("Home", ws.project("p_home")!!.title)
+        repo.deleteProject("p_house")
+        assertEquals("Home", ws.project("p_house")!!.title)
     }
 
     @Test
     fun `two quick moves count together`() = runBlocking {
-        val before = siblings("p_home").filter { it != "p_alongside" }
+        val before = siblings("p_house").filter { it != "p_alongside" }
         listOf(async { repo.moveProject("p_alongside", 1) }, async { repo.moveProject("p_alongside", 1) }).awaitAll()
-        assertEquals(before.take(2) + "p_alongside" + before.drop(2), siblings("p_home"))
+        assertEquals(before.take(2) + "p_alongside" + before.drop(2), siblings("p_house"))
         repeat(5) { repo.moveProject("p_alongside", 1) }
-        assertEquals(before + "p_alongside", siblings("p_home"))
+        assertEquals(before + "p_alongside", siblings("p_house"))
     }
 
     @Test

@@ -69,7 +69,6 @@ import com.atonal440.alongside.appearance.ThemeStore
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
-import com.atonal440.alongside.domain.Order
 import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.domain.dateLabel
 import com.atonal440.alongside.domain.projectColor
@@ -253,7 +252,7 @@ private fun ReadyContent(board: Board) {
     val context = LocalContext.current
     val size = LocalSize.current
     val tall = size.height >= 240.dp
-    val ready = board.facts.filter { it.isReady }.sortedWith(Board.comparator(Order.Soonest, false))
+    val ready = board.facts.filter { it.isReady }.sortedWith(Board.SOONEST)
     // Every block below has a fixed height, so the row count is worked out from the same numbers the layout uses
     // and the last card is never clipped.
     val headerHeight = if (tall) TallHeaderHeight else CompactHeaderHeight

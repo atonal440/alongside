@@ -12,6 +12,7 @@ import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.TaskEditDraft
+import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.buildEditIntents
 import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
@@ -272,6 +273,33 @@ class Repository private constructor(private val context: Context) {
     suspend fun deleteTag(id: String) {
         ensureLoaded()
         if (workspace.value.tag(id) != null) write(Intent.DeleteTag(id))
+    }
+
+    // ---------- Saved filters ----------
+
+    /** Saves a filter last in the list. The caller mints [id], so it can open it. */
+    suspend fun createFilter(id: String, title: String, query: TaskQuery) {
+        ensureLoaded()
+        val last = workspace.value.filters.maxOfOrNull { it.position ?: 0.0 } ?: 0.0
+        write(Intent.CreateFilter(id, title, last + 1, query))
+    }
+
+    /** Changes what a filter is called or asks. False when it was deleted on another device meanwhile. */
+    suspend fun editFilter(id: String, title: String? = null, query: TaskQuery? = null): Boolean {
+        ensureLoaded()
+        if (workspace.value.filter(id) == null) return false
+        write(Intent.EditFilter(id, title = title, query = query))
+        return true
+    }
+
+    /** Moves a filter one place up (-1) or down (1). */
+    suspend fun moveFilter(id: String, by: Int) = moves.withLock {
+        place(workspace.value.savedFilters.map { it.id to it.position }, id, by) { Intent.EditFilter(it.id, position = it.position, after = it.after) }
+    }
+
+    suspend fun deleteFilter(id: String) {
+        ensureLoaded()
+        if (workspace.value.filter(id) != null) write(Intent.DeleteFilter(id))
     }
 
     /** Queues minimal guarded commands for every changed task field and link. */

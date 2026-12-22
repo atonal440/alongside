@@ -9,7 +9,10 @@ import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.writeTagIds
 import com.atonal440.alongside.domain.Board
-import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.QueryTags
+import com.atonal440.alongside.domain.READY
+import com.atonal440.alongside.domain.TaskQuery
+import com.atonal440.alongside.domain.listed
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.domain.QuickAddMarks
@@ -134,7 +137,7 @@ class PlanningTest {
 
     @Test fun `an open step of finished work still counts for its tag`() {
         val board = Board(Workspace(listOf(task("t_done", done = true), task("t_open", tagIds = listOf("g_phone"), parent = "t_done")), tags = tags))
-        assertEquals(listOf("t_open"), board.filtered(taggedWith("g_phone")).map { it.task.id })
+        assertEquals(listOf("t_open"), board.listed(taggedWith("g_phone")).tasks.map { it.task.id })
     }
 
     @Test fun `quick-add marks fill in the draft and add to what is there`() {
@@ -162,15 +165,13 @@ class PlanningTest {
                 tags = tags,
             ),
         )
-        fun ids(filters: Filters) = board.filtered(filters).map { it.task.id }.toSet()
-        assertEquals(setOf("t_big", "t_unknown"), ids(Filters()))
-        assertEquals(setOf("t_step"), ids(Filters(maxEstimateMinutes = 15)))
+        fun ids(query: TaskQuery) = board.listed(query).tasks.map { it.task.id }.toSet()
+        assertEquals(setOf("t_big", "t_unknown"), ids(READY))
+        assertEquals(setOf("t_step"), ids(READY.copy(maxEstimateMinutes = 15)))
         assertEquals(setOf("t_step", "t_unknown"), ids(taggedWith("g_phone")))
-        assertEquals(setOf("t_unknown"), ids(Filters(tags = setOf("g_phone"), priorities = setOf(Priority.HIGH, Priority.URGENT))))
-        assertEquals(setOf("t_unknown"), ids(Filters(query = "@hom")))
-        assertEquals(setOf("t_step", "t_unknown"), ids(Filters(query = "@phone")))
-        assertEquals(3, Filters(tags = setOf("a"), priorities = setOf(Priority.LOW), maxEstimateMinutes = 15).refinementCount)
-        assertTrue(Filters(tags = setOf("g_gone")).knownIn(board.ws).isPlainReady)
+        assertEquals(setOf("t_unknown"), ids(READY.copy(tags = QueryTags(any = listOf("g_phone")), priority = listOf(Priority.HIGH, Priority.URGENT))))
+        assertEquals(setOf("t_unknown"), ids(READY.copy(text = "@hom")))
+        assertEquals(setOf("t_step", "t_unknown"), ids(READY.copy(text = "@phone")))
     }
 
     @Test fun `tag names follow the server's rules and are not shared`() {

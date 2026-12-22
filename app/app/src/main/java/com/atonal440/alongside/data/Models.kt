@@ -293,6 +293,7 @@ data class Workspace(
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
     fun tag(id: String): Tag? = tagsById[id]
+    fun filter(id: String): SavedFilter? = filters.find { it.id == id }
     /** Saved filters in list order, as sibling projects are ordered: by position, then the rest oldest first. */
     val savedFilters: List<SavedFilter> by lazy { filters.sortedWith(compareBy<SavedFilter, Double?>(nullsLast()) { it.position }.thenBy { it.created_at }.thenBy { it.id }) }
     /** In list order. An id whose tag is gone is left out. */

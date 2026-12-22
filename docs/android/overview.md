@@ -37,9 +37,19 @@ and device transfer.
 ## Screens and widgets
 
 - **Tasks**: greeting, a one-line summary, search, quick views (Ready, Focus, Due soon, Waiting,
-  Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
-  sheet adds When, Project, Kind, Priority, an upper limit on the estimate, tags and Order by. The menu opens **Tags**
-  (`TagsScreen.kt`), where tags are made, renamed and deleted.
+  Someday), the Focus section above Ready now, and folded Napping / Waiting groups. What is on show is always a
+  [`TaskQuery`](../shared/task-query.md), run by `Board.find`, so the phone, the web app and Claude find the same tasks.
+  The filter sheet (`FilterScreens.kt`) edits every field of one that has a control: Show me, When, Project, Kind, Priority, an
+  upper limit on the estimate, any of some tags and Order by. The rest (leaving out projects or tags, asking for all of some
+  tags, grouping) are kept as they are. The list opens on Ready; with nothing chosen under Show me it is everything unfinished.
+  Subtasks are rows of their own only when the query asks about a date, tag, priority, estimate or text.
+  The menu opens **Tags** (`TagsScreen.kt`), where tags are made, renamed and deleted.
+- **Saved filters**: "Save as…" in the filter sheet names what is chosen. Saved filters follow the quick views in the chip row and
+  sync with the web app. An open one has a card saying what it asks. Searching or picking something else changes it on this phone
+  only, until Save changes or Discard, and a quick view leaves it as it was. The pencil renames, moves or deletes it. One that names a deleted
+  project or tag says so and offers to remove it, and one from a newer app is listed by name and asks for an update. Deleting a
+  project or tag first names the filters that use it. The rules are in `domain/Filters.kt`, like the web app's
+  `domain/filters.ts`.
 - **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks (added one after another, put in order, or made tasks of their own), task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, priority, estimate, tags, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
 - **Projects**: open projects as a tree, a card for each at the top with its subprojects nested inside, each with its facts (open, overdue, undated, next date, counted over everything under it); then the Inbox and archived projects. Opening one shows its page (`ProjectScreens.kt`): where it sits, its facts, its subprojects and routines, and its unfinished tasks grouped by subproject. From there a project is renamed, moved, reordered, given a subproject, archived, reopened or deleted, and New task files into it. The rules are in `domain/Projects.kt`, the same as the PWA's. What archiving hides is left out of `Board.facts`, so lists, counts and widgets skip it; the page of an archived project still shows everything in it. The Inbox has no page and opens the task list filtered to it.
 - **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind, catch-up, priority, estimate and tags, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".

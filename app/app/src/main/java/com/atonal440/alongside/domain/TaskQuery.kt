@@ -196,21 +196,6 @@ fun Board.find(query: TaskQuery): QueryResult {
         }
     }
 
-    fun shows(facts: TaskFacts, day: LocalDate?): Boolean {
-        val putOff = !facts.isSomeday && (facts.isNapping || facts.notYetOpen)
-        fun one(show: QueryShow): Boolean = when (show) {
-            QueryShow.Done -> facts.isDone
-            QueryShow.Ready -> facts.shows(Show.Ready)
-            // The focus alone, unlike `TaskFacts.isFocused`.
-            QueryShow.Focused -> !facts.isDone && parseInstant(facts.task.focused_until)?.let { it > now } == true
-            QueryShow.DueSoon -> !facts.isDone && !facts.isSomeday && !putOff && day != null && day <= today.plusDays(3)
-            QueryShow.Waiting -> !facts.isDone && facts.isBlocked
-            QueryShow.Deferred -> !facts.isDone && putOff
-            QueryShow.Someday -> facts.isSomeday
-        }
-        return if (query.show == null) !facts.isDone else query.show.any(::one)
-    }
-
     fun falls(task: Task, dates: OwnDates): Boolean {
         val day = dates.first
         return query.whens == null || query.whens.any { on ->
@@ -228,9 +213,24 @@ fun Board.find(query: TaskQuery): QueryResult {
     val found = ws.tasks.filter(::matches).mapNotNull { task ->
         val dates = ownDates(task, now, zone)
         if (!falls(task, dates)) return@mapNotNull null
-        facts(task.id)?.takeIf { shows(it, dates.first) }?.let { Found(it, dates) }
+        facts(task.id)?.takeIf { query.show?.any { show -> shows(it, show, dates.first) } ?: !it.isDone }?.let { Found(it, dates) }
     }
     return QueryResult(found.sortedWith(inOrder(query.sort ?: QuerySort.Date)).map { it.facts }, missingProjects, missingTags, needsEdit = false)
+}
+
+/** Whether a task is one of those a status stands for. [day] is the first of its own dates. */
+fun Board.shows(facts: TaskFacts, show: QueryShow, day: LocalDate? = ownDates(facts.task, now, zone).first): Boolean {
+    val putOff = !facts.isSomeday && (facts.isNapping || facts.notYetOpen)
+    return when (show) {
+        QueryShow.Done -> facts.isDone
+        QueryShow.Ready -> facts.isReadyButForArchiving
+        // The focus alone, unlike `TaskFacts.isFocused`.
+        QueryShow.Focused -> !facts.isDone && parseInstant(facts.task.focused_until)?.let { it > now } == true
+        QueryShow.DueSoon -> !facts.isDone && !facts.isSomeday && !putOff && day != null && day <= today.plusDays(3)
+        QueryShow.Waiting -> !facts.isDone && facts.isBlocked
+        QueryShow.Deferred -> !facts.isDone && putOff
+        QueryShow.Someday -> facts.isSomeday
+    }
 }
 
 private class Found(val facts: TaskFacts, val dates: OwnDates) {

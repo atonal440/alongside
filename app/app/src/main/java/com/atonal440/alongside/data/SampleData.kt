@@ -1,6 +1,12 @@
 package com.atonal440.alongside.data
 
 import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.QueryShow
+import com.atonal440.alongside.domain.QuerySort
+import com.atonal440.alongside.domain.QueryTags
+import com.atonal440.alongside.domain.TASK_QUERY_VERSION
+import com.atonal440.alongside.domain.TaskQuery
+import com.atonal440.alongside.domain.storedText
 import com.atonal440.alongside.domain.toWire
 import java.time.LocalTime
 import java.time.ZoneOffset
@@ -36,9 +42,9 @@ object SampleData {
         val projects = listOf(
             Project("p_taxes", "Taxes", created_at = created, updated_at = created),
             Project("p_reeds", "Reeds", created_at = created, updated_at = created),
-            Project("p_home", "Home", created_at = created, updated_at = created),
-            Project("p_garden", "Garden", parent_id = "p_home", created_at = created, updated_at = created),
-            Project("p_music", "Music room", parent_id = "p_home", created_at = created, updated_at = created),
+            Project("p_house", "Home", created_at = created, updated_at = created),
+            Project("p_garden", "Garden", parent_id = "p_house", created_at = created, updated_at = created),
+            Project("p_music", "Music room", parent_id = "p_house", created_at = created, updated_at = created),
             Project("p_alongside", "Alongside", created_at = created, updated_at = created),
         )
 
@@ -78,7 +84,7 @@ object SampleData {
             task("t_repot", "Repot the snake plant", "p_garden", deferKind = DeferKind.SOMEDAY),
             task("t_shelves", "Put up the music shelves", "p_music", deferKind = DeferKind.SOMEDAY),
             task("t_cane", "Pick up reed cane", "p_reeds", done = true),
-            task("t_bill", "Pay the electric bill", "p_home", done = true),
+            task("t_bill", "Pay the electric bill", "p_house", done = true),
         )
         val links = listOf(
             TaskLink("t_marta", "t_schedule", LinkType.BLOCKS),
@@ -88,6 +94,10 @@ object SampleData {
             Tag("g_errand", "errand", created_at = created, updated_at = created),
             Tag("g_message", "message", created_at = created, updated_at = created),
         )
-        return Workspace(tasks, projects, links, syncedAtMillis = null, tags = tags)
+        val filters = listOf(
+            Triple("f_errands", "Out and about", TaskQuery(TASK_QUERY_VERSION, tags = QueryTags(any = listOf("g_errand")))),
+            Triple("f_short", "Half an hour", TaskQuery(TASK_QUERY_VERSION, show = listOf(QueryShow.Ready), maxEstimateMinutes = 30, sort = QuerySort.Priority)),
+        ).mapIndexed { i, (id, title, query) -> SavedFilter(id, title, i + 1.0, query.storedText(), created, created) }
+        return Workspace(tasks, projects, links, syncedAtMillis = null, tags = tags, filters = filters)
     }
 }

@@ -30,6 +30,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.listed
+import com.atonal440.alongside.domain.namedByLine
 import com.atonal440.alongside.domain.tagOrder
 import com.atonal440.alongside.domain.tagTitleProblem
 import com.atonal440.alongside.domain.taggedWith
@@ -80,7 +82,7 @@ private enum class Mode { Show, Rename, Delete }
 private fun TagEntry(tag: Tag, tags: List<Tag>, board: Board, onShow: () -> Unit, onRename: (String) -> Unit, onDelete: () -> Unit) {
     val c = LocalColors.current
     var mode by remember(tag.id) { mutableStateOf(Mode.Show) }
-    val open = remember(board, tag.id) { board.filtered(taggedWith(tag.id)).size }
+    val open = remember(board, tag.id) { board.listed(taggedWith(tag.id)).tasks.size }
     val routines = remember(board, tag.id) { board.ws.duties.count { tag.id in it.tagIds } }
     when (mode) {
         Mode.Rename -> TagNameForm(
@@ -93,7 +95,8 @@ private fun TagEntry(tag: Tag, tags: List<Tag>, board: Board, onShow: () -> Unit
             val uses = listOfNotNull(counted(tasks, "task").takeIf { tasks > 0 }, counted(routines, "routine").takeIf { routines > 0 })
             Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp)) {
                 Text(
-                    "Delete @${tag.title}? " + if (uses.isEmpty()) "Nothing carries it." else "It comes off ${uses.joinToString(" and ")}, which stay.",
+                    "Delete @${tag.title}? " + (if (uses.isEmpty()) "Nothing carries it." else "It comes off ${uses.joinToString(" and ")}, which stay.") +
+                        board.ws.namedByLine(tag.id)?.let { " $it" }.orEmpty(),
                     style = Type.body, color = c.ink,
                 )
                 Row {

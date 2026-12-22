@@ -63,8 +63,14 @@ import androidx.compose.ui.unit.sp
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
-import com.atonal440.alongside.domain.Filters
-import com.atonal440.alongside.domain.Show
+import com.atonal440.alongside.domain.CHIPS
+import com.atonal440.alongside.domain.CurrentFilter
+import com.atonal440.alongside.domain.QueryShow
+import com.atonal440.alongside.domain.TaskQuery
+import com.atonal440.alongside.domain.label
+import com.atonal440.alongside.domain.listed
+import com.atonal440.alongside.domain.refinementCount
+import com.atonal440.alongside.domain.shows
 import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.domain.greeting
 import com.atonal440.alongside.domain.longDate
@@ -85,33 +91,31 @@ import com.atonal440.alongside.ui.theme.Type
 @Composable
 fun ListScreen(
     board: Board,
-    filters: Filters,
+    filter: CurrentFilter,
     name: String,
     sync: SyncStatus,
     onRefresh: () -> Unit,
-    onQuickView: (Show) -> Unit,
     onSearch: (String) -> Unit,
     onOpenFilters: () -> Unit,
     onOpenTask: (String) -> Unit,
     onComplete: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTags: () -> Unit,
+    views: ViewActions,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalColors.current
-    val visible = remember(board, filters) { board.filtered(filters) }
-    val focus = remember(visible, filters.isPlainReady) {
-        if (filters.isPlainReady) visible.filter { it.isFocused } else emptyList()
-    }
-    val rest = remember(visible, filters.isPlainReady) {
-        if (filters.isPlainReady) visible.filterNot { it.isFocused } else emptyList()
-    }
-    val folds = remember(board, filters.isPlainReady) {
-        if (!filters.isPlainReady) emptyList() else {
-            val napping = board.facts.filter { it.isNapping }
+    val plain = filter.isPlainReady
+    val found = remember(board, filter.query) { filter.query?.let(board::listed) }
+    val visible = found?.tasks.orEmpty()
+    val (focus, rest) = remember(visible, plain) { if (plain) visible.partition { it.isFocused } else emptyList<TaskFacts>() to emptyList() }
+    val folds = remember(board, plain) {
+        if (!plain) emptyList() else {
+            val napping = board.facts.filter { board.shows(it, QueryShow.Deferred) }
+            val waiting = board.showCounts.getValue(QueryShow.Waiting)
             buildList {
-                if (napping.isNotEmpty()) add(Triple(AppIcons.Moon, nappingLabel(napping), Show.Napping to napping.size))
-                if (board.counts.waiting > 0) add(Triple(AppIcons.Lock, "Waiting on something", Show.Waiting to board.counts.waiting))
+                if (napping.isNotEmpty()) add(Triple(AppIcons.Moon, nappingLabel(napping), QueryShow.Deferred to napping.size))
+                if (waiting > 0) add(Triple(AppIcons.Lock, "Waiting on something", QueryShow.Waiting to waiting))
             }
         }
     }
@@ -138,10 +142,11 @@ fun ListScreen(
             contentPadding = PaddingValues(bottom = 128.dp),
         ) {
             item(key = "header") { Header(board, name, sync, onOpenSettings, onOpenTags, onRefresh) }
-            item(key = "search") { SearchBar(filters, board.counts.pending, onSearch, onOpenFilters) }
-            item(key = "chips") { QuickChips(board, filters, onQuickView) }
+            item(key = "search") { SearchBar(filter.query, board.counts.pending, onSearch, onOpenFilters) }
+            item(key = "chips") { ViewChips(board, filter, views) }
+            filter.saved?.let { saved -> item(key = "saved") { SavedFilterCard(board, saved, filter, found, views) } }
 
-            if (filters.isPlainReady) {
+            if (plain) {
                 if (focus.isNotEmpty()) {
                     item(key = "focus_header") {
                         SectionLabel("Focus", icon = AppIcons.StarFilled, count = focus.size, accent = true)
@@ -190,7 +195,7 @@ fun ListScreen(
                                 icon = icon,
                                 text = label,
                                 count = pair.second,
-                                onClick = { onQuickView(pair.first) },
+                                onClick = { views.onQuickView(pair.first) },
                                 index = index,
                                 total = folds.size,
                             )
@@ -198,14 +203,12 @@ fun ListScreen(
                         }
                     }
                 }
-            } else {
-                val sectionTitle = filters.show
-                    .sortedBy { it.ordinal }
-                    .joinToString(" · ") { if (it == Show.Ready) "Ready now" else it.label }
+            } else if (found != null) {
+                val sectionTitle = filter.query?.show?.sorted()?.joinToString(" · ") { if (it == QueryShow.Ready) "Ready now" else it.label } ?: "Unfinished"
                 item(key = "filtered_header") { SectionLabel(sectionTitle, count = visible.size) }
                 if (visible.isEmpty()) {
                     item(key = "filtered_empty") {
-                        EmptyCard("Nothing matches. Try loosening the filters.")
+                        EmptyCard(if (found.needsEdit) "Nothing until the filter is changed." else "Nothing matches. Try loosening the filters.")
                     }
                 }
                 itemsIndexed(visible, key = { _, it -> it.task.id }) { index, facts ->
@@ -228,7 +231,7 @@ fun ListScreen(
 }
 
 private fun nappingLabel(napping: List<TaskFacts>): String {
-    val days = napping.mapNotNull { it.deferUntil?.atZone(Clock.zone)?.toLocalDate() }.distinct().sorted()
+    val days = napping.mapNotNull { listOfNotNull(it.deferUntil.takeIf { _ -> it.isNapping }, it.opensAt).maxOrNull()?.atZone(Clock.zone)?.toLocalDate() }.distinct().sorted()
     val first = days.firstOrNull() ?: return "Napping"
     val day = if (first == Clock.today().plusDays(1)) "tomorrow" else weekdayLong(first)
     return if (days.size == 1) "Napping until $day" else "Napping, first back $day"
@@ -360,7 +363,7 @@ private fun Header(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SearchBar(filters: Filters, total: Int, onSearch: (String) -> Unit, onOpenFilters: () -> Unit) {
+private fun SearchBar(query: TaskQuery?, total: Int, onSearch: (String) -> Unit, onOpenFilters: () -> Unit) {
     val c = LocalColors.current
     var focused by remember { mutableStateOf(false) }
     val borderColor by animateColorAsState(
@@ -385,9 +388,11 @@ private fun SearchBar(filters: Filters, total: Int, onSearch: (String) -> Unit, 
         ) {
             Icon(AppIcons.Search, null, Modifier.size(18.dp), tint = if (focused) c.focusAccent else c.muted)
             Box(Modifier.weight(1f)) {
-                if (filters.query.isEmpty()) Text("Search $total tasks", style = Type.body, color = c.muted)
+                val text = query?.text.orEmpty()
+                if (text.isEmpty()) Text("Search $total tasks", style = Type.body, color = c.muted)
                 BasicTextField(
-                    value = filters.query,
+                    value = text,
+                    enabled = query != null,
                     onValueChange = onSearch,
                     singleLine = true,
                     textStyle = Type.body.copy(color = c.ink),
@@ -398,11 +403,12 @@ private fun SearchBar(filters: Filters, total: Int, onSearch: (String) -> Unit, 
                         .semantics { contentDescription = "Search tasks" },
                 )
             }
-            if (filters.query.isNotEmpty()) {
+            if (query?.text != null) {
                 IconBtn(AppIcons.Close, "Clear search", onClick = { onSearch("") }, size = 18.dp)
             }
-            val active = filters.refinementCount
-            Box {
+            val active = query?.refinementCount ?: 0
+            // One that can't be read can't be changed either.
+            if (query != null) Box {
                 IconBtn(
                     icon = AppIcons.Filters,
                     label = if (active > 0) "Filters, $active active" else "Filters",
@@ -434,21 +440,31 @@ private fun SearchBar(filters: Filters, total: Int, onSearch: (String) -> Unit, 
     }
 }
 
+/** The quick views, then the saved filters. */
 @Composable
-private fun QuickChips(board: Board, filters: Filters, onQuickView: (Show) -> Unit) {
+private fun ViewChips(board: Board, filter: CurrentFilter, views: ViewActions) {
     Row(
         Modifier
             .horizontalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Show.entries.filter { it.chip }.forEach { show ->
+        CHIPS.forEach { show ->
             FilterChip(
                 text = show.label,
-                selected = filters.show == setOf(show),
-                onClick = { onQuickView(show) },
-                count = board.counts.of(show),
+                selected = filter.saved == null && filter.query?.show == listOf(show),
+                onClick = { views.onQuickView(show) },
+                count = board.showCounts[show],
                 height = 38.dp,
+            )
+        }
+        board.ws.savedFilters.forEach { saved ->
+            FilterChip(
+                text = saved.title,
+                selected = filter.saved?.id == saved.id,
+                onClick = { views.onOpen(saved.id) },
+                height = 38.dp,
+                leading = { Icon(AppIcons.Filters, null, Modifier.size(14.dp)) },
             )
         }
     }

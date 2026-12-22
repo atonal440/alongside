@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.domain.INBOX
+import com.atonal440.alongside.domain.on
+import com.atonal440.alongside.domain.onlyProject
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.screens.DetailScreen
@@ -84,8 +86,10 @@ import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddSheet
 import com.atonal440.alongside.ui.screens.RoutinesScreen
 import com.atonal440.alongside.ui.screens.SeriesSheet
+import com.atonal440.alongside.ui.screens.SavedFilterSheet
 import com.atonal440.alongside.ui.screens.SettingsScreen
 import com.atonal440.alongside.ui.screens.TagsScreen
+import com.atonal440.alongside.ui.screens.ViewActions
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
 import kotlinx.coroutines.launch
@@ -99,8 +103,8 @@ fun AlongsideApp(vm: AppViewModel) {
     val c = LocalColors.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val board by vm.board.collectAsStateWithLifecycle()
-    val chosenFilters by vm.filters.collectAsStateWithLifecycle()
-    val filters = remember(chosenFilters, board) { chosenFilters.knownIn(board.ws) }
+    val chosenFilter by vm.filter.collectAsStateWithLifecycle()
+    val filter = remember(chosenFilter, board) { chosenFilter.on(board.ws) }
     val tab by vm.tab.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
     val openProjects by vm.project.collectAsStateWithLifecycle()
@@ -111,6 +115,7 @@ fun AlongsideApp(vm: AppViewModel) {
     val theme by vm.theme.collectAsStateWithLifecycle()
 
     var filtersOpen by remember { mutableStateOf(false) }
+    var editingFilter by remember { mutableStateOf<String?>(null) }
     var newTaskOpen by remember { mutableStateOf(false) }
     var napFor by remember { mutableStateOf<String?>(null) }
     var seriesFor by remember { mutableStateOf<String?>(null) }
@@ -165,10 +170,18 @@ fun AlongsideApp(vm: AppViewModel) {
                     Tab.Tasks -> {
                         val sync by vm.sync.collectAsStateWithLifecycle()
                         ListScreen(
-                            board = board, filters = filters, name = settings.name, sync = sync,
-                            onRefresh = { vm.refresh() }, onQuickView = vm::quickView, onSearch = vm::search,
+                            board = board, filter = filter, name = settings.name, sync = sync,
+                            onRefresh = { vm.refresh() }, onSearch = { vm.search(it) },
                             onOpenFilters = { filtersOpen = true }, onOpenTask = vm::open, onComplete = { vm.complete(it) },
                             onOpenSettings = { vm.openSettings(true) }, onOpenTags = { vm.openTags(true) },
+                            views = ViewActions(
+                                onQuickView = { vm.quickView(it) },
+                                onOpen = { vm.openFilter(it) },
+                                onSave = { vm.saveFilterChanges() },
+                                onDiscard = { vm.discardFilterChanges() },
+                                onEdit = { editingFilter = it },
+                                onChange = { vm.setQuery(it) },
+                            ),
                         )
                     }
                     Tab.Projects -> ProjectsScreen(
@@ -295,7 +308,7 @@ fun AlongsideApp(vm: AppViewModel) {
             QuickAddSheet(
                 board = board,
                 // The project on show, or the one the task list is narrowed to. Nothing new goes in an archived or deleted one.
-                initialProject = (openProjects.lastOrNull() ?: filters.projects.singleOrNull().takeIf { tab == Tab.Tasks })
+                initialProject = (openProjects.lastOrNull() ?: filter.query?.onlyProject.takeIf { tab == Tab.Tasks })
                     ?.takeIf { it == INBOX || (board.ws.project(it) != null && !board.ws.isHidden(it)) },
                 quickAdd = vm.quickAdd,
                 onCreate = { d, onCreated ->
@@ -348,7 +361,23 @@ fun AlongsideApp(vm: AppViewModel) {
         }
     }
 
-    if (filtersOpen) FiltersSheet(board, filters, onApply = { vm.setFilters(it); filtersOpen = false }, onDismiss = { filtersOpen = false })
+    filter.query?.takeIf { filtersOpen }?.let { query ->
+        FiltersSheet(
+            board, query,
+            onApply = { vm.setQuery(it); filtersOpen = false },
+            onSave = { title, it -> vm.createFilter(title, it); filtersOpen = false },
+            onDismiss = { filtersOpen = false },
+        )
+    }
+    editingFilter?.let(board.ws::filter)?.let { saved ->
+        SavedFilterSheet(
+            saved, board.ws.savedFilters,
+            onRename = { vm.renameFilter(saved.id, it) },
+            onMove = { vm.moveFilter(saved.id, it) },
+            onDelete = { vm.deleteFilter(saved.id) },
+            onDismiss = { editingFilter = null },
+        )
+    }
     board.ws.duty(seriesFor)?.let { duty ->
         SeriesSheet(
             duty, board.ws,

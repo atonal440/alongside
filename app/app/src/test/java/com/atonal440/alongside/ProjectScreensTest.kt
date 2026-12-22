@@ -62,7 +62,7 @@ class ProjectScreensTest {
 
     @Test
     fun `archiving asks first`() {
-        showProject("p_home")
+        showProject("p_house")
         menu("Archive")
         assertEquals(emptyList<String>(), calls)
         rule.onNodeWithText("2 subprojects", substring = true).assertIsDisplayed()
@@ -72,7 +72,7 @@ class ProjectScreensTest {
 
     @Test
     fun `a project with subprojects cannot be deleted, and one without can`() {
-        showProject("p_home")
+        showProject("p_house")
         menu("Delete")
         rule.onNodeWithText("Home can't be deleted yet").assertIsDisplayed()
         rule.onAllNodesWithText("Delete").assertCountEquals(0)
@@ -87,7 +87,7 @@ class ProjectScreensTest {
         rule.onAllNodesWithText("Move up").assertCountEquals(0)
         rule.onNodeWithText("Move down").performClick()
         rule.onNodeWithText("Home /").performClick()
-        assertEquals(listOf("move 1", "open p_home"), calls)
+        assertEquals(listOf("move 1", "open p_house"), calls)
     }
 
     @Test
@@ -106,7 +106,7 @@ class ProjectScreensTest {
 
     @Test
     fun `the project sheet saves its name and place`() {
-        show { ProjectSheet(workspace, null, "p_home", onSave = { title, parent -> calls += "$title in $parent" }, onDismiss = {}) }
+        show { ProjectSheet(workspace, null, "p_house", onSave = { title, parent -> calls += "$title in $parent" }, onDismiss = {}) }
         rule.onNodeWithText("Create").assertIsNotEnabled()
         rule.onNode(hasSetTextAction()).performTextInput("Cellar")
         rule.onNodeWithText("Garden").performScrollTo().performClick()

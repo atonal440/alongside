@@ -11,9 +11,12 @@ import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.domain.Board
-import com.atonal440.alongside.domain.Filters
-import com.atonal440.alongside.domain.INBOX
-import com.atonal440.alongside.domain.Show
+import com.atonal440.alongside.domain.INBOX_QUERY
+import com.atonal440.alongside.domain.QueryShow
+import com.atonal440.alongside.domain.READY
+import com.atonal440.alongside.domain.TaskQuery
+import com.atonal440.alongside.domain.listed
+import com.atonal440.alongside.domain.projectToggled
 import com.atonal440.alongside.domain.TemporalPoint
 import com.atonal440.alongside.domain.deadlineBoundary
 import com.atonal440.alongside.domain.displayDate
@@ -101,13 +104,14 @@ class TaskLogicTest {
             links = listOf(TaskLink("ready", "blocked", LinkType.BLOCKS)),
         )
         val board = Board(ws, now, ZoneOffset.UTC)
-        fun ids(show: Show) = board.filtered(Filters(show = setOf(show))).map { it.task.id }.toSet()
-        assertEquals(setOf("ready", "focused", "woke"), ids(Show.Ready))
-        assertEquals(setOf("focused"), ids(Show.Focus))
-        assertEquals(setOf("napping"), ids(Show.Napping))
-        assertEquals(setOf("someday"), ids(Show.Someday))
-        assertEquals(setOf("blocked"), ids(Show.Waiting))
-        assertEquals(setOf("done"), ids(Show.Done))
+        fun ids(show: QueryShow) = board.listed(READY.copy(show = listOf(show))).tasks.map { it.task.id }.toSet()
+        assertEquals(setOf("ready", "focused", "woke"), ids(QueryShow.Ready))
+        assertEquals(setOf("focused"), ids(QueryShow.Focused))
+        assertEquals(setOf("napping"), ids(QueryShow.Deferred))
+        assertEquals(setOf("someday"), ids(QueryShow.Someday))
+        assertEquals(setOf("blocked"), ids(QueryShow.Waiting))
+        assertEquals(setOf("done"), ids(QueryShow.Done))
+        QueryShow.entries.forEach { assertEquals(ids(it).size, board.showCounts[it]) }
         assertEquals(1, board.facts("ready")!!.subtasks.size)
     }
 
@@ -130,13 +134,13 @@ class TaskLogicTest {
                 task("focus") { copy(focused_until = now.plusSeconds(3600).toString()) },
             ),
         )
-        assertEquals(listOf("focus", "soon", "later", "undated"), Board(ws, now, ZoneOffset.UTC).filtered(Filters()).map { it.task.id })
+        assertEquals(listOf("focus", "soon", "later", "undated"), Board(ws, now, ZoneOffset.UTC).facts.sortedWith(Board.SOONEST).map { it.task.id })
     }
 
     @Test
     fun `project filter treats no project as the inbox`() {
         val ws = Workspace(tasks = listOf(task("a") { copy(project_id = "p_1") }, task("b")))
-        val inbox = Board(ws, now, ZoneOffset.UTC).filtered(Filters(projects = setOf(INBOX))).map { it.task.id }
+        val inbox = Board(ws, now, ZoneOffset.UTC).listed(INBOX_QUERY).tasks.map { it.task.id }
         assertEquals(listOf("b"), inbox)
     }
 
@@ -369,8 +373,8 @@ class TaskLogicTest {
     @Test fun `archiving a project hides its tree until it is picked`() {
         val ws = Workspace(
             projects = listOf(
-                Project("p_home", "Home", status = ProjectStatus.ARCHIVED),
-                Project("p_garden", "Garden", parent_id = "p_home"),
+                Project("p_house", "Home", status = ProjectStatus.ARCHIVED),
+                Project("p_garden", "Garden", parent_id = "p_house"),
                 Project("p_work", "Work"),
                 Project("p_beds", "Beds", parent_id = "p_garden", status = ProjectStatus.ARCHIVED),
             ),
@@ -381,13 +385,13 @@ class TaskLogicTest {
             ),
         )
         val board = Board(ws)
-        fun shown(filters: Filters) = board.filtered(filters).map { it.task.id }
+        fun shown(query: TaskQuery) = board.listed(query).tasks.map { it.task.id }
         assertEquals(listOf("p_work"), ws.openProjects.map { it.id })
-        assertEquals(listOf("p_home"), ws.archivedProjects.map { it.id })
-        assertEquals(listOf("t_mail"), shown(Filters()))
-        assertEquals(listOf("t_dug"), shown(Filters(show = setOf(Show.Done))))
+        assertEquals(listOf("p_house"), ws.archivedProjects.map { it.id })
+        assertEquals(listOf("t_mail"), shown(READY))
+        assertEquals(listOf("t_dug"), shown(READY.copy(show = listOf(QueryShow.Done))))
         assertEquals(1, board.counts.pending)
-        for (id in listOf("p_home", "p_garden")) assertEquals(listOf("t_weeds"), shown(Filters(projects = setOf(id))))
+        for (id in listOf("p_house", "p_garden")) assertEquals(listOf("t_weeds"), shown(READY.projectToggled(id)))
         assertTrue(board.facts("t_weeds")!!.isHidden)
     }
 }
