@@ -7,7 +7,6 @@ import {
 } from '@shared/parse/recurrence';
 import type { IsoDateTime, StoredText } from '@shared/parse/primitives';
 import type { TaskId } from '@shared/parse/ids';
-import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import { type DutySeries } from '../duty';
 import type { AppError } from '../errors';
 import { emptyPlan, type Op, type Plan, type TaskRow } from '../Op';
@@ -34,7 +33,8 @@ export function instanceFromTemplate(series: DutySeries, occurrenceAt: IsoDateTi
     defer_until: null, defer_kind: 'none', task_type: duty.task_type, project_id: duty.project_id,
     kickoff_note: ctx.priorSessionLog ?? duty.kickoff_note, session_log: null, focused_until: null,
     duty_id: duty.id, occurrence_at: occurrenceAt,
-    available_from: null, deadline: null, parent_id: null, position: null, ...EMPTY_PLANNING_FIELDS,
+    available_from: null, deadline: null, parent_id: null, position: null,
+    priority: duty.priority, estimate_minutes: duty.estimate_minutes, tag_ids: duty.tag_ids,
   };
 }
 

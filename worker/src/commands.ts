@@ -1,4 +1,5 @@
-import { PREFERENCE_KEYS } from '@shared/parse';
+import { PREFERENCE_KEYS, PRIORITIES } from '@shared/parse';
+import { ESTIMATE_MINUTES_MAX, TAG_TITLE_MAX, TASK_TAGS_MAX } from '@shared/wire/rows';
 import { CommandError } from './domain/commands';
 import { invalidInput } from './domain/temporalFoundation';
 import { readJson } from './parse/request';
@@ -103,10 +104,15 @@ const taskFieldSchemas = [
 ];
 const dutyId = { type: 'string', pattern: '^d_[0-9A-Za-z_-]{5,64}$' };
 const revisionSchema = { type: 'integer', minimum: 0, maximum: 9007199254740991 };
+const tagId = { type: 'string', pattern: '^g_[0-9A-Za-z_-]{5,64}$' };
+const prioritySchema = { enum: [...PRIORITIES], description: 'How much it matters, separate from its dates; "none" means not judged.' };
+const estimateSchema = { type: ['integer', 'null'], minimum: 1, maximum: ESTIMATE_MINUTES_MAX, description: 'How long it should take, in minutes. Null clears it.' };
+const tagIdsSchema = { type: 'array', maxItems: TASK_TAGS_MAX, uniqueItems: true, items: tagId, description: 'The whole set of tags; every tag must exist. [] clears it.' };
 const dutyContentProperties = { ...creationProperties,
   taskType: { enum: ['action', 'plan'] },
   project: { oneOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: { id: { type: 'string', pattern: '^p_[0-9A-Za-z_-]{5,64}$' }, expectedRevision: revisionSchema }, required: ['id', 'expectedRevision'] }] },
   catchUp: { enum: ['next', 'all'], description: 'After a long gap: "next" creates only the newest missed occurrence (older open ones stay), "all" creates the backlog oldest first, 50 per run.' },
+  priority: prioritySchema, estimateMinutes: estimateSchema, tagIds: tagIdsSchema,
 };
 const dutyContentRequired = ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp'];
 const dutySchemas = [
@@ -125,6 +131,23 @@ const dutySchemas = [
   { type: 'object', additionalProperties: false, properties: { kind: { const: 'duty.status.set' }, id: dutyId, expectedRevision: revisionSchema,
     status: { enum: ['active', 'paused', 'ended'], description: 'paused stops generation and active resumes it under the catch-up policy; ended is final (no next occurrence). Generated tasks are kept.' } },
     required: ['kind', 'id', 'expectedRevision', 'status'] },
+];
+const tagValuesSchema = { type: 'object', additionalProperties: false, properties: {
+  title: { type: 'string', minLength: 1, maxLength: TAG_TITLE_MAX, description: 'Unique without regard to case, and written without a leading @.' },
+  position: { type: ['number', 'null'], description: 'Sort key, ascending; null sorts after positioned tags, by name.' },
+}, required: ['title', 'position'] };
+const taskTagSchemas = ([['task.priority.set', 'priority', prioritySchema], ['task.estimate.set', 'estimateMinutes', estimateSchema], ['task.tags.set', 'tagIds', tagIdsSchema]] as const)
+  .map(([kind, field, schema]) => stateCommandSchema(kind, field, schema));
+const tagSchemas = [
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'tag.create' }, id: tagId, clientRef: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$' },
+    expectedRevision: { type: 'null' }, expectedStructuralRevision: revisionSchema, values: tagValuesSchema },
+    required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'values'] },
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'tag.content.set' }, id: tagId, expectedRevision: revisionSchema, values: tagValuesSchema },
+    required: ['kind', 'id', 'expectedRevision', 'values'], description: 'Renames or reorders a tag. Tasks keep it.' },
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'tag.delete' }, id: tagId, expectedRevision: revisionSchema, expectedStructuralRevision: revisionSchema,
+    affected: { type: 'array', description: 'Every task and duty that carries the tag, each with its current revision. Loose intent fills this in.', items: { type: 'object', additionalProperties: false,
+      properties: { entity: { enum: ['task', 'duty'] }, id: { type: 'string' }, expectedRevision: revisionSchema }, required: ['entity', 'id', 'expectedRevision'] } } },
+    required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision'], description: 'Deletes a tag and takes it off everything that carries it. Tasks are kept. Standalone only.' },
 ];
 const reminderId = { type: 'string', pattern: '^r_[0-9A-Za-z_-]{5,64}$' };
 const reminderContentProperties = {
@@ -192,7 +215,7 @@ const preferenceSchema = {
   }, required: ['kind', 'key', 'value', 'expectedRevision'],
 };
 const commandEnvelope = { ...envelope, properties: { ...envelope.properties,
-  commands: { ...envelope.properties.commands, items: { oneOf: [envelope.properties.commands.items, preferenceSchema, creationCommandSchema('task'), creationCommandSchema('project'), ...dutySchemas, ...reminderSchemas, contentCommandSchema('task'), contentCommandSchema('project'), ...stateSchemas, completionSchema, ...taskFieldSchemas, ...linkSchemas, ...deleteSchemas] } },
+  commands: { ...envelope.properties.commands, items: { oneOf: [envelope.properties.commands.items, preferenceSchema, creationCommandSchema('task'), creationCommandSchema('project'), ...dutySchemas, ...reminderSchemas, contentCommandSchema('task'), contentCommandSchema('project'), ...stateSchemas, completionSchema, ...taskFieldSchemas, ...linkSchemas, ...deleteSchemas, ...taskTagSchemas, ...tagSchemas] } },
 } };
 const looseIntentSchema = {
   type: 'object', additionalProperties: false,
@@ -240,7 +263,7 @@ export const COMMAND_TOOLS = [
   { name: 'get_planning_settings', description: 'Read complete workspace planning settings and their revision, or null before setup.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'export_planning_settings', description: 'Export only planning preferences, without revision or credentials.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'preview_changes', description: 'Preview a reliable command without writes. Accepts either a strict envelope or loose intent (intent:true without revisions/IDs; creation commands take clientRef and later commands refer to "@ref"). Returns pinnedEnvelope + diff; pass pinnedEnvelope to apply_changes unchanged. See describe_commands for fields.', inputSchema: { type: 'object', oneOf: [commandEnvelope, looseIntentSchema] } },
-  { name: 'apply_changes', description: 'Atomically apply a supported standalone command or mixed batch of 2–100 task/project/link commands with a caller-minted command ID and expected revision. Same ID/payload replays the original result; a different payload conflicts. Includes receipt and command audit. See describe_commands for command families.', inputSchema: commandEnvelope },
+  { name: 'apply_changes', description: 'Atomically apply a supported standalone command or mixed batch of 2–100 task/project/tag/link commands with a caller-minted command ID and expected revision. Same ID/payload replays the original result; a different payload conflicts. Includes receipt and command audit. See describe_commands for command families.', inputSchema: commandEnvelope },
 ];
 
 export async function handleCommandRequest(

@@ -104,6 +104,42 @@
       "ready": true,
       "reasons": [],
       "score": 77
+    },
+    {
+      "name": "an urgent task ranks above an unjudged one",
+      "tasks": [
+        { "id": "t_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z", "priority": "urgent" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 21
+    },
+    {
+      "name": "a low priority ranks below an unjudged one and is still ready",
+      "tasks": [
+        { "id": "t_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z", "priority": "low" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 7
+    },
+    {
+      "name": "priority never opens a closed gate",
+      "tasks": [
+        { "id": "t_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" },
+        { "id": "t_2", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z", "priority": "urgent" }
+      ],
+      "links": [
+        { "from_task_id": "t_1", "to_task_id": "t_2", "link_type": "blocks" }
+      ],
+      "target": "t_2",
+      "ready": false,
+      "reasons": ["blocked_by"],
+      "score": 5
     }
   ]
 }

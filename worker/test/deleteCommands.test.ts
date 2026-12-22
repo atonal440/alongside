@@ -3,6 +3,7 @@ import { parseCommandEnvelope, parseChangesPreview, parseChangesResult } from '@
 import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { parseTaskId } from '@shared/parse';
 import { handleCommandRequest } from '../src/commands';
+import { presentRows } from '../src/present';
 import { handleMcpRequest } from '../src/mcp';
 import { readDeleteContextSync } from '../src/workspace/readers';
 import { createTestWorkspace } from './helpers/testWorkspace';
@@ -213,7 +214,7 @@ it('shares complete deletion and retained stale diagnostics over REST/MCP', asyn
       method: 'POST',
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apply_changes', arguments: input } }),
     });
-    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: result } });
+    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: presentRows(result) } });
     const stale = new Request('https://test/api/v2/changes', { method: 'POST', body: JSON.stringify({ ...input, commandId: 'c_stale001' }) });
     const failed = (await handleCommandRequest(stale, new URL(stale.url), ws.engine))!;
     expect(failed.status).toBe(409);

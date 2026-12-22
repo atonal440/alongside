@@ -1,15 +1,19 @@
 import * as v from 'valibot';
-import { PREFERENCE_KEYS, DutyIdSchema, FilterIdSchema, ReminderIdSchema, TagIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
+import { PREFERENCE_KEYS, DutyIdSchema, FilterIdSchema, ReminderIdSchema, TagIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, PrioritySchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
 import { TemporalPointSchema } from '../temporal';
 import { PlanningSettingsSchema } from './planning';
+import { ClientRefSchema } from './refs';
+import { EstimateMinutesSchema, TagIdsSchema, TAG_COMMAND_SCHEMAS } from './tagCommands';
 import {
   DUTY_CATCH_UP, DUTY_STATUSES, DutyRowSchema, FilterRowSchema, ProjectRowSchema,
   REMINDER_NOTES_MAX, REMINDER_TITLE_MAX, ReminderRowSchema,
   TASK_KICKOFF_MAX, TASK_NOTES_MAX, TASK_SESSION_LOG_MAX, TASK_TITLE_MAX,
-  TagRowSchema, TaskRowSchema, TaskLinkRowSchema,
+  TagRowSchema, TaskRowSchema, tagIdsText, TaskLinkRowSchema,
 } from './rows';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, ReminderTriggerSchema } from '../reminders';
+import { tagIdsOf } from '../tags';
 
+export { ClientRefSchema };
 export const MAX_BATCH_COMMANDS = 100;
 export const PlanningValuesSchema = v.pipe(v.strictObject({
   timezone: PlanningSettingsSchema.entries.timezone,
@@ -20,8 +24,6 @@ export const PlanningValuesSchema = v.pipe(v.strictObject({
   return hours.every((hour, index) => index === 0 || hour.weekday !== hours[index - 1]!.weekday || hour.start >= hours[index - 1]!.end);
 }, 'Working-hour intervals on the same weekday must not overlap.'), ['workingHours']));
 export type PlanningValues = v.InferOutput<typeof PlanningValuesSchema>;
-export const ClientRefSchema = v.pipe(v.string(), v.regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
-  v.check(value => !['constructor', 'prototype', '__proto__'].includes(value), 'Client reference uses a reserved object key.'));
 export const ProjectCreateValuesSchema = v.strictObject({
   title: nonEmptyStringSchema(TASK_TITLE_MAX), notes: v.nullable(boundedStringSchema(TASK_NOTES_MAX)), kickoffNote: v.nullable(boundedStringSchema(TASK_KICKOFF_MAX)),
 });
@@ -34,6 +36,8 @@ export const DutyScheduleSchema = v.strictObject({ rrule: SeriesRruleSchema, dts
 /** The template every occurrence copies, plus how a long absence is caught up. */
 export const DutyContentValuesSchema = v.strictObject({
   ...TaskCreateValuesSchema.entries, catchUp: v.picklist(DUTY_CATCH_UP),
+  /** Copied to each occurrence. Left out, a new routine gets the defaults and an edited one keeps what it has. */
+  priority: v.optional(PrioritySchema), estimateMinutes: v.optional(v.nullable(EstimateMinutesSchema)), tagIds: v.optional(TagIdsSchema),
 });
 export const PlanningCommandSchema = v.strictObject({
   kind: v.literal('planning.set'), expectedRevision: v.nullable(RevisionSchema), values: PlanningValuesSchema,
@@ -162,10 +166,10 @@ export const CommandEnvelopeSchema = v.pipe(v.strictObject({
   actor: v.picklist(['user', 'llm', 'import']),
   reason: v.optional(v.pipe(v.string(), v.maxLength(1_000))),
   expectedStructuralRevision: v.optional(RevisionSchema),
-  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
+  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema, ...TAG_COMMAND_SCHEMAS])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
 }), v.check(value => value.commands.length === 1 ? value.expectedStructuralRevision === undefined
-  : value.expectedStructuralRevision !== undefined && value.commands.every(command => command.kind !== 'planning.set' && command.kind !== 'preference.set' && !command.kind.startsWith('duty.') && !command.kind.startsWith('reminder.')),
-'Mixed batches require an envelope structural revision; settings, duties and reminders remain standalone.'),
+  : value.expectedStructuralRevision !== undefined && value.commands.every(command => command.kind !== 'planning.set' && command.kind !== 'preference.set' && !command.kind.startsWith('duty.') && !command.kind.startsWith('reminder.') && command.kind !== 'tag.delete'),
+'Mixed batches require an envelope structural revision; settings, duties, reminders and tag deletion remain standalone.'),
 v.check(value => { const refs = value.commands.flatMap(command => 'clientRef' in command && command.clientRef !== undefined ? [command.clientRef] : []); return new Set(refs).size === refs.length; }, 'Client references must be unique within a batch.'));
 export type CommandEnvelope = v.InferOutput<typeof CommandEnvelopeSchema>;
 export const parseCommandEnvelope = (input: unknown) => parseSchema(CommandEnvelopeSchema, input);
@@ -300,6 +304,17 @@ function validDiffIdentity(value: { serverNow: string; batch?: true | undefined;
         const expected = { ...effect.before.row, project_id: null, updated_at: value.serverNow };
         const after = effect.after.row;
         return Object.entries(expected).every(([field, stored]) => after[field as keyof typeof after] === stored);
+      })) return false;
+    } else if (root?.entity === 'tag' && 'deleted' in root.after) {
+      // Everything that carried the tag loses it and nothing else; updated_at stays, since both apps read it as when a task was finished.
+      if (!effects.every(effect => {
+        if ((effect.entity !== 'task' && effect.entity !== 'duty') || !('row' in effect.after) || effect.before === null) return false;
+        const before = effect.before.row;
+        const ids = tagIdsOf(before);
+        if (!ids.some(id => id === root.id)) return false;
+        const expected: Record<string, unknown> = { ...before, tag_ids: tagIdsText(ids.filter(id => id !== root.id)) };
+        const after: Record<string, unknown> = effect.after.row;
+        return Object.entries(expected).every(([field, stored]) => after[field] === stored);
       })) return false;
     } else {
       return false;

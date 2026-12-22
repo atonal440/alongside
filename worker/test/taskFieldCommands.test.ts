@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseCommandEnvelope, parseChangesPreview, parseChangesResult } from '@shared/wire/commands';
 import { parseEntityReadKey } from '@shared/wire/versions';
 import { handleCommandRequest } from '../src/commands';
+import { presentRows } from '../src/present';
 import { handleMcpRequest } from '../src/mcp';
 import { createTestWorkspace } from './helpers/testWorkspace';
 
@@ -234,7 +235,7 @@ it('uses REST/MCP shared field contract and parsed diffs', async () => {
       method: 'POST',
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apply_changes', arguments: envelope } }),
     });
-    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: result } });
+    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: presentRows(result) } });
   } finally {
     ws.close();
   }
