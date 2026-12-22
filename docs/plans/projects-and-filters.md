@@ -48,10 +48,13 @@ Three gaps are in the worker, not only in the apps:
    `ready`. It is computed from the nearest archived ancestor, not copied onto rows, so reopening
    restores exactly what was there. The rule lives in `shared/readiness.ts` with cases in
    `shared/readiness-parity-cases.json`. `find` returns such tasks only when asked for that project.
+   A hidden project cannot be the target of a new or moved task, routine or subproject: the worker refuses
+   with a message that says to reopen it, and the pickers leave it out.
 5. A routine in an archived tree creates nothing while it is hidden. This too is computed from the ancestor,
    in the scheduler and its alarm, so the routine's own status never changes. It therefore holds however the
    routine got there, and also for projects archived before this ships. After reopening, the routine's
-   catch-up setting decides what the next run creates, as it does after a pause.
+   catch-up setting decides what the next run creates, as it does after a pause. Both Routines screens and
+   `find` on duties say "stopped by an archived project" instead of showing a next date.
 6. Reminders on hidden tasks still ring, and a hidden task still blocks the tasks waiting on it: archiving
    does not finish work. The archive dialog counts both, and a blocked task names its hidden blocker.
 7. Deleting a project that has subprojects is refused, like deleting a task with steps. Otherwise its tasks
@@ -68,7 +71,8 @@ came from D1's statement cap; the Durable Object has no such cap, and `project.d
 derived task changes.
 
 The queued intent records the step ids it expects to move, as `task.complete` records its successor, so
-both sync engines can show the move offline and predict revisions for later edits. Android can already queue
+both sync engines can show the move offline and predict revisions for later edits. Retrying a refused move
+rebuilds that list from the current workspace, with a shared case for it. Android can already queue
 a project move for a task with steps, so both engines and their shared case change in the same PR as the
 worker.
 
@@ -77,7 +81,8 @@ routines) and deleting a tag (tasks and routines). For each, `validDiffIdentity`
 `batchCommands.ts` must accept the extra changes, or the client reads a successful reply as broken, and the
 queued intent must record the extra ids. These extra changes keep each task's `updated_at`, which project
 deletion does not do today: both apps read it as the time a task was finished, so a bulk change would
-otherwise make old finished tasks look like today's.
+otherwise make old finished tasks look like today's. The check must still accept project deletions in the old
+form, because stored receipts are validated again when a command is replayed.
 
 ### Adding steps from the apps
 
@@ -88,7 +93,8 @@ detaching use the existing `task.parent.set`, which both apps' queues need to le
 ### Project text goes away
 
 - The apps never show or offer project notes or a kickoff note, and MCP stops advertising them.
-  `project.content.set` treats both as optional, and leaving one out keeps what is stored.
+  `project.create` and `project.content.set` treat both as optional: leaving one out means none on create, and
+  keeps what is stored on edit. This needs a schema of their own, since the task schemas share today's.
 - Rows, exports and restores keep the two columns for now, so nothing is lost and older exports still load.
 - Dropping the columns is a later migration that deletes text, so **Vee decides and merges it**. Before
   that, list the stored text for Vee and offer to move anything worth keeping into a task.
@@ -167,8 +173,13 @@ interface TaskQuery {              // stored as versioned JSON, parsed strictly
    own row with the parent's name when it has its own date, deferral or focus, or its parent is not listed.
    The PWA does this today; Android, which lists only top-level tasks, gains it.
 4. `text` searches the title, notes and project path. The PWA gains notes and loses nothing; Android and
-   `find` gain the project path. "Due soon" and "this week" need one definition each, because Android and the
-   PWA count days differently today; the shared cases fix them.
+   `find` gain the project path. Android and the PWA disagree on several terms today, so the shared cases fix one
+   meaning for each:
+   - **overdue:** the due day, the due time or the deadline has passed.
+   - **due soon:** the earlier of due date and deadline is within 3 calendar days, overdue included.
+   - **this week:** that same date is within the next 6 calendar days, today included.
+   - **waiting:** an unfinished task blocks it.
+   - **deferred:** put off until later, or its start date has not come.
 5. A filter that names a deleted project or tag keeps the reference, matches nothing for it, and says so.
    Quietly dropping the condition would make the list wider than what was saved. If the filter **excludes**
    the deleted project or tag, matching nothing would widen it too, so the filter shows no tasks and asks to
@@ -202,7 +213,10 @@ Tags, priority and estimates are the other half of this round and need the same 
 | `entity_versions`, `sync_feed` | allow `tag` and `filter` | sync |
 
 - SQLite cannot widen a `CHECK` in place, so the last row rebuilds those tables the way migration 002 did.
-  Doing it once is the reason to share the migration. It copies existing rows, so **Vee merges it**. All new
+  Doing it once is the reason to share the migration. The sync triggers for tasks, projects and duties must be
+  recreated with row JSON that includes the new columns, and tags and filters need their own. The existing
+  row JSON strings are frozen for old migrations, so the new ones are separate; reusing them would sync the
+  new columns as empty. It copies existing rows, so **Vee merges it**. All new
   columns are nullable or have a default, and nothing is dropped.
 - `tag_ids` is a JSON list on the task, a change from the `task_tags` table in §8. Tagging is then an
   ordinary guarded task edit. The queue holds "add tag" and "remove tag", and the full list is built from the
@@ -210,8 +224,8 @@ Tags, priority and estimates are the other half of this round and need the same 
   Deleting a tag removes it from its tasks and routines in the same change.
 - The three ideas stay distinct: a **project** is where a task lives (exactly one), a **tag** is what it is
   like (any number, across projects), and a **filter** is a question over both. Projects have no tags,
-  priority or estimate of their own. A project may show the sum of its open tasks' estimates and how many
-  have none.
+  priority or estimate of their own. A project may show its remaining estimate: the sum over open tasks without
+  open steps, plus how many of those have no estimate. A parent's own estimate is not added to its steps'.
 - In capture, `#` is reserved for projects and `@` for tags. Both land with the tags work, in the shared
   parser and its cases.
 - Old PWA builds cannot parse the new sync entities, so the read protocol floor rises with the migration,
