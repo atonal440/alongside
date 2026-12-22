@@ -5,7 +5,7 @@ import { archivedBy } from '@shared/readiness';
 import { compareTags } from '@shared/tags';
 import { QUERY_KINDS, QUERY_SHOW, QUERY_SORTS, QUERY_WHEN, type TaskQuery } from '@shared/taskQuery';
 import {
-  changedQuery, describeQuery, EMPTY_QUERY, KIND_LABELS, projectsToggled, SHOW_LABELS, SORT_LABELS, tagsWith, toggledIn, WHEN_LABELS,
+  changedQuery, describeQuery, EMPTY_QUERY, KIND_LABELS, projectsToggled, SHOW_LABELS, showing, SORT_LABELS, tagsWith, toggledIn, usualSort, WHEN_LABELS,
 } from '../../domain/filters';
 import { formatEstimate, PRIORITY_CHOICES, PRIORITY_LABELS } from '../../domain/planning';
 import { flattenTree, projectTree } from '../../domain/projects';
@@ -67,7 +67,8 @@ export function FilterMenu({ query, inProject, onChange }: Props) {
   const hidden = archivedBy(projects);
   // An archived one is on offer only while it is chosen, so that it can be taken out.
   const offered = flattenTree(projectTree(projects.filter(project => !hidden.has(project.id) || within?.ids.some(id => id === project.id))));
-  const sort = query.sort ?? 'date';
+  const usual = usualSort(query.show);
+  const sort = query.sort ?? usual;
 
   return (
     <div className="filter-menu" ref={rootRef}>
@@ -76,7 +77,7 @@ export function FilterMenu({ query, inProject, onChange }: Props) {
       </button>
       {open && (
         <div className="filter-panel" role="group" aria-label="Filter by">
-          {choices('Status', QUERY_SHOW.map(show => choice(SHOW_LABELS[show], query.show?.includes(show) === true, () => change({ show: toggledIn(query.show, show) }))))}
+          {choices('Status', QUERY_SHOW.map(show => choice(SHOW_LABELS[show], query.show?.includes(show) === true, () => onChange(showing(query, toggledIn(query.show, show))))))}
           {choices('When', QUERY_WHEN.map(when => choice(WHEN_LABELS[when], query.when?.includes(when) === true, () => change({ when: toggledIn(query.when, when) }))))}
           {choices('Priority', PRIORITY_CHOICES.map(priority => choice(PRIORITY_LABELS[priority], query.priority?.includes(priority) === true, () => change({ priority: toggledIn(query.priority, priority) }))))}
           {choices('Takes at most', ESTIMATES.map(minutes => choice(formatEstimate(minutes), query.maxEstimateMinutes === minutes, () => change({ maxEstimateMinutes: query.maxEstimateMinutes === minutes ? undefined : minutes }))))}
@@ -88,7 +89,7 @@ export function FilterMenu({ query, inProject, onChange }: Props) {
             choice('No project', within?.ids.includes(null) === true, () => toggleProject(null), 'none'),
           ])}
           {choices('Kind', QUERY_KINDS.map(kind => choice(KIND_LABELS[kind], query.kinds?.includes(kind) === true, () => change({ kinds: toggledIn(query.kinds, kind) }))))}
-          {choices('Sort by', QUERY_SORTS.map(by => choice(SORT_LABELS[by], sort === by, () => change({ sort: by === 'date' ? undefined : by }))))}
+          {choices('Sort by', QUERY_SORTS.map(by => choice(SORT_LABELS[by], sort === by, () => change({ sort: by === usual ? undefined : by }))))}
           {inUse && <button className="btn-cancel filter-clear" onClick={() => { meaning.current = undefined; onChange(changedQuery(EMPTY_QUERY, { text: query.text, group: query.group })); }}>Clear filters</button>}
         </div>
       )}
