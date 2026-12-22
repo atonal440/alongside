@@ -10,10 +10,12 @@ import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
 import com.atonal440.alongside.data.Task
+import com.atonal440.alongside.data.sync.mintId
 import com.atonal440.alongside.data.ai.OnDeviceQuickAdd
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.Show
 import com.atonal440.alongside.domain.TaskEditDraft
@@ -25,11 +27,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -79,6 +83,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _detail = MutableStateFlow<List<String>>(emptyList())
     val detail: StateFlow<List<String>> = _detail.asStateFlow()
 
+    /** Project ids opened from the Projects tab, newest last; they sit under any open task. */
+    private val _project = MutableStateFlow<List<String>>(emptyList())
+    val project: StateFlow<List<String>> = _project.asStateFlow()
+
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
 
@@ -95,6 +103,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun back(): Boolean {
         if (_detail.value.isNotEmpty()) { _detail.update { it.dropLast(1) }; return true }
         if (_showSettings.value) { _showSettings.value = false; return true }
+        if (_project.value.isNotEmpty()) { _project.update { it.dropLast(1) }; return true }
         if (_tab.value != Tab.Tasks) { _tab.value = Tab.Tasks; return true }
         return false
     }
@@ -104,15 +113,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun quickView(show: Show) { _filters.update { it.copy(show = setOf(show)) } }
     fun search(query: String) { _filters.update { it.copy(query = query) } }
 
-    fun showProject(projectKey: String) {
-        // Nothing in an archived project is ready to do, so opening one shows everything unfinished in it.
-        _filters.value = if (repo.workspace.value.isHidden(projectKey)) {
-            Filters(show = setOf(Show.Ready, Show.Waiting, Show.Napping, Show.Someday), projects = setOf(projectKey))
-        } else {
-            Filters(projects = setOf(projectKey))
-        }
+    /** Tasks with no project have no page of their own; the task list narrows to them. */
+    fun showInbox() {
+        _filters.value = Filters(projects = setOf(INBOX))
         _tab.value = Tab.Tasks
     }
+
+    /** Going to a project already in the stack, such as one above, returns to it. */
+    fun openProject(id: String) = _project.update { stack -> stack.takeWhile { it != id } + id }
+
+    /** Starts a new project and returns its id at once, so that a task being written can be filed in it. */
+    fun createProject(title: String, parentId: String? = null, open: Boolean = false): String {
+        val id = mintId("p")
+        viewModelScope.launch {
+            repo.createProject(id, title.trim(), parentId)
+            if (!open) return@launch
+            withTimeoutOrNull(1_000) { board.first { it.ws.project(id) != null } }
+            openProject(id)
+        }
+        return id
+    }
+
+    fun updateProject(id: String, title: String, parentId: String?, wasTitle: String, wasParentId: String?) =
+        viewModelScope.launch { repo.updateProject(id, title.trim(), parentId, wasTitle, wasParentId) }
+    fun moveProject(id: String, by: Int) = viewModelScope.launch { repo.moveProject(id, by) }
+    fun archiveProject(id: String) = viewModelScope.launch { repo.archiveProject(id) }
+    fun deleteProject(id: String) = viewModelScope.launch {
+        _project.update { stack -> stack.filterNot { it == id } }
+        _filters.update { it.copy(projects = it.projects - id) }
+        repo.deleteProject(id)
+    }
+
+    fun addSubtask(parentId: String, title: String) = viewModelScope.launch { repo.addSubtask(parentId, title.trim()) }
+    fun moveSubtask(id: String, by: Int) = viewModelScope.launch { repo.moveSubtask(id, by) }
+    fun detachSubtask(id: String) = viewModelScope.launch { repo.detachSubtask(id) }
 
     fun reopenProject(id: String) = viewModelScope.launch { repo.reopenProject(id) }
 

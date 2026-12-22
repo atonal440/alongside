@@ -71,7 +71,6 @@ import com.atonal440.alongside.ui.components.DatePickerModal
 import com.atonal440.alongside.ui.components.FilterChip
 import com.atonal440.alongside.ui.components.IconBtn
 import com.atonal440.alongside.ui.components.PrimaryButton
-import com.atonal440.alongside.ui.components.ProjectPickerChips
 import com.atonal440.alongside.ui.components.TimePickerModal
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
@@ -102,6 +101,7 @@ fun QuickAddSheet(
     quickAdd: OnDeviceQuickAdd,
     onCreate: (QuickAddDraft, onCreated: (String?) -> Unit) -> Unit,
     onUndoCreate: (String) -> Unit = {},
+    onCreateProject: (String) -> String,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -130,6 +130,7 @@ fun QuickAddSheet(
         },
         onCreate = onCreate,
         onUndoCreate = onUndoCreate,
+        onCreateProject = onCreateProject,
         onDismiss = onDismiss,
     )
 }
@@ -145,6 +146,7 @@ internal fun QuickAddCanvas(
     onDownload: () -> Unit,
     onCreate: (QuickAddDraft, onCreated: (String?) -> Unit) -> Unit,
     onUndoCreate: (String) -> Unit,
+    onCreateProject: (String) -> String,
     onDismiss: () -> Unit,
     initialDraft: QuickAddDraft? = null,
     autoFocus: Boolean = true,
@@ -223,7 +225,6 @@ internal fun QuickAddCanvas(
         }
     }
 
-    val activeProjects = board.ws.openProjects
     val openTasks = remember(board.ws.tasks) { board.ws.tasks.filter { !it.isDone } }
     val waitingMatches = remember(openTasks, waitingQuery, draft.waitingOn) {
         val q = waitingQuery.trim()
@@ -462,21 +463,14 @@ internal fun QuickAddCanvas(
                 }
             }
 
-            // Project picker
-            if (activeProjects.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = c.card,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("PROJECT", style = Type.section, color = c.muted)
-                        ProjectPickerChips(
-                            projects = activeProjects,
-                            selectedProjectId = draft.projectId,
-                            onSelect = { draft = draft.copy(projectId = it) },
-                        )
-                    }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = c.card,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("PROJECT", style = Type.section, color = c.muted)
+                    ProjectField(board.ws, draft.projectId, onSelect = { draft = draft.copy(projectId = it) }, onCreateProject = onCreateProject)
                 }
             }
 

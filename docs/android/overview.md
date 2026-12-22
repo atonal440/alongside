@@ -39,8 +39,8 @@ and device transfer.
 - **Tasks**: greeting, a one-line summary, search, quick views (Ready, Focus, Due soon, Waiting,
   Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
   sheet adds When, Project, Kind and Order by.
-- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
-- **Projects**: open projects with their counts, then archived ones to open or reopen. What archiving hides is left out of `Board.facts`, so lists, counts and widgets skip it; choosing an archived project shows it.
+- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks (added one after another, put in order, or made tasks of their own), task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
+- **Projects**: open projects as a tree, a card for each at the top with its subprojects nested inside, each with its facts (open, overdue, undated, next date, counted over everything under it); then the Inbox and archived projects. Opening one shows its page (`ProjectScreens.kt`): where it sits, its facts, its subprojects and routines, and its unfinished tasks grouped by subproject. From there a project is renamed, moved, reordered, given a subproject, archived, reopened or deleted, and New task files into it. The rules are in `domain/Projects.kt`, the same as the PWA's. What archiving hides is left out of `Board.facts`, so lists, counts and widgets skip it; the page of an archived project still shows everything in it. The Inbox has no page and opens the task list filtered to it.
 - **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind and catch-up, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
 - **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
   cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
@@ -102,7 +102,7 @@ Editable state lives in pure immutable `domain/QuickAddDraft.kt` (covered by `Qu
 
 - **Title & kind**: editable title field with Action/Plan chips; `QuickAddDraft.applyModel` merges Nano's suggestion without overwriting any field edited while the model was running.
 - **Schedule**: quick-day chips (`Today`, `Tomorrow`, `Weekend`, `Next week`), full date/time pickers (`DatePickerModal`, `TimePickerModal`), or a read-only repeat badge when a recurrence rule was parsed (`approx` hint shown when guessed).
-- **Project**: `ProjectPickerChips` (pre-filled when launched from a filtered project).
+- **Project**: `ProjectField` shows the project's path and opens a list of them all, with "New project" at the end. It is pre-filled when launched from a project's page or a list filtered to one.
 - **Optional sections**: toggle chips reveal `+ Notes`, `+ Kickoff`, `+ Opens` (`availableFrom` date picker), and `+ Waiting on` (open-task blocker search, hidden when creating a repeating series).
 - **Save / Add another**: queues writes immediately (`Intent.Create` carries `title`, `notes`, `taskType`, `projectId`, `kickoffNote`, `availableFrom`, and `waitingOn` blocker links together). "Add another" shows an `"Added …"` banner with **Undo** for tasks and keeps the composer open. Dismissing with unsaved edits asks to save, keep editing, or discard.
 
@@ -119,5 +119,4 @@ wake-up picks up reminders made elsewhere while the app is closed. Details in
 ## Out of scope for now
 
 - A series' schedule and project can't be edited (the worker fixes the schedule; end the series and start another). Series made on other devices appear, and can be paused, resumed, ended and have their template edited.
-- No subtask creation/reordering yet, and projects can only be reopened, not created, renamed, moved or archived.
 - The Ready now widget has no chips: Glance can't scroll horizontally.

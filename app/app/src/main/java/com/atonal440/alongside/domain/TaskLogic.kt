@@ -257,8 +257,8 @@ data class Counts(
 
 /** Precomputed facts for every top-level task; subtasks live inside their parent's detail. [facts] leaves out what archiving hides. */
 @Immutable
-class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone: ZoneId = Clock.zone) {
-    private val today: LocalDate = now.atZone(zone).toLocalDate()
+class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId = Clock.zone) {
+    val today: LocalDate = now.atZone(zone).toLocalDate()
     private val directlyBlockedIds: Set<String> = buildSet {
         for (link in ws.links) {
             if (link.link_type == com.atonal440.alongside.data.LinkType.BLOCKS && ws.task(link.from_task_id)?.isDone == false) {
@@ -288,7 +288,8 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
     fun filtered(filters: Filters): List<TaskFacts> {
         val q = filters.query.trim()
         // A project means its subprojects too. Archived ones stay out unless one of them is what was picked.
-        val picked = filters.projects.flatMapTo(mutableSetOf(), ws::projectTree)
+        // One deleted since it was picked no longer narrows the list: the sheet has nothing left to unpick.
+        val picked = filters.projects.filter { it == INBOX || ws.project(it) != null }.flatMapTo(mutableSetOf(), ws::projectTree)
         val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf(), ws::projectTree)
         return allFacts.asSequence()
             .filter { f -> !f.isHidden || f.task.project_id in opened }

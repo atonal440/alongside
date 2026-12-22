@@ -42,7 +42,7 @@ class EditTaskOverlayTest {
 
     private fun show() = rule.setContent {
         AlongsideTheme(darkTheme = false, expressive = true) {
-            EditTaskOverlay(session, board, onSave = { _, _, draft -> saved += draft }, onDismiss = { session = null })
+            EditTaskOverlay(session, board, onSave = { _, _, draft -> saved += draft }, onCreateProject = { "p_new" }, onDismiss = { session = null })
         }
     }
 
