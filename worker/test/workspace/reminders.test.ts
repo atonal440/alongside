@@ -295,6 +295,42 @@ describe('reminder dispatch and inbox', () => {
     expect(((await engine.callMcpTool('find', { entity: 'inbox' })) as Json).items).toHaveLength(1);
   });
 
+  it('keeps the firings of a reminder that is still active, so an old one is not recorded again as missed', async () => {
+    const { engine, apply, revision } = await withReminder(at(iso(base)));
+    const muchLater = base + 100 * 86_400_000;
+    const nothing = { notify: 0, inbox_only: 0, skipped: 0, missed: 0, corrupt: 0 };
+    expect(engine.dispatchDueReminders(new Date(base)).notify).toBe(1);
+    expect(engine.pruneRetention(muchLater).reminderFirings).toBe(0);
+    expect(engine.dispatchDueReminders(new Date(muchLater))).toEqual(nothing);
+    await apply({ kind: 'reminder.acknowledge', id: 'r_disp001', expectedRevision: await revision('r_disp001') });
+    expect(engine.pruneRetention(muchLater).reminderFirings).toBe(1);
+    expect(engine.dispatchDueReminders(new Date(muchLater))).toEqual(nothing);
+  });
+
+  it('replays a repeated Done, but acts again once the reminder was armed again for the same time', async () => {
+    const { engine, apply, revision } = await withReminder(at(iso(base)));
+    const tap = () => engine.runReminderAction('r_disp001', iso(base), 'done', new Date(base));
+    expect(await tap()).toEqual({ result: 'acknowledged' });
+    const acknowledged = await revision('r_disp001');
+    expect(await tap()).toEqual({ result: 'acknowledged' });
+    expect(await revision('r_disp001')).toBe(acknowledged);
+
+    await apply({ kind: 'reminder.status.set', id: 'r_disp001', expectedRevision: acknowledged, status: 'active' });
+    expect(await Promise.all([tap(), tap()])).toEqual([{ result: 'acknowledged' }, { result: 'acknowledged' }]);
+    expect(engine.computeNextAlarmMs()).toBeNull();
+    expect(await revision('r_disp001')).toBe(acknowledged + 2);
+  });
+
+  it('replays a repeated Snooze without delaying the reminder further', async () => {
+    const { engine, revision } = await withReminder(at(iso(base)));
+    const tap = () => engine.runReminderAction('r_disp001', iso(base), 'snooze', new Date(base));
+    const first = await tap();
+    expect(first).toMatchObject({ result: 'snoozed', next: { dueAt: iso(base + 10 * minute) } });
+    const snoozed = await revision('r_disp001');
+    expect(await tap()).toEqual(first);
+    expect(await revision('r_disp001')).toBe(snoozed);
+  });
+
   it('rejects inbox filters that do not apply', async () => {
     const { engine } = await setup();
     await expect(engine.callMcpTool('find', { entity: 'inbox', filter: { status: 'active' } })).rejects.toMatchObject({ detail: { code: 'invalid_input' } });

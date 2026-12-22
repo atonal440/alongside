@@ -26,7 +26,7 @@ Every reminder belongs to a `task_id` (`t_…`) and stores:
 
 - `WorkspaceDO.scheduleNextAlarm()` computes the minimum of the next active duty occurrence (`dutyScheduler.ts`) and the earliest unhandled active reminder (`nextReminderDueMs` in `reminderDispatcher.ts`), scheduling one exact DO alarm (`ctx.storage.setAlarm`).
 - When the DO alarm or the 15-minute cron backstop (`scheduled.ts`) fires (and `MAINTENANCE_READ_ONLY !== 'true'`), `dispatchDueRemindersSync` evaluates active reminders against task dates and planning timezone (`shared/reminders.ts`), recording due rows in `reminder_firings`.
-- Old `reminder_firings` rows age out periodically via `pruneRetentionSync`.
+- Old `reminder_firings` rows (90 days) age out periodically via `pruneRetentionSync`, except those of active and paused reminders: the row is what marks a firing as handled, so without it the firing would be recorded again as `missed`.
 
 ## Setting reminders in the PWA
 
@@ -40,6 +40,6 @@ Every reminder belongs to a `task_id` (`t_…`) and stores:
 ## Android Alarm Endpoints
 
 - **`GET /api/v2/reminders/upcoming?hours=168`** (`hours` `1..744`): returns `{ generatedAt, items }` for active reminders firing in the requested window, used by Android (`ReminderAlarms.kt`) to schedule exact `AlarmManager` notifications on device.
-- **`POST /api/v2/reminders/actions`**: handles notification actions (`{ reminderId, dueAt, action: 'done' | 'snooze' }`). `'done'` acknowledges the reminder; `'snooze'` shifts `snoozed_until` 10 minutes past the later of `now` and `dueAt` and returns `{ result: 'snoozed', next }` so Android can reschedule locally without a second fetch.
+- **`POST /api/v2/reminders/actions`**: handles notification actions (`{ reminderId, dueAt, action: 'done' | 'snooze' }`). `'done'` acknowledges the reminder; `'snooze'` shifts `snoozed_until` 10 minutes past the later of `now` and `dueAt` and returns `{ result: 'snoozed', next }` so Android can reschedule locally without a second fetch. A repeated tap replays the first result; once the reminder has been armed again for the same time, a tap acts again.
 
 *(Note: Web Push enrollment and `/api/v2/push/*` routes for the PWA have been retired; notification delivery runs on Android alongside the shared `reminder_firings` inbox.)*

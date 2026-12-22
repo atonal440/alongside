@@ -392,8 +392,12 @@ export function pruneRetentionSync(driver: SqlDriver, nowMs = Date.now()): Prune
       receiptCutoff,
     ).rowsWritten;
 
+    // A firing row is also what marks that time as handled, so it stays while its reminder can still fire.
+    // Without it the dispatcher would record the same old firing again, as missed.
     const reminderFirings = driver.run(
-      'DELETE FROM reminder_firings WHERE created_at < ?',
+      `DELETE FROM reminder_firings
+       WHERE created_at < ?
+         AND reminder_id NOT IN (SELECT id FROM reminders WHERE status IN ('active', 'paused'))`,
       firingsCutoff,
     ).rowsWritten;
 
