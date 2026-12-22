@@ -34,6 +34,13 @@ export function toggledIn<T>(items: readonly T[] | undefined, item: T): T[] | un
   return next.length > 0 ? next : undefined;
 }
 
+/** The order a list has when its query names none: what was finished is wanted latest first, and the rest by date. */
+export const usualSort = (show: TaskQuery['show']): QuerySort => (show?.length === 1 && show[0] === 'done' ? 'updated' : 'date');
+
+/** With another status. An order that was only the usual one for the old status goes with it. */
+export const showing = (query: TaskQuery, show: TaskQuery['show'] | undefined): TaskQuery =>
+  changedQuery(query, { show, sort: query.sort === usualSort(query.show) ? undefined : query.sort });
+
 /** Tags with one of the three lists changed. */
 export function tagsWith(tags: TaskQuery['tags'], part: { any?: TagId[] | undefined; all?: TagId[] | undefined; none?: TagId[] | undefined }): TaskQuery['tags'] {
   const next = Object.fromEntries(Object.entries({ ...tags, ...part }).filter(([, ids]) => ids !== undefined)) as NonNullable<TaskQuery['tags']>;

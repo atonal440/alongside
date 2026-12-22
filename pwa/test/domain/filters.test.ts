@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ProjectId, TagId } from '@shared/parse';
 import { parseTaskQuery, taskQueryText, type TaskQuery } from '@shared/taskQuery';
 import {
-  changedQuery, currentFilter, describeQuery, draftFor, EMPTY_QUERY, filtersNaming, isNarrowed, namedByLine, nextPosition, projectsToggled, sameQuery, settledDraft, tagsWith, tidyQuery, toggledIn,
+  changedQuery, currentFilter, describeQuery, draftFor, EMPTY_QUERY, filtersNaming, isNarrowed, namedByLine, nextPosition, projectsToggled, sameQuery, settledDraft, showing, tagsWith, tidyQuery, toggledIn,
   withoutMissing, withProject,
 } from '../../src/domain/filters';
 import type { Tag } from '../../src/types';
@@ -35,6 +35,12 @@ describe('changing a query', () => {
     const swapped = projectsToggled(projectsToggled(excluding, 'p_home1' as ProjectId), 'p_shed1' as ProjectId, excluding.projects);
     expect(swapped.projects).toEqual({ ids: ['p_shed1'], includeSubprojects: false, exclude: true });
     expect(projectsToggled(EMPTY_QUERY, null).projects).toEqual({ ids: [null], includeSubprojects: true });
+  });
+
+  test('the usual order follows the status, and a chosen one stays', () => {
+    expect(showing(query({ show: ['done'], sort: 'updated' }), ['ready'])).toStrictEqual({ version: 1, show: ['ready'] });
+    expect(showing(query({ show: ['done'], sort: 'title' }), undefined)).toStrictEqual({ version: 1, sort: 'title' });
+    expect(showing(query({ show: ['done'], sort: 'date' }), ['done', 'ready']).sort).toBe('date');
   });
 
   test('spaces typed around the text are not part of it', () => {
