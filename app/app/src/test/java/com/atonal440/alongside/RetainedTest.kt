@@ -139,6 +139,7 @@ class RetainedTest {
             reopen.dependsOnOutcomeOf(complete), wake.dependsOnOutcomeOf(focus), complete.dependsOnOutcomeOf(focus),
             complete.dependsOnOutcomeOf(title("t_a", "A")), reopen.dependsOnOutcomeOf(Intent.Complete("t_b")),
         ))
+        assertEquals(true, reopen.dependsOnOutcomeOf(focus))
         val row = listOf(AffectedRow("task", "t_a", 1))
         assertEquals(listOf(true, true, false), listOf(
             Intent.SetProject("t_a", null).dependsOnOutcomeOf(Intent.DeleteProject("p_a", row)),

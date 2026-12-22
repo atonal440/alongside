@@ -145,7 +145,8 @@ private fun Intent.alters(): Set<Any> = when (this) {
  */
 fun Intent.dependsOnOutcomeOf(earlier: Intent): Boolean {
     val purpose = when (this) {
-        is Intent.Complete, is Intent.Reopen -> setOf(Aspect.STATUS)
+        // Only an open task can be completed, so it is sent again only for that. Reopening also wakes an open one.
+        is Intent.Complete -> setOf(Aspect.STATUS)
         is Intent.Defer -> setOf(Aspect.NAP)
         is Intent.Focus -> setOf(Aspect.FOCUS)
         else -> alters()
