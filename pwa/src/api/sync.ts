@@ -1,4 +1,4 @@
-import type { Duty, Reminder, Task } from '../types';
+import type { Duty, Reminder, SavedFilter, Task } from '../types';
 import { markUpgradeRequired, type ApiConfig } from './client';
 import type { ApiResult } from './result';
 import { api } from './endpoints';
@@ -10,7 +10,7 @@ import type { RetainedReason } from './retainedOps';
 import type { StoredPendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
 import { messageFromResult, heldBehind, ATTEMPTS_CAP } from './syncPolicy';
-import { intentEntityId, intentWrites, isCreateIntent, isDutyIntent, isProjectIntent, isReminderIntent, type Intent } from '../sync/intent';
+import { intentEntityId, intentWrites, isCreateIntent, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, type Intent } from '../sync/intent';
 import { currentWorkspace } from '../sync/pull';
 import { idbRetainOp } from '../idb/retainedOps';
 import { idbLandOp } from '../idb/landedOps';
@@ -114,13 +114,14 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
     || intent.kind === 'duty.create' || intent.kind === 'reminder.create') {
     return null;
   }
-  // The first planning settings replace nothing, and these project commands name every field they set, so there is nothing to read.
-  if (intent.kind === 'planning.zone' || isProjectIntent(intent)) return { row: null, structuralRevision: 0, projectRevision: null };
+  // The first planning settings replace nothing, and the others here name every field they set, so there is nothing to read.
+  if (intent.kind === 'planning.zone' || isProjectIntent(intent) || intent.kind === 'filter.create' || intent.kind === 'filter.delete') return { row: null, structuralRevision: 0, projectRevision: null };
   const ws = await currentWorkspace(apiBase);
   if (!ws) return null;
   let row: Task | null = null;
   let duty: Duty | null = null;
   let reminder: Reminder | null = null;
+  let filter: SavedFilter | null = null;
 
   if (isDutyIntent(intent)) {
     const img = ws.entities.get(`duty:${intent.id}`);
@@ -133,13 +134,17 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
     const img = ws.entities.get(`reminder:${intent.id}`);
     if (!img || img.entity !== 'reminder' || img.row === null || img.revision !== op.base) return null;
     reminder = img.row;
+  } else if (isFilterIntent(intent)) {
+    const img = ws.entities.get(`filter:${intent.id}`);
+    if (!img || img.entity !== 'filter' || img.row === null || img.revision !== op.base) return null;
+    filter = img.row;
   } else {
     const img = ws.entities.get(`task:${intent.id}`);
     if (!img || img.entity !== 'task' || img.row === null || img.revision !== op.base) return null;
     row = img.row;
   }
 
-  return { row, duty, reminder, structuralRevision: 0, projectRevision: null };
+  return { row, duty, reminder, filter, structuralRevision: 0, projectRevision: null };
 }
 
 /**
@@ -160,6 +165,7 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
         let row: Task | null = null;
         let duty: Duty | null = null;
         let reminder: Reminder | null = null;
+        let filter: SavedFilter | null = null;
         let structuralRevision: number;
         if (isDutyIntent(op.intent)) {
           const target = await api.entity({ entity: 'duty', id: op.intent.id }, config);
@@ -176,6 +182,11 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           const target = await api.entity({ entity: 'reminder', id: op.intent.id }, config);
           if (target.kind !== 'ok') return { result: failedRead(target), op };
           reminder = target.value.entity === 'reminder' ? target.value.row : null;
+          structuralRevision = target.value.structuralRevision;
+        } else if (isFilterIntent(op.intent)) {
+          const target = await api.entity({ entity: 'filter', id: op.intent.id }, config);
+          if (target.kind !== 'ok') return { result: failedRead(target), op };
+          filter = target.value.entity === 'filter' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         } else {
           const taskId = parseTaskId(lookupTaskId(op));
@@ -204,7 +215,7 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           if (parent.kind !== 'ok') return { result: failedRead(parent), op };
           parentRevision = parent.value.version?.revision ?? null;
         }
-        ctx = { row, duty, reminder, structuralRevision, projectRevision, parentRevision };
+        ctx = { row, duty, reminder, filter, structuralRevision, projectRevision, parentRevision };
       }
       const built = buildEnvelope(op, ctx);
       if (!built.ok) return { result: synthetic(422, built.error[0]?.message ?? 'The change could not be expressed as a command.'), op };

@@ -1,5 +1,5 @@
 import type { Timezone } from '@shared/parse';
-import type { Duty, Project, Reminder, Task, TaskLink } from '../types';
+import type { Duty, Project, Reminder, SavedFilter, Task, TaskLink } from '../types';
 import type { ApiConfig } from '../api/client';
 import { idbClearLandedOps, idbGetLandedOps } from '../idb/landedOps';
 import { isAbsorbed, opsAhead } from './ledger';
@@ -16,6 +16,7 @@ export interface RefreshResult {
   links?: TaskLink[];
   duties?: Duty[];
   reminders?: Reminder[];
+  filters?: SavedFilter[];
   planningZone?: Timezone | null;
 }
 
@@ -37,7 +38,7 @@ export async function refreshFromCanonical(config: ApiConfig): Promise<RefreshRe
     const ahead = await opsAhead(outcome.workspace);
     const unchanged = outcome.kind === 'unchanged' && ahead.length === 0 && tidy.length === 0;
     const view = overlayPendingOps(outcome.workspace, ahead);
-    return { online: true, unchanged, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone };
+    return { online: true, unchanged, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, filters: view.filters, planningZone: view.planningZone };
   } catch (error) {
     console.warn('[sync] could not build the canonical view', error);
     return { online: false };

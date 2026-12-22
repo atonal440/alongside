@@ -1,13 +1,14 @@
-import type { Task, TaskLink, Project, Duty, Reminder } from '../types';
+import type { Task, TaskLink, Project, Duty, Reminder, SavedFilter } from '../types';
 import type { IsoDateTime, Timezone } from '@shared/parse';
 import { archivedBy } from '@shared/readiness';
 import { subtreeIds } from '@shared/hierarchy';
+import { taskQueryText } from '@shared/taskQuery';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
-import { applyIntentToTask, isDutyIntent, isProjectIntent, isReminderIntent, linkEndpoints, type DutyIntent, type ProjectIntent, type ReminderIntent } from './intent';
+import { applyIntentToTask, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, linkEndpoints, type DutyIntent, type FilterIntent, type ProjectIntent, type ReminderIntent } from './intent';
 import { firstOccurrence } from '../domain/routines';
 
 /**
@@ -17,7 +18,7 @@ import { firstOccurrence } from '../domain/routines';
  */
 export type OverlayOutcome =
   | { kind: 'applied' }
-  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'project_missing' | 'project_exists' | 'duty_missing' | 'duty_exists' | 'reminder_missing' | 'reminder_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
+  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'project_missing' | 'project_exists' | 'duty_missing' | 'duty_exists' | 'reminder_missing' | 'reminder_exists' | 'filter_missing' | 'filter_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
 
 export interface OverlayView {
   tasks: Task[];
@@ -27,6 +28,7 @@ export interface OverlayView {
   duties: Duty[];
   /** Reminders, acknowledged and cancelled ones included. */
   reminders: Reminder[];
+  filters: SavedFilter[];
   /** The workspace's time zone, which all-day dates are read in; null until it is set. */
   planningZone: Timezone | null;
   /** One entry per input op, in queue order. */
@@ -42,6 +44,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
   const projects = new Map<string, Project>();
   const duties = new Map<string, Duty>();
   const reminders = new Map<string, Reminder>();
+  const filters = new Map<string, SavedFilter>();
   let planningZone: Timezone | null = null;
   for (const image of base.entities.values()) {
     if (image.row === null) continue;
@@ -50,6 +53,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     else if (image.entity === 'project') projects.set(image.key, image.row);
     else if (image.entity === 'duty') duties.set(image.key, image.row);
     else if (image.entity === 'reminder') reminders.set(image.key, image.row);
+    else if (image.entity === 'filter') filters.set(image.key, image.row);
     else if (image.entity === 'planning_settings') planningZone = image.row.timezone;
   }
 
@@ -59,6 +63,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     if (isDutyIntent(intent)) return applyDutyIntent(duties, intent, at);
     if (isProjectIntent(intent)) return applyProjectIntent(projects, tasks, duties, intent, at);
     if (isReminderIntent(intent)) return applyReminderIntent(reminders, tasks, intent, at);
+    if (isFilterIntent(intent)) return applyFilterIntent(filters, intent, at);
     if (intent.kind === 'planning.zone') {
       if (planningZone !== null) return skipped('invalid', 'The workspace already has a time zone.');
       planningZone = intent.timezone;
@@ -117,7 +122,25 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     return { kind: 'applied' };
   });
 
-  return { tasks: [...tasks.values()], projects: [...projects.values()], links: [...links.values()], duties: [...duties.values()], reminders: [...reminders.values()], planningZone, outcomes };
+  return { tasks: [...tasks.values()], projects: [...projects.values()], links: [...links.values()], duties: [...duties.values()], reminders: [...reminders.values()], filters: [...filters.values()], planningZone, outcomes };
+}
+
+function applyFilterIntent(filters: Map<string, SavedFilter>, intent: FilterIntent, at: IsoDateTime): OverlayOutcome {
+  const filter = filters.get(intent.id);
+  if (intent.kind === 'filter.create') {
+    if (filter) return skipped('filter_exists', `Saved filter ${intent.id} already exists.`);
+    filters.set(intent.id, { id: intent.id, title: intent.title, position: intent.position, query_json: taskQueryText(intent.query), created_at: at, updated_at: at });
+    return { kind: 'applied' };
+  }
+  if (!filter) return skipped('filter_missing', `Saved filter ${intent.id} is not in the workspace.`);
+  if (intent.kind === 'filter.delete') filters.delete(intent.id);
+  else {
+    filters.set(intent.id, { ...filter, updated_at: at,
+      ...(intent.title !== undefined ? { title: intent.title } : {}),
+      ...(intent.position !== undefined ? { position: intent.position } : {}),
+      ...(intent.query !== undefined ? { query_json: taskQueryText(intent.query) } : {}) });
+  }
+  return { kind: 'applied' };
 }
 
 /** Replay a project command as the worker would. */

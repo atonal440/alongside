@@ -4,7 +4,7 @@ import { err, type Result } from './result';
 import { parseSchema, PRIORITIES, PrioritySchema, ProjectIdSchema, TagIdSchema, type ValidationError } from './parse';
 import { ownDates, projectPath, type FactsClock } from './projects';
 import { archivedBy, createReadinessIndex, hasActiveBlocker, isAvailable, isDeferred, isFocused, isReadyIndexed } from './readiness';
-import type { Project, Tag, Task, TaskLink } from './schema';
+import type { Project, SavedFilter, Tag, Task, TaskLink } from './schema';
 import { ESTIMATE_MINUTES_MAX, parseTagIdsText } from './wire/rows';
 
 /**
@@ -69,6 +69,9 @@ export function readStoredQuery(text: string): Result<TaskQuery, 'newer' | 'unre
   const query = parseTaskQuery(raw);
   return query.ok ? query : err('unreadable');
 }
+
+/** The one spelling a query is stored in, so that every client writes the same text. */
+export const taskQueryText = (query: TaskQuery) => JSON.stringify(query) as SavedFilter['query_json'];
 
 /** Whether the answer depends on which day it is for the reader, so that it needs a time zone. */
 export const queryUsesDates = (query: TaskQuery): boolean =>

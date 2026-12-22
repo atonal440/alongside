@@ -51,7 +51,7 @@ async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<A
   await queueIntents(intents, config.apiBase);
   try {
     const view = await loadView(config.apiBase);
-    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
+    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, filters: view.filters, planningZone: view.planningZone });
   } catch (error) {
     // The commands are stored, so this write succeeded; reporting a failure would invite doing it twice.
     if (intents.length === 0) throw error;

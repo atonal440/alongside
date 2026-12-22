@@ -2,6 +2,7 @@ import { TemporalPointTextSchema } from '@shared/temporal';
 import * as v from 'valibot';
 import {
   DutyIdSchema,
+  FilterIdSchema,
   IsoDateTimeSchema,
   LinkTypeSchema,
   MinuteInstantSchema,
@@ -17,10 +18,12 @@ import {
   type TaskStatus,
 } from '@shared/parse';
 import { ReminderTriggerSchema } from '@shared/reminders';
+import { TaskQuerySchema } from '@shared/taskQuery';
 import { AffectedRowsSchema } from '@shared/wire/affected';
 import {
   DUTY_CATCH_UP,
   DUTY_STATUSES,
+  FILTER_TITLE_MAX,
   PROJECT_TITLE_MAX,
   REMINDER_TITLE_MAX,
   RowPositionSchema,
@@ -45,6 +48,7 @@ const nprojectId = v.nullable(RowProjectIdSchema);
 const ndueDate = v.nullable(IsoDateTimeSchema);
 const nminute = v.nullable(MinuteInstantSchema);
 const projectTitleSchema = rowTitleSchema(PROJECT_TITLE_MAX);
+const filterTitleSchema = rowTitleSchema(FILTER_TITLE_MAX);
 /** Rows this change moves besides the one it names, as they were when it was made. Filled in when it is queued (`affected.ts`). */
 const affected = v.optional(AffectedRowsSchema);
 const catchUpSchema = v.picklist(DUTY_CATCH_UP);
@@ -95,6 +99,10 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('reminder.title'), id: ReminderIdSchema, title: reminderTitleSchema }),
   v.object({ kind: v.literal('reminder.status'), id: ReminderIdSchema, status: v.picklist(['active', 'cancelled']) }),
   v.object({ kind: v.literal('reminder.acknowledge'), id: ReminderIdSchema }),
+  v.object({ kind: v.literal('filter.create'), id: FilterIdSchema, title: filterTitleSchema, position: RowPositionSchema, query: TaskQuerySchema }),
+  /** Renames, moves or rewrites a saved filter; what is left out is kept as the server has it. `after` is as for `task.parent`. */
+  v.object({ kind: v.literal('filter.edit'), id: FilterIdSchema, title: v.optional(filterTitleSchema), position: v.optional(RowPositionSchema), query: v.optional(TaskQuerySchema), after: v.optional(FilterIdSchema) }),
+  v.object({ kind: v.literal('filter.delete'), id: FilterIdSchema }),
   /** Give the workspace its first planning settings, for its time zone. Never changes settings that exist. */
   v.object({ kind: v.literal('planning.zone'), timezone: TimezoneSchema }),
 ]);
@@ -107,13 +115,15 @@ export type ReminderIntent = Extract<Intent, { kind: `reminder.${string}` }>;
 export const isReminderIntent = (intent: Intent): intent is ReminderIntent => intent.kind.startsWith('reminder.');
 export type ProjectIntent = Extract<Intent, { kind: `project.${string}` }>;
 export const isProjectIntent = (intent: Intent): intent is ProjectIntent => intent.kind.startsWith('project.');
-export type CreateIntent = Extract<Intent, { kind: 'task.create' | 'project.create' | 'duty.create' | 'reminder.create' }>;
+export type FilterIntent = Extract<Intent, { kind: `filter.${string}` }>;
+export const isFilterIntent = (intent: Intent): intent is FilterIntent => intent.kind.startsWith('filter.');
+export type CreateIntent = Extract<Intent, { kind: 'task.create' | 'project.create' | 'duty.create' | 'reminder.create' | 'filter.create' }>;
 export const createsEntity = (intent: Intent): intent is CreateIntent =>
-  intent.kind === 'task.create' || intent.kind === 'project.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create';
+  intent.kind === 'task.create' || intent.kind === 'project.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'filter.create';
 /** A create has no revision to guard against: its identity has never existed. */
 export const isCreateIntent = (intent: Intent): boolean => createsEntity(intent) || intent.kind === 'planning.zone';
 
-/** The task, project, routine or reminder an entity-scoped intent writes, or null for link and planning intents. */
+/** The task, project, routine, reminder or saved filter an entity-scoped intent writes, or null for link and planning intents. */
 export function intentEntityId(intent: Intent): string | null {
   return 'id' in intent ? intent.id : null;
 }
@@ -132,6 +142,7 @@ export function intentWrites(intent: Intent): string[] {
   if (intent.kind === 'planning.zone') return ['planning_settings:workspace'];
   if (isDutyIntent(intent)) return [`duty:${intent.id}`];
   if (isReminderIntent(intent)) return [`reminder:${intent.id}`];
+  if (isFilterIntent(intent)) return [`filter:${intent.id}`];
   const moved = 'affected' in intent ? (intent.affected ?? []).map(row => `${row.entity}:${row.id}`) : [];
   if (isProjectIntent(intent)) return [`project:${intent.id}`, ...moved];
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : []), ...moved];
@@ -159,6 +170,7 @@ export function intentHeldBy(intent: Intent): string[] {
   if (intent.kind === 'duty.create' && intent.replaces) return [...own, `duty:${intent.replaces}`];
   if (intent.kind === 'task.parent' && intent.after) return [...own, `task:${intent.after}`];
   if (intent.kind === 'project.parent' && intent.after) return [...own, `project:${intent.after}`];
+  if (intent.kind === 'filter.edit' && intent.after) return [...own, `filter:${intent.after}`];
   return own;
 }
 
@@ -278,6 +290,9 @@ export function describeIntent(intent: Intent): string {
     case 'reminder.title': return 'Reword a reminder';
     case 'reminder.status': return intent.status === 'cancelled' ? 'Remove a reminder' : 'Resume a reminder';
     case 'reminder.acknowledge': return 'Dismiss a reminder';
+    case 'filter.create': return `Save filter “${intent.title}”`;
+    case 'filter.edit': return intent.title !== undefined ? `Rename a saved filter to “${intent.title}”` : intent.query !== undefined ? 'Change a saved filter' : 'Move a saved filter';
+    case 'filter.delete': return 'Delete a saved filter';
     case 'planning.zone': return `Set the workspace time zone to ${intent.timezone}`;
   }
 }

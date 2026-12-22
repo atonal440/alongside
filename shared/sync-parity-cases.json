@@ -10,6 +10,8 @@
     "duty": { "entity": "duty", "key": "d_water1", "revision": 1, "deletedAt": null, "row": {
       "id": "d_water1", "title": "Water", "notes": null, "kickoff_note": "Fill the can", "task_type": "action", "project_id": null, "rrule": "FREQ=DAILY", "dtstart": "2026-10-01T12:00:00Z",
       "timezone": null, "status": "active", "catch_up": "next", "last_spawned_at": null, "next_occurrence_at": "2026-10-02T12:00:00Z", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
+    "filter": { "entity": "filter", "key": "f_calls1", "revision": 1, "deletedAt": null, "row": {
+      "id": "f_calls1", "title": "Calls", "position": 1.5, "query_json": "{\"version\":1,\"text\":\"call\"}", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
     "blocks": { "entity": "link", "key": "[\"t_aaaaa1\",\"t_bbbbb1\",\"blocks\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_aaaaa1", "to_task_id": "t_bbbbb1", "link_type": "blocks" } },
     "related": { "entity": "link", "key": "[\"t_aaaaa1\",\"t_bbbbb1\",\"related\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_aaaaa1", "to_task_id": "t_bbbbb1", "link_type": "related" } },
     "relatedReversed": { "entity": "link", "key": "[\"t_bbbbb1\",\"t_aaaaa1\",\"related\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_bbbbb1", "to_task_id": "t_aaaaa1", "link_type": "related" } },
@@ -559,6 +561,49 @@
       { "expect": { "queue": [], "projects": {}, "duties": {}, "tasks": { "t_aaaaa1": { "task_type": "action" }, "t_bbbbb1": {} }, "retained": [
         { "command": 1, "kind": "rejected" }, { "command": 2, "dependsOn": "p_new001" }, { "command": 3, "dependsOn": "p_new001" }, { "command": 4, "dependsOn": "p_new001" },
         { "command": 5, "dependsOn": "p_new001" }, { "command": 6, "dependsOn": "p_new001" }, { "command": 7, "dependsOn": "p_new001" }] } }
+    ] },
+    { "name": "a saved filter is made, renamed, moved, asked something else and deleted without reading the server", "start": [{ "$like": "filter", "revision": 4 }], "steps": [
+      { "commit": [
+        { "kind": "filter.create", "id": "f_new001", "title": "Soon", "position": 2.5, "query": { "version": 1, "show": ["ready", "waiting"], "when": ["overdue", "week"], "projects": { "ids": ["p_home01", null], "includeSubprojects": true }, "maxEstimateMinutes": 30, "sort": "priority" } },
+        { "kind": "filter.edit", "id": "f_calls1", "title": "Phone calls" },
+        { "kind": "filter.edit", "id": "f_new001", "query": { "version": 1, "tags": { "any": ["g_quick1"], "none": ["g_phone1"] }, "text": "tea" } }
+      ] },
+      { "expect": { "queue": [{ "base": null }, { "base": 4 }, { "base": 1 }], "filters": {
+        "f_calls1": { "title": "Phone calls", "position": 1.5, "query_json": "{\"version\":1,\"text\":\"call\"}" },
+        "f_new001": { "title": "Soon", "position": 2.5, "query_json": "{\"version\":1,\"tags\":{\"any\":[\"g_quick1\"],\"none\":[\"g_phone1\"]},\"text\":\"tea\"}" } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "filter.set", "id": "f_new001", "expectedRevision": null, "values": { "title": "Soon", "position": 2.5, "query": { "version": 1, "show": ["ready", "waiting"], "when": ["overdue", "week"], "projects": { "ids": ["p_home01", null], "includeSubprojects": true }, "maxEstimateMinutes": 30, "sort": "priority" } } }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "filter.set", "id": "f_calls1", "expectedRevision": 4, "values": { "title": "Phone calls", "position": 1.5, "query": { "version": 1, "text": "call" } } }], "reply": "applied" },
+        { "call": "entity", "entity": "filter", "id": "f_new001", "reply": { "found": { "$like": "filter", "key": "f_new001", "row": { "id": "f_new001", "title": "Soon", "position": 2.5 } }, "structural": 7 } },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "filter.set", "id": "f_new001", "expectedRevision": 1, "values": { "title": "Soon", "position": 2.5, "query": { "version": 1, "tags": { "any": ["g_quick1"], "none": ["g_phone1"] }, "text": "tea" } } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "commit": [{ "kind": "filter.delete", "id": "f_calls1" }] },
+      { "expect": { "queue": [{ "command": 4, "base": 5 }], "filters": { "f_new001": {} } } },
+      { "sync": [
+        { "call": "changes", "command": 4, "commands": [{ "kind": "filter.delete", "id": "f_calls1", "expectedRevision": 5 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "filter", "revision": 6, "deletedAt": "2026-10-02T11:00:00.123Z", "row": null }], [12, { "$like": "filter", "key": "f_new001", "revision": 2, "row": { "id": "f_new001", "title": "Soon" } }]], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "filters": { "f_new001": { "title": "Soon" } } } }
+    ] },
+    { "name": "a refused move of a saved filter holds back the one placed after it", "start": [{ "$like": "filter" }, { "$like": "filter", "key": "f_other1", "row": { "id": "f_other1", "position": null } }], "steps": [
+      { "commit": [{ "kind": "filter.edit", "id": "f_other1", "position": 3.5 }, { "kind": "filter.edit", "id": "f_calls1", "position": 4.5, "after": "f_other1" }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "filter.set", "id": "f_other1", "expectedRevision": 1, "values": { "title": "Calls", "position": 3.5, "query": { "version": 1, "text": "call" } } }], "reply": { "status": 422, "error": { "code": "invalid_input" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected" }, { "command": 2, "dependsOn": "f_other1" }], "filters": { "f_calls1": { "position": 1.5 }, "f_other1": { "position": null } } } }
+    ] },
+    { "name": "a saved filter from a newer app is kept as it is: it can be replaced or deleted, but a new name can't be sent", "start": [{ "$like": "filter", "row": { "query_json": "{\"version\":9,\"mood\":\"calm\"}" } }], "steps": [
+      { "expect": { "filters": { "f_calls1": { "query_json": "{\"version\":9,\"mood\":\"calm\"}" } } } },
+      { "commit": [{ "kind": "filter.edit", "id": "f_calls1", "title": "Phone" }] },
+      { "sync": [{ "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 422 }], "filters": { "f_calls1": { "title": "Calls" } } } },
+      { "commit": [{ "kind": "filter.delete", "id": "f_calls1" }] },
+      { "sync": [
+        { "call": "changes", "command": 2, "commands": [{ "kind": "filter.delete", "id": "f_calls1", "expectedRevision": 1 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
     ] },
     { "name": "a task that is gone from the server is refused without sending anything", "start": [{ "$like": "task" }], "steps": [
       { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }, { "kind": "task.reopen", "id": "t_never1" }] },

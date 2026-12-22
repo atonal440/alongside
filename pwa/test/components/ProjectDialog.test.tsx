@@ -32,7 +32,7 @@ function setup(project: Project | null, state: Parameters<typeof renderWithState
   let sync: (projects: Project[]) => void = () => undefined;
   function Harness() {
     const { dispatch } = useContext(AppContext)!;
-    sync = projects => dispatch({ type: 'SET_DATA', tasks: [], links: [], duties: [], reminders: [], planningZone: null, projects });
+    sync = projects => dispatch({ type: 'SET_DATA', tasks: [], links: [], duties: [], reminders: [], filters: [], planningZone: null, projects });
     return <ProjectDialog project={project} onClose={onClose} />;
   }
   renderWithState(<Harness />, state);
