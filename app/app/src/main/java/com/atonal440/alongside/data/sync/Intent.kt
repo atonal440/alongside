@@ -58,6 +58,12 @@ sealed interface Intent {
             parentRef?.let { identity(if (entity == "project") "project" else "task", it) },
         )
 
+    /**
+     * Identities whose refusal must hold this intent back, besides those it writes: the sibling whose place it counts on.
+     * Kept apart from [writes] because it does not advance that one's revision.
+     */
+    val follows: List<String> get() = emptyList()
+
     /** The task as the server leaves it after this intent, for the optimistic view. */
     fun apply(task: Task, at: String): Task = task
 
@@ -189,9 +195,13 @@ sealed interface Intent {
         override fun describe() = if (projectId == null) "Take a task out of its project" else "Move task to a project"
     }
 
-    /** Makes a task a step of another, reorders it there, or makes it top level again. */
+    /**
+     * Makes a task a step of another, reorders it there, or makes it top level again. [after] names the sibling numbered
+     * just before it in the same move: if that write is refused, this one would put the step in the wrong place.
+     */
     @Serializable @SerialName("task.parent")
-    data class SetParent(override val taskId: String, val parentId: String?, val position: Double?) : Intent {
+    data class SetParent(override val taskId: String, val parentId: String?, val position: Double?, val after: String? = null) : Intent {
+        override val follows get() = listOfNotNull(after?.let(::taskIdentity))
         override val isStructural get() = true
         override val parentRef get() = parentId
         override fun apply(task: Task, at: String) = task.copy(parent_id = parentId, position = position.takeIf { parentId != null }, updated_at = at)
@@ -214,9 +224,10 @@ sealed interface Intent {
         override fun describe() = "Rename a project to “$title”"
     }
 
-    /** Moves a project, with what is under it, or reorders it among its siblings. */
+    /** Moves a project, with what is under it, or reorders it among its siblings. [after] is as for [SetParent]. */
     @Serializable @SerialName("project.parent")
-    data class SetProjectParent(override val taskId: String, val parentId: String?, val position: Double?) : Intent {
+    data class SetProjectParent(override val taskId: String, val parentId: String?, val position: Double?, val after: String? = null) : Intent {
+        override val follows get() = listOfNotNull(after?.let { identity("project", it) })
         override val entity get() = "project"
         override val isStructural get() = true
         override val parentRef get() = parentId
@@ -351,8 +362,8 @@ sealed interface Intent {
 
 /**
  * The commands in [later] that must be held back now that [refused] was, in order. A command is held when it writes
- * something the refused one (or one held already) wrote, because its revision guard counted on that write, or when it
- * needs something that one would have created.
+ * something the refused one (or one held already) wrote, because its revision guard counted on that write, when it
+ * [follows][Intent.follows] such a write, or when it needs something that one would have created.
  */
 fun heldBehind(refused: Intent, later: List<QueuedOp>): List<QueuedOp> {
     val written = HashSet<String>()
@@ -365,7 +376,7 @@ fun heldBehind(refused: Intent, later: List<QueuedOp>): List<QueuedOp> {
     return later.filter { op ->
         // An undo deletes the successor before reopening; without that, both occurrences would be pending.
         val undo = refused is Intent.Delete && (op.intent as? Intent.Reopen)?.spawnedId == refused.taskId
-        val held = undo || op.intent.writes.any { it in written } || op.intent.needs.any { it in created }
+        val held = undo || (op.intent.writes + op.intent.follows).any { it in written } || op.intent.needs.any { it in created }
         if (held) lost(op.intent)
         held
     }

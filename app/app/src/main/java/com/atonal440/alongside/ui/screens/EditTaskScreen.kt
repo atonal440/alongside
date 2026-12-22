@@ -127,6 +127,7 @@ fun EditTaskOverlay(
     session: EditSession?,
     board: Board,
     onSave: (task: Task, initial: TaskEditDraft, draft: TaskEditDraft) -> Unit,
+    onCreateProject: (String) -> String,
     onDismiss: () -> Unit,
 ) {
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
@@ -149,6 +150,7 @@ fun EditTaskOverlay(
                 open = transition.targetState == EnterExitState.Visible,
                 taskGone = live == null,
                 onSave = { initial, draft -> live?.let { onSave(it, initial, draft) } },
+                onCreateProject = onCreateProject,
                 onDismiss = onDismiss,
             )
         }
@@ -168,6 +170,7 @@ fun EditTaskScreen(
     open: Boolean = true,
     taskGone: Boolean = false,
     onSave: (initial: TaskEditDraft, draft: TaskEditDraft) -> Unit,
+    onCreateProject: (String) -> String,
     onDismiss: () -> Unit,
 ) {
     val c = LocalColors.current
@@ -279,41 +282,15 @@ fun EditTaskScreen(
             // 2. Project
             EditorCard(Modifier.bringIntoViewRequester(requesters.getValue(EditSection.Project))) {
                 SheetLabel("Project")
-                val activeProjects = remember(board) { board.ws.openProjects }
-                val archivedSelected = remember(board, draft.projectId) {
-                    draft.projectId?.let { board.ws.project(it) }?.takeIf { board.ws.isHidden(it.id) }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        text = "Inbox",
-                        selected = draft.projectId == null,
-                        height = 38.dp,
-                        sheetStyle = true,
-                        onClick = { draft = draft.copy(projectId = null) },
+                if (task.parent_id == null) {
+                    ProjectField(board.ws, draft.projectId, onSelect = { draft = draft.copy(projectId = it) }, onCreateProject = onCreateProject)
+                } else {
+                    // The worker refuses to take a subtask out of its task's project.
+                    Text(
+                        "${board.ws.project(draft.projectId)?.title ?: "Inbox"}. A subtask stays in the same project as its task.",
+                        style = Type.meta,
+                        color = c.muted,
                     )
-                    activeProjects.forEach { p ->
-                        FilterChip(
-                            text = p.title,
-                            selected = draft.projectId == p.id,
-                            height = 38.dp,
-                            sheetStyle = true,
-                            leading = { ProjectDot(p.id, 9.dp) },
-                            onClick = { draft = draft.copy(projectId = p.id) },
-                        )
-                    }
-                    archivedSelected?.let { p ->
-                        FilterChip(
-                            text = "${p.title} (Archived)",
-                            selected = true,
-                            height = 38.dp,
-                            sheetStyle = true,
-                            leading = { ProjectDot(p.id, 9.dp) },
-                            onClick = { draft = draft.copy(projectId = p.id) },
-                        )
-                    }
                 }
             }
 

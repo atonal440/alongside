@@ -257,8 +257,8 @@ data class Counts(
 
 /** Precomputed facts for every top-level task; subtasks live inside their parent's detail. [facts] leaves out what archiving hides. */
 @Immutable
-class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone: ZoneId = Clock.zone) {
-    private val today: LocalDate = now.atZone(zone).toLocalDate()
+class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId = Clock.zone) {
+    val today: LocalDate = now.atZone(zone).toLocalDate()
     private val directlyBlockedIds: Set<String> = buildSet {
         for (link in ws.links) {
             if (link.link_type == com.atonal440.alongside.data.LinkType.BLOCKS && ws.task(link.from_task_id)?.isDone == false) {

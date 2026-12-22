@@ -20,6 +20,8 @@ import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
 import com.atonal440.alongside.ui.screens.DetailScreen
 import com.atonal440.alongside.ui.screens.ListScreen
+import com.atonal440.alongside.ui.screens.ProjectActions
+import com.atonal440.alongside.ui.screens.ProjectScreen
 import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddCanvas
 import com.atonal440.alongside.ui.screens.RoutinesScreen
@@ -62,7 +64,16 @@ val screenCases: List<ScreenCase> = listOf(
         )
     },
     ScreenCase("projects") {
-        WithDock(Tab.Projects) { ProjectsScreen(board = board, onOpenProject = {}, onReopenProject = {}) }
+        WithDock(Tab.Projects) { ProjectsScreen(board = board, onOpenProject = {}, onOpenInbox = {}, onReopenProject = {}, onNewProject = {}) }
+    },
+    ScreenCase("project") {
+        ProjectScreen(
+            board, "p_home",
+            ProjectActions(
+                onBack = {}, onOpenProject = {}, onEdit = {}, onAddSubproject = {}, onMove = {}, onArchive = {}, onReopen = {},
+                onDelete = {}, onOpenTask = {}, onComplete = {}, onOpenSeries = {},
+            ),
+        )
     },
     ScreenCase("routines") {
         WithDock(Tab.Routines) { RoutinesScreen(board = board, onOpenTask = {}, onOpenSeries = {}) }
@@ -77,6 +88,7 @@ val screenCases: List<ScreenCase> = listOf(
             onDownload = {},
             onCreate = { _, cb -> cb("t_preview") },
             onUndoCreate = {},
+            onCreateProject = { "p_new" },
             onDismiss = {},
             initialDraft = QuickAddDraft(
                 title = "Mail the Q3 estimated tax payment",

@@ -45,7 +45,8 @@ Outcomes follow `docs/pwa/api/sync.md`:
 - 2xx: the command leaves the queue.
 - Durable 4xx (not 401/403/408/426/429): retained as `Rejected`, or `Conflict` for
   `revision_conflict` (with the server's current revision). Later commands that cannot be sent without it
-  are retained as `Dependency` (`heldBehind`, the same rule as the PWA's).
+  are retained as `Dependency` (`heldBehind`, the same rule as the PWA's). Putting something in order can take
+  several writes; each names the one before it (`after`), so a refused one holds back those that counted on it.
 - Network error, 5xx, auth, rate limit, upgrade-required, unreadable reply: the command stays
   queued, its attempt count goes up and the flush stops, so order is preserved. Nothing is dropped
   or set aside on the number of failures; at 25 attempts the person is told once that changes are
