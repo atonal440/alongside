@@ -5,6 +5,8 @@ import { renderWithState } from '../helpers/renderWithState';
 import { makeProject, makeTask } from '../helpers/fixtures';
 import { TasksView } from '../../src/components/tasks/TasksView';
 import { MenuDrawer } from '../../src/components/layout/MenuDrawer';
+import type { Duty, Reminder } from '../../src/types';
+import { dutyRow, reminderRow } from '../helpers/syncFixtures';
 import { completeTaskAction, deferTaskAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
 import { shiftDay, todayKey } from '../../src/domain/board';
 import { LAYOUT_STORAGE_KEY } from '../../src/domain/layout';
@@ -171,6 +173,23 @@ describe('columns', () => {
 });
 
 describe('timeline', () => {
+  test('shows reminders, which open their task, and coming routine tasks, which the keys pass over', () => {
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const instant = `${noon.toISOString().slice(0, 16)}:00Z`;
+    const next = `${TODAY}T12:00:00Z`;
+    renderWithState(<TasksView />, {
+      taskLayout: 'timeline',
+      tasks: [makeTask({ id: 't_aaaaa1', title: 'Call the bank', ...dueOn(3) })],
+      reminders: [reminderRow('r_a', { trigger_json: `{"kind":"at","at":"${instant}"}` }) as unknown as Reminder],
+      duties: [dutyRow('d_a', { title: 'Water plants', status: 'active', rrule: 'FREQ=DAILY', timezone: null, dtstart: next, next_occurrence_at: next }) as unknown as Duty],
+    });
+    expect(screen.getByRole('button', { name: 'Coming from a routine: Water plants' })).toBeTruthy();
+    expect(rowIds()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: /^Reminder at .*: Call the bank$/ }));
+    expect(screen.getByRole('dialog', { name: 'Task details' })).toBeTruthy();
+  });
+
   test('puts timed tasks on the hour grid and the rest in the anytime list', () => {
     const noon = new Date();
     noon.setHours(12, 0, 0, 0);

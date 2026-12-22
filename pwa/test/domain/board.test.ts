@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, moveRefusal, planDay, shiftDay, todayKey } from '../../src/domain/board';
+import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, moveRefusal, planDay, shiftDay, todayKey, type TimelineEvent } from '../../src/domain/board';
 import { makeLink, makeProject, makeTask } from '../helpers/fixtures';
 
 // Monday 21 December 2026, 11:05 local. Dates below are built in local time so the tests hold in any zone.
@@ -185,6 +185,8 @@ describe('dueMove', () => {
   });
 });
 
+const taskIds = (events: readonly TimelineEvent[]) => events.map(e => (e.kind === 'task' ? e.item.task.id : e.kind));
+
 describe('planDay', () => {
   const items = board([
     makeTask({ id: 't_nine', ...timed(0, 9) }),
@@ -199,7 +201,7 @@ describe('planDay', () => {
 
   test("today's plan carries overdue tasks and undated ones", () => {
     const plan = planDay(items, TODAY, NOW);
-    expect(plan.timeline.map(e => e.item.task.id)).toEqual(['t_nine', 't_nine_b', 't_two']);
+    expect(taskIds(plan.timeline)).toEqual(['t_nine', 't_nine_b', 't_two']);
     expect(plan.anytime.map(i => i.task.id).sort()).toEqual(['t_any', 't_over']);
     expect(plan.undated.map(i => i.task.id)).toEqual(['t_none']);
   });
@@ -213,7 +215,7 @@ describe('planDay', () => {
 
   test('another day lists only what is due then', () => {
     const plan = planDay(items, shiftDay(TODAY, 1), NOW);
-    expect(plan.timeline.map(e => e.item.task.id)).toEqual(['t_tomorrow']);
+    expect(taskIds(plan.timeline)).toEqual(['t_tomorrow']);
     expect(plan.anytime).toEqual([]);
   });
 
