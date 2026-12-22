@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../../src/sync/envelope';
 import { parseTaskRow } from '@shared/wire/rows';
-import { taskRow } from '../helpers/syncFixtures';
+import { reminderRow, taskRow } from '../helpers/syncFixtures';
 import type { CommandId, IsoDateTime } from '@shared/parse';
 import { intentsFromPatch, type Intent } from '../../src/sync/intent';
 import { dueMove } from '../../src/domain/board';
@@ -107,5 +107,25 @@ describe('buildEnvelope for routines', () => {
   it('maps status changes and refuses a template edit for a routine the server does not have', () => {
     expect(command({ kind: 'duty.status', id: 'd_abc001', status: 'paused' }, 4, dctx())).toMatchObject({ kind: 'duty.status.set', expectedRevision: 4, status: 'paused' });
     expect(build({ kind: 'duty.content', id: 'd_abc001', title: 'x', notes: null, taskType: 'action', catchUp: 'next' }, 4, dctx({ duty: null })).ok).toBe(false);
+  });
+});
+
+describe('buildEnvelope for reminders', () => {
+  const at9 = { kind: 'at', at: '2026-12-24T09:00:00Z' };
+  const c = ctx({ row: null, reminder: reminderRow('r_abc001', { title: 'Old', notes: 'keep', past_due: 'skip', expires_after_minutes: 60 }) as never });
+
+  it('creates on a task, with no revision to guard', () => {
+    expect(command({ kind: 'reminder.create', id: 'r_new001', taskId: 't_abc001', title: null, trigger: at9 }, null, c)).toMatchObject({
+      kind: 'reminder.create', expectedRevision: null, expectedStructuralRevision: 12, values: { taskId: 't_abc001', title: null, trigger: at9, pastDue: 'send_now' } });
+  });
+
+  it('keeps the policy, expiry and notes that the PWA does not edit', () => {
+    expect(command({ kind: 'reminder.trigger', id: 'r_abc001', trigger: at9 }, 3, c)).toMatchObject({ kind: 'reminder.trigger.set', expectedRevision: 3, values: { trigger: at9, pastDue: 'skip', expiresAfterMinutes: 60 } });
+    expect(command({ kind: 'reminder.title', id: 'r_abc001', title: 'New' }, 3, c)).toMatchObject({ kind: 'reminder.content.set', values: { title: 'New', notes: 'keep' } });
+    expect(build({ kind: 'reminder.title', id: 'r_abc001', title: 'New' }, 3, ctx({ reminder: null })).ok).toBe(false);
+  });
+
+  it('only ever creates planning settings, never replaces them', () => {
+    expect(command({ kind: 'planning.zone', timezone: 'Europe/Oslo' }, null, c)).toMatchObject({ kind: 'planning.set', expectedRevision: null, values: { timezone: 'Europe/Oslo', workingHours: [], bufferMinutes: 0 } });
   });
 });

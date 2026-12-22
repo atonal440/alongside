@@ -1,4 +1,4 @@
-import type { Duty, Task } from '../types';
+import type { Duty, Reminder, Task } from '../types';
 import type { ApiConfig } from './client';
 import type { ApiResult } from './result';
 import { api } from './endpoints';
@@ -9,7 +9,7 @@ import type { RetainedReason } from './retainedOps';
 import type { StoredPendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
 import { messageFromResult, referencesTaskId, ATTEMPTS_CAP } from './syncPolicy';
-import { intentHeldBy, intentTaskId, intentWrites, isDutyIntent } from '../sync/intent';
+import { intentEntityId, intentHeldBy, intentWrites, isDutyIntent, isReminderIntent } from '../sync/intent';
 import { currentWorkspace } from '../sync/pull';
 import { idbRetainOp } from '../idb/retainedOps';
 import { idbLandOp } from '../idb/landedOps';
@@ -38,13 +38,16 @@ export function _resetStuckNotice(): void {
   _stuckNoticeFired = false;
 }
 
-// Retain (then remove from the queue) all queued ops that reference taskId. Returns the IDB ids that were
-// deleted so the flush loop can skip them without re-fetching.
+// Retain (then remove from the queue) all queued ops that reference taskId, and later ones that write what those
+// would have created (a reminder on the task). Returns the IDB ids that were deleted so the flush loop can skip
+// them without re-fetching.
 async function dropDependentOps(taskId: string, dependsOn: string): Promise<Set<number>> {
   const skipped = new Set<number>();
+  const heldIdentities = new Set<string>();
   const pending = await idbGetPendingOps();
   for (const op of pending) {
-    if (referencesTaskId(op, taskId)) {
+    if (referencesTaskId(op, taskId) || intentHeldBy(op.intent).some(identity => heldIdentities.has(identity))) {
+      for (const identity of intentWrites(op.intent)) heldIdentities.add(identity);
       await idbRetainOp(op, { kind: 'dependency', dependsOn, message: 'Not sent because the task it depends on was rejected.' });
       await idbDeletePendingOp(op.id);
       skipped.add(op.id);
@@ -56,7 +59,7 @@ async function dropDependentOps(taskId: string, dependsOn: string): Promise<Set<
 // Retain (then remove from the queue) every later command that writes an identity the refused command wrote.
 async function holdSameIdentityOps(refused: StoredPendingOp, skipped: Set<number>): Promise<void> {
   const written = new Set(intentWrites(refused.intent));
-  const dependsOn = intentTaskId(refused.intent) ?? [...written][0]!;
+  const dependsOn = intentEntityId(refused.intent) ?? [...written][0]!;
   const pending = await idbGetPendingOps();
   for (const op of pending) {
     if (op.id === refused.id || skipped.has(op.id)) continue;
@@ -72,7 +75,8 @@ async function holdSameIdentityOps(refused: StoredPendingOp, skipped: Set<number
 function revisionsWritten(result: ChangesResult): Record<string, number> {
   const out: Record<string, number> = {};
   for (const change of result.changes) {
-    if (change.entity === 'task' || change.entity === 'project' || change.entity === 'link' || change.entity === 'duty') {
+    if (change.entity === 'task' || change.entity === 'project' || change.entity === 'link' || change.entity === 'duty'
+      || change.entity === 'reminder' || change.entity === 'planning_settings') {
       out[`${change.entity}:${change.id}`] = change.after.revision;
     }
   }
@@ -91,7 +95,7 @@ async function settleAccepted(op: StoredPendingOp, accepted: ChangesResult | nul
 // The task whose row and aggregate revision to ask the server about if local canonical cannot supply them.
 function lookupTaskId(op: CommandOp): string {
   const i = op.intent;
-  return i.kind === 'link.add' || i.kind === 'link.remove' ? i.from : i.id;
+  return i.kind === 'link.add' || i.kind === 'link.remove' ? i.from : intentEntityId(i) ?? '';
 }
 
 const synthetic = (status: number, error: string): ApiResult<unknown> => ({ kind: 'http', status, body: { error } });
@@ -107,13 +111,16 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
   // can build directly from the locally cached canonical row without a pre-flight /api/v2/entity.
   if (intent.kind === 'task.create' || intent.kind === 'task.delete' || intent.kind === 'task.complete'
     || intent.kind === 'task.project' || intent.kind === 'link.add' || intent.kind === 'link.remove'
-    || intent.kind === 'duty.create') {
+    || intent.kind === 'duty.create' || intent.kind === 'reminder.create') {
     return null;
   }
+  // The first planning settings replace nothing, so there is nothing to read.
+  if (intent.kind === 'planning.zone') return { row: null, structuralRevision: 0, projectRevision: null };
   const ws = await currentWorkspace(apiBase);
   if (!ws) return null;
   let row: Task | null = null;
   let duty: Duty | null = null;
+  let reminder: Reminder | null = null;
 
   if (isDutyIntent(intent)) {
     const img = ws.entities.get(`duty:${intent.id}`);
@@ -122,13 +129,17 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
     // A content edit names the template's project at the server's current revision, which the cached copy
     // can be behind (a rename on another device), so that one is read fresh.
     if (intent.kind === 'duty.content' && duty.project_id) return null;
+  } else if (isReminderIntent(intent)) {
+    const img = ws.entities.get(`reminder:${intent.id}`);
+    if (!img || img.entity !== 'reminder' || img.row === null || img.revision !== op.base) return null;
+    reminder = img.row;
   } else {
     const img = ws.entities.get(`task:${intent.id}`);
     if (!img || img.entity !== 'task' || img.row === null || img.revision !== op.base) return null;
     row = img.row;
   }
 
-  return { row, duty, structuralRevision: 0, projectRevision: null };
+  return { row, duty, reminder, structuralRevision: 0, projectRevision: null };
 }
 
 /**
@@ -148,11 +159,17 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
       if (!ctx) {
         let row: Task | null = null;
         let duty: Duty | null = null;
+        let reminder: Reminder | null = null;
         let structuralRevision: number;
         if (isDutyIntent(op.intent)) {
           const target = await api.entity({ entity: 'duty', id: op.intent.id }, config);
           if (target.kind !== 'ok') return { result: target, op };
           duty = target.value.entity === 'duty' ? target.value.row : null;
+          structuralRevision = target.value.structuralRevision;
+        } else if (isReminderIntent(op.intent)) {
+          const target = await api.entity({ entity: 'reminder', id: op.intent.id }, config);
+          if (target.kind !== 'ok') return { result: target, op };
+          reminder = target.value.entity === 'reminder' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         } else {
           const taskId = parseTaskId(lookupTaskId(op));
@@ -172,7 +189,7 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           if (project.kind !== 'ok') return { result: project, op };
           projectRevision = project.value.version?.revision ?? null;
         }
-        ctx = { row, duty, structuralRevision, projectRevision };
+        ctx = { row, duty, reminder, structuralRevision, projectRevision };
       }
       const built = buildEnvelope(op, ctx);
       if (!built.ok) return { result: synthetic(422, built.error[0]?.message ?? 'The change could not be expressed as a command.'), op };

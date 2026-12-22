@@ -15,7 +15,7 @@ const noActions: TaskActions = {
   completeStep: () => undefined,
   edit: () => undefined,
   toggleFocus: () => undefined,
-  defer: () => undefined,
+  defer: () => undefined, remind: () => undefined, dismissReminder: () => undefined,
   putInSomeday: () => undefined, moveToDay: () => undefined,
 };
 

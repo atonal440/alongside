@@ -19,6 +19,7 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
       { keys: ['x'], label: 'Mark done (the current step, if it has steps)' },
       { keys: ['f'], label: 'Focus or unfocus' },
       { keys: ['d'], label: 'Defer' },
+      { keys: ['r'], label: 'Remind me' },
       { keys: ['e'], label: 'Edit' },
       { keys: ['/'], label: 'Filter tasks' },
     ],

@@ -1,4 +1,4 @@
-import type { TaskId } from '@shared/parse';
+import type { ReminderId, TaskId } from '@shared/parse';
 import type { BoardItem } from '../../domain/board';
 import type { Task } from '../../types';
 
@@ -13,6 +13,9 @@ export interface TaskActions {
   toggleFocus: (task: Task) => void;
   /** Ask when to bring a task back. */
   defer: (id: TaskId) => void;
+  /** Set a reminder on a task, or change the one named. */
+  remind: (id: TaskId, reminderId?: ReminderId) => void;
+  dismissReminder: (id: ReminderId) => void;
   putInSomeday: (id: TaskId) => void;
   /** Move a task's due date to a calendar day (`null` clears it). */
   moveToDay: (task: Task, day: string | null) => void;

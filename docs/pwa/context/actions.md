@@ -35,6 +35,10 @@ Called by `useSync` after defining `doSync`. This allows action creators to trig
 
 **`createLinkAction(fromId, toId, linkType, config, dispatch)`** / **`deleteLinkAction(...)`** — Queue `link.create` / `link.delete`. A self-link or `blocks` cycle the server refuses is retained for review and disappears from the view on the next refresh.
 
+## Reminders
+
+**`createReminderAction`**, **`updateReminderAction`**, **`removeReminderAction`**, **`dismissReminderAction`** — Queue `reminder.*` intents. An edit sends only what changed, and resumes a paused reminder. **`setWorkspaceZoneAction`** gives a workspace without planning settings its time zone. See `docs/worker/reminders.md`.
+
 ## See Also
 
 - [[sync|pwa/src/api/sync.ts]] — `flushPendingOps`, called by `useSync` after each action's `requestSync()`

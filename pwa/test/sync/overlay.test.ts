@@ -3,7 +3,7 @@ import { canonicalFromSnapshot } from '../../src/sync/canonical';
 import { overlayPendingOps } from '../../src/sync/overlay';
 import type { CommandId, IsoDateTime } from '@shared/parse';
 import type { PendingOp } from '../../src/api/pendingOps';
-import { dutyImage, projectImage, snapshot, taskImage } from '../helpers/syncFixtures';
+import { dutyImage, planningImage, projectImage, reminderImage, snapshot, taskImage } from '../helpers/syncFixtures';
 
 const at = '2026-10-02T09:00:00.000Z' as IsoDateTime;
 const cmd = (intent: Record<string, unknown>): PendingOp => ({ op: 'command', commandId: 'c_x00001' as CommandId, base: 1, created_at: at, attempts: 0, intent: intent as PendingOp['intent'] });
@@ -90,5 +90,43 @@ describe('overlayPendingOps for routines', () => {
       cmd({ kind: 'duty.content', id: 'd_water1', title: 'x', notes: null, taskType: 'action', catchUp: 'next' }),
     ]);
     expect(view.outcomes.map(o => (o.kind === 'skipped' ? o.reason : o.kind))).toEqual(['duty_missing', 'invalid', 'applied', 'invalid']);
+  });
+});
+
+describe('overlayPendingOps for reminders', () => {
+  const at9 = { kind: 'at', at: '2026-12-24T09:00:00Z' };
+  const withReminder = (extra: Record<string, unknown> = {}) => canonicalFromSnapshot(snapshot({ epoch: 1, sequence: 5 }, [taskImage('t_aaaaa1', 1), reminderImage('r_first1', 1, extra)]));
+
+  it('replays create, move, reword, dismiss and remove', () => {
+    const view = overlayPendingOps(withReminder({ snoozed_until: '2026-12-24T09:10:00Z', snoozed_fire_at: '2026-12-24T09:00:00Z' }), [
+      cmd({ kind: 'reminder.create', id: 'r_new001', taskId: 't_aaaaa1', title: 'Call', trigger: at9 }),
+      cmd({ kind: 'reminder.trigger', id: 'r_first1', trigger: { kind: 'at', at: '2026-12-25T09:00:00Z' } }),
+      cmd({ kind: 'reminder.title', id: 'r_first1', title: 'Ring' }),
+      cmd({ kind: 'reminder.acknowledge', id: 'r_first1' }),
+      cmd({ kind: 'reminder.trigger', id: 'r_first1', trigger: at9 }),
+      cmd({ kind: 'reminder.status', id: 'r_new001', status: 'cancelled' }),
+    ]);
+    expect(view.outcomes.every(o => o.kind === 'applied')).toBe(true);
+    // Moving a dismissed reminder re-arms it, as the worker does.
+    expect(view.reminders.find(r => r.id === 'r_first1')).toMatchObject({ title: 'Ring', status: 'active', snoozed_until: null, trigger_json: '{"kind":"at","at":"2026-12-24T09:00:00Z"}' });
+    expect(view.reminders.find(r => r.id === 'r_new001')).toMatchObject({ title: 'Call', status: 'cancelled', task_id: 't_aaaaa1' });
+  });
+
+  it('skips what the worker would refuse', () => {
+    const view = overlayPendingOps(withReminder({ status: 'cancelled' }), [
+      cmd({ kind: 'reminder.create', id: 'r_first1', taskId: 't_aaaaa1', title: null, trigger: at9 }),
+      cmd({ kind: 'reminder.create', id: 'r_new001', taskId: 't_gone01', title: null, trigger: at9 }),
+      cmd({ kind: 'reminder.trigger', id: 'r_first1', trigger: at9 }),
+      cmd({ kind: 'reminder.acknowledge', id: 'r_gone01' }),
+    ]);
+    expect(view.outcomes.map(o => (o.kind === 'skipped' ? o.reason : o.kind))).toEqual(['reminder_exists', 'task_missing', 'invalid', 'reminder_missing']);
+  });
+
+  it('reads the workspace time zone, and sets it only when there is none', () => {
+    const zone = cmd({ kind: 'planning.zone', timezone: 'Europe/Oslo' });
+    expect(overlayPendingOps(base(), []).planningZone).toBeNull();
+    expect(overlayPendingOps(base(), [zone]).planningZone).toBe('Europe/Oslo');
+    const set = canonicalFromSnapshot(snapshot({ epoch: 1, sequence: 5 }, [planningImage('America/New_York')]));
+    expect(overlayPendingOps(set, [zone])).toMatchObject({ planningZone: 'America/New_York', outcomes: [{ kind: 'skipped' }] });
   });
 });

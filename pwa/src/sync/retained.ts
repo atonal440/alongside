@@ -1,5 +1,5 @@
 import type { Task } from '../types';
-import { describeIntent, intentWrites, isCreateIntent, isDutyIntent } from './intent';
+import { describeIntent, intentWrites, isCreateIntent, isDutyIntent, isReminderIntent } from './intent';
 import { currentWorkspace } from './pull';
 import { predictBase } from './base';
 import { genId } from '../utils/genId';
@@ -15,13 +15,15 @@ export function describeRetainedOp(retained: RetainedOp): string {
 }
 
 const createdId = (op: PendingOp): string | null =>
-  op.intent.kind === 'task.create' || op.intent.kind === 'duty.create' ? op.intent.id : null;
+  op.intent.kind === 'task.create' || op.intent.kind === 'duty.create' || op.intent.kind === 'reminder.create' ? op.intent.id : null;
 
 /** False when a retained task command points at a task that no longer exists. */
 export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[]): boolean {
   if (retained.reason.kind === 'dependency') return false;
   const { intent } = retained.op;
   if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent)) return true;
+  if (intent.kind === 'reminder.create') return tasks.some(t => t.id === intent.taskId);
+  if (isReminderIntent(intent) || intent.kind === 'planning.zone') return true;
   return tasks.some(t => t.id === intent.id);
 }
 

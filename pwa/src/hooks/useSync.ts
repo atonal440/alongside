@@ -9,7 +9,7 @@ import { registerSyncCallback } from '../context/actions';
 // The stored workspace with the queue replayed, for a cycle that must not pull.
 async function localView(source: string): Promise<RefreshResult> {
   const view = await loadView(source);
-  return { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties };
+  return { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone };
 }
 
 export function useSync() {
@@ -50,6 +50,8 @@ export function useSync() {
               projects: result.projects ?? [],
               links: result.links ?? [],
               duties: result.duties ?? [],
+              reminders: result.reminders ?? [],
+              planningZone: result.planningZone ?? null,
             });
           }
           dispatch({ type: 'SET_SYNC_STATUS', status: flush.halted ? 'offline' : 'online' });

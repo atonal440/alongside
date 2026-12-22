@@ -22,5 +22,7 @@ export function referencesTaskId(op: PendingOp, taskId: string): boolean {
   if (intent.kind === 'link.add' || intent.kind === 'link.remove') {
     return intent.from === taskId || intent.to === taskId;
   }
+  if (intent.kind === 'planning.zone') return false;
+  if (intent.kind === 'reminder.create' && intent.taskId === taskId) return true;
   return intent.id === taskId || (intent.kind === 'task.complete' && intent.successorId === taskId);
 }
