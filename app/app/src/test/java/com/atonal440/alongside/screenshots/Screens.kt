@@ -122,7 +122,7 @@ val screenCases: List<ScreenCase> = listOf(
             Intent.CreateProject("p_yard", "Yard") to RetainedReason.Rejected(422, "A project with this name was just archived."),
             Intent.SetProject("t_bike", "p_yard") to RetainedReason.Dependency("p_yard", "Not sent because what it depends on was rejected."),
         ).mapIndexed { i, (intent, reason) -> RetainedOp(i + 1L, QueuedOp(i + 1L, "c_$i", intent, null, at), reason) }
-        ReviewScreen(refused, ws, ReviewActions({ _, _ -> }, {}, {}, {}, {}))
+        ReviewScreen(refused, ws, ReviewActions({ _, _ -> }, {}, { _, _ -> }, {}, {}))
     },
     ScreenCase("tags") {
         TagsScreen(board = board, onShow = {}, onSave = { _, _ -> }, onDelete = {}, onClose = {})

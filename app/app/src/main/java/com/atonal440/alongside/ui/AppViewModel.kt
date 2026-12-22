@@ -123,8 +123,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(tab: Tab) { _tab.value = tab }
     fun open(taskId: String) {
-        // Tags covers the whole app, so a task opened from a widget or a reminder would stay hidden under it.
+        // These cover the whole app, so a task opened from a widget or a reminder would stay hidden under them.
         _showTags.value = false
+        _showReview.value = false
+        _showSettings.value = false
         _detail.update { it + taskId }
     }
     fun back(): Boolean {
@@ -278,7 +280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The on-device model behind the "Say it your way" field on the new-task sheet. */
     val quickAdd = OnDeviceQuickAdd()
 
-    fun retryNeedsAttention() = viewModelScope.launch { repo.retryNeedsAttention() }
+    fun retryNeedsAttention(seen: List<RetainedOp>, parts: Map<Long, Set<EditPart>>) = viewModelScope.launch { repo.retryNeedsAttention(seen, parts) }
     fun retryRefused(id: Long, parts: Set<EditPart>?) = viewModelScope.launch { repo.retryRefused(id, parts) }
     fun discardRefused(id: Long) = viewModelScope.launch { repo.discardRefused(id) }
     fun discardNeedsAttention(seen: List<RetainedOp>) = viewModelScope.launch { repo.discardNeedsAttention(seen) }

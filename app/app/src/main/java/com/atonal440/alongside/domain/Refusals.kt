@@ -206,6 +206,9 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                     intent.query?.let { field("Shows", stored?.let(::shown) ?: "Made by a newer version of the app", shown(it), EditPart.QUERY, differs = it != stored) },
                 ).takeUnless { all -> intent.position != null && all.none { it.differs } }.orEmpty()
             }
+            is Intent.AddLink -> return listOf(linkField(isLinked(intent.canonicalFrom, intent.canonicalTo, intent.linkType), true))
+            // Named as it is stored, so only that one counts.
+            is Intent.RemoveLink -> return listOf(linkField(ws.links.any { it.from_task_id == intent.fromId && it.to_task_id == intent.toId && it.link_type == intent.linkType }, false))
             else -> Unit
         }
         val task = ws.task(intent.taskId) ?: return emptyList()
@@ -223,7 +226,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
             is Intent.SetType -> listOf(field("Kind", shown(task.task_type), shown(intent.taskType)))
             is Intent.SetPriority -> listOf(field("Priority", task.priority.label, intent.priority.label))
             is Intent.SetEstimate -> listOf(field("Estimate", shown(task.estimate_minutes), shown(intent.estimateMinutes)))
-            is Intent.SetTags -> listOf(tagField(task.tagIds, task.tagIds - intent.remove.toSet() + intent.add).copy(part = null))
+            is Intent.SetTags -> listOf(tagField(task.tagIds, (task.tagIds - intent.remove.toSet() + intent.add).distinct()).copy(part = null))
             is Intent.SetDue -> listOf(
                 field(
                     "Due", shownDue(task.due_date, task.due_all_day), shownDue(intent.dueDate, intent.dueAllDay),
@@ -255,6 +258,15 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
             }
             else -> emptyList()
         }
+    }
+
+    private fun isLinked(from: String, to: String, type: LinkType) = ws.links.any {
+        it.link_type == type && ((it.from_task_id == from && it.to_task_id == to) || (type == LinkType.RELATED && it.from_task_id == to && it.to_task_id == from))
+    }
+
+    private fun linkField(now: Boolean, yours: Boolean): RefusedField {
+        fun shown(linked: Boolean) = if (linked) "Linked" else "Not linked"
+        return RefusedField("Link", shown(now), shown(yours), now != yours)
     }
 
     private fun tagField(now: List<String>, yours: List<String>): RefusedField {

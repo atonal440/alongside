@@ -308,7 +308,7 @@ fun AlongsideApp(vm: AppViewModel) {
                 ReviewActions(
                     onRetry = { id, parts -> vm.retryRefused(id, parts) },
                     onDiscard = { vm.discardRefused(it) },
-                    onRetryAll = { vm.retryNeedsAttention() },
+                    onRetryAll = { seen, parts -> vm.retryNeedsAttention(seen, parts) },
                     onDiscardAll = { vm.discardNeedsAttention(it) },
                     onClose = { vm.openReview(false) },
                 ),

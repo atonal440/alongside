@@ -380,10 +380,10 @@ class Repository private constructor(private val context: Context) {
         if (workspace.value.task(id)?.parent_id != null) write(Intent.SetParent(id, null, null))
     }
 
-    /** Put every refused change back at the end of the queue as a new command, and send it. */
-    suspend fun retryNeedsAttention() {
+    /** Put the refused changes the person was shown ([seen]) back at the end of the queue as new commands, or only [parts] of one, and send them. */
+    suspend fun retryNeedsAttention(seen: List<RetainedOp>, parts: Map<Long, Set<EditPart>>) {
         ensureLoaded()
-        engine.retryRetained(needsAttention.value.map { it.id })
+        engine.retryRetained(seen.map { it.id }, parts)
         syncAndSetAlarms()
     }
 

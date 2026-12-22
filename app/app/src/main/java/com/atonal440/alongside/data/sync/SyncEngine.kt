@@ -188,9 +188,12 @@ class SyncEngine(
             s.copy(nextId = s.nextId + 1, queue = s.queue + QueuedOp(s.nextId, mintId("c"), intent, base, at))
         }
 
-    /** Put refused commands back at the end of the queue as new commands, rebased on the workspace as it is now. */
-    suspend fun retryRetained(ids: Collection<Long>) = withContext(io) {
-        synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids })) }
+    /**
+     * Put refused commands back at the end of the queue as new commands, rebased on the workspace as it is now. [parts],
+     * by id, are the parts of an edit to send when that is not all of it; the rest is given up.
+     */
+    suspend fun retryRetained(ids: Collection<Long>, parts: Map<Long, Set<EditPart>> = emptyMap()) = withContext(io) {
+        synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids }), parts) }
     }
 
     /**
@@ -202,17 +205,19 @@ class SyncEngine(
         synchronized(lock) {
             val target = state.retained.find { it.id == id } ?: return@withContext
             if (isWaitingBehindRefusal(target, state.retained)) return@withContext
-            requeue(retainedGroup(state.retained, target, Decision.RETRY)) {
-                if (parts != null && it.id == id) it.op.intent.narrowedTo(parts, _workspace.value) else it.op.intent
-            }
+            requeue(retainedGroup(state.retained, target, Decision.RETRY), if (parts == null) emptyMap() else mapOf(id to parts))
         }
     }
 
     /** Call with the lock held. They keep the time they were made, so one that is refused again keeps its place in the review. */
-    private fun requeue(ops: List<RetainedOp>, intentOf: (RetainedOp) -> Intent = { it.op.intent }) {
+    private fun requeue(ops: List<RetainedOp>, parts: Map<Long, Set<EditPart>>) {
         if (ops.isEmpty()) return
         val ids = ops.mapTo(HashSet()) { it.id }
-        val queued = state.enqueueAt(ops.map { intentOf(it) to it.op.createdAt })
+        val queued = ops.fold(state) { s, r ->
+            // Against what the ones before it leave, or it would undo them where it is left as it is.
+            val intent = parts[r.id]?.let { r.op.intent.narrowedTo(it, overlay(canonical?.view, s.landed + s.queue, null).workspace) } ?: r.op.intent
+            s.enqueueAt(listOf(intent to r.op.createdAt))
+        }
         state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
         persistState()
         publish()

@@ -6,17 +6,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyCatchUp
+import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
+import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.sync.EditPart
@@ -103,6 +108,17 @@ class ReviewTest {
         assertTrue(only(Intent.SetDutyContent("d_bins", "Bins", null, TaskType.ACTION, DutyCatchUp.NEXT)).alreadyDone)
     }
 
+    @Test fun `a tag or link that is already there is taken for done`() {
+        assertTrue(only(Intent.SetTags("t_fern", listOf("g_home"))).alreadyDone)
+        val linked = ws.copy(tasks = ws.tasks + Task("t_soil", "Buy soil"), links = listOf(TaskLink("t_soil", "t_fern", LinkType.RELATED)))
+        fun of(intent: Intent) = refusals(ops(intent to conflict), linked).single()
+        assertTrue(of(Intent.AddLink("t_fern", "t_fern", "t_soil", LinkType.RELATED)).alreadyDone)
+        assertTrue(of(Intent.RemoveLink("t_fern", "t_soil", "t_fern", LinkType.BLOCKS)).alreadyDone)
+        val add = of(Intent.AddLink("t_fern", "t_soil", "t_fern", LinkType.BLOCKS))
+        assertEquals("“Water the ferns” waits for “Buy soil”", add.subject)
+        assertTrue(add.canRetry)
+    }
+
     // ---- The screen ----
 
     private var shown by mutableStateOf(emptyList<RetainedOp>())
@@ -114,7 +130,7 @@ class ReviewTest {
         shown = ops(*changes)
         rule.setContent {
             AlongsideTheme(darkTheme = false, expressive = true) {
-                ReviewScreen(shown, ws, ReviewActions({ id, parts -> retried += id to parts }, { discarded += it }, { all += "retry" }, { all += "discard ${it.size}" }, {}))
+                ReviewScreen(shown, ws, ReviewActions({ id, parts -> retried += id to parts }, { discarded += it }, { seen, parts -> all += "retry ${seen.size} $parts" }, { all += "discard ${it.size}" }, {}))
             }
         }
     }
@@ -128,6 +144,19 @@ class ReviewTest {
         rule.onNodeWithText("Use mine").assertIsNotEnabled()
         rule.onNodeWithText("Keep current").performClick()
         assertEquals(listOf(1L), discarded)
+    }
+
+    @Test fun `what is left out stays out when the screen is rebuilt and when all are sent`() {
+        shown = ops(Intent.SetContent("t_fern", title = "Ferns", setNotes = true, notes = "Mine") to conflict, Intent.Delete("t_fern") to behind("t_fern"))
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            AlongsideTheme(darkTheme = false, expressive = true) { ReviewScreen(shown, ws, ReviewActions({ _, _ -> }, {}, { _, parts -> all += parts }, {}, {})) }
+        }
+        rule.onNode(isToggleable() and hasText("Title")).performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        rule.onNode(isToggleable() and hasText("Title")).assertIsOff()
+        rule.onNodeWithText("Try all again").performScrollTo().performClick()
+        assertEquals("{1=[NOTES]}", all)
     }
 
     @Test fun `a change that waits cannot be sent, and a discard that takes others asks first`() {
@@ -156,8 +185,8 @@ class ReviewTest {
         show(Intent.SetPriority("t_fern", Priority.LOW) to conflict, Intent.Delete("t_fern") to refused)
         rule.onNodeWithText("Try all again").performClick()
         rule.onNodeWithText("Discard all").performClick()
-        assertEquals("retry", all)
+        assertEquals("retry 2 {}", all)
         rule.onAllNodesWithText("Discard all")[1].performClick()
-        assertEquals("retrydiscard 2", all)
+        assertEquals("retry 2 {}discard 2", all)
     }
 }

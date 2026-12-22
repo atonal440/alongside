@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,10 +60,16 @@ class ReviewActions(
     /** Sends a change again: all of it, or only the given parts. */
     val onRetry: (id: Long, parts: Set<EditPart>?) -> Unit,
     val onDiscard: (id: Long) -> Unit,
-    val onRetryAll: () -> Unit,
-    /** Gets the changes that were on show, so one refused since then stays. */
+    /** Both get the changes that were on show, so one refused since then stays. The parts are those of the edits not to be sent whole. */
+    val onRetryAll: (List<RetainedOp>, parts: Map<Long, Set<EditPart>>) -> Unit,
     val onDiscardAll: (List<RetainedOp>) -> Unit,
     val onClose: () -> Unit,
+)
+
+/** As "id PART", one for each part left out. */
+private val leftOutSaver = listSaver<Map<Long, Set<EditPart>>, String>(
+    save = { left -> left.flatMap { (id, parts) -> parts.map { "$id ${it.name}" } } },
+    restore = { saved -> saved.map { it.split(' ') }.groupBy({ it[0].toLong() }, { EditPart.valueOf(it[1]) }).mapValues { it.value.toSet() } },
 )
 
 /** Changes the server refused, each against what is there now: keep the person's version, or parts of it, or let it go. */
@@ -75,6 +82,9 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
         if (settledOn != refused) { delay(SETTLE_MS); settledOn = refused }
     }
     val settled = settledOn == refused
+    // Kept here, not in the cards: a card that scrolls away would forget it.
+    var leftOut by rememberSaveable(stateSaver = leftOutSaver) { mutableStateOf(emptyMap<Long, Set<EditPart>>()) }
+    fun Refusal.chosen() = choices - leftOut[id].orEmpty()
     var discarding by remember { mutableStateOf<Refusal?>(null) }
     var discardingAll by remember { mutableStateOf<List<RetainedOp>?>(null) }
 
@@ -95,14 +105,16 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
         }
         items(refused, key = { it.id }) { refusal ->
             RefusalCard(
-                refusal, settled,
+                refusal, refusal.chosen(), settled,
+                onChoose = { part, on -> leftOut = leftOut + (refusal.id to leftOut[refusal.id].orEmpty().let { if (on) it - part else it + part }) },
                 onRetry = { actions.onRetry(refusal.id, it) },
                 onDiscard = { if (refusal.discardedAlong > 0 || refusal.creates) discarding = refusal else actions.onDiscard(refusal.id) },
             )
         }
         if (refused.size > 1) item(key = "all") {
+            val choosing = refused.filter { it.canRetry && it.choices.isNotEmpty() }
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlineButton("Try all again", onClick = actions.onRetryAll, modifier = Modifier.weight(1f), enabled = settled)
+                OutlineButton("Try all again", onClick = { actions.onRetryAll(ops, choosing.associate { it.id to it.chosen() }) }, modifier = Modifier.weight(1f), enabled = settled && choosing.all { it.chosen().isNotEmpty() })
                 OutlineButton("Discard all", onClick = { discardingAll = ops }, modifier = Modifier.weight(1f), enabled = settled, destructive = true)
             }
         }
@@ -128,11 +140,12 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
 }
 
 @Composable
-private fun RefusalCard(refusal: Refusal, enabled: Boolean, onRetry: (Set<EditPart>?) -> Unit, onDiscard: () -> Unit) {
+private fun RefusalCard(
+    refusal: Refusal, chosen: Set<EditPart>, enabled: Boolean,
+    onChoose: (EditPart, Boolean) -> Unit, onRetry: (Set<EditPart>?) -> Unit, onDiscard: () -> Unit,
+) {
     val c = LocalColors.current
-    var left by remember(refusal.id) { mutableStateOf(emptySet<EditPart>()) }
     val choices = refusal.choices
-    val chosen = choices - left
 
     Surface(shape = RoundedCornerShape(24.dp), color = c.card, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -152,10 +165,10 @@ private fun RefusalCard(refusal: Refusal, enabled: Boolean, onRetry: (Set<EditPa
             }
             if (!refusal.gone) refusal.fields.forEach { field ->
                 val part = field.part.takeIf { it in choices && refusal.canRetry }
-                FieldRow(field, chosen = part?.let { it in chosen }, onChoose = { on -> if (part != null) left = if (on) left - part else left + part })
+                FieldRow(field, chosen = part?.let { it in chosen }, onChoose = { on -> if (part != null) onChoose(part, on) })
             }
-            if (refusal.sendsEverything && refusal.canRetry && choices.isNotEmpty()) {
-                Text("Editing a routine sends all its details, so some of these may be changes made elsewhere.", style = Type.meta, color = c.muted)
+            if (refusal.sendsEverything && refusal.canRetry) {
+                Text("Editing a routine sends all its details, so a difference may be a change made elsewhere.", style = Type.meta, color = c.muted)
             }
             if (refusal.canRetry && refusal.sentAlong > 0) {
                 Text(
