@@ -91,13 +91,7 @@ because of it, in original order, and restores its local placeholder task. **Dis
 abandons the op (and those dependents). The buttons pause briefly after each action, since the next
 change moves up under the pointer.
 
-**Review** (refused task edits only) is the inspectable rebase. `rebaseView` diffs the
-edit against the task as the app now holds it (already resynced to server truth after the
-rejection): each field shows current → intended, and fields the task already has are
-disabled. `retryRebased` re-queues an edit containing only the checked fields, or just
-discards when none are checked. A target task that no longer exists hides Retry. The
-comparison uses the legacy task list; it moves to the canonical overlay when that is wired
-into UI state. Retry on other ops stays a plain resubmit.
+There is no field-by-field review here; the [Android app](../../android/sync.md) has one.
 
 ## The read path
 

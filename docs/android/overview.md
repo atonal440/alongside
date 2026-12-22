@@ -89,8 +89,8 @@ wrapper over `data/sync/SyncEngine.kt`, which is a port of the PWA's sync engine
   minute, so naps and focus expire on screen without a sync.
 - **Writes** are guarded v2 commands. Each is queued with the revision it was made against and shown
   at once; the queue is sent in order. A network or server error leaves it queued and stops the
-  flush; a refusal moves it to Settings → "needs attention" (Try again / Discard) instead of losing
-  it. A change made on another device meanwhile is reported as a conflict, not overwritten.
+  flush; a refusal moves it to Settings → Review instead of losing it, where each
+  change is set against what is there now ([refused changes](sync.md)). A change made on another device meanwhile is reported as a conflict, not overwritten.
 - **Creating and completing** mint their ids on the phone (the task and command ids), so a retry
   after a lost response replays the original result
   ([stable creation](../shared/reliable-creation.md), [reliable completion](../shared/reliable-completion.md)).

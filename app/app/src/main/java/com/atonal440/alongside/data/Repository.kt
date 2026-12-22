@@ -2,6 +2,7 @@ package com.atonal440.alongside.data
 
 import android.content.Context
 import com.atonal440.alongside.data.sync.FileSyncStore
+import com.atonal440.alongside.data.sync.EditPart
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.sync.SyncEngine
@@ -384,6 +385,19 @@ class Repository private constructor(private val context: Context) {
         ensureLoaded()
         engine.retryRetained(needsAttention.value.map { it.id })
         syncAndSetAlarms()
+    }
+
+    /** Try one refused change again, or only [parts] of it. */
+    suspend fun retryRefused(id: Long, parts: Set<EditPart>?) {
+        ensureLoaded()
+        engine.retryRetained(id, parts)
+        syncAndSetAlarms()
+    }
+
+    /** Give up one refused change, and what only makes sense with it. */
+    suspend fun discardRefused(id: Long) {
+        ensureLoaded()
+        engine.discardRetained(id)
     }
 
     /** Forget the refused changes the person was shown ([seen]); anything refused since stays. */

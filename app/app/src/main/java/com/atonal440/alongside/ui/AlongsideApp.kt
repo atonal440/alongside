@@ -84,6 +84,8 @@ import com.atonal440.alongside.ui.screens.ProjectScreen
 import com.atonal440.alongside.ui.screens.ProjectSheet
 import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddSheet
+import com.atonal440.alongside.ui.screens.ReviewActions
+import com.atonal440.alongside.ui.screens.ReviewScreen
 import com.atonal440.alongside.ui.screens.RoutinesScreen
 import com.atonal440.alongside.ui.screens.SeriesSheet
 import com.atonal440.alongside.ui.screens.SavedFilterSheet
@@ -110,6 +112,7 @@ fun AlongsideApp(vm: AppViewModel) {
     val detail by vm.detail.collectAsStateWithLifecycle()
     val openProjects by vm.project.collectAsStateWithLifecycle()
     val showTags by vm.showTags.collectAsStateWithLifecycle()
+    val showReview by vm.showReview.collectAsStateWithLifecycle()
     val showSettings by vm.showSettings.collectAsStateWithLifecycle()
     val newTaskRequested by vm.newTaskRequested.collectAsState()
     val needsAttention by vm.needsAttention.collectAsStateWithLifecycle()
@@ -143,7 +146,7 @@ fun AlongsideApp(vm: AppViewModel) {
         vm.messages.collect { message -> scope.launch { snackbar.showSnackbar(message) } }
     }
 
-    BackHandler(enabled = detail.isNotEmpty() || openProjects.isNotEmpty() || showTags || showSettings || tab != Tab.Tasks) { vm.back() }
+    BackHandler(enabled = detail.isNotEmpty() || openProjects.isNotEmpty() || showTags || showReview || showSettings || tab != Tab.Tasks) { vm.back() }
 
     if (!settings.isConfigured) {
         val syncedAtMillis by vm.syncedAtMillis.collectAsStateWithLifecycle()
@@ -289,10 +292,27 @@ fun AlongsideApp(vm: AppViewModel) {
                 val syncedAtMillis by vm.syncedAtMillis.collectAsStateWithLifecycle()
                 SettingsScreen(
                     settings, syncedAtMillis, firstRun = false, onSave = vm::saveSettings, onClose = { vm.openSettings(false) },
-                    needsAttention = needsAttention, onRetryNeedsAttention = { vm.retryNeedsAttention() }, onDiscardNeedsAttention = { vm.discardNeedsAttention(needsAttention) },
+                    needsAttention = needsAttention, onReview = { vm.openReview(true) },
                     theme = theme, onTheme = vm::setTheme,
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showReview,
+            enter = slideInHorizontally(spatialSpec) { it / 3 } + fadeIn(effectsSpec),
+            exit = slideOutHorizontally(spatialSpec) { it / 3 } + fadeOut(fastEffectsSpec),
+        ) {
+            ReviewScreen(
+                needsAttention, board.ws,
+                ReviewActions(
+                    onRetry = { id, parts -> vm.retryRefused(id, parts) },
+                    onDiscard = { vm.discardRefused(it) },
+                    onRetryAll = { vm.retryNeedsAttention() },
+                    onDiscardAll = { vm.discardNeedsAttention(it) },
+                    onClose = { vm.openReview(false) },
+                ),
+            )
         }
 
         AnimatedVisibility(

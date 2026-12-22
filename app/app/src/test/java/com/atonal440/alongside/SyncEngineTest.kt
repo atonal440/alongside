@@ -3,6 +3,7 @@ package com.atonal440.alongside
 import com.atonal440.alongside.data.ApiException
 import com.atonal440.alongside.data.sync.CANONICAL_FORMAT
 import com.atonal440.alongside.data.sync.CanonicalWorkspace
+import com.atonal440.alongside.data.sync.EditPart
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.sync.MemorySyncStore
 import com.atonal440.alongside.data.sync.QueuedOp
@@ -166,6 +167,22 @@ class SyncEngineTest {
         e.sync()
         assertEquals("2026-10-25T00:00:00Z", e.task("t_aaaaa")!!.focused_until)
         assertEquals("Renamed", e.task("t_aaaaa")!!.title)
+    }
+
+    @Test
+    fun `one part of a refused edit is sent again and the rest is left as the server has it`() = runBlocking {
+        server.put("t_aaaaa")
+        val e = loaded()
+        e.sync()
+        e.commit(listOf(Intent.SetContent("t_aaaaa", title = "Mine", setNotes = true, notes = "My notes")))
+        val made = store.state!!.queue.single().createdAt
+        server.edit("t_aaaaa") { JsonObject(it + ("title" to JsonPrimitive("Theirs")) + ("notes" to JsonPrimitive("Their notes"))) }
+        e.sync()
+        e.retryRetained(e.retained.value.single().id, setOf(EditPart.NOTES))
+        assertEquals(made, store.state!!.queue.single().createdAt)
+        e.sync()
+        assertTrue(e.retained.value.isEmpty())
+        assertEquals("Theirs" to "My notes", server.row("t_aaaaa")!!.let { it["title"]!!.jsonPrimitive.content to it["notes"]!!.jsonPrimitive.content })
     }
 
     @Test

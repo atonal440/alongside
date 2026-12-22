@@ -175,22 +175,54 @@ class SyncEngine(
 
     private fun SyncState.enqueue(intents: List<Intent>): SyncState {
         val at = STAMP.format(now())
-        return intents.fold(this) { s, made ->
+        return enqueueAt(intents.map { it to at })
+    }
+
+    /** Queues each change with the time it was made. */
+    private fun SyncState.enqueueAt(changes: List<Pair<Intent, String>>): SyncState =
+        changes.fold(this) { s, (made, at) ->
             val ahead = s.landed + s.queue
             val live = withoutDeletedTags(made, canonical) ?: return@fold s
             val intent = withAffected(live, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }
             val base = if (intent.creates) null else predictBase(canonical, ahead, intent.writes[0])
             s.copy(nextId = s.nextId + 1, queue = s.queue + QueuedOp(s.nextId, mintId("c"), intent, base, at))
         }
-    }
 
     /** Put refused commands back at the end of the queue as new commands, rebased on the workspace as it is now. */
     suspend fun retryRetained(ids: Collection<Long>) = withContext(io) {
+        synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids })) }
+    }
+
+    /**
+     * Retries one refused change, with what only waited for it ([retainedGroup]). [parts], when given, are the parts of
+     * an edit to send; the rest is given up. Does nothing if another change has to be decided first: the list on
+     * screen can be older than this state.
+     */
+    suspend fun retryRetained(id: Long, parts: Set<EditPart>? = null) = withContext(io) {
         synchronized(lock) {
-            val chosen = state.retained.filter { it.id in ids }.sortedBy { it.id }
-            if (chosen.isEmpty()) return@withContext
-            val queued = state.enqueue(chosen.map { it.op.intent })
-            state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
+            val target = state.retained.find { it.id == id } ?: return@withContext
+            if (isWaitingBehindRefusal(target, state.retained)) return@withContext
+            requeue(retainedGroup(state.retained, target, Decision.RETRY)) {
+                if (parts != null && it.id == id) it.op.intent.narrowedTo(parts, _workspace.value) else it.op.intent
+            }
+        }
+    }
+
+    /** Call with the lock held. They keep the time they were made, so one that is refused again keeps its place in the review. */
+    private fun requeue(ops: List<RetainedOp>, intentOf: (RetainedOp) -> Intent = { it.op.intent }) {
+        if (ops.isEmpty()) return
+        val ids = ops.mapTo(HashSet()) { it.id }
+        val queued = state.enqueueAt(ops.map { intentOf(it) to it.op.createdAt })
+        state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
+        persistState()
+        publish()
+    }
+
+    /** Forget one refused change and whatever only makes sense with it ([retainedGroup]). */
+    suspend fun discardRetained(id: Long) = withContext(io) {
+        synchronized(lock) {
+            val target = state.retained.find { it.id == id } ?: return@withContext
+            state = state.copy(retained = afterDiscarding(retainedGroup(state.retained, target, Decision.DISCARD), state.retained))
             persistState()
             publish()
         }

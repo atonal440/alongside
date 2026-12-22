@@ -265,8 +265,7 @@ fun SettingsScreen(
     onSave: (Settings) -> Unit,
     onClose: () -> Unit,
     needsAttention: List<RetainedOp> = emptyList(),
-    onRetryNeedsAttention: () -> Unit = {},
-    onDiscardNeedsAttention: () -> Unit = {},
+    onReview: () -> Unit = {},
     theme: ThemePrefs? = null,
     onTheme: (ThemePrefs) -> Unit = {},
 ) {
@@ -308,7 +307,7 @@ fun SettingsScreen(
                     else -> "Not synced yet."
                 }
                 Text(status, style = Type.body, color = c.muted, modifier = Modifier.padding(top = 8.dp))
-                if (needsAttention.isNotEmpty()) NeedsAttentionCard(needsAttention, onRetryNeedsAttention, onDiscardNeedsAttention)
+                if (needsAttention.isNotEmpty()) NeedsAttentionCard(needsAttention, onReview)
             }
             if (!firstRun && theme != null) {
                 Spacer(Modifier.height(20.dp))
@@ -361,11 +360,10 @@ fun SettingsScreen(
     }
 }
 
-/** Changes the server refused, kept so the person's intent isn't lost: try them again as new changes, or discard. */
+/** Says that the server refused changes, and leads to where they are decided ([ReviewScreen]). */
 @Composable
-private fun NeedsAttentionCard(ops: List<RetainedOp>, onRetry: () -> Unit, onDiscard: () -> Unit) {
+private fun NeedsAttentionCard(ops: List<RetainedOp>, onReview: () -> Unit) {
     val c = LocalColors.current
-    val count = ops.size
     Column(
         Modifier
             .padding(top = 16.dp)
@@ -375,19 +373,9 @@ private fun NeedsAttentionCard(ops: List<RetainedOp>, onRetry: () -> Unit, onDis
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            if (count == 1) "1 change needs attention" else "$count changes need attention",
-            style = Type.rowTitle,
-            color = c.urgentFg,
-        )
-        ops.take(3).forEach { r ->
-            Text("${r.op.intent.describe()}: ${r.reason.message}", style = Type.body, color = c.urgentFg)
-        }
-        if (count > 3) Text("and ${count - 3} more", style = Type.meta, color = c.urgentFg)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PrimaryButton("Try again", onClick = onRetry, modifier = Modifier.weight(1f))
-            OutlineButton("Discard", onClick = onDiscard, destructive = true)
-        }
+        Text(if (ops.size == 1) "1 change needs attention" else "${ops.size} changes need attention", style = Type.rowTitle, color = c.urgentFg)
+        Text("The server didn't take ${if (ops.size == 1) "it" else "them"}. Nothing is lost until you decide.", style = Type.body, color = c.urgentFg)
+        PrimaryButton("Review", onClick = onReview, modifier = Modifier.fillMaxWidth())
     }
 }
 

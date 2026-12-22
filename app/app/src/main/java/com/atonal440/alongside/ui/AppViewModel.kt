@@ -7,6 +7,7 @@ import com.atonal440.alongside.appearance.LauncherIcon
 import com.atonal440.alongside.appearance.ThemePrefs
 import com.atonal440.alongside.appearance.ThemeStore
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.data.sync.EditPart
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
@@ -105,6 +106,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
 
+    /** The review of refused changes, over Settings. */
+    private val _showReview = MutableStateFlow(false)
+    val showReview: StateFlow<Boolean> = _showReview.asStateFlow()
+
     private val _showTags = MutableStateFlow(false)
     val showTags: StateFlow<Boolean> = _showTags.asStateFlow()
 
@@ -125,11 +130,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun back(): Boolean {
         if (_detail.value.isNotEmpty()) { _detail.update { it.dropLast(1) }; return true }
         if (_showTags.value) { _showTags.value = false; return true }
+        if (_showReview.value) { _showReview.value = false; return true }
         if (_showSettings.value) { _showSettings.value = false; return true }
         if (_project.value.isNotEmpty()) { _project.update { it.dropLast(1) }; return true }
         if (_tab.value != Tab.Tasks) { _tab.value = Tab.Tasks; return true }
         return false
     }
+    fun openReview(open: Boolean) { _showReview.value = open }
     fun openSettings(open: Boolean) { _showSettings.value = open }
     fun openTags(open: Boolean) { _showTags.value = open }
 
@@ -272,6 +279,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val quickAdd = OnDeviceQuickAdd()
 
     fun retryNeedsAttention() = viewModelScope.launch { repo.retryNeedsAttention() }
+    fun retryRefused(id: Long, parts: Set<EditPart>?) = viewModelScope.launch { repo.retryRefused(id, parts) }
+    fun discardRefused(id: Long) = viewModelScope.launch { repo.discardRefused(id) }
     fun discardNeedsAttention(seen: List<RetainedOp>) = viewModelScope.launch { repo.discardNeedsAttention(seen) }
 
     fun saveSettings(settings: Settings) {

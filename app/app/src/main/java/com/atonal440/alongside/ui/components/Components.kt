@@ -557,6 +557,7 @@ fun OutlineButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     icon: ImageVector? = null,
     destructive: Boolean = false,
 ) {
@@ -568,6 +569,7 @@ fun OutlineButton(
             pressedShape = RoundedCornerShape(16.dp),
         ),
         modifier = modifier.height(56.dp),
+        enabled = enabled,
         border = BorderStroke(1.5.dp, if (destructive) c.urgentFg.copy(alpha = 0.55f) else c.line),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = if (destructive) c.urgentFg else c.ink,
