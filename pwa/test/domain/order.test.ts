@@ -13,11 +13,11 @@ describe('placeAt', () => {
   });
 
   test('numbers the unpositioned rows ahead of it, and leaves those behind it', () => {
-    expect(placeAt([row('a', 5), row('b', null), row('c', null)], 'x', 2)).toEqual([{ id: 'b', position: 6 }, { id: 'x', position: 7 }]);
+    expect(placeAt([row('a', 5), row('b', null), row('c', null)], 'x', 2)).toEqual([{ id: 'b', position: 6 }, { id: 'x', position: 7, after: 'b' }]);
     expect(placeAt([row('a', null), row('b', null)], 'x', 0)).toEqual([{ id: 'x', position: 1 }]);
   });
 
   test('renumbers when two neighbours leave no number between them', () => {
-    expect(placeAt([row('a', 1), row('b', 1), row('c', 3)], 'x', 1)).toEqual([{ id: 'x', position: 2 }, { id: 'b', position: 3 }, { id: 'c', position: 4 }]);
+    expect(placeAt([row('a', 1), row('b', 1), row('c', 3)], 'x', 1)).toEqual([{ id: 'x', position: 2 }, { id: 'b', position: 3, after: 'x' }, { id: 'c', position: 4, after: 'b' }]);
   });
 });

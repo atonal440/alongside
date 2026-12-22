@@ -100,7 +100,10 @@ interface Workspace {
   planningZone: Timezone | null;
 }
 
-/** What archiving or deleting a project touches, for the dialog to say. */
+/**
+ * What archiving or deleting a project touches, for the dialog to say. For archiving, pass only the open projects: parts
+ * already archived don't leave the lists again, and don't come back with the rest.
+ */
 export function affectedBy(id: string, { projects, tasks, links, duties, reminders, planningZone }: Workspace, nowIso: string): Affected {
   const scope = subtreeIds(projects, id);
   const inside = (row: { project_id: string | null }) => row.project_id !== null && scope.has(row.project_id);

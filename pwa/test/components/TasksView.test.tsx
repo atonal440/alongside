@@ -327,6 +327,22 @@ describe('projects', () => {
     expect(completeTaskAction).toHaveBeenCalledWith('t_leaf', expect.anything(), expect.anything());
   });
 
+  test('steps of a step that waits its turn wait too, and a half-typed step stays with its task', () => {
+    renderWithState(<TasksView />, { tasks: [
+      makeTask({ id: 't_top', title: 'Top', ...dueOn(0) }), makeTask({ id: 't_one', title: 'One', parent_id: 't_top', position: 1 }),
+      makeTask({ id: 't_two', title: 'Two', parent_id: 't_top', position: 2 }), makeTask({ id: 't_under', title: 'Under', parent_id: 't_two' }),
+      makeTask({ id: 't_other', title: 'Other', ...dueOn(1) }),
+    ] });
+    fireEvent.click(screen.getByRole('button', { name: 'Show steps of Top' }));
+    expect(screen.getAllByRole<HTMLButtonElement>('button', { name: /^(Mark step|Step)/ }).map(check => check.disabled)).toEqual([false, true, true]);
+    press('j');
+    press('o');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Add a step' }), { target: { value: 'Half' } });
+    press('j');
+    expect(screen.getByRole('heading', { name: 'Other' })).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Add a step' }).value).toBe('');
+  });
+
   test('details add and reorder steps, and name the archived project hiding a blocker', () => {
     renderWithState(<TasksView />, {
       projects: [makeProject({ id: 'p_old', title: 'Old', status: 'archived' })],

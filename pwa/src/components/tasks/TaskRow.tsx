@@ -91,8 +91,11 @@ export function TaskRow({ item, nowIso, actions, cursor, variant = 'line', dragg
   );
 }
 
-/** A task's steps, each with its own steps under it. A finished step's are left out: an open one there is listed by itself. */
-function StepRows({ steps, nowIso, actions, depth = 1 }: { steps: Task[]; nowIso: string; actions: TaskActions; depth?: number }) {
+/**
+ * A task's steps, each with its own steps under it. A finished step's are left out: an open one there is listed by itself.
+ * `waiting` is for steps of one whose turn has not come.
+ */
+function StepRows({ steps, nowIso, actions, depth = 1, waiting = false }: { steps: Task[]; nowIso: string; actions: TaskActions; depth?: number; waiting?: boolean }) {
   const { state } = useAppState();
   const current = currentStep(steps);
   return (
@@ -100,13 +103,14 @@ function StepRows({ steps, nowIso, actions, depth = 1 }: { steps: Task[]; nowIso
       {steps.map((step, index) => {
         const finished = step.status === 'done';
         const nested = finished || depth >= MAX_TASK_DEPTH ? [] : stepsOf(step, state.tasks);
+        const isCurrent = !waiting && step.id === current?.id;
         const due = finished ? null : dueChip(step, nowIso);
         return (
           <li key={step.id} className={finished ? 'finished' : ''}>
-            <StepCheck step={step} index={index} current={step.id === current?.id && !currentStep(nested)} onComplete={actions.completeStep} />
+            <StepCheck step={step} index={index} current={isCurrent && !currentStep(nested)} onComplete={actions.completeStep} />
             <button className="row-title" onClick={event => { event.stopPropagation(); actions.open(step.id); }}>{step.title}</button>
             {due && <span className={`chip ${due.late ? 'chip-late' : 'chip-due'}`}>{due.text}</span>}
-            {nested.length > 0 && <StepRows steps={nested} nowIso={nowIso} actions={actions} depth={depth + 1} />}
+            {nested.length > 0 && <StepRows steps={nested} nowIso={nowIso} actions={actions} depth={depth + 1} waiting={!isCurrent} />}
           </li>
         );
       })}

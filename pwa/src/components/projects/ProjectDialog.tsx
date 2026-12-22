@@ -5,7 +5,7 @@ import { PROJECT_TITLE_MAX } from '@shared/wire/rows';
 import {
   archiveProjectAction, createProjectAction, deleteProjectAction, reopenProjectAction, updateProjectAction, type ProjectChanges,
 } from '../../context/actions';
-import { affectedBy, parentChoices, subprojectsOf, type Affected } from '../../domain/projects';
+import { affectedBy, openProjects, parentChoices, subprojectsOf, type Affected } from '../../domain/projects';
 import { useAppState } from '../../hooks/useAppState';
 import { useNavigate } from '../../hooks/useNavigate';
 import { useNow } from '../../hooks/useNow';
@@ -32,7 +32,8 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   /** What the dialog opened on. Changes are measured from here, not from the live project, which a sync can move meanwhile. */
   const [opened] = useState(() => {
-    const siblings = project ? subprojectsOf(projects, project.parent_id) : [];
+    // Archived ones are not on offer in the order, so the next one that shows is what this is before.
+    const siblings = project ? subprojectsOf(projects, project.parent_id).filter(p => p.id === project.id || !archivedBy(projects).has(p.id)) : [];
     return {
       title: project?.title ?? '',
       parentId: project ? project.parent_id : parentId,
@@ -41,7 +42,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   });
   const [step, setStep] = useState<Step>('edit');
   const [title, setTitle] = useState(opened.title);
-  const [inside, setInside] = useState<ProjectId | null>(opened.parentId);
+  const [chosenParent, setInside] = useState<ProjectId | null>(opened.parentId);
   const [before, setBefore] = useState<ProjectId | null>(opened.beforeId);
   const [busy, setBusy] = useState(false);
   const close = useCallback(() => { if (!busy) onClose(); }, [busy, onClose]);
@@ -49,7 +50,9 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   const hidden = archivedBy(projects);
   const parsed = parseSchema(nonEmptyStringSchema(PROJECT_TITLE_MAX), title.trim());
   const choices = parentChoices(projects, project?.id ?? null);
-  const parent = projects.find(p => p.id === inside);
+  // A sync can delete the chosen one meanwhile.
+  const parent = projects.find(p => p.id === chosenParent);
+  const inside = parent?.id ?? null;
   // One that is hidden, or full, is not on offer, but a project already in it can stay.
   const missing = parent && !choices.some(node => node.project.id === parent.id) ? parent : null;
   const siblings = project && !(inside && hidden.has(inside)) ? subprojectsOf(projects, inside).filter(p => p.id !== project.id && !hidden.has(p.id)) : [];
@@ -81,7 +84,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
 
   if (project && step !== 'edit') {
     const deleting = step === 'delete';
-    const affected = affectedBy(project.id, state, nowIso);
+    const affected = affectedBy(project.id, deleting ? state : { ...state, projects: openProjects(projects) }, nowIso);
     const lines = deleting ? deleteLines(affected, hidden.has(project.id)) : archiveLines(affected);
     const confirm = () => run(async () => {
       if (!deleting) await archiveProjectAction(project.id, config, dispatch);
@@ -157,7 +160,7 @@ function deleteLines({ subprojects, open, tasks, routines, activeRoutines }: Aff
   if (subprojects > 0) return [`It has ${count(subprojects, 'subproject')}. Move or delete ${subprojects === 1 ? 'that' : 'those'} first.`];
   const kept = [...(tasks > 0 ? [count(tasks, 'task')] : []), ...(routines > 0 ? [count(routines, 'routine')] : [])];
   return [
-    kept.length > 0 ? `Its ${kept.join(' and ')} stay, with no project.` : 'It is empty.',
+    kept.length > 0 ? `Its ${kept.join(' and ')} ${tasks + routines === 1 ? 'stays' : 'stay'}, with no project.` : 'It is empty.',
     ...(isHidden && open > 0 ? [`${count(open, 'open task')} will be back in your lists.`] : []),
     ...(isHidden && activeRoutines > 0 ? [`${count(activeRoutines, 'active routine')} will be paused.`] : []),
     "This can't be undone.",
