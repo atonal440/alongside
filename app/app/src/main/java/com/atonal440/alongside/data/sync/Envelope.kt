@@ -1,10 +1,12 @@
 package com.atonal440.alongside.data.sync
 
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.ProjectStatus
 import com.atonal440.alongside.data.Task
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -20,10 +22,18 @@ class BuildContext(
     val projectRevision: Long?,
     /** Current server row of the duty the intent writes, for the intents whose target is a duty. */
     val duty: Duty? = null,
+    /** Current revision of the parent task or project the intent names, when relevant. */
+    val parentRevision: Long? = null,
 )
 
 /** The change cannot be expressed as a command; it is retained as rejected rather than sent. */
 class EnvelopeRefused(message: String) : Exception(message)
+
+/** An empty list is left out, which every version of the worker reads the same way. */
+private fun JsonObjectBuilder.putAffected(rows: List<AffectedRow>) {
+    if (rows.isEmpty()) return
+    put("affected", buildJsonArray { rows.forEach { add(buildJsonObject { put("entity", it.entity); put("id", it.id); put("expectedRevision", it.expectedRevision) }) } })
+}
 
 private fun String?.json() = this?.let { JsonPrimitive(it) } ?: JsonNull
 
@@ -44,6 +54,9 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
         if (commands.size > 1) put("expectedStructuralRevision", structural)
         put("commands", buildJsonArray { commands.forEach(::add) })
     }
+    fun project(id: String?) = id?.let { buildJsonObject { put("id", it); put("expectedRevision", ctx.projectRevision ?: 0) } } ?: JsonNull
+    fun parent(id: String?) = id?.let { buildJsonObject { put("id", it); put("expectedRevision", ctx.parentRevision ?: 0) } } ?: JsonNull
+    fun position(at: Double?) = at?.let(::JsonPrimitive) ?: JsonNull
     if (intent is Intent.Create) {
         val commands = buildList {
             add(buildJsonObject {
@@ -56,9 +69,12 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                     put("notes", intent.notes.json())
                     put("kickoffNote", intent.kickoffNote.json())
                     put("taskType", intent.taskType.wireValue)
-                    put("project", intent.projectId?.let { pid ->
-                        buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) }
-                    } ?: JsonNull)
+                    // A step takes its project from its parent.
+                    put("project", project(intent.projectRef))
+                    if (intent.parentId != null) {
+                        put("parent", parent(intent.parentId))
+                        put("position", position(intent.position))
+                    }
                 })
             })
             if (intent.dueDate != null) {
@@ -120,13 +136,26 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                 put("notes", intent.notes.json())
                 put("kickoffNote", intent.kickoffNote.json())
                 put("taskType", intent.taskType.wireValue)
-                put("project", intent.projectId?.let { pid -> buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) } } ?: JsonNull)
+                put("project", project(intent.projectId))
                 put("catchUp", intent.catchUp.wireValue)
                 put("schedule", buildJsonObject {
                     put("rrule", intent.rrule)
                     put("dtstart", intent.dtstart)
                     put("timezone", intent.timezone.json())
                 })
+            })
+        })
+    }
+    if (intent is Intent.CreateProject) {
+        return wrap(buildJsonObject {
+            put("kind", "project.create")
+            put("id", intent.taskId)
+            put("expectedRevision", JsonNull)
+            put("expectedStructuralRevision", structural)
+            put("values", buildJsonObject {
+                put("title", intent.title)
+                put("parent", parent(intent.parentId))
+                put("position", position(intent.position))
             })
         })
     }
@@ -139,6 +168,23 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("linkType", intent.linkType.wireValue)
             put("expectedRevision", base)
             put("expectedStructuralRevision", structural)
+        })
+    }
+    if (intent.entity == "project") {
+        return wrap(buildJsonObject {
+            fun target(kind: String) { put("kind", kind); put("id", intent.taskId); put("expectedRevision", base) }
+            when (intent) {
+                is Intent.RenameProject -> { target("project.content.set"); put("values", buildJsonObject { put("title", intent.title) }) }
+                is Intent.SetProjectStatus -> target(if (intent.status == ProjectStatus.ARCHIVED) "project.archive" else "project.reopen")
+                is Intent.SetProjectParent -> {
+                    target("project.parent.set")
+                    put("expectedStructuralRevision", structural)
+                    put("parent", parent(intent.parentId))
+                    put("position", position(intent.position))
+                }
+                is Intent.DeleteProject -> { target("project.delete"); put("expectedStructuralRevision", structural); putAffected(intent.affected) }
+                else -> error("not a project intent")
+            }
         })
     }
     if (intent is Intent.SetDutyContent || intent is Intent.SetDutyStatus) {
@@ -157,7 +203,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                         put("notes", intent.notes.json())
                         put("kickoffNote", duty.kickoff_note.json())
                         put("taskType", intent.taskType.wireValue)
-                        put("project", duty.project_id?.let { pid -> buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) } } ?: JsonNull)
+                        put("project", project(duty.project_id))
                         put("catchUp", intent.catchUp.wireValue)
                     })
                 }
@@ -171,6 +217,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
         when (intent) {
             is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus -> error("handled above")
             is Intent.AddLink, is Intent.RemoveLink -> error("handled above")
+            is Intent.CreateProject, is Intent.RenameProject, is Intent.SetProjectParent, is Intent.SetProjectStatus, is Intent.DeleteProject -> error("handled above")
             is Intent.SetContent -> buildJsonObject {
                 put("kind", "task.content.set"); put("id", id); put("expectedRevision", base)
                 put("values", buildJsonObject {
@@ -187,9 +234,14 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             is Intent.SetProject -> buildJsonObject {
                 put("kind", "task.project.set"); put("id", id); put("expectedRevision", base)
                 put("expectedStructuralRevision", structural)
-                put("project", intent.projectId?.let { pid ->
-                    buildJsonObject { put("id", pid); put("expectedRevision", ctx.projectRevision ?: 0) }
-                } ?: JsonNull)
+                put("project", project(intent.projectId))
+                putAffected(intent.affected)
+            }
+            is Intent.SetParent -> buildJsonObject {
+                put("kind", "task.parent.set"); put("id", id); put("expectedRevision", base)
+                put("expectedStructuralRevision", structural)
+                put("parent", parent(intent.parentId))
+                put("position", position(intent.position.takeIf { intent.parentId != null }))
             }
             is Intent.SetDue -> buildJsonObject {
                 put("kind", "task.due.set"); put("id", id); put("expectedRevision", base)

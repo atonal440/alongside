@@ -236,7 +236,7 @@ class SyncEngineTest {
         val retained = e.retained.value
         assertEquals(2, retained.size)
         assertTrue(retained[0].reason is RetainedReason.Rejected)
-        assertEquals(RetainedReason.Dependency("t_newnew", "Not sent because the task it depends on was rejected."), retained[1].reason)
+        assertEquals(RetainedReason.Dependency("t_newnew", "Not sent because what it depends on was rejected."), retained[1].reason)
         assertNull(e.task("t_newnew"))
         assertEquals("Ok", e.task("t_fine1")!!.title)
     }

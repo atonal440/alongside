@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compareSiblings, projectFacts, projectPath, projectSubtree } from '@shared/projects';
+import { subtreeIds } from '@shared/hierarchy';
+import { compareSiblings, projectFacts, projectPath } from '@shared/projects';
 import type { Project, Task } from '@shared/types';
 
 const node = (id: string, parent_id: string | null = null, extra: Partial<Project> = {}) =>
@@ -10,9 +11,9 @@ describe('project tree', () => {
   const tree = [node('p_c', 'p_b'), node('p_a'), node('p_b', 'p_a'), node('p_other')];
 
   it('covers a project and everything under it', () => {
-    expect([...projectSubtree(tree, 'p_a')].sort()).toEqual(['p_a', 'p_b', 'p_c']);
-    expect([...projectSubtree(tree, 'p_c')]).toEqual(['p_c']);
-    expect([...projectSubtree(tree, 'p_missing')]).toEqual(['p_missing']);
+    expect([...subtreeIds(tree, 'p_a')].sort()).toEqual(['p_a', 'p_b', 'p_c']);
+    expect([...subtreeIds(tree, 'p_c')]).toEqual(['p_c']);
+    expect([...subtreeIds(tree, 'p_missing')]).toEqual(['p_missing']);
   });
 
   it('gives the path from the top down', () => {
@@ -23,7 +24,7 @@ describe('project tree', () => {
 
   it('ends on stored loops', () => {
     const loop = [node('p_a', 'p_b'), node('p_b', 'p_a')];
-    expect([...projectSubtree(loop, 'p_a')]).toEqual(['p_a', 'p_b']);
+    expect([...subtreeIds(loop, 'p_a')]).toEqual(['p_a', 'p_b']);
     expect(ids(projectPath(loop, 'p_a'))).toEqual(['p_b', 'p_a']);
   });
 

@@ -1,8 +1,9 @@
 import { parseRevision, type EventInstant, type ProjectId, type TaskId, type TaskStatus } from '@shared/parse';
+import { affectedMismatch } from '@shared/wire/affected';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import type { PlanningSettings } from '@shared/wire/planning';
-import type { Plan, TaskRow, ProjectRow } from './Op';
+import type { Op, Plan, TaskRow, ProjectRow } from './Op';
 import type { EntitySnapshot, EntityReadKey } from '@shared/wire/versions';
 import { taskFromRow } from './task';
 import { projectFromRow } from './project';
@@ -372,7 +373,10 @@ export function planParentCommand(input: CommandEnvelope, current: EntitySnapsho
   return { result: planned.result, plan: { ...planned.plan, assertions: [...planned.plan.assertions, ...assertions] } };
 }
 
-export function planTaskProjectCommand(input: CommandEnvelope, current: EntitySnapshot, project: EntitySnapshot | null, children: ChildState[], hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
+type TaskSnapshot = Extract<EntitySnapshot, { entity: 'task' }>;
+
+/** Moves a task, with `steps` (everything under it, at every level), into another project or out of one. */
+export function planTaskProjectCommand(input: CommandEnvelope, current: EntitySnapshot, project: EntitySnapshot | null, steps: readonly TaskSnapshot[], hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (command.kind !== 'task.project.set' || current.entity !== 'task' || current.id !== command.id) throw new Error('Expected matching task project command.');
   const conflict = entityCommandConflict(input, current);
@@ -384,9 +388,15 @@ export function planTaskProjectCommand(input: CommandEnvelope, current: EntitySn
   if (current.row!.parent_id !== null && current.row!.parent_id !== undefined) throw new CommandError({ code: 'invalid_transition', path: ['commands', '0', 'project'],
     message: 'A subtask stays in its parent\'s project.', retryable: false, currentEntity: current,
     recoveryHint: 'Make the task top level with task.parent.set first, or move the parent task instead.' });
-  if (children.length > 0) throw new CommandError({ code: 'invalid_transition', path: ['commands', '0', 'project'],
-    message: 'A task with subtasks cannot change project on its own.', retryable: false, currentEntity: current,
-    recoveryHint: 'Detach or move its subtasks first; a hierarchy stays in one project.' });
+  // Clients that predate `affected` cannot show or predict the steps' move.
+  if (steps.length > 0 && command.affected === undefined) throw new CommandError({ code: 'invalid_transition', path: ['commands', '0', 'project'],
+    message: 'A task with subtasks changes project together with them; list each in affected.', retryable: false, currentEntity: current,
+    recoveryHint: 'List every subtask, at every level, in affected with its current revision (loose intent fills it in), or update the app.' });
+  const mismatch = affectedMismatch(command.affected, steps.map(step => ({ entity: 'task', id: step.id, revision: step.version?.revision ?? 0 })));
+  if (mismatch !== null) throw new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'affected'],
+    message: `Moving this task also moves its subtasks; ${mismatch.id} is missing from affected, changed or not one of them.`, retryable: false,
+    currentEntity: steps.find(step => step.id === mismatch.id) ?? current,
+    recoveryHint: 'Retain the intended membership; list the task\'s current subtasks in affected and submit a new command ID.' });
   const assertions: Plan['assertions'] = [{ kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision }];
   if (command.project !== null) {
     if (project?.entity !== 'project' || project.id !== command.project.id) throw new Error('Selected project snapshot mismatch.');
@@ -400,6 +410,18 @@ export function planTaskProjectCommand(input: CommandEnvelope, current: EntitySn
     });
     assertions.push({ kind: 'entity.revision', key: { entity: 'project', id: command.project.id }, expected: command.project.expectedRevision }, { kind: 'project.exists', id: command.project.id });
   }
-  const planned = planEntityUpdate(input, current, { entity: 'task', row: { ...current.row!, project_id: command.project?.id ?? null, updated_at: now } }, hash, now);
-  return { result: planned.result, plan: { ...planned.plan, assertions: [...planned.plan.assertions, ...assertions] } };
+  const projectId = command.project?.id ?? null;
+  const planned = planEntityUpdate(input, current, { entity: 'task', row: { ...current.row!, project_id: projectId, updated_at: now } }, hash, now);
+  const changes = steps.map((step): ChangesResult['changes'][number] => {
+    if (step.row === null || step.version === null) throw new Error('A subtask disappeared while planning.');
+    const next = parseRevision(step.version.revision + 1);
+    if (!next.ok) throw new CommandError({ code: 'revision_exhausted', path: ['commands', '0', 'affected'], message: 'A subtask revision reached its supported limit.',
+      retryable: false, recoveryHint: 'Contact the administrator; do not reset a revision.' });
+    // updated_at stays: it is when the step itself last changed, and for a done one when it was finished.
+    return { entity: 'task', id: step.id, before: { row: step.row, revision: step.version.revision }, after: { row: { ...step.row, project_id: projectId }, revision: next.value } };
+  });
+  const result: ChangesResult = { ...planned.result, changes: [...planned.result.changes, ...changes] };
+  const moves = steps.map((step): Op => ({ kind: 'task.replace', row: { ...step.row!, project_id: projectId } }));
+  const ops = planned.plan.ops.flatMap((op): Op[] => op.kind === 'receipt.insert' ? [{ ...op, result }] : op.kind === 'command.audit' ? [...moves, { ...op, result }] : [op]);
+  return { result, plan: { ops, assertions: [...planned.plan.assertions, ...assertions] } };
 }

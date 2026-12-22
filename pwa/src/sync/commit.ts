@@ -2,9 +2,11 @@ import { nowUtc, type IsoDateTime } from '@shared/parse';
 import type { PendingOpPayload } from '../api/pendingOps';
 import { idbQueueOps } from '../idb/pendingOps';
 import { genId } from '../utils/genId';
+import { withAffected } from './affected';
 import { predictBase } from './base';
 import { intentWrites, isCreateIntent, type Intent } from './intent';
 import { opsAhead } from './ledger';
+import { overlayPendingOps } from './overlay';
 import { currentWorkspace } from './pull';
 
 /**
@@ -18,7 +20,8 @@ export async function queueIntents(intents: readonly Intent[], apiBase: string, 
   const ahead = [...await opsAhead(workspace)];
   const payloads: PendingOpPayload[] = [];
   const now = nowUtc();
-  for (const [i, intent] of intents.entries()) {
+  for (const [i, made] of intents.entries()) {
+    const intent = withAffected(made, () => overlayPendingOps(workspace, ahead), identity => predictBase(workspace, ahead, identity));
     const base = isCreateIntent(intent) ? null : predictBase(workspace, ahead, intentWrites(intent)[0]!);
     const payload: PendingOpPayload = { op: 'command', commandId: genId('c'), intent, base, created_at: madeAt[i] ?? now };
     payloads.push(payload);

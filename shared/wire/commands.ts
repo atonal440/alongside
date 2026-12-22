@@ -140,10 +140,12 @@ export const TaskCompleteCommandSchema = v.strictObject({
   expectedStructuralRevision: RevisionSchema,
   successor: v.optional(v.null(), null),
 });
+/** The task's steps, at every level, come along; `affected` lists them. */
 export const TaskProjectCommandSchema = v.strictObject({
   kind: v.literal('task.project.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
   expectedStructuralRevision: RevisionSchema,
   project: v.nullable(ProjectPinSchema),
+  affected: v.optional(AffectedRowsSchema),
 });
 export const TaskParentCommandSchema = v.strictObject({
   kind: v.literal('task.parent.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
@@ -249,6 +251,19 @@ function validCompletion(changes: ChangeDiff[], serverNow: string): boolean {
   const completedRow = root.after.row;
   return Object.entries(completed).every(([field, stored]) => completedRow[field as keyof typeof completed] === stored);
 }
+/** Moving a task to another project moves its steps, at every level, and changes nothing else about them. */
+function validProjectMove(root: Extract<ChangeDiff, { entity: 'task' }>, effects: ChangeDiff[]): boolean {
+  if (root.before === null || !('row' in root.after)) return false;
+  const [from, to] = [root.before.row.project_id, root.after.row.project_id];
+  const moved = new Set([root.id, ...effects.map(effect => effect.id)]);
+  return effects.every(effect => {
+    if (effect.entity !== 'task' || effect.before === null || !('row' in effect.after)) return false;
+    const before = effect.before.row;
+    if (before.project_id !== from || !before.parent_id || !moved.has(before.parent_id)) return false;
+    const expected: Record<string, unknown> = { ...before, project_id: to };
+    return Object.entries(effect.after.row).every(([field, stored]) => expected[field] === stored);
+  });
+}
 function validDiffIdentity(value: { serverNow: string; batch?: true | undefined; changeGroups?: number[] | undefined; commandChanges?: number[][] | undefined; changes: v.InferOutput<typeof ChangeDiffSchema>[]; refs: Record<string, string> }): boolean {
   if (value.changes.length === 0) return false;
   if (value.batch !== true && (value.changeGroups !== undefined || value.commandChanges !== undefined)) return false;
@@ -326,7 +341,7 @@ function validDiffIdentity(value: { serverNow: string; batch?: true | undefined;
         return (updatedAt === expected.updated_at || (effect.entity === 'task' && updatedAt === value.serverNow))
           && Object.entries(after).every(([field, stored]) => expected[field] === stored);
       })) return false;
-    } else {
+    } else if (root?.entity !== 'task' || !validProjectMove(root, effects)) {
       return false;
     }
   }

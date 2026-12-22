@@ -21,6 +21,8 @@ export interface SyncVerbCtx {
   expectedRevision: number | null | undefined;
   derivedTaskId: string;
   read(entity: 'task' | 'project', id: string): EntitySnapshot;
+  /** Every subtask of the task, at every level, as `task.project.set` lists them. */
+  steps(id: string): Json[];
   readLink(from: string, to: string, linkType: 'blocks' | 'related'): LinkSnapshot;
   getPlanningSettings(): PlanningSettings | null;
 }
@@ -263,12 +265,14 @@ export const updateTaskSync: SyncCompiler = (ctx, args) => {
     commands.push({ kind: 'task.parent.set', id, expectedRevision: guard(), expectedStructuralRevision: ctx.structural, parent, position });
   if (patch.project_id !== undefined && parentChange && row.parent_id) parentCommand(null, null);
   if (patch.project_id !== undefined) {
+    const steps = ctx.steps(id);
     commands.push({
       kind: 'task.project.set',
       id,
       expectedRevision: guard(),
       expectedStructuralRevision: ctx.structural,
       project: projectRef(ctx, patch.project_id, ['project_id']),
+      ...(steps.length === 0 ? {} : { affected: steps }),
     });
   }
   if (parentChange) {

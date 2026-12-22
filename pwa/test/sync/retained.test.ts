@@ -54,6 +54,21 @@ describe('retained reliable commands', () => {
     expect(await discardRetainedOp(9999)).toBe(0);
   });
 
+  test('a refused project is retried and discarded together with what was going into it, at any depth', async () => {
+    const held = { kind: 'dependency', dependsOn: 'p_new0001', message: 'dep' } as const;
+    const retain = async () => {
+      await idbRetainOp(command({ kind: 'project.create', id: 'p_new0001', title: 'Garden', parentId: null, position: null }), { kind: 'rejected', status: 422, message: 'bad' });
+      await idbRetainOp(command({ kind: 'project.create', id: 'p_new0002', title: 'Beds', parentId: 'p_new0001', position: null }, 'c_old0002'), held);
+      await idbRetainOp(command({ kind: 'task.create', id: 't_new0001', title: 'Weed', notes: null, kickoffNote: null, taskType: 'action', projectId: 'p_new0002' }, 'c_old0003'), held);
+      return idbGetRetainedOps();
+    };
+    const all = await retain();
+    expect(all.map(r => canRetryRetainedOp(r, [], all))).toEqual([true, false, false]);
+    expect(await discardRetainedOp(all[0]!.id!)).toBe(3);
+    expect(await retryRetainedOp((await retain())[0]!.id!, 'http://localhost:8787')).toBe(3);
+    expect((await idbGetPendingOps()).map(p => p.intent)).toMatchObject([{ id: 'p_new0001' }, { id: 'p_new0002' }, { id: 't_new0001' }]);
+  });
+
   test('changes held behind a refused edit can each be retried once the ones before them are decided', async () => {
     const tasks = [makeTask({ id: 't_abc001' })];
     const held = { kind: 'dependency', dependsOn: 't_abc001', message: 'dep' } as const;

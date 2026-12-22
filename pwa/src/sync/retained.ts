@@ -1,5 +1,5 @@
 import type { Task } from '../types';
-import { describeIntent, intentEntityId, intentWrites, isDutyIntent, isReminderIntent } from './intent';
+import { createsEntity, describeIntent, intentEntityId, intentWrites, isDutyIntent, isProjectIntent, isReminderIntent } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
 import { idbDeleteRetainedOp, idbGetRetainedOps } from '../idb/retainedOps';
@@ -11,7 +11,7 @@ export function describeRetainedOp(retained: RetainedOp): string {
 }
 
 const createdId = (op: PendingOp): string | null =>
-  op.intent.kind === 'task.create' || op.intent.kind === 'duty.create' || op.intent.kind === 'reminder.create' ? op.intent.id : null;
+  createsEntity(op.intent) ? op.intent.id : null;
 
 const madeOrder = (r: RetainedOp): [string, number, number] => [r.op.created_at, r.reason.kind === 'dependency' ? 1 : 0, r.id ?? 0];
 
@@ -60,7 +60,7 @@ export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly Retai
 export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[], all: readonly RetainedOp[]): boolean {
   if (isWaitingBehindRefusal(retained, all) || isReplacement(retained)) return false;
   const { intent } = retained.op;
-  if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent)) return true;
+  if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent) || isProjectIntent(intent)) return true;
   if (intent.kind === 'reminder.create') return tasks.some(t => t.id === intent.taskId);
   if (isReminderIntent(intent) || intent.kind === 'planning.zone') return true;
   return tasks.some(t => t.id === intent.id);

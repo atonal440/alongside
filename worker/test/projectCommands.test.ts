@@ -150,3 +150,63 @@ describe('reading a project tree', () => {
     expect(nested.context.path).toEqual([{ id: home, title: 'Home' }, { id: garden, title: 'Garden' }]);
   });
 });
+
+describe('moving a task with its steps', () => {
+  async function seed() {
+    const [from, to] = [await createProject('From'), await createProject('To')];
+    const task = await createTask('Task', { project: from });
+    const step = await createTask('Step', { parent: task });
+    const deep = await createTask('Deep', { parent: step });
+    await run({ kind: 'task.complete', id: deep });
+    return { from, to, task, step, deep };
+  }
+  const row = async (id: string) => (await ws.engine.getTask(id))!;
+
+  it('carries every level along and leaves the steps\' updated_at alone', async () => {
+    const { from, to, task, step, deep } = await seed();
+    ws.sql.prepare("UPDATE tasks SET updated_at='2026-01-01T00:00:00Z' WHERE id IN (?,?)").run(step, deep);
+    const moved = await run({ kind: 'task.project.set', id: task, project: to });
+    expect(moved.changes.map((change: Json) => change.id)).toEqual([task, step, deep]);
+    for (const id of [task, step, deep]) expect(await row(id)).toMatchObject({ project_id: to });
+    for (const id of [step, deep]) expect(await row(id)).toMatchObject({ updated_at: '2026-01-01T00:00:00Z' });
+    expect((await row(deep)).status).toBe('done');
+    await ws.engine.callMcpTool('update_task', { task_id: task, project_id: from });
+    for (const id of [task, step, deep]) expect(await row(id)).toMatchObject({ project_id: from });
+    await expect(run({ kind: 'task.project.set', id: step, project: to })).rejects.toThrow("A subtask stays in its parent's project.");
+  });
+
+  it('refuses a list that does not match the steps, and a sender that has no list', async () => {
+    const { to, task, step, deep } = await seed();
+    const { pinnedEnvelope } = await ws.engine.callCommandTool('preview_changes', { intent: true, contractVersion: 2, commands: [{ kind: 'task.project.set', id: task, project: to }] }) as Json;
+    const [command] = pinnedEnvelope.commands;
+    const send = (affected: unknown, commandId: string) => ws.engine.callCommandTool('apply_changes', { ...pinnedEnvelope, commandId, commands: [{ ...command, affected }] });
+    const { affected: _affected, ...withoutList } = command;
+    await expect(ws.engine.callCommandTool('apply_changes', { ...pinnedEnvelope, commands: [withoutList] })).rejects.toMatchObject({ detail: { code: 'invalid_transition' } });
+    for (const [i, bad] of [[], [command.affected[0]], [command.affected[0], { ...command.affected[1], expectedRevision: 9 }], [...command.affected, { entity: 'task', id: 't_other1', expectedRevision: 1 }]].entries()) {
+      await expect(send(bad, `c_wrong0${i}`)).rejects.toMatchObject({ detail: { code: 'revision_conflict', path: ['commands', '0', 'affected'] } });
+    }
+    expect(command.affected.map((item: Json) => item.id)).toEqual([step, deep]);
+    await send(command.affected, 'c_right01');
+    expect(await row(deep)).toMatchObject({ project_id: to });
+    // The same command again answers from its receipt.
+    await send(command.affected, 'c_right01');
+  });
+
+  it('follows the steps as a batch leaves them', async () => {
+    const { from, to, task, step, deep } = await seed();
+    const loose = await createTask('Loose', { project: from });
+    const { refs } = await run(
+      { kind: 'task.parent.set', id: step, parent: null },
+      { kind: 'task.parent.set', id: loose, parent: task },
+      { kind: 'task.create', clientRef: 'made', values: { title: 'Made', parent: task } },
+      { kind: 'task.project.set', id: task, project: to },
+      { kind: 'task.content.set', id: loose, values: { title: 'Renamed' } },
+    );
+    expect(await row(loose)).toMatchObject({ project_id: to, parent_id: task, title: 'Renamed' });
+    expect(await row(refs.made)).toMatchObject({ project_id: to, parent_id: task });
+    for (const id of [step, deep]) expect(await row(id)).toMatchObject({ project_id: from });
+    // Deleting the project a task and its steps just left does not list them.
+    await run({ kind: 'task.project.set', id: step, project: to }, { kind: 'project.delete', id: from });
+    for (const id of [step, deep]) expect(await row(id)).toMatchObject({ project_id: to });
+  });
+});

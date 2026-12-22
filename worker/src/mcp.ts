@@ -120,7 +120,7 @@ const TOOL_DEFS = [
         status: { type: 'string', enum: ['pending'], description: 'Use complete_task for "done", defer_task to defer, focus_task to put front-of-mind. Only valid value is "pending" (to reset a task).' },
         due_date: { type: 'string', description: 'The target: when to aim to finish. ISO 8601 date or datetime. A bare date is all-day (stored at noon UTC); a full datetime is a timed target. Use deadline for a hard boundary.' },
         task_type: { type: 'string', enum: ['action', 'plan'] },
-        project_id: { type: ['string', 'null'], description: 'Move to project, or null to remove.' },
+        project_id: { type: ['string', 'null'], description: 'Move to project, or null to remove. Its subtasks move along.' },
         kickoff_note: { type: 'string', description: 'Where to start next time.' },
         session_log: { type: 'string', description: 'What happened this session.' },
         parent_id: { type: ['string', 'null'], description: 'Make this a subtask of that task (same project, no loops, up to 32 deep), or null to make it top level.' },

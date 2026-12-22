@@ -90,10 +90,15 @@ const taskDatesSchema = stateCommandSchema('task.dates.set', 'values', { type: '
   availableFrom: { oneOf: [{ type: 'null' }, temporalPointSchema], description: 'Earliest permitted start, independent of deferral. A date opens at the start of that local day. Null clears it.' },
   deadline: { oneOf: [{ type: 'null' }, temporalPointSchema], description: 'Hard completion boundary, distinct from the target (dueDate in task.due.set). A date deadline allows completion throughout that local day; a timed one until that instant. Null clears it.' },
 }, required: ['availableFrom', 'deadline'] });
+const affectedSchema = (rows: string, entities: string[]) => ({ type: 'array', description: `${rows}, finished ones too, with its current revision. Loose intent fills this in.`, items: {
+  type: 'object', additionalProperties: false, properties: { entity: { enum: entities }, id: { type: 'string' }, expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 } },
+  required: ['entity', 'id', 'expectedRevision'],
+} });
 const taskFieldSchemas = [
-  { ...stateCommandSchema('task.project.set'), properties: { ...stateCommandSchema('task.project.set').properties,
+  { ...stateCommandSchema('task.project.set'), description: 'Moves a task, with its subtasks at every level, to a project or out of one. A subtask itself stays in its parent\'s project.', properties: { ...stateCommandSchema('task.project.set').properties,
     expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     project: pinSchema('project'),
+    affected: affectedSchema('Every subtask of the task, at every level', ['task']),
   }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'project'] },
   { ...stateCommandSchema('task.parent.set'), properties: { ...stateCommandSchema('task.parent.set').properties,
     expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
@@ -192,9 +197,7 @@ const deleteSchemas = ['task', 'project'].map(entity => ({
     id: { type: 'string', pattern: entity === 'task' ? '^t_[0-9A-Za-z_-]{5,64}$' : '^p_[0-9A-Za-z_-]{5,64}$' },
     expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
-    ...(entity === 'task' ? {} : { affected: { type: 'array', description: 'Every task and routine in the project, finished ones too, with its current revision. Loose intent fills this in.', items: { type: 'object', additionalProperties: false, properties: {
-      entity: { enum: ['task', 'duty'] }, id: { type: 'string' }, expectedRevision: revisionSchema,
-    }, required: ['entity', 'id', 'expectedRevision'] } } }),
+    ...(entity === 'task' ? {} : { affected: affectedSchema('Every task and routine in the project', ['task', 'duty']) }),
   },
   required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision'],
 }));

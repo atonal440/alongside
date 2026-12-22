@@ -55,3 +55,18 @@ export function hierarchyProblems(rows: readonly TaskTreeRow[]): HierarchyProble
 export function projectHierarchyProblems(rows: readonly TreeRow[]): HierarchyProblem[] {
   return treeProblems(rows, { noun: 'project', maxDepth: MAX_PROJECT_DEPTH });
 }
+
+/** The task or project and everything under it, at every level. Loop-safe; an unknown ID is a set of itself. */
+export function subtreeIds(rows: readonly { id: string; parent_id: string | null }[], id: string): Set<string> {
+  const childrenOf = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.parent_id === null) continue;
+    const siblings = childrenOf.get(row.parent_id);
+    if (siblings) siblings.push(row.id);
+    else childrenOf.set(row.parent_id, [row.id]);
+  }
+  const found = new Set([id]);
+  // A set visits members added while it is being walked.
+  for (const at of found) for (const child of childrenOf.get(at) ?? []) found.add(child);
+  return found;
+}

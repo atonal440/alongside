@@ -1,11 +1,12 @@
 import type { Task, TaskLink, Project, Duty, Reminder } from '../types';
 import type { IsoDateTime, Timezone } from '@shared/parse';
+import { subtreeIds } from '@shared/hierarchy';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
-import { applyIntentToTask, isDutyIntent, isReminderIntent, linkEndpoints, type DutyIntent, type ReminderIntent } from './intent';
+import { applyIntentToTask, isDutyIntent, isProjectIntent, isReminderIntent, linkEndpoints, type DutyIntent, type ProjectIntent, type ReminderIntent } from './intent';
 import { firstOccurrence } from '../domain/routines';
 
 /**
@@ -15,7 +16,7 @@ import { firstOccurrence } from '../domain/routines';
  */
 export type OverlayOutcome =
   | { kind: 'applied' }
-  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'duty_missing' | 'duty_exists' | 'reminder_missing' | 'reminder_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
+  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'project_missing' | 'project_exists' | 'duty_missing' | 'duty_exists' | 'reminder_missing' | 'reminder_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
 
 export interface OverlayView {
   tasks: Task[];
@@ -37,7 +38,7 @@ const skipped = (reason: Extract<OverlayOutcome, { kind: 'skipped' }>['reason'],
 export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, ops: readonly PendingOp[]): OverlayView {
   const tasks = new Map<string, Task>();
   const links = new Map<string, TaskLink>();
-  const projects: Project[] = [];
+  const projects = new Map<string, Project>();
   const duties = new Map<string, Duty>();
   const reminders = new Map<string, Reminder>();
   let planningZone: Timezone | null = null;
@@ -45,7 +46,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     if (image.row === null) continue;
     if (image.entity === 'task') tasks.set(image.key, image.row);
     else if (image.entity === 'link') links.set(linkKey(image.row), image.row);
-    else if (image.entity === 'project') projects.push(image.row);
+    else if (image.entity === 'project') projects.set(image.key, image.row);
     else if (image.entity === 'duty') duties.set(image.key, image.row);
     else if (image.entity === 'reminder') reminders.set(image.key, image.row);
     else if (image.entity === 'planning_settings') planningZone = image.row.timezone;
@@ -55,6 +56,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     const at = op.created_at;
     const { intent } = op;
     if (isDutyIntent(intent)) return applyDutyIntent(duties, intent, at);
+    if (isProjectIntent(intent)) return applyProjectIntent(projects, tasks, duties, intent, at);
     if (isReminderIntent(intent)) return applyReminderIntent(reminders, tasks, intent, at);
     if (intent.kind === 'planning.zone') {
       if (planningZone !== null) return skipped('invalid', 'The workspace already has a time zone.');
@@ -78,7 +80,11 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     }
     if (intent.kind === 'task.create') {
       if (tasks.has(intent.id)) return skipped('task_exists', `Task ${intent.id} already exists.`);
-      tasks.set(intent.id, { ...newLocalTask(intent.title, at, intent.id), notes: intent.notes, kickoff_note: intent.kickoffNote, task_type: intent.taskType });
+      // Shown even when its project or parent is gone here: the server decides, and a refusal says so.
+      const parent = tasks.get(intent.parentId ?? '');
+      tasks.set(intent.id, { ...newLocalTask(intent.title, at, intent.id), notes: intent.notes, kickoff_note: intent.kickoffNote, task_type: intent.taskType,
+        project_id: parent ? parent.project_id : projects.get(intent.projectId ?? '')?.id ?? null,
+        ...(parent ? { parent_id: parent.id, position: intent.position ?? null } : {}) });
       return { kind: 'applied' };
     }
     const task = tasks.get(intent.id);
@@ -92,11 +98,59 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     if (intent.kind === 'task.complete' && subtasksOf([...tasks.values()], intent.id).some(child => child.status === 'pending')) {
       return skipped('invalid', 'Complete the open subtasks first.');
     }
+    if (intent.kind === 'task.project') {
+      if (task.parent_id !== null) return skipped('invalid', 'A step stays in its parent’s project.');
+      if (intent.projectId !== null && !projects.has(intent.projectId)) return skipped('project_missing', `Project ${intent.projectId} is not in the workspace.`);
+      // The steps come along; only the task itself counts as changed.
+      for (const id of subtreeIds([...tasks.values()], intent.id)) tasks.set(id, { ...tasks.get(id)!, project_id: intent.projectId });
+      tasks.set(intent.id, applyIntentToTask(task, intent, at));
+      return { kind: 'applied' };
+    }
+    if (intent.kind === 'task.parent' && intent.parentId !== null) {
+      const parent = tasks.get(intent.parentId);
+      if (!parent) return skipped('task_missing', `Task ${intent.parentId} is not in the workspace.`);
+      if (parent.project_id !== task.project_id) return skipped('invalid', 'A step must be in the same project as its parent.');
+      if (subtreeIds([...tasks.values()], intent.id).has(intent.parentId)) return skipped('invalid', 'A task cannot be under itself.');
+    }
     tasks.set(intent.id, applyIntentToTask(task, intent, at));
     return { kind: 'applied' };
   });
 
-  return { tasks: [...tasks.values()], projects, links: [...links.values()], duties: [...duties.values()], reminders: [...reminders.values()], planningZone, outcomes };
+  return { tasks: [...tasks.values()], projects: [...projects.values()], links: [...links.values()], duties: [...duties.values()], reminders: [...reminders.values()], planningZone, outcomes };
+}
+
+/** Replay a project command as the worker would. */
+function applyProjectIntent(projects: Map<string, Project>, tasks: Map<string, Task>, duties: Map<string, Duty>, intent: ProjectIntent, at: IsoDateTime): OverlayOutcome {
+  if (intent.kind === 'project.create') {
+    if (projects.has(intent.id)) return skipped('project_exists', `Project ${intent.id} already exists.`);
+    projects.set(intent.id, { id: intent.id, title: intent.title, notes: null, kickoff_note: null, status: 'active',
+      parent_id: projects.get(intent.parentId ?? '')?.id ?? null, position: intent.position, created_at: at, updated_at: at });
+    return { kind: 'applied' };
+  }
+  const project = projects.get(intent.id);
+  if (!project) return skipped('project_missing', `Project ${intent.id} is not in the workspace.`);
+  switch (intent.kind) {
+    case 'project.title':
+      projects.set(intent.id, { ...project, title: intent.title, updated_at: at });
+      break;
+    case 'project.parent':
+      if (intent.parentId !== null && !projects.has(intent.parentId)) return skipped('project_missing', `Project ${intent.parentId} is not in the workspace.`);
+      if (intent.parentId !== null && subtreeIds([...projects.values()], intent.id).has(intent.parentId)) return skipped('invalid', 'A project cannot be under itself.');
+      projects.set(intent.id, { ...project, parent_id: intent.parentId, position: intent.position, updated_at: at });
+      break;
+    case 'project.status':
+      if (intent.status === project.status) return skipped('invalid', `That project is already ${project.status}.`);
+      projects.set(intent.id, { ...project, status: intent.status, updated_at: at });
+      break;
+    case 'project.delete':
+      if ([...projects.values()].some(other => other.parent_id === intent.id)) return skipped('invalid', 'This project has subprojects; delete or move them first.');
+      // What was in it is kept, and does not count as changed.
+      for (const [id, task] of tasks) if (task.project_id === intent.id) tasks.set(id, { ...task, project_id: null });
+      for (const [id, duty] of duties) if (duty.project_id === intent.id) duties.set(id, { ...duty, project_id: null });
+      projects.delete(intent.id);
+      break;
+  }
+  return { kind: 'applied' };
 }
 
 /**

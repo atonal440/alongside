@@ -4,7 +4,7 @@ import { err } from '@shared/result';
 import type { ValidationError } from '@shared/parse';
 import { parseCommandEnvelope, type CommandEnvelope } from '@shared/wire/commands';
 import type { PendingOp } from '../api/pendingOps';
-import { linkEndpoints } from './intent';
+import { isProjectIntent, linkEndpoints } from './intent';
 
 export type CommandOp = Extract<PendingOp, { op: 'command' }>;
 
@@ -15,6 +15,8 @@ export interface BuildContext {
   structuralRevision: number;
   /** Current revision of the project a task is being moved into, or a routine's template names, when relevant. */
   projectRevision: number | null;
+  /** Current revision of the parent task or project the intent names, when relevant. */
+  parentRevision?: number | null;
   /** Current server row of the routine a duty intent writes (null when it does not exist, e.g. a create). */
   duty?: Duty | null;
   /** Current server row of the reminder a reminder intent writes (null when it does not exist, e.g. a create). */
@@ -35,11 +37,20 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
   const { intent, base } = op;
   const S = ctx.structuralRevision;
   const wrap = (command: Record<string, unknown>) => parseCommandEnvelope({ contractVersion: 2, commandId: op.commandId, actor: 'user', commands: [command] });
-  if (intent.kind === 'task.create') {
-    return wrap({ kind: 'task.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
-      values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, project: null } });
-  }
   const project = (id: string | null) => (id === null ? null : { id, expectedRevision: ctx.projectRevision ?? 0 });
+  const parent = (id: string | null) => (id === null ? null : { id, expectedRevision: ctx.parentRevision ?? 0 });
+  // An empty list is left out, which every version of the worker reads the same way.
+  const affected = 'affected' in intent && intent.affected?.length ? { affected: intent.affected } : {};
+  if (intent.kind === 'task.create') {
+    // A step takes its project from its parent.
+    const place = intent.parentId ? { project: null, parent: parent(intent.parentId), position: intent.position ?? null } : { project: project(intent.projectId ?? null) };
+    return wrap({ kind: 'task.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
+      values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, ...place } });
+  }
+  if (intent.kind === 'project.create') {
+    return wrap({ kind: 'project.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
+      values: { title: intent.title, parent: parent(intent.parentId), position: intent.position } });
+  }
   if (intent.kind === 'duty.create') {
     return wrap({ kind: 'duty.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
       values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, project: project(intent.projectId),
@@ -61,6 +72,16 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
   if (base === null) return missingBase();
   if (intent.kind === 'link.remove') {
     return wrap({ kind: 'link.remove', from: intent.from, to: intent.to, linkType: intent.linkType, expectedRevision: base, expectedStructuralRevision: S });
+  }
+  if (isProjectIntent(intent)) {
+    const target = { id: intent.id, expectedRevision: base };
+    switch (intent.kind) {
+      case 'project.title': return wrap({ kind: 'project.content.set', ...target, values: { title: intent.title } });
+      case 'project.status': return wrap({ kind: intent.status === 'archived' ? 'project.archive' : 'project.reopen', ...target });
+      case 'project.parent':
+        return wrap({ kind: 'project.parent.set', ...target, expectedStructuralRevision: S, parent: parent(intent.parentId), position: intent.position });
+      case 'project.delete': return wrap({ kind: 'project.delete', ...target, expectedStructuralRevision: S, ...affected });
+    }
   }
   if (intent.kind === 'duty.status') return wrap({ kind: 'duty.status.set', id: intent.id, expectedRevision: base, status: intent.status });
   if (intent.kind === 'duty.content') {
@@ -91,7 +112,10 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     case 'task.type': return wrap({ kind: 'task.type.set', id, expectedRevision: base, taskType: intent.taskType });
     case 'task.project':
       return wrap({ kind: 'task.project.set', id, expectedRevision: base, expectedStructuralRevision: S,
-        project: intent.projectId === null ? null : { id: intent.projectId, expectedRevision: ctx.projectRevision ?? 0 } });
+        project: project(intent.projectId), ...affected });
+    case 'task.parent':
+      return wrap({ kind: 'task.parent.set', id, expectedRevision: base, expectedStructuralRevision: S,
+        parent: parent(intent.parentId), position: intent.parentId === null ? null : intent.position });
     case 'task.schedule':
       // An op queued by an older build may still carry a recurrence edit. It can no longer be sent, and
       // dropping it would acknowledge a different edit, so refuse it and let it be retained for review.

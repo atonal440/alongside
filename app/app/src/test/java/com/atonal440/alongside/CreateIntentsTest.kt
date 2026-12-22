@@ -118,7 +118,7 @@ class CreateIntentsTest {
                 "2026-10-29T00:00:00Z",
             ),
         )
-        val base = CanonicalView(listOf(row()), emptyList(), emptyList())
+        val base = CanonicalView(listOf(row()), listOf(com.atonal440.alongside.data.Project("p_1", "Home")), emptyList())
         val view = overlay(base, ops, null)
         val task = view.workspace.task("t_new01")!!
         assertEquals("Start with W-2s", task.kickoff_note)
