@@ -5,7 +5,6 @@ import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import type { Plan } from './Op';
 import type { DeleteContext } from '../workspace/readers';
 import { CommandError, entityCommandConflict, type ChildState, type SubprojectState } from './commands';
-import { dutyFromRow } from './duty';
 import { taskFromRow } from './task';
 
 export const MAX_RESULT_CHANGES = 10_000;
@@ -63,8 +62,8 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
       changes.push({entity:'task',id:member.id,before:{row:member.row,revision},after:{row:after,revision:next(revision)}});
       mutations.push({kind:'task.replace',row:after});
     } else {
+      // Not checked as a series: one the scheduler already skips as unreadable must not keep its project alive.
       const after = {...member.row,project_id:null};
-      if (!dutyFromRow(after).ok) throw new Error('Invalid detached duty.');
       changes.push({entity:'duty',id:member.id,before:{row:member.row,revision},after:{row:after,revision:next(revision)}});
       mutations.push({kind:'duty.replace',row:after});
     }

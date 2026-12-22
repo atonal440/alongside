@@ -61,8 +61,8 @@ function datesOf(task: Task, { now, dayOf }: FactsClock): { days: string[]; pass
   const days: string[] = [];
   let passed = false;
   if (task.due_date !== null) {
-    // An all-day date is stored as noon UTC, so the reader's day is the day that was meant.
-    const day = dayOf(task.due_date);
+    // An all-day date is stored as noon UTC, which is already the next day in the easternmost zones.
+    const day = task.due_all_day === false ? dayOf(task.due_date) : task.due_date.slice(0, 10);
     days.push(day);
     passed = task.due_all_day === false ? task.due_date <= now : day < dayOf(now);
   }

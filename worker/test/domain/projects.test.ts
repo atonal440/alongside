@@ -45,6 +45,11 @@ describe('projectFacts', () => {
     expect(projectFacts([due('2026-10-08T12:00:00Z', null)], clock)).toMatchObject({ overdue: 1, next_date: null });
   });
 
+  it('keeps an all-day date on its own day far east of UTC', () => {
+    const auckland = { now: '2026-10-08T20:00:00Z', dayOf: (instant: string) => new Date(Date.parse(instant) + 13 * 3_600_000).toISOString().slice(0, 10) };
+    expect(projectFacts([due('2026-10-09T12:00:00Z')], auckland)).toMatchObject({ overdue: 0, next_date: '2026-10-09' });
+  });
+
   it('counts a timed date as overdue when its time passes, on a day that is still today', () => {
     expect(projectFacts([due('2026-10-10T00:59:00Z', false)], clock)).toMatchObject({ overdue: 1, next_date: '2026-10-09' });
   });
