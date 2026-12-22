@@ -82,13 +82,15 @@ test('a rename does not move a project whose parent disappears meanwhile', async
   expect(updateProjectAction).toHaveBeenCalledWith('p_garden', { title: 'Yard' }, ...anything);
 });
 
-test('a new project goes to the top level when the one it was to go in disappears', async () => {
+test('a new project asks for another place when the one it was to go in disappears', async () => {
   const { sync } = setup(null, { projects: [home, work] });
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: ' Garden ' } });
   fireEvent.change(select('Inside'), { target: { value: 'p_home' } });
   await waitFor(() => expect(select('Inside').value).toBe('p_home'));
   sync([work]);
-  await waitFor(() => expect(select('Inside').value).toBe(''));
+  await waitFor(() => expect(select('Inside').selectedOptions[0]?.textContent).toBe('A project that was deleted'));
+  expect(button('Create').disabled).toBe(true);
+  fireEvent.change(select('Inside'), { target: { value: '' } });
   fireEvent.click(button('Create'));
   expect(createProjectAction).toHaveBeenCalledWith('Garden', null, ...anything);
 });

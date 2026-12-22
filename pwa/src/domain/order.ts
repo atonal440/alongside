@@ -29,12 +29,15 @@ export function placeAt<Id extends string>(siblings: readonly Placed<Id>[], id: 
   }
   const position = next === null ? (last ?? 0) + 1 : last === null ? next - 1 : (last + next) / 2;
   if ((last === null || position > last) && (next === null || position < next)) return chained([...writes, { id, position }]);
-  // Two neighbours with the same number, or too close for one between: none was unpositioned, so `writes` is empty.
+  // Two neighbours with the same number, or too close for one between: none ahead was unpositioned.
   let top = (last ?? 0) + 1;
   const shifted: { id: Id; position: number }[] = [{ id, position: top }];
   for (const sibling of siblings.slice(at)) {
     if (sibling.position === null || sibling.position > top) break;
     shifted.push({ id: sibling.id, position: ++top });
   }
-  return chained(shifted.reverse());
+  if (top + 1 > top && top > (last ?? 0)) return chained(shifted.reverse());
+  // Numbers so large that adding one changes nothing: start again from 1.
+  const all: Placed<Id>[] = [...ahead, { id, position: null }, ...siblings.slice(at)];
+  return chained(all.flatMap((sibling, i) => (sibling.position === i + 1 ? [] : [{ id: sibling.id, position: i + 1 }])));
 }

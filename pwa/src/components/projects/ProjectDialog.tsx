@@ -50,7 +50,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   const hidden = archivedBy(projects);
   const parsed = parseSchema(nonEmptyStringSchema(PROJECT_TITLE_MAX), title.trim());
   const choices = parentChoices(projects, project?.id ?? null);
-  // A sync can delete the chosen one meanwhile.
+  // A sync can delete the chosen one meanwhile. Then there is no place to save until another is chosen.
   const parent = projects.find(p => p.id === chosenParent);
   const inside = parent?.id ?? null;
   // One that is hidden, or full, is not on offer, but a project already in it can stay.
@@ -58,8 +58,10 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   const gone = chosenParent !== inside;
   const siblings = project && !gone && !(inside && hidden.has(inside)) ? subprojectsOf(projects, inside).filter(p => p.id !== project.id && !hidden.has(p.id)) : [];
   const beforeId = siblings.some(p => p.id === before) ? before : null;
-  const moved = project !== null && (chosenParent !== opened.parentId || (before !== opened.beforeId && siblings.length > 0));
+  const moved = project !== null && !gone && (inside !== opened.parentId || (before !== opened.beforeId && siblings.length > 0));
   const renamed = parsed.ok && parsed.value !== opened.title.trim();
+
+  const canSave = !busy && parsed.ok && (project ? renamed || moved : !gone);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -74,7 +76,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   }
 
   function save() {
-    if (busy || !parsed.ok) return;
+    if (!canSave) return;
     if (!project) {
       void run(async () => goTo('tasks', await createProjectAction(parsed.value, inside, config, dispatch)));
       return;
@@ -115,8 +117,9 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
         </label>
         <label>
           Inside
-          <select value={inside ?? ''} onChange={event => { setInside(projects.find(p => p.id === event.target.value)?.id ?? null); setBefore(null); }}>
+          <select value={chosenParent ?? ''} onChange={event => { setInside(projects.find(p => p.id === event.target.value)?.id ?? null); setBefore(null); }}>
             <option value="">Nothing (top level)</option>
+            {gone && <option value={chosenParent ?? ''}>A project that was deleted</option>}
             {missing && <option value={missing.id}>{missing.title}</option>}
             {choices.map(({ project: choice, depth }) => <option key={choice.id} value={choice.id}>{'\u00a0\u00a0\u00a0'.repeat(depth)}{choice.title}</option>)}
           </select>
@@ -140,7 +143,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
         )}
         <div className="edit-actions">
           <button type="button" className="btn-cancel" onClick={close}>Cancel</button>
-          <button type="submit" className="btn-save" disabled={busy || !parsed.ok || (project !== null && !renamed && !moved)}>{project ? 'Save' : 'Create'}</button>
+          <button type="submit" className="btn-save" disabled={!canSave}>{project ? 'Save' : 'Create'}</button>
         </div>
       </form>
     </Dialog>

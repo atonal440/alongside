@@ -198,6 +198,17 @@ describe('retained reliable commands', () => {
     expect((await idbGetPendingOps()).map(p => p.intent)).toMatchObject([{ id: 't_one001' }, { id: 't_two001', after: 't_one001' }]);
   });
 
+  test('retrying one write of a move leaves out another that waits for an older change', async () => {
+    const place = (id: string, position: number, after?: string) => ({ kind: 'task.parent', id, parentId: 't_parent', position, ...(after ? { after } : {}) });
+    const conflict = { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 } as const;
+    const later = '2026-10-02T09:05:00.000Z' as IsoDateTime;
+    await idbRetainOp(command(place('t_two001', 5), 'c_move01'), conflict);
+    await idbRetainOp({ ...command(place('t_two001', 2, 't_one001'), 'c_move03'), created_at: later }, { kind: 'dependency', dependsOn: 't_two001', message: 'dep' });
+    await idbRetainOp({ ...command(place('t_one001', 1), 'c_move02'), created_at: later }, conflict);
+    expect(await retryRetainedOp((await idbGetRetainedOps())[2]!.id!, 'http://localhost:8787')).toBe(1);
+    expect((await idbGetPendingOps()).map(p => p.intent)).toMatchObject([{ id: 't_one001' }]);
+  });
+
   describe('a routine whose schedule was changed', () => {
     const end = (id: string) => ({ kind: 'duty.status', id, status: 'ended' });
     const start = (id: string, replaces: string) => ({ kind: 'duty.create', id, title: 'Water plants', notes: null, kickoffNote: null, taskType: 'action', projectId: null,
