@@ -13,7 +13,8 @@ interface Placed<Id extends string> { id: Id; position: number | null }
 /**
  * The position writes that put `id` at `index` among its siblings, which are given in display order without it.
  * Usually that is one write. Siblings never positioned sort last, so those ahead of `id` need a position too,
- * and when no number is left between two neighbours everything is renumbered.
+ * and when no number is left before the next one, those behind `id` move up. The writes are in an order that can stop
+ * anywhere and leave the rest where they were.
  */
 export function placeAt<Id extends string>(siblings: readonly Placed<Id>[], id: Id, index: number): PositionWrite<Id>[] {
   const at = Math.min(Math.max(0, index), siblings.length);
@@ -28,6 +29,12 @@ export function placeAt<Id extends string>(siblings: readonly Placed<Id>[], id: 
   }
   const position = next === null ? (last ?? 0) + 1 : last === null ? next - 1 : (last + next) / 2;
   if ((last === null || position > last) && (next === null || position < next)) return chained([...writes, { id, position }]);
-  const all: Placed<Id>[] = [...ahead, { id, position: null }, ...siblings.slice(at)];
-  return chained(all.flatMap((sibling, i) => (sibling.position === i + 1 ? [] : [{ id: sibling.id, position: i + 1 }])));
+  // Two neighbours with the same number, or too close for one between: none was unpositioned, so `writes` is empty.
+  let top = (last ?? 0) + 1;
+  const shifted: { id: Id; position: number }[] = [{ id, position: top }];
+  for (const sibling of siblings.slice(at)) {
+    if (sibling.position === null || sibling.position > top) break;
+    shifted.push({ id: sibling.id, position: ++top });
+  }
+  return chained(shifted.reverse());
 }

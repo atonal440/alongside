@@ -72,6 +72,16 @@ describe('editing', () => {
   });
 });
 
+test('a rename does not move a project whose parent disappears meanwhile', async () => {
+  const garden = makeProject({ id: 'p_garden', title: 'Garden', parent_id: 'p_home' });
+  const { sync } = setup(garden, { projects: [home, work, garden] });
+  sync([work, { ...garden, parent_id: work.id }]);
+  expect(button('Save').disabled).toBe(true);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Yard' } });
+  fireEvent.click(button('Save'));
+  expect(updateProjectAction).toHaveBeenCalledWith('p_garden', { title: 'Yard' }, ...anything);
+});
+
 test('a new project goes to the top level when the one it was to go in disappears', async () => {
   const { sync } = setup(null, { projects: [home, work] });
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: ' Garden ' } });

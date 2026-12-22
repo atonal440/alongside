@@ -33,7 +33,7 @@ describe('parentChoices', () => {
 
 test('says what archiving or deleting a project touches', () => {
   const at = (day: string) => JSON.stringify({ kind: 'at', at: `${day}T09:00:00Z` });
-  const affected = affectedBy('p_1', {
+  const affected = affectedBy('p_1', 'delete', {
     projects: chain,
     tasks: [
       makeTask({ id: 't_in', project_id: 'p_2' }), makeTask({ id: 't_done', project_id: 'p_1', status: 'done' }),

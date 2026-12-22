@@ -5,7 +5,7 @@ import { PROJECT_TITLE_MAX } from '@shared/wire/rows';
 import {
   archiveProjectAction, createProjectAction, deleteProjectAction, reopenProjectAction, updateProjectAction, type ProjectChanges,
 } from '../../context/actions';
-import { affectedBy, openProjects, parentChoices, subprojectsOf, type Affected } from '../../domain/projects';
+import { affectedBy, parentChoices, subprojectsOf, type Affected } from '../../domain/projects';
 import { useAppState } from '../../hooks/useAppState';
 import { useNavigate } from '../../hooks/useNavigate';
 import { useNow } from '../../hooks/useNow';
@@ -55,9 +55,10 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   const inside = parent?.id ?? null;
   // One that is hidden, or full, is not on offer, but a project already in it can stay.
   const missing = parent && !choices.some(node => node.project.id === parent.id) ? parent : null;
-  const siblings = project && !(inside && hidden.has(inside)) ? subprojectsOf(projects, inside).filter(p => p.id !== project.id && !hidden.has(p.id)) : [];
+  const gone = chosenParent !== inside;
+  const siblings = project && !gone && !(inside && hidden.has(inside)) ? subprojectsOf(projects, inside).filter(p => p.id !== project.id && !hidden.has(p.id)) : [];
   const beforeId = siblings.some(p => p.id === before) ? before : null;
-  const moved = project !== null && (inside !== opened.parentId || (before !== opened.beforeId && siblings.length > 0));
+  const moved = project !== null && (chosenParent !== opened.parentId || (before !== opened.beforeId && siblings.length > 0));
   const renamed = parsed.ok && parsed.value !== opened.title.trim();
 
   async function run(work: () => Promise<void>) {
@@ -84,7 +85,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
 
   if (project && step !== 'edit') {
     const deleting = step === 'delete';
-    const affected = affectedBy(project.id, deleting ? state : { ...state, projects: openProjects(projects) }, nowIso);
+    const affected = affectedBy(project.id, step, state, nowIso);
     const lines = deleting ? deleteLines(affected, hidden.has(project.id)) : archiveLines(affected);
     const confirm = () => run(async () => {
       if (!deleting) await archiveProjectAction(project.id, config, dispatch);

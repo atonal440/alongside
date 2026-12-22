@@ -101,15 +101,16 @@ interface Workspace {
 }
 
 /**
- * What archiving or deleting a project touches, for the dialog to say. For archiving, pass only the open projects: parts
- * already archived don't leave the lists again, and don't come back with the rest.
+ * What archiving or deleting a project touches, for the dialog to say. For archiving, parts already archived are left
+ * out: they don't leave the lists again, and don't come back with the rest.
  */
-export function affectedBy(id: string, { projects, tasks, links, duties, reminders, planningZone }: Workspace, nowIso: string): Affected {
-  const scope = subtreeIds(projects, id);
+export function affectedBy(id: string, change: 'archive' | 'delete', { projects, tasks, links, duties, reminders, planningZone }: Workspace, nowIso: string): Affected {
+  const whole = subtreeIds(projects, id);
+  const scope = change === 'archive' ? subtreeIds(openProjects(projects), id) : whole;
   const inside = (row: { project_id: string | null }) => row.project_id !== null && scope.has(row.project_id);
   const mine = tasks.filter(inside);
   const open = new Set<string>(mine.filter(t => t.status === 'pending').map(t => t.id));
-  const openElsewhere = new Set<string>(tasks.filter(t => t.status === 'pending' && !inside(t)).map(t => t.id));
+  const openElsewhere = new Set<string>(tasks.filter(t => t.status === 'pending' && !(t.project_id !== null && whole.has(t.project_id))).map(t => t.id));
   const waiting = new Set(links.filter(l => l.link_type === 'blocks' && open.has(l.from_task_id) && openElsewhere.has(l.to_task_id)).map(l => l.to_task_id));
   const routines = duties.filter(d => inside(d) && d.status !== 'ended');
   const ringing = reminders.filter(r => {

@@ -275,14 +275,18 @@ export interface ProjectChanges {
 export function updateProjectAction(id: ProjectId, { title, place }: ProjectChanges, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   return serialized(async () => {
     const { projects } = await loadView(config.apiBase);
-    if (!projects.some(p => p.id === id)) return;
+    const project = projects.find(p => p.id === id);
+    if (!project) return;
     const intents: Intent[] = [];
     if (title !== undefined) intents.push({ kind: 'project.title', id, title });
     if (place) {
       const { parentId, beforeId } = place;
       const siblings = subprojectsOf(projects, parentId).filter(p => p.id !== id);
       const index = beforeId === null ? -1 : siblings.findIndex(p => p.id === beforeId);
-      intents.push(...placeAt(siblings, id, index < 0 ? siblings.length : index).map((write): Intent => ({ kind: 'project.parent', parentId, ...write })));
+      const writes = placeAt(siblings, id, index < 0 ? siblings.length : index);
+      // Going to another parent must not depend on renumbering the projects there, so it goes first, by itself.
+      if (parentId !== project.parent_id && writes.length > 1) intents.push({ kind: 'project.parent', id, parentId, position: null });
+      intents.push(...writes.map((write): Intent => ({ kind: 'project.parent', parentId, ...write })));
     }
     await commit(intents, config, dispatch);
   });

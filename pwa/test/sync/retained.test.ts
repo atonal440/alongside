@@ -186,6 +186,18 @@ describe('retained reliable commands', () => {
     expect(all.map(r => canRetryRetainedOp(r, [makeTask({ id: 't_abc001' })], all))).toEqual([false, true]);
   });
 
+  test('the writes of one move are retried or discarded together', async () => {
+    const place = (id: string, position: number, after?: string) => ({ kind: 'task.parent', id, parentId: 't_parent', position, ...(after ? { after } : {}) });
+    const retain = async () => {
+      await idbRetainOp(command(place('t_one001', 1), 'c_move01'), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
+      await idbRetainOp(command(place('t_two001', 2, 't_one001'), 'c_move02'), { kind: 'dependency', dependsOn: 't_one001', message: 'dep' });
+      return (await idbGetRetainedOps())[0]!.id!;
+    };
+    expect(await discardRetainedOp(await retain())).toBe(2);
+    expect(await retryRetainedOp(await retain(), 'http://localhost:8787')).toBe(2);
+    expect((await idbGetPendingOps()).map(p => p.intent)).toMatchObject([{ id: 't_one001' }, { id: 't_two001', after: 't_one001' }]);
+  });
+
   describe('a routine whose schedule was changed', () => {
     const end = (id: string) => ({ kind: 'duty.status', id, status: 'ended' });
     const start = (id: string, replaces: string) => ({ kind: 'duty.create', id, title: 'Water plants', notes: null, kickoffNote: null, taskType: 'action', projectId: null,

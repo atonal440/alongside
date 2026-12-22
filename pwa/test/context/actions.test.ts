@@ -312,6 +312,16 @@ describe('projects', () => {
     expect(lastData(actions)?.projects.find(p => p.id === 'p_ccccc')?.title).toBe('Sea');
   });
 
+  test('go under another project first, whatever becomes of numbering the ones there', async () => {
+    await seed([projectImage('p_aaaaa', 1), projectImage('p_bbbbb', 1, { parent_id: 'p_aaaaa' }), projectImage('p_ccccc', 1)]);
+    const { actions, dispatch } = makeDispatch();
+    await updateProjectAction(pid('p_ccccc'), { place: { parentId: pid('p_aaaaa'), beforeId: null } }, config, dispatch);
+    expect((await idbGetPendingOps()).map(op => op.intent)).toMatchObject([
+      { id: 'p_ccccc', parentId: 'p_aaaaa', position: null }, { id: 'p_bbbbb', position: 1 }, { id: 'p_ccccc', position: 2, after: 'p_bbbbb' },
+    ]);
+    expect(subprojectsOf(lastData(actions)?.projects ?? [], 'p_aaaaa').map(p => p.id)).toEqual(['p_bbbbb', 'p_ccccc']);
+  });
+
   test('archive once, and refuse deletion while they have subprojects', async () => {
     await seed([projectImage('p_aaaaa', 1), projectImage('p_bbbbb', 1, { parent_id: 'p_aaaaa' }), taskImage('t_task01', 1, { project_id: 'p_bbbbb' })]);
     const { actions, dispatch } = makeDispatch();

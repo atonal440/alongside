@@ -74,9 +74,15 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[],
   return tasks.some(t => t.id === intent.id);
 }
 
-/** True when `r` belongs with `member` because both came from one save: a routine's schedule change, or an edit of a reminder. */
+/** True for two of the writes that put a step or a project in its place among its siblings (`placeAt`). */
+const isSameMove = (a: RetainedOp, b: RetainedOp): boolean => {
+  const [x, y] = [a.op.intent, b.op.intent];
+  return (x.kind === 'task.parent' || x.kind === 'project.parent') && x.kind === y.kind && x.parentId === y.parentId && a.op.created_at === b.op.created_at;
+};
+
+/** True when `r` belongs with `member` because both came from one save: a routine's schedule change, a move among siblings, or an edit of a reminder. */
 const isSameSave = (r: RetainedOp, member: RetainedOp): boolean => {
-  if (isScheduleChange(member, r) || isScheduleChange(r, member)) return true;
+  if (isScheduleChange(member, r) || isScheduleChange(r, member) || isSameMove(member, r)) return true;
   const { intent } = member.op;
   return isReminderIntent(intent) && intent.kind !== 'reminder.create'
     && r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
