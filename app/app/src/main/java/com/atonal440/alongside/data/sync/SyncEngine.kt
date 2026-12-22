@@ -323,8 +323,10 @@ class SyncEngine(
             when (intent.entity) {
                 "duty" -> {
                     val duty = AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), image.row)
-                    val projectRevision = duty.project_id?.let { pid -> ws.images[identity("project", pid)]?.revision ?: return null }
-                    BuildContext(null, structuralRevision = 0L, projectRevision = projectRevision, duty = duty)
+                    // A content edit names the template's project at the server's current revision, which the cached
+                    // copy can be behind (a rename on another device), so that one is read fresh.
+                    if (intent is Intent.SetDutyContent && duty.project_id != null) return null
+                    BuildContext(null, structuralRevision = 0L, projectRevision = null, duty = duty)
                 }
                 else -> {
                     val task = AlongsideApi.json.decodeFromJsonElement(Task.serializer(), image.row)
@@ -521,6 +523,8 @@ class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Lo
             return try {
                 when (json.str("entity")) {
                     "duty" -> EntityRead(null, revision, structural, raw?.let { AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), it) })
+                    // Read only for the revision a command names it at.
+                    "project" -> EntityRead(null, revision, structural)
                     else -> EntityRead(raw?.let { AlongsideApi.json.decodeFromJsonElement(Task.serializer(), it) }, revision, structural)
                 }
             } catch (e: SerializationException) {

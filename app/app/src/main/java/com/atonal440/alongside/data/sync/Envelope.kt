@@ -134,8 +134,8 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
     if (intent is Intent.RemoveLink) {
         return wrap(buildJsonObject {
             put("kind", "link.remove")
-            put("from", intent.canonicalFrom)
-            put("to", intent.canonicalTo)
+            put("from", intent.fromId)
+            put("to", intent.toId)
             put("linkType", intent.linkType.wireValue)
             put("expectedRevision", base)
             put("expectedStructuralRevision", structural)

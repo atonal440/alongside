@@ -46,9 +46,10 @@ export async function apiRequest<T>(
       const raw = await res.json() as unknown;
       const obj = raw as Record<string, unknown>;
       if (parseErrorBody) {
+        // A gateway in front of the worker answers in its own words. The status still says what happened, so an
+        // error body this build cannot read is a plain HTTP failure, never `contract` (which means "applied").
         const parsedError = parseErrorBody(raw);
-        if (!parsedError.ok) return { kind: 'contract', status: res.status, issues: parsedError.error, raw };
-        body = parsedError.value;
+        body = parsedError.ok ? parsedError.value : { error: `HTTP ${res.status}` };
       } else if (raw !== null && typeof raw === 'object' && typeof obj['error'] === 'string') {
         body = raw as ApiErrorBody;
       } else {

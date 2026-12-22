@@ -69,14 +69,6 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
             put("reminderId", reminderId); put("dueAt", dueAt); put("action", action)
         }, timeoutSeconds)
 
-    private fun parse(text: String): JsonObject = try {
-        json.parseToJsonElement(text).jsonObject
-    } catch (e: SerializationException) {
-        throw ApiException(0, UNREADABLE)
-    } catch (e: IllegalArgumentException) {
-        throw ApiException(0, UNREADABLE)
-    }
-
     private suspend fun callJson(method: String, path: String, body: JsonObject?, timeoutSeconds: Long? = null): JsonObject =
         withContext(Dispatchers.IO) { parse(executeCall(method, path, body, timeoutSeconds)) }
 
@@ -100,24 +92,6 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
         }
     }
 
-    /** The v2 error envelope is `{error:{code,message,…}}`; unversioned gateways send `{error:"…"}`. */
-    private fun refusal(status: Int, text: String): ApiException {
-        val error = runCatching { json.parseToJsonElement(text).jsonObject["error"] }.getOrNull()
-        val detail = error as? JsonObject
-        val message = runCatching { detail?.get("message")?.jsonPrimitive?.content ?: error?.jsonPrimitive?.content }.getOrNull()
-        val current = runCatching {
-            val entity = (detail?.get("currentEntity") ?: detail?.get("currentLink")) as? JsonObject
-            (entity?.get("version") as? JsonObject)?.get("revision")?.jsonPrimitive?.longOrNull
-        }.getOrNull()
-        val friendly = when (status) {
-            401 -> "The server didn't accept that token."
-            in 500..599 -> "The server ran into a problem."
-            else -> message ?: "The server answered $status."
-        }
-        val code = runCatching { detail?.get("code")?.jsonPrimitive?.content }.getOrNull()
-        return ApiException(status, friendly, code, current, syncReset = detail?.get("syncReset") != null)
-    }
-
     companion object {
         private const val UNREADABLE = "The server sent something this app couldn't read."
         private const val CLIENT = "android/1"
@@ -127,5 +101,31 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
+
+        internal fun parse(text: String): JsonObject = try {
+            json.parseToJsonElement(text).jsonObject
+        } catch (e: SerializationException) {
+            throw ApiException(0, UNREADABLE)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException(0, UNREADABLE)
+        }
+
+        /** The v2 error envelope is `{error:{code,message,…}}`; unversioned gateways send `{error:"…"}`. */
+        internal fun refusal(status: Int, text: String): ApiException {
+            val error = runCatching { json.parseToJsonElement(text).jsonObject["error"] }.getOrNull()
+            val detail = error as? JsonObject
+            val message = runCatching { detail?.get("message")?.jsonPrimitive?.content ?: error?.jsonPrimitive?.content }.getOrNull()
+            val current = runCatching {
+                val entity = (detail?.get("currentEntity") ?: detail?.get("currentLink")) as? JsonObject
+                (entity?.get("version") as? JsonObject)?.get("revision")?.jsonPrimitive?.longOrNull
+            }.getOrNull()
+            val friendly = when (status) {
+                401 -> "The server didn't accept that token."
+                in 500..599 -> "The server ran into a problem."
+                else -> message ?: "The server answered $status."
+            }
+            val code = runCatching { detail?.get("code")?.jsonPrimitive?.content }.getOrNull()
+            return ApiException(status, friendly, code, current, syncReset = detail?.get("syncReset") != null)
+        }
     }
 }

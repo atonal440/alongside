@@ -10,6 +10,7 @@ import {
   TimezoneSchema,
   type IsoDateTime,
   type MinuteInstant,
+  type TaskId,
   type TaskStatus,
 } from '@shared/parse';
 import {
@@ -72,9 +73,17 @@ export function intentTaskId(intent: Intent): string | null {
   return intent.kind === 'link.add' || intent.kind === 'link.remove' ? null : intent.id;
 }
 
+/**
+ * The endpoints a link intent writes. A new `related` link is always stored with its ids in ascending order;
+ * a removal names the link as it is stored, because one from before that rule may be the other way round.
+ */
+export function linkEndpoints(intent: Extract<Intent, { kind: 'link.add' | 'link.remove' }>): [from: TaskId, to: TaskId] {
+  return intent.kind === 'link.add' && intent.linkType === 'related' && intent.from > intent.to ? [intent.to, intent.from] : [intent.from, intent.to];
+}
+
 /** Identity keys (`task:<id>`, `link:<json>`) this intent writes; used to predict revisions. */
 export function intentWrites(intent: Intent): string[] {
-  if (intent.kind === 'link.add' || intent.kind === 'link.remove') return [linkIdentity(intent.from, intent.to, intent.linkType)];
+  if (intent.kind === 'link.add' || intent.kind === 'link.remove') return [linkIdentity(...linkEndpoints(intent), intent.linkType)];
   if (isDutyIntent(intent)) return [`duty:${intent.id}`];
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : [])];
 }
@@ -153,10 +162,11 @@ export function applyIntentToTask(task: Task, intent: Intent, at: IsoDateTime): 
         ...(intent.dueDate !== undefined ? { due_date: intent.dueDate } : {}),
         ...(intent.dueAllDay !== undefined ? { due_all_day: intent.dueAllDay } : {}) };
     case 'task.defer':
-      return { ...touched, defer_kind: intent.defer.kind, defer_until: intent.defer.kind === 'until' ? intent.defer.until : null, focused_until: null };
+      return { ...touched, defer_kind: intent.defer.kind, defer_until: intent.defer.kind === 'until' ? intent.defer.until : null,
+        ...(intent.defer.kind === 'none' ? {} : { focused_until: null }) };
     case 'task.focus':
       return { ...touched, focused_until: intent.focusedUntil, ...(intent.focusedUntil ? { defer_kind: 'none', defer_until: null } : {}) };
-    case 'task.reopen': return { ...touched, status: 'pending' };
+    case 'task.reopen': return { ...touched, status: 'pending', defer_kind: 'none', defer_until: null, focused_until: null };
     case 'task.complete': return { ...touched, status: 'done', defer_kind: 'none', defer_until: null, focused_until: null };
     default: return task;
   }

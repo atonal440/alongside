@@ -232,7 +232,7 @@ class Repository private constructor(private val context: Context) {
 
     /** Queues minimal guarded commands for every changed task field and link. */
     suspend fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) {
-        val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now())
+        val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now(), engine.workspace.value.links)
         if (intents.isNotEmpty()) write(*intents.toTypedArray())
     }
 

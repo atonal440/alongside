@@ -118,6 +118,13 @@ class TaskEditTest {
         val addRelatedRev = buildEditIntents(taskZ, initZ, initZ.copy(related = listOf("t_a")), pacific, now).single() as Intent.AddLink
         assertEquals("t_a", addRelatedRev.canonicalFrom)
         assertEquals("t_z", addRelatedRev.canonicalTo)
+
+        // Removing one names it the way it is stored, which for an old link may be descending.
+        val related = com.atonal440.alongside.data.LinkType.RELATED
+        val initLinked = initZ.copy(related = listOf("t_a"))
+        fun unlink(vararg links: TaskLink) = buildEditIntents(taskZ, initLinked, initZ, pacific, now, links.toList()).single()
+        assertEquals(Intent.RemoveLink("t_z", "t_z", "t_a", related), unlink(TaskLink("t_z", "t_a", related)))
+        assertEquals(Intent.RemoveLink("t_z", "t_a", "t_z", related), unlink(TaskLink("t_a", "t_z", related)))
     }
 
     @Test

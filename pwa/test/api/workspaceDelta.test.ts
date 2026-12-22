@@ -48,10 +48,10 @@ it('preserves explicit reset diagnostics as a parsed 409 response',async()=>{
  const stub=installFetchStub();stub.respondWith({method:'POST',path:'/api/v2/sync/delta'},{type:'json',status:409,body:error});
  try{expect(await api.workspaceDelta(input,config)).toMatchObject({kind:'http',status:409,body:{contractError:error.error}});}finally{stub.restore();}
 });
-it('rejects a reset response that omits its required diagnostics',async()=>{
+it('does not read a reset out of a response that omits its required diagnostics',async()=>{
  const error={contractVersion:2,error:{code:'sync_reset_required',path:['cursor'],message:'Reset required',retryable:false,recoveryHint:'Fetch a snapshot.'}};
  const stub=installFetchStub();stub.respondWith({method:'POST',path:'/api/v2/sync/delta'},{type:'json',status:409,body:error});
- try{expect((await api.workspaceDelta(input,config)).kind).toBe('contract');}finally{stub.restore();}
+ try{expect(await api.workspaceDelta(input,config)).toEqual({kind:'http',status:409,body:{error:'HTTP 409'}});}finally{stub.restore();}
 });
 it('supports an empty final page and strictly increasing revisions for repeated identities',()=>{
  expect(parseWorkspaceDelta({...body,cursor:body.watermark,hasMore:false,changes:[]}).ok).toBe(true);

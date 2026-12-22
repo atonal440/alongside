@@ -91,6 +91,10 @@ any in-flight work from the old source give up.
 
 ## Tests
 
+`SyncParityTest` runs the cases shared with the PWA (`shared/sync-parity-cases.json`, see
+[Sync parity cases](../shared/sync-parity.md)). Behaviour both engines have is specified there, so a
+change to it goes in that file first.
+
 `SyncEngineTest` drives the engine against `FakeServer`, an in-memory worker with revisions, a
 change log, receipts and injectable failures: bootstrap and delta, offline writes, lost-response
 replay, `localBuildContext` zero-prefetch non-structural writes, 5xx halts, revision conflicts and
