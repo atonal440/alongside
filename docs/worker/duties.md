@@ -48,4 +48,4 @@ Completion-driven recurrence (`tasks.recurrence`) has one spawner per record: a 
 
 ## Not here yet
 
-The `series_occurrences` ledger (skips, exceptions, template versions) (adopted tasks already sync as ordinary tasks with `duty_id`). See `docs/plans/power-user-todo.md` section 7.
+The `series_occurrences` ledger (skips, exceptions, template versions). See `docs/plans/power-user-todo.md` section 7.
