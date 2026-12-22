@@ -145,6 +145,9 @@ function compareKeys(a: SortKey, b: SortKey): number {
   return 0;
 }
 
+/** JSON with everything past ASCII escaped, because `btoa` throws on it and a key can hold a title. */
+const asciiJson = (value: unknown) => JSON.stringify(value).replace(/[\u0080-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 function decodeCursor(cursor: string): SortKey {
   try {
     const key: unknown = JSON.parse(atob(cursor.replace(/-/g, '+').replace(/_/g, '/')));
@@ -174,7 +177,7 @@ function pageKeyed<T>(
   const slice = entries.slice(start, start + limit);
   const last = slice[slice.length - 1];
   const nextCursor = last !== undefined && start + limit < entries.length
-    ? btoa(JSON.stringify(last.key)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    ? btoa(asciiJson(last.key)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     : null;
   return { items: slice.map(entry => entry.item), nextCursor };
 }

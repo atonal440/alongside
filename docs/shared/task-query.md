@@ -22,6 +22,7 @@ Every field but `version` is optional. Different fields must all match; within a
 
 - **Dates are the task's own.** The day that counts is the earlier of its due date and deadline; a parent's deadline does not count. `week` is today and the next six days, and `later` is after that. `due_soon` is due within three days or late, without what is put off or not open yet.
 - **Days are relative**, worked out when the query runs, in the reader's time zone. `queryUsesDates` says whether a query depends on that.
+- **`focused`** goes by the focus alone: a task put off while it was focused is still found.
 - **`waiting`** means an unfinished task blocks it. `deferred` means put off to a day, or its start date has not come.
 - **Archived projects** stay hidden unless the query names the hidden project. Then its tasks are judged as if it were open. Finished tasks always show.
 - **Steps** are found on their own, like any task.

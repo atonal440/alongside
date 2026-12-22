@@ -194,7 +194,8 @@ fun Board.find(query: TaskQuery, tags: Set<String>): QueryResult {
         fun one(show: QueryShow): Boolean = when (show) {
             QueryShow.Done -> facts.isDone
             QueryShow.Ready -> facts.shows(Show.Ready)
-            QueryShow.Focused -> facts.isFocused
+            // The focus alone, unlike `TaskFacts.isFocused`.
+            QueryShow.Focused -> !facts.isDone && parseInstant(facts.task.focused_until)?.let { it > now } == true
             QueryShow.DueSoon -> !facts.isDone && !facts.isSomeday && !putOff && day != null && day <= today.plusDays(3)
             QueryShow.Waiting -> !facts.isDone && facts.isBlocked
             QueryShow.Deferred -> !facts.isDone && putOff

@@ -80,6 +80,13 @@ describe('finding tasks by a filter', () => {
     await expect(titles({ query: { version: 1 }, cursor: first.nextCursor })).rejects.toThrow('cursor');
   });
 
+  it('pages past a title no byte string can hold', async () => {
+    for (const title of ['a', 'b – “draft” 🌱', 'c']) await createTask(title);
+    const query = { version: 1, sort: 'title' };
+    const first = await read({ entity: 'task', query, limit: 2 });
+    expect(await titles({ query, limit: 2, cursor: first.nextCursor })).toEqual(['c']);
+  });
+
   it('asks for a time zone only when the question depends on the day', async () => {
     await createTask('Undated');
     expect(await titles({ query: { version: 1, when: ['none'] } })).toEqual(['Undated']);
