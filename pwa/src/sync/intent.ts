@@ -1,3 +1,4 @@
+import { TemporalPointTextSchema } from '@shared/temporal';
 import * as v from 'valibot';
 import {
   DutyIdSchema,
@@ -65,6 +66,8 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('task.parent'), id: RowTaskIdSchema, parentId: v.nullable(RowTaskIdSchema), position: RowPositionSchema, after: v.optional(RowTaskIdSchema) }),
   // `recurrence` is retired: only present on ops queued by an older build. buildEnvelope refuses these so they are retained for review instead of silently becoming a due-date edit.
   v.object({ kind: v.literal('task.schedule'), id: RowTaskIdSchema, dueDate: v.optional(ndueDate), dueAllDay: v.optional(v.nullable(v.boolean())), recurrence: v.optional(v.nullable(v.string())) }),
+  /** Sets the hard dates (start and deadline); one left out keeps what the server has. */
+  v.object({ kind: v.literal('task.dates'), id: RowTaskIdSchema, availableFrom: v.optional(v.nullable(TemporalPointTextSchema)), deadline: v.optional(v.nullable(TemporalPointTextSchema)) }),
   v.object({ kind: v.literal('task.defer'), id: RowTaskIdSchema, defer: v.variant('kind', [v.object({ kind: v.literal('none') }), v.object({ kind: v.literal('someday') }), v.object({ kind: v.literal('until'), until: MinuteInstantSchema })]) }),
   v.object({ kind: v.literal('task.focus'), id: RowTaskIdSchema, focusedUntil: nminute }),
   v.object({ kind: v.literal('task.reopen'), id: RowTaskIdSchema }),
@@ -193,6 +196,11 @@ export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?:
     out.push(schedule);
   }
 
+  const dates: Extract<Intent, { kind: 'task.dates' }> = { kind: 'task.dates', id: task.id };
+  if (differs('available_from')) dates.availableFrom = patch.available_from ?? null;
+  if (differs('deadline')) dates.deadline = patch.deadline ?? null;
+  if (Object.keys(dates).length > 2) out.push(dates);
+
   if (patch.status === 'pending' && task.status === 'done') out.push({ kind: 'task.reopen', id: task.id });
 
   // Focusing also clears a defer on the server and deferring clears focus, so each is one command.
@@ -225,6 +233,10 @@ export function applyIntentToTask(task: Task, intent: Intent, at: IsoDateTime): 
       return { ...touched,
         ...(intent.dueDate !== undefined ? { due_date: intent.dueDate } : {}),
         ...(intent.dueAllDay !== undefined ? { due_all_day: intent.dueAllDay } : {}) };
+    case 'task.dates':
+      return { ...touched,
+        ...(intent.availableFrom !== undefined ? { available_from: intent.availableFrom } : {}),
+        ...(intent.deadline !== undefined ? { deadline: intent.deadline } : {}) };
     case 'task.defer':
       return { ...touched, defer_kind: intent.defer.kind, defer_until: intent.defer.kind === 'until' ? intent.defer.until : null,
         ...(intent.defer.kind === 'none' ? {} : { focused_until: null }) };
@@ -245,6 +257,7 @@ export function describeIntent(intent: Intent): string {
     case 'task.project': return intent.projectId === null ? 'Take a task out of its project' : 'Move task to a project';
     case 'task.parent': return intent.parentId === null ? 'Make a step its own task' : 'Move a step';
     case 'task.schedule': return 'Change due date';
+    case 'task.dates': return intent.availableFrom === undefined ? 'Change deadline' : intent.deadline === undefined ? 'Change start date' : 'Change start date and deadline';
     case 'task.defer': return 'Defer a task';
     case 'task.focus': return 'Focus a task';
     case 'task.reopen': return 'Reopen a task';

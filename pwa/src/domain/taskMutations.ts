@@ -9,6 +9,7 @@ import {
   type TaskId,
   type TaskType,
 } from '@shared/parse';
+import type { TemporalPointText } from '@shared/temporal';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import { taskFromRow } from '@shared/domain/task';
 import { ok, err, type Result } from '@shared/result';
@@ -18,6 +19,8 @@ export type TaskUpdateBody = Partial<{
   notes: string | null;
   due_date: string | null;
   due_all_day: boolean | null;
+  available_from: string | null;
+  deadline: string | null;
   task_type: string;
   project_id: string | null;
   kickoff_note: string | null;
@@ -50,6 +53,9 @@ export interface TaskUpdatePatch {
   due_date?: IsoDateTime | null;
   /** Null exactly when the due date is. */
   due_all_day?: boolean | null;
+  /** The hard dates, each null or a stored point. */
+  available_from?: TemporalPointText | null;
+  deadline?: TemporalPointText | null;
   task_type?: TaskType;
   project_id?: ProjectId | null;
   kickoff_note?: BoundedString<2000> | null;

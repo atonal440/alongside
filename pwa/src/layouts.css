@@ -71,8 +71,28 @@
   min-height: 40px;
   min-width: 0;
   padding: 0 14px;
+  position: relative;
   transition: border-color var(--effects);
 }
+.capture-preview {
+  align-items: center;
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-2);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-md);
+  gap: 4px 12px;
+  justify-content: space-between;
+  left: 0;
+  padding: 10px 14px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+}
+.capture-preview > span { min-width: 0; overflow-wrap: anywhere; }
+.capture-preview button { background: var(--soft); border: 0; border-radius: var(--r-pill); font-weight: 700; padding: 6px 12px; }
 .capture:focus-within { border-color: var(--focus-accent); }
 .capture-icon { color: var(--focus-accent); font-family: var(--display); font-size: var(--text-xl); font-weight: 800; }
 .capture-input { background: transparent; border: 0; flex: 1; min-width: 0; outline: 0; }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { describeCapture, dueFromParse, planCapture, type CaptureDeps } from '../../src/quickadd/capture';
+import { describeCapture, dueFromParse, planCapture, describeRoutine, readRepeat, type CaptureDeps } from '../../src/quickadd/capture';
+import { browserZone } from '../../src/domain/routines';
 import type { QuickAddParse } from '@shared/quickadd/parser';
 
 const NOW = new Date(2026, 11, 5, 21, 46); // Sat 5 Dec 2026, 9:46 PM in whatever zone the test runs in
@@ -50,7 +51,7 @@ describe('planCapture', () => {
       interpret: async () => ({ title: 'Call Mom', notes: 'about the trip', task_type: 'action' }),
     });
     const r = await planCapture('call mom tomorrow at 5pm about the trip', d, NOW);
-    expect(r.ok && r.value).toMatchObject({ title: 'Call Mom', notes: 'about the trip', taskType: 'action', dueAllDay: false, interpreted: true, repeatIgnored: false });
+    expect(r.ok && r.value).toMatchObject({ title: 'Call Mom', notes: 'about the trip', taskType: 'action', dueAllDay: false, interpreted: true });
     expect(d.interpretSpy.mock.calls[0]![0]).toBe('call mom');
   });
 
@@ -90,12 +91,11 @@ describe('planCapture', () => {
     expect(d.interpretSpy).not.toHaveBeenCalled();
   });
 
-  it('a repeat is not created: the text stays whole and the user is told', async () => {
+  it('a repeat kept as a task leaves the text whole', async () => {
     const d = deps({ parse: parsed({ recurrence: 'FREQ=WEEKLY;BYDAY=SU', date: '2026-12-06', rest: 'water plants' }) });
     const r = await planCapture('water plants every sunday', d, NOW);
-    expect(r.ok && r.value).toMatchObject({ title: 'water plants every sunday', dueDate: null, repeatIgnored: true });
+    expect(r.ok && r.value).toMatchObject({ title: 'water plants every sunday', dueDate: null, interpreted: false });
     expect(d.interpretSpy).not.toHaveBeenCalled();
-    expect(describeCapture((r as { ok: true; value: Parameters<typeof describeCapture>[0] }).value)).toMatch(/created in Routines/);
   });
 
   it('text that is only a date has no title to extract, so it is kept as typed', async () => {
@@ -110,7 +110,7 @@ describe('planCapture', () => {
 });
 
 describe('describeCapture', () => {
-  const base = { title: 'Call mom' as never, notes: null, taskType: 'action' as const, dueDate: null, dueAllDay: true, repeatIgnored: false, approx: false, interpreted: false };
+  const base = { title: 'Call mom' as never, notes: null, taskType: 'action' as const, dueDate: null, dueAllDay: true, approx: false, interpreted: false };
 
   it('says nothing for a plain add', () => {
     expect(describeCapture(base)).toBeNull();
@@ -120,5 +120,20 @@ describe('describeCapture', () => {
     const msg = describeCapture({ ...base, interpreted: true, dueDate: '2026-12-09T12:00:00Z' as never, approx: true });
     expect(msg).toMatch(/^Added “Call mom” · due 2026-12-09/);
     expect(msg).toMatch(/guessed/);
+  });
+});
+
+describe('readRepeat', () => {
+  it('reads the routine out of the text with the real parser', () => {
+    const repeat = readRepeat('water plants every sunday at 9am', undefined, NOW);
+    if (repeat.kind !== 'routine') throw new Error(repeat.kind);
+    expect(repeat.routine).toMatchObject({ title: 'water plants', schedule: { rrule: 'FREQ=WEEKLY;BYDAY=SU', timezone: browserZone() } });
+    expect(new Date(repeat.routine.first).getTime()).toBe(new Date(2026, 11, 6, 9).getTime());
+    expect(describeRoutine(repeat.routine, NOW)).toMatch(/^Weekly on Sun · first Tomorrow at 9:00/);
+  });
+
+  it('is nothing for text that does not repeat, and unusable without a title', () => {
+    expect(readRepeat('call mom tomorrow', undefined, NOW).kind).toBe('none');
+    expect(readRepeat('every sunday', undefined, NOW).kind).toBe('unusable');
   });
 });

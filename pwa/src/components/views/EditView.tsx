@@ -1,12 +1,13 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import { parseHistoryState } from '../../hooks/useHistory';
 import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction } from '../../context/actions';
-import { changedTaskFields, parseTaskForm, type FieldErrors, type TaskFormOrigin } from '../../domain/taskForm';
+import { changedTaskFields, dueFields, foreignZone, parseTaskForm, pointFields, type DayTime, type FieldErrors, type TaskFormOrigin } from '../../domain/taskForm';
 import { localDateOf } from '../../utils/design';
+import { flattenTree, openProjects, pathTitle, projectTree } from '../../domain/projects';
 import type { TaskUpdatePatch } from '../../domain/taskMutations';
 import { parseTaskId, type TaskId } from '@shared/parse';
-import type { Task, TaskLink } from '../../types';
+import type { Project, Task, TaskLink } from '../../types';
 
 export function EditView() {
   const { state, dispatch } = useAppState();
@@ -55,10 +56,16 @@ export function EditView() {
         kickoff_note: task.kickoff_note,
         due_date: task.due_date,
         due_all_day: task.due_all_day,
+        available_from: task.available_from,
+        deadline: task.deadline,
+        task_type: task.task_type,
+        project_id: task.project_id,
+        parent_id: task.parent_id,
         session_log: task.session_log,
         defer_kind: task.defer_kind,
         defer_until: task.defer_until,
       }}
+      projects={state.projects}
       taskLinks={taskLinks}
       otherTasks={otherTasks}
       taskMap={taskMap}
@@ -82,7 +89,8 @@ export function EditView() {
 interface EditFormProps {
   /** The task is gone, so nothing can be saved; the form stays up so its text can be copied. */
   taskGone: boolean;
-  task: TaskFormOrigin & Pick<Task, 'id' | 'due_all_day'>;
+  task: TaskFormOrigin & Pick<Task, 'id' | 'parent_id'>;
+  projects: readonly Project[];
   taskLinks: TaskLink[];
   otherTasks: { id: TaskId; title: string }[];
   taskMap: Record<string, { id: TaskId; title: string }>;
@@ -95,17 +103,18 @@ interface EditFormProps {
 
 type DeferKind = EditFormProps['task']['defer_kind'];
 
-function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
+function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
   const { dispatch } = useAppState();
   // Saving compares with what the form was opened on, not with `task`, which a sync can change underneath it.
   const [opened] = useState(task);
   const [title, setTitle] = useState<string>(task.title);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [kickoff, setKickoff] = useState(task.kickoff_note ?? '');
-  // due_date is a UTC instant (Decision 4); the date input needs its date
-  // part in the viewer's local zone so a noon-UTC all-day value round-trips
-  // to the calendar date it was meant to represent.
-  const [dueDate, setDueDate] = useState(task.due_date ? localDateOf(task.due_date) : '');
+  const [taskType, setTaskType] = useState(task.task_type);
+  const [projectId, setProjectId] = useState(task.project_id);
+  const [due, setDue] = useState(() => dueFields(task.due_date, task.due_all_day));
+  const [start, setStart] = useState(() => pointFields(task.available_from));
+  const [deadline, setDeadline] = useState(() => pointFields(task.deadline));
   const [sessionLog, setSessionLog] = useState(task.session_log ?? '');
   const [deferKind, setDeferKind] = useState(task.defer_kind);
   const [deferUntil, setDeferUntil] = useState(task.defer_until ? localDateOf(task.defer_until) : '');
@@ -118,10 +127,19 @@ function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCa
       title,
       notes,
       kickoffNote: kickoff,
-      dueDate,
+      dueDate: due.day,
+      dueTime: due.time,
+      startDate: start.day,
+      startTime: start.time,
+      deadlineDate: deadline.day,
+      deadlineTime: deadline.time,
+      taskType,
+      projectId,
       sessionLog,
       deferKind,
       deferUntil,
+      existingStart: opened.available_from,
+      existingDeadline: opened.deadline,
       ...(opened.defer_until !== null ? { existingDeferUntil: opened.defer_until } : {}),
       ...(opened.due_date !== null ? { existingDueDate: opened.due_date } : {}),
       ...(opened.due_all_day !== null ? { existingDueAllDay: opened.due_all_day } : {}),
@@ -176,17 +194,25 @@ function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCa
         <span id="edit-kickoff-error" className="field-error" role="alert">{fieldErrors.kickoffNote}</span>
       )}
 
-      <label htmlFor="edit-due">Due date</label>
-      <input
-        id="edit-due"
-        type="date"
-        value={dueDate}
-        onChange={e => setDueDate(e.target.value)}
-        aria-describedby={fieldErrors.dueDate ? 'edit-due-error' : undefined}
-      />
-      {fieldErrors.dueDate && (
-        <span id="edit-due-error" className="field-error" role="alert">{fieldErrors.dueDate}</span>
-      )}
+      <div className="schedule-row">
+        <div className="schedule-field">
+          <label htmlFor="edit-project">Project</label>
+          <ProjectSelect projects={projects} value={projectId} onChange={setProjectId} isStep={task.parent_id !== null} />
+        </div>
+        <div className="schedule-field">
+          <label htmlFor="edit-type">Kind</label>
+          <select id="edit-type" value={taskType} onChange={e => setTaskType(e.target.value as Task['task_type'])}>
+            <option value="action">Action (something to do)</option>
+            <option value="plan">Plan (something to think through)</option>
+          </select>
+        </div>
+      </div>
+
+      <DayTimeField id="edit-due" label="Due date" timeLabel="Due time" value={due} onChange={setDue} error={fieldErrors.dueDate} />
+      <DayTimeField id="edit-start" label="Start date" note="(hidden until then)" timeLabel="Start time" value={start} onChange={setStart}
+        zone={foreignZone(opened.available_from)} error={fieldErrors.startDate} />
+      <DayTimeField id="edit-deadline" label="Deadline" note="(can't be later than this)" timeLabel="Deadline time" value={deadline} onChange={setDeadline}
+        zone={foreignZone(opened.deadline)} error={fieldErrors.deadlineDate} />
 
       <label htmlFor="edit-defer">Defer</label>
       <select
@@ -291,5 +317,59 @@ function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCa
         <button className="btn-delete" onClick={onDelete} disabled={taskGone}>Delete</button>
       </div>
     </div>
+  );
+}
+
+/** The open projects as an indented list. A step is always in its parent's project, so it can only show it. */
+function ProjectSelect({ projects, value, onChange, isStep }: {
+  projects: readonly Project[];
+  value: Task['project_id'];
+  onChange: (id: Task['project_id']) => void;
+  isStep: boolean;
+}) {
+  const choices = useMemo(() => flattenTree(projectTree(openProjects(projects))), [projects]);
+  const unlisted = value !== null && !choices.some(choice => choice.project.id === value);
+  return (
+    <>
+      <select id="edit-project" value={value ?? ''} disabled={isStep} aria-describedby={isStep ? 'edit-project-note' : undefined}
+        onChange={e => onChange(projects.find(p => p.id === e.target.value)?.id ?? null)}>
+        <option value="">No project</option>
+        {unlisted && <option value={value}>{projects.some(p => p.id === value) ? `${pathTitle(projects, value)} (archived)` : 'A project that was deleted'}</option>}
+        {choices.map(({ project, depth }) => <option key={project.id} value={project.id}>{'\u00a0\u00a0\u00a0'.repeat(depth)}{project.title}</option>)}
+      </select>
+      {isStep && <span id="edit-project-note" className="field-hint">A step is in the same project as its task.</span>}
+    </>
+  );
+}
+
+/** A day with an optional clock time. `zone` names the zone the value is in when that is not the browser's. */
+function DayTimeField({ id, label, note, timeLabel, value, onChange, zone = null, error }: {
+  id: string;
+  label: string;
+  note?: string;
+  timeLabel: string;
+  value: DayTime;
+  onChange: (value: DayTime) => void;
+  zone?: string | null;
+  error: string | undefined;
+}) {
+  const described = [zone && `${id}-zone`, error && `${id}-error`].filter(Boolean).join(' ') || undefined;
+  return (
+    <>
+      <div className="schedule-row">
+        <div className="schedule-field">
+          <label htmlFor={id}>{label}{note && <span className="label-note"> {note}</span>}</label>
+          <input id={id} type="date" value={value.day} onChange={e => onChange({ ...value, day: e.target.value })} aria-describedby={described} />
+        </div>
+        <div className="schedule-field">
+          <label htmlFor={`${id}-time`}>{timeLabel} <span className="label-note">(empty for all day)</span></label>
+          {/* Kept while the day is being retyped, when the browser reports it as empty. */}
+          <input id={`${id}-time`} type="time" value={value.day === '' ? '' : value.time} disabled={value.day === ''}
+            onChange={e => onChange({ ...value, time: e.target.value })} aria-describedby={described} />
+        </div>
+      </div>
+      {zone && <span id={`${id}-zone`} className="field-hint">In the {zone} time zone.</span>}
+      {error && <span id={`${id}-error`} className="field-error" role="alert">{error}</span>}
+    </>
   );
 }

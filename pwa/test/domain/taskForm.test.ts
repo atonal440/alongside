@@ -1,5 +1,7 @@
 import { describe, test, expect } from 'vitest';
-import { parseTaskForm, parseQuickAddTitle } from '../../src/domain/taskForm';
+import { changedTaskFields, dueFields, foreignZone, parseTaskForm, parseQuickAddTitle, pointFields } from '../../src/domain/taskForm';
+import { browserZone } from '../../src/domain/routines';
+import { parseTemporalPoint, temporalPointText } from '@shared/temporal';
 import type { TaskFormInput } from '../../src/domain/taskForm';
 
 function baseInput(overrides: Partial<TaskFormInput> = {}): TaskFormInput {
@@ -8,6 +10,13 @@ function baseInput(overrides: Partial<TaskFormInput> = {}): TaskFormInput {
     notes: '',
     kickoffNote: '',
     dueDate: '',
+    dueTime: '',
+    startDate: '',
+    startTime: '',
+    deadlineDate: '',
+    deadlineTime: '',
+    taskType: 'action',
+    projectId: null,
     sessionLog: '',
     deferKind: 'none',
     deferUntil: '',
@@ -150,6 +159,7 @@ describe('parseTaskForm — dueDate', () => {
     const original = '2026-07-01T09:30:00Z';
     const result = parseTaskForm(baseInput({
       dueDate: '2026-07-01',
+      dueTime: dueFields(original, false).time,
       existingDueDate: original,
       existingDueAllDay: false,
     }));
@@ -276,5 +286,65 @@ describe('parseQuickAddTitle', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(typeof result.error).toBe('string');
+  });
+});
+
+// ─── times and hard dates ─────────────────────────────────────────────────────
+
+const text = (point: unknown) => { const parsed = parseTemporalPoint(point); if (!parsed.ok) throw new Error('bad point'); return temporalPointText(parsed.value); };
+const value = (overrides: Partial<TaskFormInput>) => { const r = parseTaskForm(baseInput(overrides)); if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.value; };
+const problems = (overrides: Partial<TaskFormInput>) => { const r = parseTaskForm(baseInput(overrides)); return r.ok ? {} : r.error; };
+
+describe('parseTaskForm — due time', () => {
+  test('a day with a time is that clock time in the browser zone', () => {
+    const patch = value({ dueDate: '2026-07-01', dueTime: '17:30' });
+    expect(new Date(patch.due_date!).getTime()).toBe(new Date(2026, 6, 1, 17, 30).getTime());
+    expect(patch.due_all_day).toBe(false);
+  });
+
+  test('removing the time makes it all-day, and a time without a day is no date', () => {
+    const existing = { existingDueDate: '2026-07-01T09:30:00Z', existingDueAllDay: false };
+    const { day } = dueFields('2026-07-01T09:30:00Z', false);
+    expect(value({ ...existing, dueDate: day })).toMatchObject({ due_date: `${day}T12:00:00Z`, due_all_day: true });
+    expect(value({ ...existing, dueTime: '09:30' })).toMatchObject({ due_date: null, due_all_day: null });
+  });
+
+  test('only the all-day flag changing is still a change', () => {
+    const opened = { ...value({}), notes: null, kickoff_note: null, session_log: null, due_date: '2026-07-01T12:00:00Z', due_all_day: false } as Parameters<typeof changedTaskFields>[1];
+    expect(changedTaskFields({ due_date: '2026-07-01T12:00:00Z' as never, due_all_day: true }, opened)).toEqual({ due_date: '2026-07-01T12:00:00Z', due_all_day: true });
+    expect(changedTaskFields({ due_date: '2026-07-01T12:00:00Z' as never, due_all_day: false }, opened)).toEqual({});
+  });
+});
+
+describe('parseTaskForm — start and deadline', () => {
+  const timed = text({ kind: 'instant', at: '2026-07-01T16:00:00Z', timezone: 'Asia/Tokyo' });
+
+  test('a day alone is a date point and a time makes it an instant, in the browser zone', () => {
+    const patch = value({ startDate: '2026-07-01', deadlineDate: '2026-07-03', deadlineTime: '09:00' });
+    expect(JSON.parse(patch.available_from!)).toEqual({ kind: 'date', date: '2026-07-01', timezone: browserZone() });
+    expect(JSON.parse(patch.deadline!)).toEqual({ kind: 'instant', at: new Date(2026, 6, 3, 9).toISOString().replace('.000', ''), timezone: browserZone() });
+  });
+
+  test('a date entered in another zone shows in that zone, stays as stored when untouched and keeps the zone when moved', () => {
+    expect(pointFields(timed)).toEqual({ day: '2026-07-02', time: '01:00' });
+    expect(foreignZone(timed)).toBe('Asia/Tokyo');
+    expect(value({ existingDeadline: timed, deadlineDate: '2026-07-02', deadlineTime: '01:00' }).deadline).toBe(timed);
+    expect(JSON.parse(value({ existingDeadline: timed, deadlineDate: '2026-07-03', deadlineTime: '01:00' }).deadline!)).toEqual({ kind: 'instant', at: '2026-07-02T16:00:00Z', timezone: 'Asia/Tokyo' });
+    expect(value({ existingDeadline: timed }).deadline).toBeNull();
+  });
+
+  test('a time the clocks skip and an impossible day are refused', () => {
+    const existingStart = text({ kind: 'date', date: '2026-03-01', timezone: 'America/New_York' });
+    expect(problems({ existingStart, startDate: '2026-03-08', startTime: '02:30' }).startDate).toMatch(/does not exist/);
+    expect(problems({ deadlineDate: '2026-02-30' }).deadlineDate).toBeDefined();
+    expect(problems({ deadlineDate: '2026-02-30', deadlineTime: '10:00' }).deadlineDate).toBeDefined();
+  });
+
+  test('a deadline before the start is refused, unless neither was touched', () => {
+    expect(problems({ startDate: '2026-07-05', deadlineDate: '2026-07-03' }).deadlineDate).toMatch(/after the start/);
+    expect(problems({ startDate: '2026-07-03', deadlineDate: '2026-07-03' })).toEqual({});
+    const existingStart = text({ kind: 'date', date: '2026-07-05', timezone: 'UTC' });
+    const existingDeadline = text({ kind: 'date', date: '2026-07-03', timezone: 'UTC' });
+    expect(problems({ existingStart, existingDeadline, startDate: '2026-07-05', deadlineDate: '2026-07-03' })).toEqual({});
   });
 });

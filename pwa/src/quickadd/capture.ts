@@ -1,12 +1,13 @@
 import type { Dispatch } from 'react';
 import { ok, err, type Result } from '@shared/result';
-import { boundedStringSchema, parseDueDateTime, parseSchema, type BoundedString, type IsoDateTime, type NonEmptyString, type ProjectId } from '@shared/parse';
+import { boundedStringSchema, parseDueDateTime, parseSchema, type BoundedString, type IsoDateTime, type MinuteInstant, type NonEmptyString, type ProjectId } from '@shared/parse';
 import { api } from '../api/endpoints';
 import type { ApiConfig } from '../api/client';
-import { createTaskAction, refineTaskAction } from '../context/actions';
+import { createRoutineAction, createTaskAction, refineTaskAction } from '../context/actions';
 import type { TaskUpdatePatch } from '../domain/taskMutations';
 import type { AppAction } from '../context/reducer';
 import { parseQuickAddTitle } from '../domain/taskForm';
+import { browserZone, firstOccurrence, isAllDay, occurrenceLabel, ruleLabel, scheduleFor, type Schedule } from '../domain/routines';
 import { dueDateLabel } from '../utils/design';
 import { localClock, parse as parseQuickAdd, type QuickAddParse } from '@shared/quickadd/parser';
 
@@ -19,8 +20,6 @@ export interface CapturePlan {
   taskType: 'action' | 'plan';
   dueDate: IsoDateTime | null;
   dueAllDay: boolean;
-  /** The text said "every ...": nothing can be created for that yet, so it stays in the title. */
-  repeatIgnored: boolean;
   /** The parser guessed ("morning", "at 5"): say what it understood so a wrong guess gets noticed. */
   approx: boolean;
   /** The text was changed (a date or time lifted out, a title written by the model). */
@@ -30,6 +29,34 @@ export interface CapturePlan {
 export interface CaptureDeps {
   parse: (text: string, now: string) => QuickAddParse;
   interpret: (rest: string, signal: AbortSignal) => Promise<{ title: string; notes: string | null; task_type: 'action' | 'plan' } | null>;
+}
+
+/** What "water plants every sunday" would create. */
+export interface RoutinePlan {
+  title: NonEmptyString<200>;
+  schedule: Schedule;
+  /** When it first happens. */
+  first: MinuteInstant;
+  /** The parser guessed at the time. */
+  approx: boolean;
+}
+
+/** Whether the text says to repeat, and the routine it stands for; `unusable` when no routine can hold that repeat. */
+export function readRepeat(text: string, parse: CaptureDeps['parse'] = parseQuickAdd, now: Date = new Date()): { kind: 'none' } | { kind: 'unusable' } | { kind: 'routine'; routine: RoutinePlan } {
+  let parsed: QuickAddParse;
+  try { parsed = parse(text, localClock(now)); } catch { return { kind: 'none' }; }
+  if (!parsed.recurrence) return { kind: 'none' };
+  const title = parseQuickAddTitle(parsed.rest);
+  if (!title.ok) return { kind: 'unusable' };
+  const schedule = scheduleFor(parsed.recurrence, parsed.date ?? localClock(now).slice(0, 10), parsed.time, browserZone());
+  const first = schedule.ok ? firstOccurrence(schedule.value) : null;
+  if (!schedule.ok || first === null) return { kind: 'unusable' };
+  return { kind: 'routine', routine: { title: title.value, schedule: schedule.value, first, approx: parsed.approx } };
+}
+
+/** "Weekly on Sun · first Tomorrow at 9:00 AM", for the line under the box and the toast. */
+export function describeRoutine({ schedule, first, approx }: RoutinePlan, now: Date = new Date()): string {
+  return `${ruleLabel(schedule.rrule)} · first ${occurrenceLabel(first, isAllDay(schedule), now)}${approx ? ' (guessed from a vague time)' : ''}`;
 }
 
 export function dueFromParse(p: Pick<QuickAddParse, 'date' | 'time'>): { dueDate: IsoDateTime; dueAllDay: boolean } | null {
@@ -53,7 +80,7 @@ export function dueFromParse(p: Pick<QuickAddParse, 'date' | 'time'>): { dueDate
 export async function planCapture(text: string, deps: CaptureDeps, now: Date = new Date()): Promise<Result<CapturePlan, string>> {
   const typed = parseQuickAddTitle(text);
   if (!typed.ok) return err(typed.error);
-  const plain: CapturePlan = { title: typed.value, notes: null, taskType: 'action', dueDate: null, dueAllDay: true, repeatIgnored: false, approx: false, interpreted: false };
+  const plain: CapturePlan = { title: typed.value, notes: null, taskType: 'action', dueDate: null, dueAllDay: true, approx: false, interpreted: false };
 
   let parsed: QuickAddParse;
   try {
@@ -62,7 +89,8 @@ export async function planCapture(text: string, deps: CaptureDeps, now: Date = n
     console.warn('[quick-add] parser unavailable', e);
     return ok(plain);
   }
-  if (parsed.recurrence) return ok({ ...plain, repeatIgnored: true });
+  // Repeating text only gets this far when it is to stay a task, or is a repeat no routine can hold: it is kept as typed.
+  if (parsed.recurrence) return ok(plain);
 
   const rest = parsed.rest.trim();
   const due = rest ? dueFromParse(parsed) : null;
@@ -93,7 +121,6 @@ export async function planCapture(text: string, deps: CaptureDeps, now: Date = n
     taskType,
     dueDate: due?.dueDate ?? null,
     dueAllDay: due?.dueAllDay ?? true,
-    repeatIgnored: false,
     approx: due !== null && parsed.approx,
     interpreted,
   });
@@ -108,7 +135,6 @@ const liveDeps = (config: ApiConfig): CaptureDeps => ({
 });
 
 export function describeCapture(plan: CapturePlan): string | null {
-  if (plan.repeatIgnored) return 'Repeating tasks are created in Routines, so this was added as a one-off with the text unchanged.';
   if (!plan.interpreted) return null;
   const due = plan.dueDate ? ` · due ${dueDateLabel({ due_date: plan.dueDate, due_all_day: plan.dueAllDay })}` : '';
   return `Added “${plan.title}”${due}${plan.approx ? ' (guessed from a vague time; edit it if that is wrong)' : ''}`;
@@ -126,12 +152,15 @@ export interface CaptureHandle {
  * is instant and survives a reload or going offline mid-read. Then the parser and the model read the text, and the
  * result is applied to that task as an ordinary edit (title, notes, type, due date) unless the task was changed
  * or removed in the meantime. `projectId` files it in the project on show.
+ *
+ * Text that repeats ("every sunday") creates a routine instead, titled with what the parser leaves, so what is made is
+ * what the box previewed. `asTask` keeps such text as a plain task, unchanged.
  */
 export function captureTask(
   text: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-  projectId: ProjectId | null = null,
+  { projectId = null, asTask = false }: { projectId?: ProjectId | null; asTask?: boolean } = {},
   deps: CaptureDeps = liveDeps(config),
   now: Date = new Date(),
 ): CaptureHandle {
@@ -140,14 +169,21 @@ export function captureTask(
     dispatch({ type: 'SET_TOAST', message: typed.error });
     return { accepted: false, refined: Promise.resolve() };
   }
+  const repeat = asTask ? null : readRepeat(typed.value, deps.parse, now);
   const refined = (async () => {
+    if (repeat?.kind === 'routine') {
+      const { title, schedule } = repeat.routine;
+      await createRoutineAction({ title, notes: null, taskType: 'action', catchUp: 'next', projectId }, schedule, config, dispatch);
+      dispatch({ type: 'SET_TOAST', message: `Added routine “${title}” · ${describeRoutine(repeat.routine, now)}` });
+      return;
+    }
     const created = createTaskAction(typed.value, config, dispatch, projectId);
     const plan = await planCapture(typed.value, deps, now);
     const id = await created;
     if (!plan.ok) return;
     const p = plan.value;
-    if (p.repeatIgnored) {
-      dispatch({ type: 'SET_TOAST', message: describeCapture(p) });
+    if (repeat?.kind === 'unusable') {
+      dispatch({ type: 'SET_TOAST', message: "Couldn't make a routine from that, so it was added as a task with the text unchanged." });
       return;
     }
     if (!p.interpreted) return;

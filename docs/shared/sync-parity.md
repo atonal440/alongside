@@ -47,5 +47,5 @@ An object with `$like` is the named entry of `templates` with the rest merged ov
 ## Out of scope
 
 Only behaviour both apps have belongs here. Android's bundled create (project, dates and blockers in
-one command batch), `task.dates` and undo of a repeat, and the PWA's `replaces` hold and
+one command batch) and undo of a repeat, and the PWA's `replaces` hold and
 several-tabs handling, are tested in their own suites. So is the wording of messages.
