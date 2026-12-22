@@ -147,7 +147,9 @@ try {
   assert.equal(capProbe.status, 200);
   const capBody = await capProbe.json();
   assert.equal(capBody.limits.atomicStatements, null, 'expected atomicStatements=null');
-  assert.equal((await probe({ Origin: 'https://new.example', 'X-Alongside-Client': 'pwa/2' })).status, 200);
+  const { minimumWrite } = capBody.clientProtocol;
+  assert.equal((await probe({ Origin: 'https://old.example', 'X-Alongside-Client': `pwa/${minimumWrite - 1}` })).status, 426);
+  assert.equal((await probe({ Origin: 'https://new.example', 'X-Alongside-Client': `pwa/${minimumWrite}` })).status, 200);
   assert.equal((await probe({})).status, 200);
   step('old browser writes get 426; current clients, scripts and reads pass');
 
