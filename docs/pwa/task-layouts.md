@@ -10,7 +10,7 @@ The tasks screen shows the same open tasks in one of three layouts. It replaced 
 - **Columns** (`ColumnsLayout.tsx`): Today, This week, Later and No date. Dragging a card changes when it is due.
 - **Timeline** (`TimelineLayout.tsx`): one day by the hour, with untimed and undated tasks in a list beside it. It also shows when reminders ring and, dashed, the tasks routines will make.
 
-The top bar (`layout/TopBar.tsx`) is always there and holds task capture and the menu button. The menu (`layout/MenuDrawer.tsx`) switches layouts, goes to Routines and Settings, narrows to a project and logs out. The chosen layout is remembered per device in `localStorage` (`domain/layout.ts`).
+The top bar (`layout/TopBar.tsx`) is always there and holds task capture and the menu button. The menu (`layout/MenuDrawer.tsx`) switches layouts, goes to Routines and Settings, narrows to a project and its subprojects, lists archived projects behind a toggle to open or reopen, and logs out. An archived project's unfinished tasks appear only when it is the one chosen. The chosen layout is remembered per device in `localStorage` (`domain/layout.ts`).
 
 ## How it fits together
 

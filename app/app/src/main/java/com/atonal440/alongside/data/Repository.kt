@@ -246,6 +246,11 @@ class Repository private constructor(private val context: Context) {
     /** Pauses, resumes or ends a series. Ending is final. */
     suspend fun setSeriesStatus(id: String, status: DutyStatus) = write(Intent.SetDutyStatus(id, status))
 
+    /** Brings back an archived project with everything in it. A second tap finds it open already and does nothing. */
+    suspend fun reopenProject(id: String) {
+        if (workspace.value.project(id)?.isActive == false) write(Intent.SetProjectStatus(id, ProjectStatus.ACTIVE))
+    }
+
     /** Put every refused change back at the end of the queue as a new command, and send it. */
     suspend fun retryNeedsAttention() {
         ensureLoaded()

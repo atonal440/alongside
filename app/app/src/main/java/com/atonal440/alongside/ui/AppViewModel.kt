@@ -105,9 +105,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun search(query: String) { _filters.update { it.copy(query = query) } }
 
     fun showProject(projectKey: String) {
-        _filters.value = Filters(projects = setOf(projectKey))
+        // Nothing in an archived project is ready to do, so opening one shows everything unfinished in it.
+        _filters.value = if (repo.workspace.value.isHidden(projectKey)) {
+            Filters(show = setOf(Show.Ready, Show.Waiting, Show.Napping, Show.Someday), projects = setOf(projectKey))
+        } else {
+            Filters(projects = setOf(projectKey))
+        }
         _tab.value = Tab.Tasks
     }
+
+    fun reopenProject(id: String) = viewModelScope.launch { repo.reopenProject(id) }
 
     fun complete(taskId: String) = viewModelScope.launch {
         val title = repo.workspace.value.task(taskId)?.title ?: return@launch

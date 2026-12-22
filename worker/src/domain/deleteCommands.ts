@@ -22,7 +22,8 @@ function refuseUnexpectedMembers(affected: readonly AffectedRow[] | undefined, c
     recoveryHint:'Retain deletion intent; list the project\'s current tasks and routines in affected (loose intent fills it in) and submit a new command ID.'});
 }
 
-export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext, children: readonly (ChildState | SubprojectState)[], hash: string, now: EventInstant, options: { maxStatements?: number | null } = { maxStatements: 100 }): {plan:Plan;result:ChangesResult} {
+/** `hidden`: the project being deleted is archived or under an archived one. Its routines are paused, or they would restart unasked. */
+export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext, children: readonly (ChildState | SubprojectState)[], hash: string, now: EventInstant, options: { maxStatements?: number | null; hidden?: boolean } = { maxStatements: 100 }): {plan:Plan;result:ChangesResult} {
   const command = input.commands[0]!;
   if (command.kind !== 'task.delete' && command.kind !== 'project.delete') throw new Error('Expected deletion command.');
   const {current} = context;
@@ -63,7 +64,7 @@ export function planDeleteCommand(input: CommandEnvelope, context: DeleteContext
       mutations.push({kind:'task.replace',row:after});
     } else {
       // Not checked as a series: one the scheduler already skips as unreadable must not keep its project alive.
-      const after = {...member.row,project_id:null};
+      const after = {...member.row,project_id:null,...(options.hidden && member.row.status === 'active' ? {status:'paused' as const} : {})};
       changes.push({entity:'duty',id:member.id,before:{row:member.row,revision},after:{row:after,revision:next(revision)}});
       mutations.push({kind:'duty.replace',row:after});
     }

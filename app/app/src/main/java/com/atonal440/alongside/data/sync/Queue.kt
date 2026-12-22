@@ -1,10 +1,12 @@
 package com.atonal440.alongside.data.sync
 
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.data.archivedBy
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -210,7 +212,13 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 if (projects.values.any { it.parent_id == intent.taskId }) return@map SkipReason.Invalid
                 // What was in it is kept, and does not count as changed.
                 tasks.entries.forEach { if (it.value.project_id == intent.taskId) it.setValue(it.value.copy(project_id = null)) }
-                duties.entries.forEach { if (it.value.project_id == intent.taskId) it.setValue(it.value.copy(project_id = null)) }
+                // Routines that archiving had stopped are paused, or they would restart unasked.
+                val hidden = intent.taskId in archivedBy(projects.values)
+                duties.entries.forEach { (id, duty) ->
+                    if (duty.project_id == intent.taskId) {
+                        duties[id] = duty.copy(project_id = null, status = if (hidden && duty.status == DutyStatus.ACTIVE) DutyStatus.PAUSED else duty.status)
+                    }
+                }
                 projects.remove(intent.taskId)
                 null
             }

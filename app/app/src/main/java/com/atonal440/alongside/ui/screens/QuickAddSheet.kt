@@ -223,7 +223,7 @@ internal fun QuickAddCanvas(
         }
     }
 
-    val activeProjects = remember(board.ws.projects) { board.ws.projects.filter { it.isActive } }
+    val activeProjects = board.ws.openProjects
     val openTasks = remember(board.ws.tasks) { board.ws.tasks.filter { !it.isDone } }
     val waitingMatches = remember(openTasks, waitingQuery, draft.waitingOn) {
         val q = waitingQuery.trim()

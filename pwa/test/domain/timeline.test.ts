@@ -40,6 +40,8 @@ describe('comingOccurrences', () => {
     expect(days([home], { ...ALL, projectId: 'p_other' })).toEqual([]);
     expect(days([home], { ...ALL, query: 'house', projects: [makeProject({ id: 'p_home', title: 'House' })] })).toEqual(['2026-12-23']);
     expect(days([home], { ...ALL, query: 'taxes' })).toEqual([]);
+    const archived = [makeProject({ id: 'p_home', status: 'archived' })];
+    for (const projectId of [null, 'p_home']) expect(days([home], { ...ALL, projectId, projects: archived })).toEqual([]);
   });
 
   test('hours in the rule make timed tasks, even in a routine without a zone', () => {

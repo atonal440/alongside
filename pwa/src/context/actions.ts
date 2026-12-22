@@ -249,6 +249,14 @@ export async function setRoutineStatusAction(id: DutyId, status: 'active' | 'pau
   await commit([{ kind: 'duty.status', id, status }], config, dispatch);
 }
 
+/** Bring back an archived project with everything in it. A second press finds it open already and does nothing. */
+export async function reopenProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  await serialized(async () => {
+    const project = (await loadView(config.apiBase)).projects.find(p => p.id === id);
+    if (project?.status === 'archived') await commit([{ kind: 'project.status', id, status: 'active' }], config, dispatch);
+  });
+}
+
 /**
  * A routine's schedule is fixed once it exists, so changing it ends this routine and starts a new one with the same
  * template. Two commands, queued in that order; the new one names the old so a refused end holds it back.

@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { createReadinessIndex, isReadyIndexed } from '@shared/readiness';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { subtreeIds } from '@shared/hierarchy';
+import { archivedBy, createReadinessIndex, isReadyIndexed } from '@shared/readiness';
+import { reopenProjectAction } from '../../context/actions';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useNavigate } from '../../hooks/useNavigate';
@@ -21,6 +23,7 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
   const nowIso = useNow();
   const configured = Boolean(state.apiBase && state.authToken);
   const sync = configured ? state.syncStatus : 'logged-out';
+  const [showArchived, setShowArchived] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => closeRef.current?.focus(), []);
@@ -37,13 +40,23 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
   }, [onClose]);
 
   const projectCounts = useMemo(() => {
-    const index = createReadinessIndex(state.tasks, state.links);
-    const counts = new Map<string, number>();
+    const index = createReadinessIndex(state.tasks, state.links, state.projects);
+    const own = new Map<string, number>();
     for (const task of state.tasks) {
-      if (task.project_id && isReadyIndexed(task, index, nowIso)) counts.set(task.project_id, (counts.get(task.project_id) ?? 0) + 1);
+      if (task.project_id && isReadyIndexed(task, index, nowIso)) own.set(task.project_id, (own.get(task.project_id) ?? 0) + 1);
     }
-    return counts;
-  }, [state.tasks, state.links, nowIso]);
+    // Choosing a project shows its subprojects' tasks too, so they count.
+    return new Map<string, number>(state.projects.map(({ id }) => [id, [...subtreeIds(state.projects, id)].reduce((sum, at) => sum + (own.get(at) ?? 0), 0)]));
+  }, [state.tasks, state.links, state.projects, nowIso]);
+
+  const { open, archived } = useMemo(() => {
+    const hidden = archivedBy(state.projects);
+    return {
+      open: state.projects.filter(p => !hidden.has(p.id)),
+      // One under another archived project comes back only with that, so it waits its turn.
+      archived: state.projects.filter(p => p.status === 'archived' && !hidden.has(p.parent_id ?? '')),
+    };
+  }, [state.projects]);
 
   function go(view: AppState['currentView'], projectId?: string) {
     goTo(view, projectId);
@@ -95,7 +108,7 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
             <span className="menu-item-title">All projects</span>
           </button>
           {state.projects.length === 0 && <div className="menu-empty">No projects yet</div>}
-          {state.projects.map(project => (
+          {open.map(project => (
             <button
               key={project.id}
               className={`menu-item${onTasks && state.selectedProjectId === project.id ? ' active' : ''}`}
@@ -105,6 +118,27 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
               <span className="menu-item-title">{project.title}</span>
               <span className="menu-count">{projectCounts.get(project.id) ?? 0}</span>
             </button>
+          ))}
+          {archived.length > 0 && (
+            <button className="menu-item" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
+              <span className="menu-item-title quiet">Archived</span>
+              <span className="menu-count">{archived.length}</span>
+            </button>
+          )}
+          {showArchived && archived.map(project => (
+            <div key={project.id} className="menu-archived">
+              <button className={`menu-item${onTasks && state.selectedProjectId === project.id ? ' active' : ''}`} onClick={() => go('tasks', project.id)}>
+                <span className="dot" style={{ background: projectColor(project.id) }} />
+                <span className="menu-item-title quiet">{project.title}</span>
+              </button>
+              <button
+                className="menu-reopen"
+                aria-label={`Reopen ${project.title}`}
+                onClick={() => void reopenProjectAction(project.id, { apiBase: state.apiBase, authToken: state.authToken }, dispatch)}
+              >
+                Reopen
+              </button>
+            </div>
           ))}
         </div>
 

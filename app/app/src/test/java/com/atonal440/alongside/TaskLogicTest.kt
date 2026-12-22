@@ -5,6 +5,7 @@ import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.data.ProjectStatus
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.TaskStatus
@@ -23,6 +24,7 @@ import com.atonal440.alongside.domain.parseTemporalPoint
 import com.atonal440.alongside.domain.recurrenceLabel
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -218,6 +220,7 @@ class TaskLogicTest {
                     title = obj["id"]!!.jsonPrimitive.content,
                     status = obj["status"]?.let { AlongsideApi.json.decodeFromJsonElement(TaskStatus.serializer(), it) } ?: TaskStatus.PENDING,
                     parent_id = obj["parent_id"]?.jsonPrimitive?.content,
+                    project_id = obj["project_id"]?.jsonPrimitive?.content,
                     defer_kind = obj["defer_kind"]?.let { AlongsideApi.json.decodeFromJsonElement(DeferKind.serializer(), it) } ?: DeferKind.NONE,
                     defer_until = obj["defer_until"]?.jsonPrimitive?.content,
                     available_from = obj["available_from"]?.jsonPrimitive?.content,
@@ -236,9 +239,18 @@ class TaskLogicTest {
                     link_type = AlongsideApi.json.decodeFromJsonElement(LinkType.serializer(), obj["link_type"]!!),
                 )
             }
+            val projects = c["projects"]?.jsonArray.orEmpty().map { raw ->
+                val obj = raw.jsonObject
+                Project(
+                    id = obj["id"]!!.jsonPrimitive.content,
+                    title = obj["id"]!!.jsonPrimitive.content,
+                    parent_id = obj["parent_id"]!!.jsonPrimitive.contentOrNull,
+                    status = AlongsideApi.json.decodeFromJsonElement(ProjectStatus.serializer(), obj["status"]!!),
+                )
+            }
             val targetId = c["target"]!!.jsonPrimitive.content
             val expectedReady = c["ready"]!!.jsonPrimitive.boolean
-            val board = Board(Workspace(tasks = tasks, links = links), fixtureNow, ZoneOffset.UTC)
+            val board = Board(Workspace(tasks = tasks, projects = projects, links = links), fixtureNow, ZoneOffset.UTC)
             val facts = board.facts(targetId)!!
             assertEquals("Parity case failed: $name", expectedReady, facts.isReady)
         }
@@ -351,5 +363,30 @@ class TaskLogicTest {
         assertTrue(facts.opensInherited)
         assertEquals(LocalDate.of(2026, 10, 20), facts.deadlinePoint?.displayDate())
         assertEquals(LocalDate.of(2026, 10, 10), facts.opensPoint?.displayDate())
+    }
+
+    @Test fun `archiving a project hides its tree until it is picked`() {
+        val ws = Workspace(
+            projects = listOf(
+                Project("p_home", "Home", status = ProjectStatus.ARCHIVED),
+                Project("p_garden", "Garden", parent_id = "p_home"),
+                Project("p_work", "Work"),
+                Project("p_beds", "Beds", parent_id = "p_garden", status = ProjectStatus.ARCHIVED),
+            ),
+            tasks = listOf(
+                Task(id = "t_weeds", title = "Weeds", project_id = "p_garden"),
+                Task(id = "t_dug", title = "Dug", project_id = "p_garden", status = TaskStatus.DONE),
+                Task(id = "t_mail", title = "Mail", project_id = "p_work"),
+            ),
+        )
+        val board = Board(ws)
+        fun shown(filters: Filters) = board.filtered(filters).map { it.task.id }
+        assertEquals(listOf("p_work"), ws.openProjects.map { it.id })
+        assertEquals(listOf("p_home"), ws.archivedProjects.map { it.id })
+        assertEquals(listOf("t_mail"), shown(Filters()))
+        assertEquals(listOf("t_dug"), shown(Filters(show = setOf(Show.Done))))
+        assertEquals(1, board.counts.pending)
+        for (id in listOf("p_home", "p_garden")) assertEquals(listOf("t_weeds"), shown(Filters(projects = setOf(id))))
+        assertTrue(board.facts("t_weeds")!!.isHidden)
     }
 }

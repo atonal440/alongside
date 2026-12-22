@@ -131,7 +131,10 @@ class TaskFacts(
     val isFocused = !isDone && !isDeferred && !hasDoneAncestor && parseInstant(task.focused_until)?.let { it > now } == true
     val notYetOpen = opensAt != null && opensAt > now
     val isWaiting = !isDone && !isDeferred && (isBlocked || notYetOpen)
-    val isReady = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
+    /** Unfinished, and in a project that is archived or under an archived one. */
+    val isHidden = !isDone && ws.isHidden(task.project_id)
+    private val isReadyButForArchiving = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
+    val isReady = isReadyButForArchiving && !isHidden
     val isRepeating = task.recurrence != null || task.duty_id != null
 
     /** The sooner of the hard deadline and the softer target; what "Soonest" sorts on. */
@@ -148,7 +151,8 @@ class TaskFacts(
         ChronoUnit.DAYS.between(today, soonestDay) <= 3
 
     fun shows(show: Show) = when (show) {
-        Show.Ready -> isReady
+        // Lists only hold a hidden task when its project was asked for, and there it is sorted as if that were open.
+        Show.Ready -> isReadyButForArchiving
         Show.Focus -> isFocused
         Show.DueSoon -> isDueSoon
         Show.Waiting -> isWaiting
@@ -251,7 +255,7 @@ data class Counts(
     }
 }
 
-/** Precomputed facts for every top-level task; subtasks live inside their parent's detail. */
+/** Precomputed facts for every top-level task; subtasks live inside their parent's detail. [facts] leaves out what archiving hides. */
 @Immutable
 class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone: ZoneId = Clock.zone) {
     private val today: LocalDate = now.atZone(zone).toLocalDate()
@@ -262,9 +266,10 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
             }
         }
     }
-    val facts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
+    private val allFacts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
         .map { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
-    private val byId = facts.associateBy { it.task.id }
+    val facts: List<TaskFacts> = allFacts.filterNot { it.isHidden }
+    private val byId = allFacts.associateBy { it.task.id }
 
     fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
 
@@ -282,10 +287,14 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
 
     fun filtered(filters: Filters): List<TaskFacts> {
         val q = filters.query.trim()
-        return facts.asSequence()
+        // A project means its subprojects too. Archived ones stay out unless one of them is what was picked.
+        val picked = filters.projects.flatMapTo(mutableSetOf(), ws::projectTree)
+        val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf(), ws::projectTree)
+        return allFacts.asSequence()
+            .filter { f -> !f.isHidden || f.task.project_id in opened }
             .filter { f -> filters.show.any { f.shows(it) } }
             .filter { f -> filters.whens.isEmpty() || filters.whens.any { f.matches(it, now) } }
-            .filter { f -> filters.projects.isEmpty() || (f.task.project_id ?: INBOX) in filters.projects }
+            .filter { f -> picked.isEmpty() || (f.task.project_id ?: INBOX) in picked }
             .filter { f -> filters.kinds.isEmpty() || filters.kinds.any { f.matches(it) } }
             .filter { f ->
                 q.isEmpty() || f.task.title.contains(q, ignoreCase = true) || f.task.notes?.contains(q, ignoreCase = true) == true

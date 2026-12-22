@@ -62,7 +62,7 @@ val screenCases: List<ScreenCase> = listOf(
         )
     },
     ScreenCase("projects") {
-        WithDock(Tab.Projects) { ProjectsScreen(board = board, onOpenProject = {}) }
+        WithDock(Tab.Projects) { ProjectsScreen(board = board, onOpenProject = {}, onReopenProject = {}) }
     },
     ScreenCase("routines") {
         WithDock(Tab.Routines) { RoutinesScreen(board = board, onOpenTask = {}, onOpenSeries = {}) }

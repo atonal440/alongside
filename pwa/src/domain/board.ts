@@ -1,5 +1,6 @@
 import { parseDueDateTime } from '@shared/parse';
-import { createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
+import { subtreeIds } from '@shared/hierarchy';
+import { archivedBy, createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
 import type { Project, Task, TaskLink } from '../types';
 import {
   datePointDay,
@@ -43,6 +44,7 @@ export interface BoardItem {
 }
 
 export interface BoardFilter {
+  /** Narrows to this project and its subprojects. */
   projectId: string | null;
   /** Matched against the title and project name. */
   query: string;
@@ -84,8 +86,16 @@ const FAR = '9999-99-99';
 
 export function matcher({ projectId, query, projects }: BoardFilter): (task: Pick<Task, 'title' | 'project_id'>) => boolean {
   const needle = query.trim().toLowerCase();
-  return task => (!projectId || task.project_id === projectId)
+  const scope = projectId ? subtreeIds(projects, projectId) : null;
+  return task => (!scope || (task.project_id !== null && scope.has(task.project_id)))
     && (!needle || `${task.title} ${projectTitle(task, projects)}`.toLowerCase().includes(needle));
+}
+
+/** Leaves out what an archived project hides, unless that project is the one being looked at. */
+function shown({ projectId, projects }: BoardFilter): (task: Pick<Task, 'project_id'>) => boolean {
+  const archived = archivedBy(projects);
+  if (projectId && archived.has(projectId)) return () => true;
+  return task => task.project_id === null || !archived.has(task.project_id);
 }
 
 /**
@@ -96,6 +106,7 @@ export function matcher({ projectId, query, projects }: BoardFilter): (task: Pic
 export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
   const index = createReadinessIndex(tasks, links);
   const matches = matcher(filter);
+  const isShown = shown(filter);
   const searching = filter.query.trim() !== '';
   const today = todayKey(nowIso);
   const days = new Map(tasks.map(t => [t.id, dayOf(t)]));
@@ -103,7 +114,7 @@ export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], n
   const byDay = (a: Task, b: Task) =>
     (day(a) ?? FAR).localeCompare(day(b) ?? FAR) || (a.due_date ?? FAR).localeCompare(b.due_date ?? FAR);
   const standsAlone = (t: Task) => searching || day(t) !== null || isFocused(t, nowIso) || isDeferred(t, nowIso) || isSomeday(t) || hasDoneAncestor(t, index);
-  const open = tasks.filter(t => t.status === 'pending' && matches(t)
+  const open = tasks.filter(t => t.status === 'pending' && matches(t) && isShown(t)
     && (!t.parent_id || standsAlone(t)));
   return sortTasksIndexed(open, index, nowIso, byDay).map(task => {
     const parent = task.parent_id ? index.byId.get(task.parent_id) : undefined;

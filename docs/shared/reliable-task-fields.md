@@ -30,9 +30,9 @@ including changes between task/project reads and changes before commit. Selected
 project existence/revision and task revision are also asserted in-batch. Assigning
 the same project is still an accepted write and advances the task revision.
 
-Membership follows existing compatibility behavior: archived projects may be
-selected, and done tasks may change membership. This does not reopen either
-entity. It changes only the task's project pointer and update time; neither the
+A project hidden by archiving (archived itself, or under an archived one) is refused
+as a target with `invalid_transition`; a task already in it can still change and can
+move out. Done tasks may change membership and stay done. The command changes only the task's project pointer and update time; neither the
 project row nor links are rewritten.
 
 A task's subtasks, at every level and finished ones too, move with it in the same

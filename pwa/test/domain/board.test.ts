@@ -19,6 +19,32 @@ describe('shiftDay', () => {
   });
 });
 
+describe('archived projects', () => {
+  const projects = [
+    makeProject({ id: 'p_home', title: 'Home', status: 'archived', parent_id: null }),
+    makeProject({ id: 'p_garden', title: 'Garden', parent_id: 'p_home' }),
+    makeProject({ id: 'p_work', title: 'Work', parent_id: null }),
+  ];
+  const tasks = [
+    makeTask({ id: 't_weeds', project_id: 'p_garden', ...allDay(0) }),
+    makeTask({ id: 't_dug', project_id: 'p_garden', status: 'done' }),
+    makeTask({ id: 't_mail', project_id: 'p_work' }),
+  ];
+  const listed = (projectId: string | null, query = '') => buildBoard(tasks, [], NOW, { projectId, query, projects }).map(i => i.task.id);
+
+  test('hide the open tasks of their whole tree, even from a search, and keep finished ones', () => {
+    expect(listed(null)).toEqual(['t_mail']);
+    expect(listed(null, 'garden')).toEqual([]);
+    expect(buildDone(tasks, { projectId: null, query: '', projects }).map(i => i.task.id)).toEqual(['t_dug']);
+  });
+
+  test('show their tasks, by date as usual, when one of them is opened', () => {
+    expect(listed('p_home')).toEqual(['t_weeds']);
+    expect(listed('p_garden')).toEqual(['t_weeds']);
+    expect(buildBoard(tasks, [], NOW, { projectId: 'p_home', query: '', projects })[0]?.bucket).toBe('today');
+  });
+});
+
 describe('buildBoard buckets', () => {
   test('places an open task by its due day', () => {
     expect(bucketOf(makeTask({ ...allDay(-1) }))).toBe('overdue');

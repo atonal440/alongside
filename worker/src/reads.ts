@@ -3,12 +3,12 @@
  * Never write.
  */
 import type { TaskId, Timezone } from '@shared/parse';
-import { createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
+import { archivedBy, createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { subtreeIds } from '@shared/hierarchy';
 import { compareSiblings, projectFacts, projectPath } from '@shared/projects';
 import { resolveReminder } from '@shared/reminders';
 import { localParts } from '@shared/temporal';
-import type { Reminder, Task } from '@shared/types';
+import type { Duty, Project, Reminder, Task } from '@shared/types';
 import { parseEntityReadKey, parseLinkKey } from '@shared/wire/versions';
 import { COMMAND_ENVELOPE_PROPERTIES, COMMAND_VARIANTS } from './commands';
 import { CommandError } from './domain/commands';
@@ -30,7 +30,6 @@ export type ReadStore = Pick<
   | 'getAllPreferences'
   | 'getLinkSnapshot'
   | 'getEntitySnapshot'
-  | 'getProject'
   | 'listDutyInstances'
   | 'getActionLog'
   | 'listCommandAudit'
@@ -45,7 +44,7 @@ const DEFAULT_ORDER: Record<Sort, 1 | -1> = { created: -1, updated: -1, due: 1, 
 export const READ_TOOLS = [
   {
     name: 'find',
-    description: 'Search tasks, projects, duties or reminders (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id, newest first, acknowledged and cancelled omitted by default, each with its resolution; entity "inbox" lists reminder firings, newest due first, filterable by outcome and reminder_id). entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id (with its subprojects, unless include_subprojects is false), parent_id (a task id: its direct subtasks; null: top-level tasks only) and focused (true/false); preset "ready" restricts to unblocked, non-deferred pending tasks. entity "project" filters by status (default "active") and parent_id (a project id: its direct subprojects; null: top-level projects only). Order is sort (created, updated, due, deadline or readiness; default created) in the given order (asc or desc). Results are deterministic and page with nextCursor.',
+    description: 'Search tasks, projects, duties or reminders (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id, newest first, acknowledged and cancelled omitted by default, each with its resolution; entity "inbox" lists reminder firings, newest due first, filterable by outcome and reminder_id). entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id (with its subprojects, unless include_subprojects is false), parent_id (a task id: its direct subtasks; null: top-level tasks only) and focused (true/false); preset "ready" restricts to unblocked, non-deferred pending tasks. Archiving a project hides it, its subprojects and their unfinished tasks from these results, and its tasks are never ready; ask for the archived project by project_id (or parent_id) to see them. Duties it stops stay listed, with stopped_by_project set and no next occurrence. entity "project" filters by status (default "active") and parent_id (a project id: its direct subprojects; null: top-level projects only). Order is sort (created, updated, due, deadline or readiness; default created) in the given order (asc or desc). Results are deterministic and page with nextCursor.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -76,7 +75,7 @@ export const READ_TOOLS = [
   },
   {
     name: 'get_context',
-    description: 'Read one entity. depth 0 returns the row plus entity and structural revisions. The default depth 1 adds the neighborhood for a task (project, prerequisites, dependents, related tasks, reminders), a project (its path from the top level, direct subprojects, and, for it and everything under it, ready tasks, task counts, facts such as overdue and next date, and unended duties), a duty (its project and the 20 most recent generated tasks) or a reminder (its task, its resolution and its 5 most recent inbox firings); links, settings and preferences have no neighborhood.',
+    description: 'Read one entity. depth 0 returns the row plus entity and structural revisions. The default depth 1 adds the neighborhood for a task (project, prerequisites, dependents, related tasks, reminders), a project (its path from the top level, the archived project that hides it if any, direct subprojects, and, for it and everything under it, ready tasks, task counts, facts such as overdue and next date, and unended duties), a duty (its project, the archived project that stops it if any, and the 20 most recent generated tasks) or a reminder (its task, its resolution and its 5 most recent inbox firings); links, settings and preferences have no neighborhood.',
     inputSchema: {
       type: 'object',
       oneOf: [
@@ -200,16 +199,46 @@ const withResolution = (reminder: Reminder, tasks: readonly Task[], zone: Timezo
   resolution: resolveReminder(reminder, tasks, zone),
 });
 
-/** The projects a filter's project_id covers, or undefined when it names none. */
-async function projectScope(filter: Record<string, unknown>, db: ReadStore): Promise<ReadonlySet<string> | undefined> {
+interface ProjectScope {
+  /** The projects a filter's project_id covers, or undefined when it names none. */
+  covers: ReadonlySet<string> | undefined;
+  /** An unfinished task that archiving hides, unless the filter asked for the hidden project itself. */
+  hides: (task: Pick<Task, 'project_id' | 'status'>) => boolean;
+}
+
+/** What asking for project `id` (or for none) covers and hides. */
+function scopeOf(projects: readonly Project[], id: string | null, nested = true): ProjectScope {
+  const archived = archivedBy(projects);
+  const asked = id !== null && archived.has(id);
+  return {
+    covers: id === null ? undefined : nested ? subtreeIds(projects, id) : new Set([id]),
+    hides: task => !asked && task.status === 'pending' && task.project_id !== null && archived.has(task.project_id),
+  };
+}
+
+const nameOf = (projects: readonly Project[], id: string | undefined) => {
+  const project = projects.find(candidate => candidate.id === id);
+  return project === undefined ? null : { id: project.id, title: project.title };
+};
+
+/** A routine as readers see it: one that an archived project has stopped has no next date and says which project. */
+function withStopped(projects: readonly Project[]): (duty: Duty) => Duty & { stopped_by_project: { id: string; title: string } | null } {
+  const archived = archivedBy(projects);
+  return duty => {
+    const by = duty.status === 'active' && duty.project_id !== null ? nameOf(projects, archived.get(duty.project_id)) : null;
+    return { ...duty, ...(by === null ? {} : { next_occurrence_at: null }), stopped_by_project: by };
+  };
+}
+
+function projectScope(filter: Record<string, unknown>, projects: readonly Project[]): ProjectScope {
   const { project_id: id, include_subprojects: nested } = filter;
   if (nested !== undefined && typeof nested !== 'boolean') throw bad(['filter', 'include_subprojects'], 'include_subprojects must be true or false.');
   if (id === undefined) {
     if (nested !== undefined) throw bad(['filter', 'include_subprojects'], 'include_subprojects goes with project_id.');
-    return undefined;
+    return scopeOf(projects, null);
   }
   if (typeof id !== 'string') throw bad(['filter', 'project_id'], 'project_id must be a string.');
-  return nested === false ? new Set([id]) : subtreeIds(await db.listProjects(), id);
+  return scopeOf(projects, id, nested !== false);
 }
 
 async function find(args: Record<string, unknown>, db: ReadStore) {
@@ -274,7 +303,12 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
     const tag = `project:${dir}`;
     const parentId = filter.parent_id;
     if (parentId !== undefined && parentId !== null && typeof parentId !== 'string') throw bad(['filter', 'parent_id'], 'parent_id must be a project id, or null for top-level projects only.');
-    const projects = (await db.listProjects(status)).filter(project => parentId === undefined || project.parent_id === parentId);
+    const every = await db.listProjects();
+    // An open project under an archived one is hidden with it, unless its parent is asked for by ID.
+    const archived = archivedBy(every);
+    const projects = every.filter(project => project.status === status
+      && (parentId === undefined || project.parent_id === parentId)
+      && (status === 'archived' || typeof parentId === 'string' || !archived.has(project.id)));
     return { entity: 'project', ...sortAndPage(projects, limit, args.cursor, p => [tag, p.created_at, p.id], dir, tag) };
   }
 
@@ -284,19 +318,21 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
     for (const key of ['statuses', 'text', 'parent_id', 'focused']) if (key in filter) throw bad(['filter', key], `${key} applies to tasks only.`);
     const status = filter.status;
     if (status !== undefined && status !== 'active' && status !== 'paused' && status !== 'ended') throw bad(['filter', 'status'], 'status must be "active", "paused" or "ended".');
-    const inProject = await projectScope(filter, db);
+    const projects = await db.listProjects();
+    const { covers } = projectScope(filter, projects);
     const dir = orderOf(args.order, -1);
     const tag = `duty:${dir}`;
     const duties = (await db.listDuties()).filter(duty =>
       (status === undefined ? duty.status !== 'ended' : duty.status === status) &&
-      (inProject === undefined || (duty.project_id !== null && inProject.has(duty.project_id))),
-    );
+      (covers === undefined || (duty.project_id !== null && covers.has(duty.project_id))),
+    ).map(withStopped(projects));
     return { entity: 'duty', ...sortAndPage(duties, limit, args.cursor, d => [tag, d.created_at, d.id], dir, tag) };
   }
 
   if (args.entity !== 'task') throw bad(['entity'], 'entity must be "task", "project", "duty", "reminder" or "inbox".');
   if ('status' in filter) throw bad(['filter', 'status'], 'status applies to projects only; use statuses for tasks.');
-  const inProject = await projectScope(filter, db);
+  const projects = await db.listProjects();
+  const { covers, hides } = projectScope(filter, projects);
   const parentId = filter.parent_id;
   if (parentId !== undefined && parentId !== null && typeof parentId !== 'string') throw bad(['filter', 'parent_id'], 'parent_id must be a task id, or null for top-level tasks only.');
   const text = filter.text;
@@ -311,12 +347,14 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
   if (args.preset !== undefined) {
     if (args.preset !== 'ready') throw bad(['preset'], 'preset must be "ready".');
     if ('statuses' in filter) throw bad(['filter', 'statuses'], 'The ready preset is pending-only; omit statuses.');
-    tasks = await db.listReadyTasks(inProject);
+    tasks = await db.listReadyTasks(covers);
   } else {
     const statuses = filter.statuses ?? ['pending'];
     if (!Array.isArray(statuses) || statuses.length === 0 || statuses.some(status => status !== 'pending' && status !== 'done')) throw bad(['filter', 'statuses'], 'statuses must be a non-empty list of "pending" or "done".');
     tasks = await db.listAllTasks(statuses as Task['status'][]);
-    if (inProject !== undefined) tasks = tasks.filter(task => task.project_id !== null && inProject.has(task.project_id));
+    if (covers !== undefined) tasks = tasks.filter(task => task.project_id !== null && covers.has(task.project_id));
+    // Naming a task to list its subtasks is as good as naming its project.
+    if (typeof parentId !== 'string') tasks = tasks.filter(task => !hides(task));
   }
 
   const at = new Date().toISOString();
@@ -328,7 +366,7 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
   }
 
   const index = sort === 'readiness'
-    ? createReadinessIndex(...(await Promise.all([db.listAllTasks(), db.listAllLinks()])))
+    ? createReadinessIndex(...(await Promise.all([db.listAllTasks(), db.listAllLinks()])), projects)
     : null;
   const tag = `${sort}:${dir}`;
   const keyOf = (task: Task): SortKey => {
@@ -376,44 +414,50 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
     return { ...snapshot, context: { task, resolution: resolveReminder(row, tasks, zone), recent_firings: firings } };
   }
   if (snapshot.entity === 'duty') {
-    const [project, instances] = await Promise.all([
-      snapshot.row.project_id ? db.getProject(snapshot.row.project_id) : null,
-      db.listDutyInstances(snapshot.id, 20),
-    ]);
-    return { ...snapshot, context: { project: project ?? null, recent_instances: instances } };
+    const [projects, instances] = await Promise.all([db.listProjects(), db.listDutyInstances(snapshot.id, 20)]);
+    const { project_id: projectId } = snapshot.row;
+    return {
+      ...snapshot,
+      context: {
+        project: projects.find(project => project.id === projectId) ?? null,
+        stopped_by_project: withStopped(projects)(snapshot.row).stopped_by_project,
+        recent_instances: instances,
+      },
+    };
   }
   if (snapshot.entity === 'project') {
     const projects = await db.listProjects();
-    const scope = subtreeIds(projects, snapshot.id);
-    const within = (row: { project_id: string | null }) => row.project_id !== null && scope.has(row.project_id);
+    const { covers: scope, hides } = scopeOf(projects, snapshot.id);
+    const within = (row: { project_id: string | null }) => row.project_id !== null && scope!.has(row.project_id);
     const [ready, tasks, duties, settings] = await Promise.all([db.listReadyTasks(scope), db.listAllTasks(), db.listDuties(), db.getPlanningSettings()]);
     const zone = settings?.timezone ?? null;
-    const { open, done, ...facts } = projectFacts(tasks.filter(within), {
+    const { open, done, ...facts } = projectFacts(tasks.filter(task => within(task) && !hides(task)), {
       now: new Date().toISOString(),
       dayOf: instant => zone === null ? instant.slice(0, 10) : localParts(Date.parse(instant), zone).date,
     });
     return {
       ...snapshot,
       context: {
+        archived_by: nameOf(projects, archivedBy(projects).get(snapshot.id)),
         path: projectPath(projects, snapshot.id).map(({ id, title }) => ({ id, title })),
         subprojects: projects.filter(project => project.parent_id === snapshot.id).sort(compareSiblings),
         ready_tasks: ready,
         task_counts: { pending: open, done },
         facts,
-        duties: duties.filter(duty => duty.status !== 'ended' && within(duty)),
+        duties: duties.filter(duty => duty.status !== 'ended' && within(duty)).map(withStopped(projects)),
       },
     };
   }
 
   // Task neighborhood: load tasks + links once and derive parent, subtasks, links, and readiness in memory.
-  const [everyTask, everyLink, project, reminders, settings] = await Promise.all([
+  const [everyTask, everyLink, projects, reminders, settings] = await Promise.all([
     db.listAllTasks(),
     db.listAllLinks(),
-    snapshot.row.project_id ? db.getProject(snapshot.row.project_id) : null,
+    db.listProjects(),
     db.listReminders(snapshot.id),
     db.getPlanningSettings(),
   ]);
-  const index = createReadinessIndex(everyTask, everyLink);
+  const index = createReadinessIndex(everyTask, everyLink, projects);
   const taskById = index.byId;
   const links = everyLink.filter(link => link.from_task_id === snapshot.id || link.to_task_id === snapshot.id);
   const pick = (predicate: (link: (typeof links)[number]) => boolean, other: 'from_task_id' | 'to_task_id') =>
@@ -429,7 +473,7 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
   return {
     ...snapshot,
     context: {
-      project,
+      project: projects.find(project => project.id === snapshot.row?.project_id) ?? null,
       reminders: reminders.filter(reminder => reminder.status !== 'cancelled').map(reminder => withResolution(reminder, everyTask, settings?.timezone ?? null)),
       readiness: readinessIndexed(snapshot.row, index, new Date().toISOString()),
       parent,

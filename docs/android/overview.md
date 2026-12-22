@@ -40,7 +40,8 @@ and device transfer.
   Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
   sheet adds When, Project, Kind and Order by.
 - **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
-- **Projects** and **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind and catch-up, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
+- **Projects**: open projects with their counts, then archived ones to open or reopen. What archiving hides is left out of `Board.facts`, so lists, counts and widgets skip it; choosing an archived project shows it.
+- **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind and catch-up, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
 - **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
   cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
   showing today's progress and an Add button, which stays even when nothing is ready), *Focus*
@@ -118,5 +119,5 @@ wake-up picks up reminders made elsewhere while the app is closed. Details in
 ## Out of scope for now
 
 - A series' schedule and project can't be edited (the worker fixes the schedule; end the series and start another). Series made on other devices appear, and can be paused, resumed, ended and have their template edited.
-- No subtask creation/reordering or project management yet.
+- No subtask creation/reordering yet, and projects can only be reopened, not created, renamed, moved or archived.
 - The Ready now widget has no chips: Glance can't scroll horizontally.

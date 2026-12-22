@@ -179,9 +179,11 @@ fun FiltersSheet(board: Board, current: Filters, onApply: (Filters) -> Unit, onD
                 Column {
                     SheetLabel("Project")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        board.ws.projects.filter { it.isActive }.forEach { p ->
+                        // An archived project is only here while it is picked, so that it can be let go.
+                        val archived = board.ws.projects.filter { it.id in current.projects && board.ws.isHidden(it.id) }
+                        (board.ws.openProjects + archived).forEach { p ->
                             FilterChip(
-                                p.title,
+                                if (p in archived) "${p.title} (Archived)" else p.title,
                                 selected = p.id in draft.projects,
                                 height = 40.dp,
                                 sheetStyle = true,
