@@ -69,6 +69,31 @@ describe('retained reliable commands', () => {
     expect((await idbGetPendingOps()).map(p => p.intent)).toMatchObject([{ id: 'p_new0001' }, { id: 'p_new0002' }, { id: 't_new0001' }]);
   });
 
+  test('deciding on a refused project leaves edits of tasks that already existed alone', async () => {
+    const tasks = [makeTask({ id: 't_abc001' })];
+    const held = { kind: 'dependency', dependsOn: 'p_new0001', message: 'dep' } as const;
+    await idbRetainOp(command({ kind: 'project.create', id: 'p_new0001', title: 'Garden', parentId: null, position: null }), { kind: 'rejected', status: 422, message: 'bad' });
+    await idbRetainOp(command({ kind: 'task.project', id: 't_abc001', projectId: 'p_new0001', affected: [] }, 'c_old0002'), held);
+    await idbRetainOp(command({ kind: 'task.delete', id: 't_abc001' }, 'c_old0003'), held);
+    const before = await idbGetRetainedOps();
+    expect(before.map(r => canRetryRetainedOp(r, tasks, before))).toEqual([true, false, false]);
+    expect(await retryRetainedOp(before[0]!.id!, 'http://localhost:8787')).toBe(2);
+    const left = await idbGetRetainedOps();
+    expect(left.map(r => [r.op.intent.kind, canRetryRetainedOp(r, tasks, left)])).toEqual([['task.delete', true]]);
+  });
+
+  test('discarding a held create takes what needs it, and leaves the rest of what was held', async () => {
+    const held = { kind: 'dependency', dependsOn: 'p_new0001', message: 'dep' } as const;
+    const create = { title: 'X', notes: null, kickoffNote: null, taskType: 'action' };
+    await idbRetainOp(command({ kind: 'project.create', id: 'p_new0001', title: 'Garden', parentId: null, position: null }), { kind: 'rejected', status: 422, message: 'bad' });
+    await idbRetainOp(command({ ...create, kind: 'task.create', id: 't_new0001', projectId: 'p_new0001' }, 'c_old0002'), held);
+    await idbRetainOp(command({ ...create, kind: 'task.create', id: 't_new0002', parentId: 't_new0001' }, 'c_old0003'), held);
+    await idbRetainOp(command({ kind: 'task.type', id: 't_new0002', taskType: 'plan' }, 'c_old0004'), held);
+    await idbRetainOp(command({ ...create, kind: 'task.create', id: 't_new0003', projectId: 'p_new0001' }, 'c_old0005'), held);
+    expect(await discardRetainedOp((await idbGetRetainedOps())[1]!.id!)).toBe(3);
+    expect((await idbGetRetainedOps()).map(r => r.op.intent)).toMatchObject([{ id: 'p_new0001' }, { id: 't_new0003' }]);
+  });
+
   test('changes held behind a refused edit can each be retried once the ones before them are decided', async () => {
     const tasks = [makeTask({ id: 't_abc001' })];
     const held = { kind: 'dependency', dependsOn: 't_abc001', message: 'dep' } as const;

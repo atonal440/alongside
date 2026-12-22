@@ -131,9 +131,12 @@ export function intentWrites(intent: Intent): string[] {
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : []), ...moved];
 }
 
-/** Identities that must exist for this intent to make sense: what it writes, plus the project, parent or task it names. */
+/**
+ * Identities that must exist for this intent to make sense: what it is about, plus the project, parent or task it names.
+ * Rows it moves along (`affected`) are not needed: a retry lists whichever there are.
+ */
 export function intentNeeds(intent: Intent): string[] {
-  const needs = intentWrites(intent);
+  const needs = intentWrites('affected' in intent ? { ...intent, affected: [] } : intent);
   if (intent.kind === 'link.add' || intent.kind === 'link.remove') needs.push(`task:${intent.from}`, `task:${intent.to}`);
   if (intent.kind === 'reminder.create') needs.push(`task:${intent.taskId}`);
   if ('projectId' in intent && intent.projectId) needs.push(`project:${intent.projectId}`);

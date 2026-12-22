@@ -172,6 +172,7 @@ identity it was made against.
   retried or discarded (`isWaitingBehindRefusal`). They are never re-queued as a group the way a refused
   create's dependents are, so retrying a rename cannot also send a delete made after it. A retried
   change keeps its `created_at`, so one that is refused again still comes before the changes made after it.
+  A refused create takes along only what needs what it creates; an edit of a task that already existed stays on its own.
   There are two exceptions (`retainedGroup`). The end and the create of a routine's schedule change are
   retried or discarded together, and the create is never offered alone, so two are not left side by side.
   The held parts of one save of a reminder go along with the refused part, since one edit can be several commands.

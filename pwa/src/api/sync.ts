@@ -4,7 +4,8 @@ import type { ApiResult } from './result';
 import { api } from './endpoints';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../sync/envelope';
 import { parseCommandEnvelope, type CommandEnvelope, type ChangesResult } from '@shared/wire/commands';
-import { parseProjectId, parseTaskId, type ProjectId, type TaskId } from '@shared/parse';
+import { parseProjectId, parseTaskId } from '@shared/parse';
+import { parseEntityReadKey } from '@shared/wire/versions';
 import type { RetainedReason } from './retainedOps';
 import type { StoredPendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
@@ -75,7 +76,7 @@ async function settleAccepted(op: StoredPendingOp, accepted: ChangesResult | nul
 }
 
 /** The parent task or project an intent names, whose current revision its command must carry. */
-function parentKey(intent: Intent): { entity: 'task' | 'project'; id: TaskId | ProjectId } | null {
+function parentKey(intent: Intent): { entity: 'task' | 'project'; id: string } | null {
   if (!('parentId' in intent) || !intent.parentId) return null;
   return { entity: isProjectIntent(intent) ? 'project' : 'task', id: intent.parentId };
 }
@@ -166,7 +167,9 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           duty = target.value.entity === 'duty' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         } else if (isProjectIntent(op.intent)) {
-          const target = await api.entity({ entity: 'project', id: op.intent.id }, config);
+          const projectId = parseProjectId(op.intent.id);
+          if (!projectId.ok) return { result: synthetic(422, 'The change refers to an invalid project ID.'), op };
+          const target = await api.entity({ entity: 'project', id: projectId.value }, config);
           if (target.kind !== 'ok') return { result: failedRead(target), op };
           structuralRevision = target.value.structuralRevision;
         } else if (isReminderIntent(op.intent)) {
@@ -195,7 +198,9 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
         }
         let parentRevision: number | null = null;
         if (parentRef) {
-          const parent = await api.entity(parentRef, config);
+          const key = parseEntityReadKey(parentRef);
+          if (!key.ok) return { result: synthetic(422, 'The change refers to an invalid parent ID.'), op };
+          const parent = await api.entity(key.value, config);
           if (parent.kind !== 'ok') return { result: failedRead(parent), op };
           parentRevision = parent.value.version?.revision ?? null;
         }

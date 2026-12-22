@@ -1,5 +1,5 @@
 import type { Task } from '../types';
-import { createsEntity, describeIntent, intentEntityId, intentWrites, isDutyIntent, isProjectIntent, isReminderIntent } from './intent';
+import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isProjectIntent, isReminderIntent } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
 import { idbDeleteRetainedOp, idbGetRetainedOps } from '../idb/retainedOps';
@@ -10,8 +10,8 @@ export function describeRetainedOp(retained: RetainedOp): string {
   return describeIntent(retained.op.intent);
 }
 
-const createdId = (op: PendingOp): string | null =>
-  createsEntity(op.intent) ? op.intent.id : null;
+/** The identity a create would have made. */
+const createdIdentity = (op: PendingOp): string | null => (createsEntity(op.intent) ? intentWrites(op.intent)[0]! : null);
 
 const madeOrder = (r: RetainedOp): [string, number, number] => [r.op.created_at, r.reason.kind === 'dependency' ? 1 : 0, r.id ?? 0];
 
@@ -68,9 +68,11 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[],
 
 /**
  * The retained ops to re-queue or discard together for `target`, each after what it needs. A refused
- * create takes the changes that need what it creates; a retry leaves out any that also wait behind another
- * refusal still undecided. Both halves of a routine's schedule change always go together, and so do the
- * held parts of the same save of a reminder, since one edit of a reminder can be several commands.
+ * create takes the changes that need what it creates, and those that need what they create in turn. Other changes
+ * held behind it, such as an edit of a task that was to move into a refused project, stay for the user to decide.
+ * A retry leaves out any that also wait behind another refusal still undecided. Both halves of a routine's schedule
+ * change always go together, and so do the held parts of the same save of a reminder, since one edit of a reminder
+ * can be several commands.
  */
 export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, action: 'retry' | 'discard'): RetainedOp[] {
   const needs = (r: RetainedOp, member: RetainedOp): boolean => {
@@ -78,10 +80,10 @@ export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, ac
     if (isReminderIntent(intent) && intent.kind !== 'reminder.create') {
       return r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
     }
-    const created = createdId(member.op);
-    if (created === null || r.reason.kind !== 'dependency' || r.reason.dependsOn !== created) return false;
+    const created = createdIdentity(member.op);
+    if (created === null || r.reason.kind !== 'dependency' || !intentNeeds(r.op.intent).includes(created)) return false;
     return action === 'discard' || (!isReplacement(r)
-      && !all.some(o => o !== member && o.reason.kind !== 'dependency' && refusalKey(o.op) === created && byWhenMade(o, r) < 0));
+      && !all.some(o => o !== member && o.reason.kind !== 'dependency' && intentWrites(o.op.intent)[0] === created && byWhenMade(o, r) < 0));
   };
   const group = new Set([target]);
   const ordered = [...all].sort(byWhenMade);
