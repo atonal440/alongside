@@ -15,7 +15,7 @@ All JSON responses set `Content-Type: application/json`, and CORS allows `GET`, 
 
 Browser clients identify themselves with `X-Alongside-Client: <name>/<protocol>` (currently `pwa/9` for the PWA, defined in [shared/wire/clientVersion.ts](../shared/wire/clientVersion.ts)).
 
-- **Write gate (`MIN_WRITE_PROTOCOL = 2`):** Any cross-origin mutation carrying an `Origin` header without a valid client protocol ≥ 2 receives `426 Upgrade Required` (`upgrade_required`). Non-browser scripts/tools without `Origin` are not gated.
+- **Write gate (`MIN_WRITE_PROTOCOL = 9`):** Any cross-origin mutation carrying an `Origin` header without a valid client protocol ≥ 9 receives `426 Upgrade Required` (`upgrade_required`). Non-browser scripts/tools without `Origin` are not gated.
 - **Sync read gate (`MIN_SYNC_READ_PROTOCOL = 9`):** `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` require a PWA client protocol ≥ 9 (when identifying as `pwa/*` or carrying `Origin`). Stale tabs keep queued work intact and prompt the user to reload.
 
 ## Maintenance Read-Only Mode

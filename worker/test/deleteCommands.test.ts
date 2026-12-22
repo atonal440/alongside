@@ -43,7 +43,11 @@ describe('reliable deletion', () => {
       ws.sql.exec(`INSERT INTO projects(id,title,parent_id,created_at,updated_at) VALUES('p_child1','Child','p_first1','${instant}','${instant}')`);
       const { structuralRevision } = await ws.engine.getEntitySnapshot({ entity: 'project', id: 'p_first1' as never });
       const fresh = { ...input, commands: [{ ...input.commands[0]!, expectedStructuralRevision: structuralRevision }] } as typeof input;
-      await expect(ws.engine.applyChanges(fresh)).rejects.toMatchObject({ detail: { code: 'invalid_transition', message: 'This project has subprojects.' } });
+      await expect(ws.engine.applyChanges(fresh)).rejects.toMatchObject({ detail: { code: 'invalid_transition', message: 'This project has 1 subproject.' } });
+      // Deleting the subproject first in the same batch is enough.
+      const both = parseCommandEnvelope({ contractVersion: 2, actor: 'user', commandId: 'c_delete2', expectedStructuralRevision: structuralRevision, commands: ['p_child1', 'p_first1'].map(id => ({ kind: 'project.delete', id, expectedRevision: 1, expectedStructuralRevision: structuralRevision })) });
+      if (!both.ok) throw new Error();
+      expect((await ws.engine.previewChanges(both.value)).changes.slice(0, 2)).toMatchObject([{ id: 'p_child1', after: { deleted: true } }, { id: 'p_first1', after: { deleted: true } }]);
       ws.sql.exec("UPDATE projects SET parent_id=NULL WHERE id='p_child1'");
       const after = await ws.engine.getEntitySnapshot({ entity: 'project', id: 'p_first1' as never });
       expect(await ws.engine.applyChanges({ ...input, commands: [{ ...input.commands[0]!, expectedStructuralRevision: after.structuralRevision }] } as typeof input)).toMatchObject({ applied: true });
