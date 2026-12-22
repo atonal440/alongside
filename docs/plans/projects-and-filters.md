@@ -1,6 +1,7 @@
 # Projects, subprojects and saved filters
 
-Status: plan, written 2026-12-22. Nothing here is built. It narrows the organization parts of
+Status: built 2026-12-22, and kept as the record of the choices. How it works now is in
+[projects.md](../shared/projects.md) and [task-query.md](../shared/task-query.md). It narrows the organization parts of
 [power-user-todo.md](power-user-todo.md) (§4 and §8) and the saved-query item of slice 7; where they
 differ, this document wins.
 
