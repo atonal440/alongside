@@ -27,8 +27,8 @@ describe('retained reliable commands', () => {
     await idbRetainOp(command({ kind: 'task.content', id: 't_abc001', title: 'Mine', notes: 'same' }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
     const [r] = await idbGetRetainedOps();
     expect(describeRetainedOp(r!)).toBe('Edit task title, notes');
-    expect(canRetryRetainedOp(r!, [makeTask({ id: 't_abc001' })])).toBe(true);
-    expect(canRetryRetainedOp(r!, [])).toBe(false);
+    expect(canRetryRetainedOp(r!, [makeTask({ id: 't_abc001' })], [r!])).toBe(true);
+    expect(canRetryRetainedOp(r!, [], [r!])).toBe(false);
   });
 
   test('retrying a conflicted command re-queues it as a new command guarded by the current revision', async () => {
@@ -54,12 +54,95 @@ describe('retained reliable commands', () => {
     expect(await discardRetainedOp(9999)).toBe(0);
   });
 
+  test('changes held behind a refused edit can each be retried once the ones before them are decided', async () => {
+    const tasks = [makeTask({ id: 't_abc001' })];
+    const held = { kind: 'dependency', dependsOn: 't_abc001', message: 'dep' } as const;
+    await idbRetainOp(command({ kind: 'task.content', id: 't_abc001', title: 'A' }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
+    await idbRetainOp(command({ kind: 'task.content', id: 't_abc001', title: 'B' }, 'c_old0002'), held);
+    await idbRetainOp(command({ kind: 'task.delete', id: 't_abc001' }, 'c_old0003'), held);
+    const retryable = async () => { const all = await idbGetRetainedOps(); return all.map(r => canRetryRetainedOp(r, tasks, all)); };
+    expect(await retryable()).toEqual([true, false, false]);
+
+    // Discarding a refused edit leaves the changes made after it, and retrying one never sends the others.
+    await discardRetainedOp((await idbGetRetainedOps())[0]!.id!);
+    expect(await retryable()).toEqual([true, false]);
+    expect(await retryRetainedOp((await idbGetRetainedOps())[0]!.id!, 'http://localhost:8787')).toBe(1);
+    expect((await idbGetPendingOps()).map(p => p.intent)).toEqual([expect.objectContaining({ title: 'B' })]);
+    expect(await retryable()).toEqual([true]);
+  });
+
+  test('a change refused again after a retry keeps its place ahead of the ones made after it', async () => {
+    const tasks = [makeTask({ id: 't_abc001' })];
+    const later = '2026-10-02T09:05:00.000Z' as IsoDateTime;
+    await idbRetainOp(command({ kind: 'task.content', id: 't_abc001', title: 'A' }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
+    await idbRetainOp({ ...command({ kind: 'task.delete', id: 't_abc001' }, 'c_old0002'), created_at: later }, { kind: 'dependency', dependsOn: 't_abc001', message: 'dep' });
+    await retryRetainedOp((await idbGetRetainedOps())[0]!.id!, 'http://localhost:8787');
+    const [again] = await idbGetPendingOps();
+    expect(again!.created_at).toBe(at);
+    await idbRetainOp(again!, { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 6 });
+    const all = await idbGetRetainedOps();
+    expect(all.map(r => [r.op.intent.kind, canRetryRetainedOp(r, tasks, all)])).toEqual([['task.delete', false], ['task.content', true]]);
+  });
+
+  test('a change refused again stays ahead of the others from the same save', async () => {
+    await idbRetainOp(command({ kind: 'task.focus', id: 't_abc001', focusedUntil: null }, 'c_old0002'), { kind: 'dependency', dependsOn: 't_abc001', message: 'dep' });
+    await idbRetainOp(command({ kind: 'task.content', id: 't_abc001', title: 'A' }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
+    const all = await idbGetRetainedOps();
+    expect(all.map(r => canRetryRetainedOp(r, [makeTask({ id: 't_abc001' })], all))).toEqual([false, true]);
+  });
+
+  describe('a routine whose schedule was changed', () => {
+    const end = (id: string) => ({ kind: 'duty.status', id, status: 'ended' });
+    const start = (id: string, replaces: string) => ({ kind: 'duty.create', id, title: 'Water plants', notes: null, kickoffNote: null, taskType: 'action', projectId: null,
+      catchUp: 'next', rrule: 'FREQ=DAILY', dtstart: '2026-10-02T12:00:00Z', timezone: null, replaces });
+    const conflict = { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 } as const;
+    const behind = (dependsOn: string) => ({ kind: 'dependency', dependsOn, message: 'dep' }) as const;
+    const kept = async () => (await idbGetRetainedOps()).map(r => r.op.commandId);
+
+    // Two schedule changes in a row, d_first1 -> d_second -> d_third1, with the first end refused.
+    beforeEach(async () => {
+      const next = '2026-10-02T09:02:00.000Z' as IsoDateTime;
+      await idbRetainOp(command(end('d_first1'), 'c_end0001'), conflict);
+      await idbRetainOp(command(start('d_second', 'd_first1'), 'c_start2'), behind('d_first1'));
+      await idbRetainOp({ ...command(end('d_second'), 'c_end0002'), created_at: next }, { kind: 'rejected', status: 404, message: 'missing' });
+      await idbRetainOp({ ...command(start('d_third1', 'd_second'), 'c_start3'), created_at: next }, behind('d_second'));
+    });
+
+    test('retries the end and its replacement together, but not a later schedule change', async () => {
+      expect(await retryRetainedOp((await idbGetRetainedOps())[0]!.id!, 'http://localhost:8787')).toBe(2);
+      expect((await idbGetPendingOps()).map(p => p.intent.kind)).toEqual(['duty.status', 'duty.create']);
+      expect(await kept()).toEqual(['c_end0002', 'c_start3']);
+    });
+
+    test('the replacement is never offered alone, and discarding either half discards both', async () => {
+      const all = await idbGetRetainedOps();
+      expect(canRetryRetainedOp(all[1]!, [], [all[1]!])).toBe(false);
+      await discardRetainedOp(all[3]!.id!);
+      expect(await kept()).toEqual(['c_end0001', 'c_start2']);
+      await discardRetainedOp(all[0]!.id!);
+      expect(await kept()).toEqual([]);
+    });
+
+    test('a second schedule change of the same routine stays separate from the first', async () => {
+      const later = '2026-10-02T09:05:00.000Z' as IsoDateTime;
+      await idbRetainOp({ ...command(end('d_first1'), 'c_end0009'), created_at: later }, conflict);
+      await idbRetainOp({ ...command(start('d_other1', 'd_first1'), 'c_start9'), created_at: later }, behind('d_first1'));
+      await retryRetainedOp((await idbGetRetainedOps())[0]!.id!, 'http://localhost:8787');
+      expect(await kept()).toEqual(['c_end0002', 'c_start3', 'c_end0009', 'c_start9']);
+    });
+  });
+
   test('retrying one part of a refused reminder edit brings the held parts along', async () => {
     const trigger = { kind: 'at', at: '2026-12-25T09:00:00Z' };
     await idbRetainOp(command({ kind: 'reminder.trigger', id: 'r_first1', trigger }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
     await idbRetainOp(command({ kind: 'reminder.status', id: 'r_first1', status: 'active' }, 'c_old0002'), { kind: 'dependency', dependsOn: 'r_first1', message: 'dep' });
-    const [moved] = await idbGetRetainedOps();
+    // A separate, later change to the same reminder is not part of that edit.
+    await idbRetainOp({ ...command({ kind: 'reminder.status', id: 'r_first1', status: 'cancelled' }, 'c_old0003'), created_at: '2026-10-02T09:05:00.000Z' as IsoDateTime },
+      { kind: 'dependency', dependsOn: 'r_first1', message: 'dep' });
+    const [moved, , removed] = await idbGetRetainedOps();
+    expect(await retryRetainedOp(removed!.id!, 'http://localhost:8787')).toBe(0);
     expect(await retryRetainedOp(moved!.id!, 'http://localhost:8787')).toBe(2);
     expect((await idbGetPendingOps()).map(p => p.intent.kind)).toEqual(['reminder.trigger', 'reminder.status']);
+    expect((await idbGetRetainedOps()).map(r => r.op.commandId)).toEqual(['c_old0003']);
   });
 });
