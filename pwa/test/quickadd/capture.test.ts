@@ -132,6 +132,13 @@ describe('readRepeat', () => {
     expect(describeRoutine(repeat.routine, NOW)).toMatch(/^Weekly on Sun · first Tomorrow at 9:00/);
   });
 
+  it('is unusable when the text limits the repeat in a way the parser does not read', () => {
+    for (const text of ['take pills daily until November 1', 'take meds daily except weekends', 'stretch every day for two weeks', 'call every monday and every other friday']) {
+      expect([text, readRepeat(text, undefined, NOW).kind]).toEqual([text, 'unusable']);
+    }
+    expect(readRepeat('work through the inbox every monday', undefined, NOW).kind).toBe('routine');
+  });
+
   it('is nothing for text that does not repeat, and unusable without a title', () => {
     expect(readRepeat('call mom tomorrow', undefined, NOW).kind).toBe('none');
     expect(readRepeat('every sunday', undefined, NOW).kind).toBe('unusable');

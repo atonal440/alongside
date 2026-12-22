@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { captureTask, describeRoutine, readRepeat } from '../../quickadd/capture';
@@ -10,6 +10,7 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
   const [draft, setDraft] = useState('');
   /** The repeat in this text is to be left in the title of a plain task. */
   const [asTask, setAsTask] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const sync = state.apiBase && state.authToken ? state.syncStatus : 'logged-out';
 
@@ -28,6 +29,12 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
     if (text.trim() === '') setAsTask(false);
   }
 
+  function toggleAsTask() {
+    setAsTask(!asTask);
+    // Enter has to add the text next, not press this button again.
+    box.current?.focus();
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
@@ -44,6 +51,7 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
       <form className="capture" onSubmit={submit}>
         <span className="capture-icon" aria-hidden="true">+</span>
         <input
+          ref={box}
           className="capture-input"
           type="text"
           value={draft}
@@ -57,7 +65,7 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
         {routine && (
           <div className="capture-preview">
             <span id="capture-preview">{asTask ? 'Adds a plain task with the text as typed' : <>Adds the routine <b>{routine.title}</b> · {describeRoutine(routine)}</>}</span>
-            <button type="button" onClick={() => setAsTask(!asTask)}>{asTask ? 'Make it a routine' : 'Keep as a task'}</button>
+            <button type="button" onClick={toggleAsTask}>{asTask ? 'Make it a routine' : 'Keep as a task'}</button>
           </div>
         )}
       </form>

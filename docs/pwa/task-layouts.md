@@ -12,7 +12,7 @@ The tasks screen shows the same open tasks in one of three layouts. It replaced 
 
 The top bar (`layout/TopBar.tsx`) is always there and holds task capture and the menu button. What is typed while a project is chosen is filed in it, unless it is archived. The menu (`layout/MenuDrawer.tsx`) switches layouts, goes to Routines and Settings, shows projects as a tree with open counts to narrow the tasks to one and what is under it, creates projects, lists archived ones behind a toggle to open or reopen, and logs out. An archived project's unfinished tasks appear only when it is the one chosen. The chosen layout, the grouping and the projects folded shut in the menu are remembered per device in `localStorage` (`domain/layout.ts`).
 
-Text that repeats ("water plants every sunday") creates a routine. While it is typed, a line under the box says which routine and when it first happens, with a button to keep the text as a plain task instead (`readRepeat` in `quickadd/capture.ts`). The routine's title is what the parser leaves, not the model's rewording, so that what is made is what was previewed.
+Text that repeats ("water plants every sunday") creates a routine. While it is typed, a line under the box says which routine and when it first happens, with a button to keep the text as a plain task instead (`readRepeat` in `quickadd/capture.ts`). The routine's title is what the parser leaves, not the model's rewording, so that what is made is what was previewed. Text that limits the repeat in words the parser doesn't read ("until November 1", "except weekends") is added as a task, because the routine would ignore the limit.
 
 ## How it fits together
 

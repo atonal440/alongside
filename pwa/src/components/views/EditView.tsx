@@ -101,6 +101,22 @@ interface EditFormProps {
   onRemoveLink: (fromId: TaskId, toId: TaskId, linkType: TaskLink['link_type']) => Promise<void>;
 }
 
+/** The date and time boxes and where their errors show. */
+const DATE_FIELDS: Record<string, keyof FieldErrors> = {
+  'edit-due': 'dueDate', 'edit-due-time': 'dueDate', 'edit-start': 'startDate', 'edit-start-time': 'startDate',
+  'edit-deadline': 'deadlineDate', 'edit-deadline-time': 'deadlineDate', 'edit-defer-until': 'deferUntil',
+};
+
+/** A half-typed or impossible date reads as empty, which would save as "no date"; only the browser knows the difference. */
+function unfinishedDates(form: HTMLElement | null): FieldErrors {
+  const errors: FieldErrors = {};
+  for (const input of form?.querySelectorAll('input') ?? []) {
+    const field = DATE_FIELDS[input.id];
+    if (field && input.validity.badInput) errors[field] = 'Finish this date or time, or clear it.';
+  }
+  return errors;
+}
+
 type DeferKind = EditFormProps['task']['defer_kind'];
 
 function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
@@ -122,7 +138,10 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
   const [linkType, setLinkType] = useState<TaskLink['link_type']>('blocks');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
+  const form = useRef<HTMLDivElement>(null);
+
   function handleSave() {
+    const unfinished = unfinishedDates(form.current);
     const result = parseTaskForm({
       title,
       notes,
@@ -144,8 +163,8 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
       ...(opened.due_date !== null ? { existingDueDate: opened.due_date } : {}),
       ...(opened.due_all_day !== null ? { existingDueAllDay: opened.due_all_day } : {}),
     });
-    if (!result.ok) {
-      setFieldErrors(result.error);
+    if (!result.ok || Object.keys(unfinished).length > 0) {
+      setFieldErrors({ ...(result.ok ? {} : result.error), ...unfinished });
       return;
     }
     setFieldErrors({});
@@ -153,7 +172,7 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
   }
 
   return (
-    <div className="edit-form">
+    <div className="edit-form" ref={form}>
       {taskGone && (
         <p className="field-error" role="alert">This task no longer exists (it may have been deleted on another device), so it can't be saved. Copy any text you want to keep before you close this.</p>
       )}
@@ -227,7 +246,9 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
       {deferKind === 'until' && (
         <>
           <input
+            id="edit-defer-until"
             type="date"
+            aria-label="Defer until"
             value={deferUntil}
             onChange={e => setDeferUntil(e.target.value)}
             aria-describedby={fieldErrors.deferUntil ? 'edit-defer-until-error' : undefined}

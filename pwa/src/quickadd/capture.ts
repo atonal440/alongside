@@ -41,13 +41,22 @@ export interface RoutinePlan {
   approx: boolean;
 }
 
+/**
+ * Words that limit or add to a repeat. The parser doesn't read them and leaves them in the title, so a routine made
+ * from "take pills daily until November 1" would never stop.
+ */
+const UNREAD_LIMIT = new RegExp(
+  '\\b(?:until|till|except|excluding|but not|every|starting|beginning'
+  + '|(?:through|thru|from|after) (?:the )?(?:\\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|next|end)'
+  + '|for (?:the )?(?:next )?(?:\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve) (?:more )?(?:days?|weeks?|months?|years?|times))\\b', 'i');
+
 /** Whether the text says to repeat, and the routine it stands for; `unusable` when no routine can hold that repeat. */
 export function readRepeat(text: string, parse: CaptureDeps['parse'] = parseQuickAdd, now: Date = new Date()): { kind: 'none' } | { kind: 'unusable' } | { kind: 'routine'; routine: RoutinePlan } {
   let parsed: QuickAddParse;
   try { parsed = parse(text, localClock(now)); } catch { return { kind: 'none' }; }
   if (!parsed.recurrence) return { kind: 'none' };
   const title = parseQuickAddTitle(parsed.rest);
-  if (!title.ok) return { kind: 'unusable' };
+  if (!title.ok || UNREAD_LIMIT.test(title.value)) return { kind: 'unusable' };
   const schedule = scheduleFor(parsed.recurrence, parsed.date ?? localClock(now).slice(0, 10), parsed.time, browserZone());
   const first = schedule.ok ? firstOccurrence(schedule.value) : null;
   if (!schedule.ok || first === null) return { kind: 'unusable' };

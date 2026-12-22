@@ -158,6 +158,17 @@ describe('EditView — project, kind and dates', () => {
     expect(JSON.parse(savedPatch().deadline)).toMatchObject({ kind: 'instant', at: new Date(2026, 6, 3, 9).toISOString().replace('.000', '') });
   });
 
+  test('a half-typed date is not saved as no date', async () => {
+    renderEditView(makeTask({ ...TASK, deadline: '{"kind":"date","date":"2026-07-03","timezone":"UTC"}' }));
+    const deadline = screen.getByLabelText(/^deadline(?! time)/i);
+    fireEvent.change(deadline, { target: { value: '' } });
+    // jsdom never reports a half-typed date itself.
+    Object.defineProperty(deadline, 'validity', { value: { badInput: true } });
+    await save();
+    expect(updateTaskAction).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Finish this date/);
+  });
+
   test('a deadline before the start is explained and not saved', async () => {
     renderEditView();
     fireEvent.change(screen.getByLabelText(/^start date/i), { target: { value: '2026-07-05' } });

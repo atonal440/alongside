@@ -32,7 +32,7 @@ describe('TopBar capture preview', () => {
     await userEvent.type(box(), 'water plants every sunday');
     await userEvent.click(screen.getByRole('button', { name: 'Keep as a task' }));
     expect(box()).toHaveAccessibleDescription(/plain task/);
-    await userEvent.type(box(), '{Enter}');
+    await userEvent.keyboard('{Enter}');
     await userEvent.type(box(), 'stretch every day{Enter}');
     expect(sent().map(([, into]) => (into as { asTask: boolean }).asTask)).toEqual([true, false]);
   });
