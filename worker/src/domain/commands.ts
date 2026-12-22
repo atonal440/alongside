@@ -169,6 +169,7 @@ export function commandEntityKey(command: Exclude<CommandEnvelope['commands'][nu
     case 'project.delete': case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': case 'project.parent.set': return { entity: 'project', id: command.id };
     case 'duty.create': case 'duty.content.set': case 'duty.status.set': return { entity: 'duty', id: command.id };
     case 'reminder.create': case 'reminder.content.set': case 'reminder.trigger.set': case 'reminder.status.set': case 'reminder.snooze': case 'reminder.acknowledge': return { entity: 'reminder', id: command.id };
+    case 'filter.set': case 'filter.delete': return { entity: 'filter', id: command.id };
   }
 }
 

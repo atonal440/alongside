@@ -63,6 +63,9 @@ export type Op =
   | { kind: 'reminder.restore'; row: ReminderRow }
   | { kind: 'task.restore'; row: TaskRow }
   | { kind: 'tag.restore'; row: Tag }
+  | { kind: 'filter.insert'; row: SavedFilter }
+  | { kind: 'filter.replace'; row: SavedFilter }
+  | { kind: 'filter.delete'; id: SavedFilter['id'] }
   | { kind: 'filter.restore'; row: SavedFilter }
   | { kind: 'pref.restore'; key: string; value: string }
   | { kind: 'log.restore'; entry: ActionLogRow };

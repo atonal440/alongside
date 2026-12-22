@@ -1,4 +1,6 @@
-import { PREFERENCE_KEYS } from '@shared/parse';
+import { PREFERENCE_KEYS, PRIORITIES } from '@shared/parse';
+import { QUERY_GROUPS, QUERY_IDS_MAX, QUERY_KINDS, QUERY_SHOW, QUERY_SORTS, QUERY_TEXT_MAX, QUERY_WHEN, TASK_QUERY_VERSION } from '@shared/taskQuery';
+import { ESTIMATE_MINUTES_MAX, FILTER_TITLE_MAX } from '@shared/wire/rows';
 import { CommandError } from './domain/commands';
 import { invalidInput } from './domain/temporalFoundation';
 import { readJson } from './parse/request';
@@ -201,6 +203,41 @@ const deleteSchemas = ['task', 'project'].map(entity => ({
   },
   required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision'],
 }));
+const listSchema = (items: object, description?: string) => ({ type: 'array', minItems: 1, maxItems: QUERY_IDS_MAX, uniqueItems: true, items, ...(description === undefined ? {} : { description }) });
+const queryTags = (description: string) => listSchema({ type: 'string', pattern: '^g_[0-9A-Za-z_-]{5,64}$' }, description);
+/** `TaskQuerySchema` in shared/taskQuery.ts, for callers. */
+export const TASK_QUERY_JSON_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['version'],
+  description: 'A question over all tasks. Different fields must all match; within a field any value does. Days are relative to when it is asked. Archived projects stay hidden unless named.',
+  properties: {
+    version: { const: TASK_QUERY_VERSION },
+    show: listSchema({ enum: [...QUERY_SHOW] }, 'Left out: every unfinished task. due_soon: due or with a deadline within 3 days, or late, and not put off. waiting: an unfinished task blocks it. deferred: put off, or its start date has not come.'),
+    when: listSchema({ enum: [...QUERY_WHEN] }, 'By the earlier of its own due date and deadline. overdue: a day, time or deadline has passed. week: today and the next 6 days. later: after that. none: neither date.'),
+    projects: { type: 'object', additionalProperties: false, required: ['ids', 'includeSubprojects'], properties: {
+      ids: listSchema({ type: ['string', 'null'], pattern: '^p_[0-9A-Za-z_-]{5,64}$' }, 'Null stands for tasks with no project.'),
+      includeSubprojects: { type: 'boolean' }, exclude: { type: 'boolean', description: 'true finds everything outside these projects.' } } },
+    kinds: listSchema({ enum: [...QUERY_KINDS] }, 'routine: made by a routine. has_steps: has subtasks.'),
+    tags: { type: 'object', additionalProperties: false, minProperties: 1, properties: { any: queryTags('Has at least one.'), all: queryTags('Has every one.'), none: queryTags('Has none.') } },
+    priority: listSchema({ enum: [...PRIORITIES] }),
+    maxEstimateMinutes: { type: 'integer', minimum: 1, maximum: ESTIMATE_MINUTES_MAX, description: 'Tasks with no estimate do not match.' },
+    text: { type: 'string', minLength: 1, maxLength: QUERY_TEXT_MAX, description: 'Case-insensitive, in the title, notes or project path ("Home / Garden").' },
+    sort: { enum: [...QUERY_SORTS], description: 'date (default): earliest first, undated last. priority: most urgent first. created and updated: newest first.' },
+    group: { enum: [...QUERY_GROUPS], description: 'How the apps group the list. It does not change what is found.' },
+  },
+};
+const filterId = { type: 'string', pattern: '^f_[0-9A-Za-z_-]{5,64}$' };
+const filterSchemas = [
+  { type: 'object', additionalProperties: false, description: 'Creates or replaces a saved filter, which both apps show as a view. Standalone only. Loose intent creates one when id is left out, and otherwise keeps the values it does not name.', properties: {
+    kind: { const: 'filter.set' }, id: filterId,
+    expectedRevision: { type: ['integer', 'null'], minimum: 0, maximum: 9007199254740991, description: 'Null creates it.' },
+    values: { type: 'object', additionalProperties: false, properties: {
+      title: { type: 'string', minLength: 1, maxLength: FILTER_TITLE_MAX },
+      position: { type: ['number', 'null'], description: 'Sort key, ascending; null sorts after positioned filters, oldest first.' },
+      query: TASK_QUERY_JSON_SCHEMA }, required: ['title', 'position', 'query'] } },
+    required: ['kind', 'id', 'expectedRevision', 'values'] },
+  { type: 'object', additionalProperties: false, description: 'Deletes a saved filter. No task changes. Standalone only.', properties: {
+    kind: { const: 'filter.delete' }, id: filterId, expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 } }, required: ['kind', 'id', 'expectedRevision'] },
+];
 const preferenceSchema = {
   type: 'object', additionalProperties: false, properties: {
     kind: { const: 'preference.set' }, key: { enum: [...PREFERENCE_KEYS] }, value: { type: 'string', maxLength: 2000, description: 'Validated against the key: sort_by readiness|due|project; urgency_visibility show|hide; kickoff_nudge always|missing|never; session_log ask_at_end|auto_generate|off; interruption_style proactive|quiet; planning_prompt auto|always|never.' },
@@ -208,7 +245,7 @@ const preferenceSchema = {
   }, required: ['kind', 'key', 'value', 'expectedRevision'],
 };
 const commandEnvelope = { ...envelope, properties: { ...envelope.properties,
-  commands: { ...envelope.properties.commands, items: { oneOf: [envelope.properties.commands.items, preferenceSchema, creationCommandSchema('task'), creationCommandSchema('project'), ...dutySchemas, ...reminderSchemas, contentCommandSchema('task'), contentCommandSchema('project'), ...stateSchemas, completionSchema, ...taskFieldSchemas, ...linkSchemas, ...deleteSchemas] } },
+  commands: { ...envelope.properties.commands, items: { oneOf: [envelope.properties.commands.items, preferenceSchema, creationCommandSchema('task'), creationCommandSchema('project'), ...dutySchemas, ...reminderSchemas, contentCommandSchema('task'), contentCommandSchema('project'), ...stateSchemas, completionSchema, ...taskFieldSchemas, ...linkSchemas, ...deleteSchemas, ...filterSchemas] } },
 } };
 const looseIntentSchema = {
   type: 'object', additionalProperties: false,

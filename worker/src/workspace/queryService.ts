@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, SavedFilter, Tag, Task, TaskLink } from '@shared/types';
 import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { parseIsoDateTime, type IsoDateTime, type TaskId } from '@shared/parse';
 import type { SyncAuditRow } from '@shared/wire/sync';
@@ -12,6 +12,8 @@ import {
   PREFERENCES_TABLE,
   PROJECTS_TABLE,
   REMINDERS_TABLE_DEF,
+  SAVED_FILTERS_TABLE,
+  TAGS_TABLE,
   TASKS_TABLE,
   TASK_LINKS_TABLE,
 } from './tables';
@@ -125,6 +127,14 @@ export function listProjectsSync(driver: SqlDriver, status?: Project['status']):
     return PROJECTS_TABLE.selectAllLenient(driver, 'WHERE status = ? ORDER BY created_at ASC', status);
   }
   return PROJECTS_TABLE.selectAllLenient(driver, 'ORDER BY created_at ASC');
+}
+
+export function listTagsSync(driver: SqlDriver): Tag[] {
+  return TAGS_TABLE.selectAllLenient(driver);
+}
+
+export function listFiltersSync(driver: SqlDriver): SavedFilter[] {
+  return SAVED_FILTERS_TABLE.selectAllLenient(driver);
 }
 
 export function listDutiesSync(driver: SqlDriver): Duty[] {

@@ -195,7 +195,7 @@ function parseCommand(input: unknown) {
 }
 
 describe('describe_commands', () => {
-  it.each(['task', 'project', 'link', 'planning'])('returns only %s variants and a valid example', async family => {
+  it.each(['task', 'project', 'filter', 'link', 'planning'])('returns only %s variants and a valid example', async family => {
     const { ws, db } = await seeded();
     try {
       const described = (await callReadTool('describe_commands', { family }, db)) as any;
@@ -210,7 +210,7 @@ describe('describe_commands', () => {
     const { ws, db } = await seeded();
     try {
       const kinds = new Set<string>();
-      for (const family of ['task', 'project', 'duty', 'reminder', 'link', 'planning', 'preference']) {
+      for (const family of ['task', 'project', 'duty', 'reminder', 'filter', 'link', 'planning', 'preference']) {
         for (const variant of ((await callReadTool('describe_commands', { family }, db)) as any).commands) {
           kinds.add(variant.properties.kind.const);
         }
