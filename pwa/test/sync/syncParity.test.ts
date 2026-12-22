@@ -13,7 +13,7 @@ import { queueIntents } from '../../src/sync/commit';
 import { runSyncCycle } from '../../src/sync/cycle';
 import { IntentSchema } from '../../src/sync/intent';
 import { resetPullCache } from '../../src/sync/pull';
-import { retryRetainedOp } from '../../src/sync/retained';
+import { discardRetainedOp, retryRetainedOp } from '../../src/sync/retained';
 import { loadView } from '../../src/sync/view';
 
 /** Runs `shared/sync-parity-cases.json` through the real engine; `SyncParityTest.kt` does the same on Android. */
@@ -128,10 +128,11 @@ async function run(scenario: Json): Promise<void> {
       await noteQueued();
     } else if (step['sync']) {
       await sync(step['sync'], step['ends'], at);
-    } else if (step['retry']) {
-      const target = (await idbGetRetainedOps()).find(r => number(r.op.commandId) === step['retry']);
+    } else if (step['retry'] || step['discard']) {
+      const target = (await idbGetRetainedOps()).find(r => number(r.op.commandId) === (step['retry'] ?? step['discard']));
       expect(target, `${at}: retained command`).toBeDefined();
-      await retryRetainedOp(target!.id!, config.apiBase);
+      if (step['retry']) await retryRetainedOp(target!.id!, config.apiBase);
+      else await discardRetainedOp(target!.id!);
       await noteQueued();
     } else if (step['expect']) {
       const want = step['expect'] as Json;

@@ -138,9 +138,13 @@ fun withAffected(intent: Intent, view: () -> Workspace, revisionOf: (String) -> 
  * leaves nothing to change.
  */
 fun withoutDeletedTags(intent: Intent, canonical: CanonicalWorkspace?): Intent? =
-    intent.tagsUsed.filter { id -> canonical?.images?.get(identity("tag", id))?.let { it.row == null } == true }
-        .fold(intent) { left, id -> left.withTagReplaced(id, null) }
+    intent.strippedOfDeletedTags(canonical)
         .takeUnless { it is Intent.SetTags && it.add.isEmpty() && it.remove.isEmpty() }
+
+/** The same, but a change with nothing left in it stays, so that it can be shown. */
+fun Intent.strippedOfDeletedTags(canonical: CanonicalWorkspace?): Intent =
+    tagsUsed.filter { id -> canonical?.images?.get(identity("tag", id))?.let { it.row == null } == true }
+        .fold(this) { left, id -> left.withTagReplaced(id, null) }
 
 enum class SkipReason { TaskMissing, TaskExists, Invalid }
 

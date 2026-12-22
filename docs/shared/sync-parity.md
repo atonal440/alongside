@@ -24,7 +24,8 @@ start with nothing synced), and runs its `steps` in order:
 | --- | --- |
 | `commit` | The person makes these changes. Intents are spelled as in the PWA's `IntentSchema`. |
 | `sync` | One sync cycle. The list is every request the engine must make, in order, with the server's reply. A missing, extra or different request fails. `ends` is `idle` or `failed`. |
-| `retry` | Retry the refused command with this number. |
+| `retry` | Retry the refused command with this number, and what goes with it. A step that is not allowed yet changes nothing. |
+| `discard` | Discard the refused command with this number, and what only makes sense with it. |
 | `expect` | What is true now. Only what is named is checked: `queue` and `retained` in order, `tasks`, `projects`, `duties`, `tags` and `filters` as the complete set of ids with some of their fields, `links` as the complete set. |
 
 Positions in cases are written with a fraction (`1.5`): Kotlin prints a whole one as `1.0`, which the text comparison refuses.

@@ -13,18 +13,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.SampleData
+import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskStatus
+import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.ai.ModelAvailability
 import com.atonal440.alongside.data.ai.ModelOutcome
+import com.atonal440.alongside.data.sync.Intent
+import com.atonal440.alongside.data.sync.QueuedOp
+import com.atonal440.alongside.data.sync.RetainedOp
+import com.atonal440.alongside.data.sync.RetainedReason
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.ChosenFilter
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.EditSection
-import com.atonal440.alongside.domain.ChosenFilter
-import com.atonal440.alongside.domain.on
-import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
+import com.atonal440.alongside.domain.on
+import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
 import com.atonal440.alongside.ui.components.TaskRow
@@ -35,6 +41,8 @@ import com.atonal440.alongside.ui.screens.ProjectActions
 import com.atonal440.alongside.ui.screens.ProjectScreen
 import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddCanvas
+import com.atonal440.alongside.ui.screens.ReviewActions
+import com.atonal440.alongside.ui.screens.ReviewScreen
 import com.atonal440.alongside.ui.screens.RoutinesScreen
 import com.atonal440.alongside.ui.screens.TagsScreen
 import com.atonal440.alongside.ui.screens.ViewActions
@@ -99,6 +107,22 @@ val screenCases: List<ScreenCase> = listOf(
             board = board, task = board.ws.task("t_tax")!!, initialSection = EditSection.Planning,
             onSave = { _, _ -> }, onCreateProject = { "p_new" }, onDismiss = {},
         )
+    },
+    ScreenCase("review") {
+        val at = "2026-10-02T09:00:00.000Z"
+        val ws = Workspace(
+            tasks = listOf(
+                Task("t_fern", "Water the ferns", notes = "Two cups each, not the cactus.", deadline = """{"kind":"date","date":"2026-10-20","timezone":"UTC"}"""),
+                Task("t_bike", "Fix the bike light", priority = Priority.HIGH),
+            ),
+        )
+        val refused = listOf(
+            Intent.SetContent("t_fern", title = "Water ferns and moss", setNotes = true, notes = "One cup each.") to RetainedReason.Conflict(409, "", 5),
+            Intent.SetPriority("t_bike", Priority.HIGH) to RetainedReason.Conflict(409, "", 3),
+            Intent.CreateProject("p_yard", "Yard") to RetainedReason.Rejected(422, "A project with this name was just archived."),
+            Intent.SetProject("t_bike", "p_yard") to RetainedReason.Dependency("p_yard", "Not sent because what it depends on was rejected."),
+        ).mapIndexed { i, (intent, reason) -> RetainedOp(i + 1L, QueuedOp(i + 1L, "c_$i", intent, null, at), reason) }
+        ReviewScreen(refused, ws, ReviewActions({ _, _ -> }, {}, { _, _ -> }, {}, {}))
     },
     ScreenCase("tags") {
         TagsScreen(board = board, onShow = {}, onSave = { _, _ -> }, onDelete = {}, onClose = {})

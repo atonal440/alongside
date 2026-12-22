@@ -392,6 +392,74 @@
       ], "ends": "idle" },
       { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 400 }, { "command": 2, "kind": "dependency", "dependsOn": "t_new001" }, { "command": 4, "kind": "dependency", "dependsOn": "t_new001" }] } }
     ] },
+    { "name": "retrying a refused create takes what needs it, not other changes held behind it", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [
+        { "kind": "project.create", "id": "p_new001", "title": "Garden", "parentId": null, "position": null },
+        { "$like": "create", "projectId": "p_new001" },
+        { "kind": "task.project", "id": "t_aaaaa1", "projectId": "p_new001" },
+        { "$like": "focus" }
+      ] },
+      { "sync": [
+        { "call": "entity", "entity": "project", "id": "p_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "project.create", "id": "p_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Garden", "parent": null, "position": null } }], "reply": { "status": 422, "error": { "code": "invalid_input" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected" }, { "command": 2, "kind": "dependency", "dependsOn": "p_new001" }, { "command": 3, "kind": "dependency", "dependsOn": "p_new001" }, { "command": 4, "kind": "dependency", "dependsOn": "p_new001" }] } },
+      { "retry": 3 },
+      { "expect": { "queue": [], "retained": [{ "command": 1 }, { "command": 2 }, { "command": 3 }, { "command": 4 }] } },
+      { "retry": 1 },
+      { "expect": { "queue": [{ "command": 5, "base": null }, { "command": 6, "base": null }, { "command": 7, "base": 1 }], "retained": [{ "command": 4 }],
+        "projects": { "p_new001": { "title": "Garden" } }, "tasks": { "t_aaaaa1": { "project_id": "p_new001", "focused_until": null }, "t_new001": { "project_id": "p_new001" } } } },
+      { "retry": 4 },
+      { "expect": { "queue": [{ "command": 5 }, { "command": 6 }, { "command": 7 }, { "command": 8, "base": 2 }], "retained": [] } }
+    ] },
+    { "name": "discarding a refused create discards what needs it and leaves the rest to decide", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [
+        { "kind": "project.create", "id": "p_new001", "title": "Garden", "parentId": null, "position": null },
+        { "$like": "create", "projectId": "p_new001" },
+        { "kind": "task.project", "id": "t_aaaaa1", "projectId": "p_new001" },
+        { "$like": "focus" }
+      ] },
+      { "sync": [
+        { "call": "entity", "entity": "project", "id": "p_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "project.create", "id": "p_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Garden", "parent": null, "position": null } }], "reply": { "status": 422, "error": { "code": "invalid_input" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "discard": 1 },
+      { "expect": { "queue": [], "retained": [{ "command": 4, "kind": "dependency" }], "projects": {}, "tasks": { "t_aaaaa1": { "project_id": null, "focused_until": null } } } },
+      { "retry": 4 },
+      { "expect": { "queue": [{ "command": 5, "base": 1 }], "retained": [], "tasks": { "t_aaaaa1": { "focused_until": "2026-10-05T12:00:00Z" } } } }
+    ] },
+    { "name": "changes held behind a refused edit are each decided in the order they were made", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "$like": "focus" }, { "kind": "task.content", "id": "t_aaaaa1", "title": "Mine" }, { "kind": "task.delete", "id": "t_aaaaa1" }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 409, "error": { "code": "revision_conflict" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "notes": "Theirs" } }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "retry": 3 },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "conflict" }, { "command": 2, "kind": "dependency" }, { "command": 3, "kind": "dependency" }] } },
+      { "discard": 1 },
+      { "retry": 3 },
+      { "expect": { "queue": [], "retained": [{ "command": 2 }, { "command": 3 }] } },
+      { "retry": 2 },
+      { "expect": { "queue": [{ "command": 4, "base": 2 }], "retained": [{ "command": 3 }], "tasks": { "t_aaaaa1": { "title": "Mine", "notes": "Theirs", "focused_until": null } } } }
+    ] },
+    { "name": "discarding a refused tag takes just the tag off the other changes", "start": [{ "$like": "task" }, { "$like": "tag" }], "steps": [
+      { "commit": [
+        { "kind": "tag.create", "id": "g_mine01", "title": "Phone" },
+        { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_mine01", "g_home01"], "remove": [] },
+        { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_mine01"], "remove": [] }
+      ] },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_mine01", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.create", "id": "g_mine01", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Phone", "position": null } }], "reply": { "status": 422, "error": { "code": "invalid_input" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "discard": 1 },
+      { "expect": { "queue": [], "retained": [{ "command": 2, "kind": "dependency" }] } },
+      { "retry": 2 },
+      { "expect": { "queue": [{ "command": 4, "base": 1 }], "retained": [], "tags": { "g_home01": {} }, "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_home01\"]" } } } }
+    ] },
     { "name": "a project is created with a subproject and a task in it, each guarded by its own project or parent", "start": [], "steps": [
       { "commit": [
         { "kind": "project.create", "id": "p_new001", "title": "Garden", "parentId": null, "position": 1.5 },

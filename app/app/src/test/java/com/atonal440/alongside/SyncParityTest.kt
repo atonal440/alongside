@@ -99,15 +99,15 @@ class SyncParityTest {
                 when {
                     "commit" in step -> { engine.commit(step.getValue("commit").jsonArray.map { intent(it.jsonObject) }); noteQueued() }
                     "sync" in step -> sync(step.getValue("sync").jsonArray.map { it.jsonObject }, step.str("ends")!!, at)
-                    "retry" in step -> {
-                        val target = store.state!!.retained.single { number(it.op.commandId) == step.getValue("retry").jsonPrimitive.int }
-                        engine.retryRetained(listOf(target.id)); noteQueued()
-                    }
+                    "retry" in step -> { engine.retryRetained(retained(step.getValue("retry").jsonPrimitive.int)); noteQueued() }
+                    "discard" in step -> engine.discardRetained(retained(step.getValue("discard").jsonPrimitive.int))
                     "expect" in step -> expect(step.getValue("expect").jsonObject, at)
                     else -> throw AssertionError("$at: unknown step ${step.keys}")
                 }
             }
         }
+
+        private fun retained(command: Int): Long = store.state!!.retained.single { number(it.op.commandId) == command }.id
 
         private suspend fun sync(exchanges: List<JsonObject>, ends: String, at: String) {
             server.at = at

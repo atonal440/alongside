@@ -2,6 +2,7 @@ package com.atonal440.alongside.data
 
 import android.content.Context
 import com.atonal440.alongside.data.sync.FileSyncStore
+import com.atonal440.alongside.data.sync.EditPart
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.sync.SyncEngine
@@ -379,11 +380,24 @@ class Repository private constructor(private val context: Context) {
         if (workspace.value.task(id)?.parent_id != null) write(Intent.SetParent(id, null, null))
     }
 
-    /** Put every refused change back at the end of the queue as a new command, and send it. */
-    suspend fun retryNeedsAttention() {
+    /** Put the refused changes the person was shown ([seen]) back at the end of the queue as new commands, or only [parts] of one, and send them. */
+    suspend fun retryNeedsAttention(seen: List<RetainedOp>, parts: Map<Long, Set<EditPart>>) {
         ensureLoaded()
-        engine.retryRetained(needsAttention.value.map { it.id })
+        engine.retryRetained(seen.map { it.id }, parts)
         syncAndSetAlarms()
+    }
+
+    /** Try one refused change again, or only [parts] of it. */
+    suspend fun retryRefused(id: Long, parts: Set<EditPart>?) {
+        ensureLoaded()
+        engine.retryRetained(id, parts)
+        syncAndSetAlarms()
+    }
+
+    /** Give up one refused change, and what only makes sense with it. */
+    suspend fun discardRefused(id: Long) {
+        ensureLoaded()
+        engine.discardRetained(id)
     }
 
     /** Forget the refused changes the person was shown ([seen]); anything refused since stays. */

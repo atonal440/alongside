@@ -57,9 +57,17 @@ committed) is unresolved, and pulling would absorb its effect into the canonical
 still queued, so the next write's predicted revision would count it twice. The next cycle replays it
 from the saved envelope, clears the queue, then pulls. (The PWA does the same: `useSync` skips the pull when the flush halted.)
 
-Retrying a retained command (Settings → "Try again") queues a *new* command with a fresh id and a
-`base` predicted from the workspace as it is now, which is what turns a conflict into a rebase.
-Discard forgets it.
+Refused commands are decided one at a time in Settings → Review (`ReviewScreen`, worked out by `refusals` in
+`domain/Refusals.kt`). Each is set against the workspace as it is now, field by field:
+
+- **Use mine / Try again** queues a *new* command with a fresh id and a base predicted from the workspace as it is now.
+  It keeps the time it was made, so one that is refused again keeps its place. When an edit differs in more than one
+  field, only the chosen ones are sent (`narrowedTo`); the rest stays as the server has it.
+- **Keep current / Discard** forgets it. What the person wanted already being so, or its subject being gone, leaves only this.
+- The rules for what goes along and what has to wait are the PWA's (`data/sync/Retained.kt`): a refused create takes what
+  needs it, the writes of one move go together, a change held behind a refused one waits until that is decided, and
+  discarding a tag only takes the tag off other changes.
+- **Try all again** sends the whole list in order, except what no longer exists or is already so with nothing about the same thing sent before it. **Discard all** forgets it.
 
 ## The `landed` list
 
@@ -88,7 +96,7 @@ any in-flight work from the old source give up.
 ## Differences from the PWA
 
 - Intents (`Intent.kt`) cover task and duty edits: `Create` (including kickoff note, `availableFrom`, and `waitingOn` blockers), `SetContent`, `SetType`, `SetProject`, `SetParent`, `SetDue` (`task.schedule`), `SetDates` (`task.dates`), `AddLink` / `RemoveLink` (`link.add` / `link.remove`), `Defer`, `Focus`, `Reopen`, `Complete`, `Delete`, for projects `CreateProject`, `RenameProject`, `SetProjectParent`, `SetProjectStatus` and `DeleteProject`, and for series `CreateDuty` (`duty.create`), `SetDutyContent` (`duty.content.set`), and `SetDutyStatus` (`duty.status.set`). Repeating work lives only on duties (tasks never hold recurrence). A series or project intent stores its duty or project ID in `taskId` and sets `entity`.
-- Retained commands are reviewed as a group (Try again / Discard), not field by field, so there is no separate rebase preview; retrying already rebases onto the current revision.
+- The review compares each field of a refused change and can send only some of them; the PWA retries or discards a change whole. The Android-only bundled create is kept, without the blocker, when the new task it waits on is discarded.
 - One process owns the files, so there is no cross-tab stale-commit handling.
 - Hierarchy invariants (loops, depth) are the worker's to enforce; only references are checked.
 - It announces itself with `X-Alongside-Client: android/1`; the PWA's version gate ignores other client names.
