@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -668,15 +669,16 @@ fun FoldRow(
 
 /**
  * One task in a segmented expressive card group: morphing pebble check, crisp bold title,
- * wrapping metadata pills, and spring-animated press corners.
+ * wrapping metadata pills, and spring-animated press corners. A task with unfinished steps has a
+ * [StepCarousel] in place of the check; [onOpen] and [onComplete] get the id of the task or step that was tapped.
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TaskRow(
     facts: TaskFacts,
     projectTitle: String?,
-    onOpen: () -> Unit,
-    onComplete: () -> Unit,
+    onOpen: (String) -> Unit,
+    onComplete: (String) -> Unit,
     modifier: Modifier = Modifier,
     showProject: Boolean = true,
     index: Int = 0,
@@ -690,10 +692,30 @@ fun TaskRow(
         emphasized -> c.focusBg
         else -> c.card
     }
+    val shapes = ListItemDefaults.segmentedShapes(index = index, count = count)
+
+    if (facts.currentStep != null) {
+        Surface(
+            onClick = { onOpen(task.id) },
+            shape = shapes.shape,
+            color = container,
+            contentColor = c.ink,
+            modifier = modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(top = 14.dp, bottom = 12.dp)) {
+                Row(Modifier.padding(start = 16.dp, end = 14.dp)) {
+                    TaskText(facts, projectTitle, showProject, emphasized, Modifier.weight(1f))
+                    if (emphasized) FocusBadge()
+                }
+                StepCarousel(facts, onOpen, onComplete, Modifier.padding(top = 12.dp))
+            }
+        }
+        return
+    }
 
     SegmentedListItem(
-        onClick = onOpen,
-        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        onClick = { onOpen(task.id) },
+        shapes = shapes,
         modifier = modifier.padding(horizontal = 16.dp),
         colors = ListItemDefaults.segmentedColors(
             containerColor = container,
@@ -705,61 +727,74 @@ fun TaskRow(
             PebbleCheck(
                 label = task.title,
                 done = facts.isDone,
-                onComplete = onComplete,
+                onComplete = { onComplete(task.id) },
                 color = if (emphasized) c.focusAccent else c.ink,
             )
         },
         trailingContent = if (emphasized) {
-            {
-                Box(Modifier.padding(top = 8.dp)) {
-                    ExpressiveBadge(MaterialShapes.Sunny, c.peach.copy(alpha = 0.22f), size = 28.dp) {
-                        Icon(AppIcons.StarFilled, null, Modifier.size(14.dp), tint = c.peach)
-                    }
-                }
-            }
+            { FocusBadge(Modifier.padding(top = 8.dp)) }
         } else {
             null
         },
     ) {
-        Column(Modifier.padding(top = 8.dp)) {
-            Text(
-                task.title,
-                style = if (emphasized) Type.rowTitle.copy(fontSize = Type.rowTitle.fontSize * 1.04f) else Type.rowTitle,
-                color = if (facts.isDone) c.muted else c.ink,
-                textDecoration = if (facts.isDone) TextDecoration.LineThrough else null,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(7.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                facts.dateLabel()?.let { label ->
-                    if (label.urgent) {
-                        Tag(label.text, c.urgentBg, c.urgentFg)
-                    } else {
-                        MetaText(label.text)
-                    }
+        TaskText(facts, projectTitle, showProject, emphasized, Modifier.padding(top = 8.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FocusBadge(modifier: Modifier = Modifier) {
+    val c = LocalColors.current
+    ExpressiveBadge(MaterialShapes.Sunny, c.peach.copy(alpha = 0.22f), modifier, size = 28.dp) {
+        Icon(AppIcons.StarFilled, null, Modifier.size(14.dp), tint = c.peach)
+    }
+}
+
+/** A row's title and the facts under it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskText(facts: TaskFacts, projectTitle: String?, showProject: Boolean, emphasized: Boolean, modifier: Modifier = Modifier) {
+    val c = LocalColors.current
+    val task = facts.task
+    Column(modifier) {
+        Text(
+            task.title,
+            style = if (emphasized) Type.rowTitle.copy(fontSize = Type.rowTitle.fontSize * 1.04f) else Type.rowTitle,
+            color = if (facts.isDone) c.muted else c.ink,
+            textDecoration = if (facts.isDone) TextDecoration.LineThrough else null,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(7.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            facts.dateLabel()?.let { label ->
+                if (label.urgent) {
+                    Tag(label.text, c.urgentBg, c.urgentFg)
+                } else {
+                    MetaText(label.text)
                 }
-                if (facts.isNapping) {
-                    facts.deferUntil?.let {
-                        MetaWithIcon(AppIcons.Moon, "Back ${friendlyDay(it.atZone(Clock.zone).toLocalDate())}")
-                    }
-                }
-                if (facts.isBlocked) MetaWithIcon(AppIcons.Lock, "Blocked")
-                if (task.isPlan) Tag("Plan", c.planBg, c.planFg)
-                PlanningMeta(task.priority, task.estimate_minutes, facts.tags)
-                if (facts.subtasks.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SubtaskSegments(facts.subtasksDone, facts.subtasks.size)
-                        MetaText("${facts.subtasksDone}/${facts.subtasks.size}")
-                    }
-                }
-                recurrenceLabel(task)?.let { MetaWithIcon(AppIcons.Repeat, it) }
-                if (showProject) ProjectMeta(task.project_id, projectTitle)
             }
+            if (facts.isNapping) {
+                facts.deferUntil?.let {
+                    MetaWithIcon(AppIcons.Moon, "Back ${friendlyDay(it.atZone(Clock.zone).toLocalDate())}")
+                }
+            }
+            if (facts.isBlocked) MetaWithIcon(AppIcons.Lock, "Blocked")
+            if (task.isPlan) Tag("Plan", c.planBg, c.planFg)
+            PlanningMeta(task.priority, task.estimate_minutes, facts.tags)
+            // The carousel below says it otherwise.
+            if (facts.subtasks.isNotEmpty() && facts.currentStep == null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SubtaskSegments(facts.subtasksDone, facts.subtasks.size)
+                    MetaText("${facts.subtasksDone}/${facts.subtasks.size}")
+                }
+            }
+            recurrenceLabel(task)?.let { MetaWithIcon(AppIcons.Repeat, it) }
+            if (showProject) ProjectMeta(task.project_id, projectTitle)
         }
     }
 }

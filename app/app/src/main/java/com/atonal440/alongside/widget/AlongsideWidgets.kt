@@ -166,8 +166,15 @@ private fun Themed(content: @Composable () -> Unit) {
 private fun style(size: TextUnit, color: GlanceColorProvider, bold: Boolean = false) =
     TextStyle(color = color, fontSize = size, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium)
 
+/** The check of a task, or how many of its steps are done while it can't be finished; a tap on that opens it, like the rest of the card. */
 @Composable
 private fun Pebble(facts: TaskFacts, size: Dp = 22.dp) {
+    if (facts.currentStep != null) {
+        Box(GlanceModifier.size(40.dp).semantics { contentDescription = "${facts.subtasksDone} of ${facts.steps.size} steps done" }, contentAlignment = Alignment.Center) {
+            Text("${facts.subtasksDone}/${facts.steps.size}", style = style(12.sp, W.focusAccent, bold = true), maxLines = 1)
+        }
+        return
+    }
     Box(
         GlanceModifier.size(40.dp)
             .clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to facts.task.id)))
@@ -551,7 +558,7 @@ private fun TallTaskCard(f: TaskFacts, board: Board, context: Context) {
                 val extra = buildList {
                     add(project?.title ?: "Inbox")
                     recurrenceLabel(f.task)?.let(::add)
-                    if (f.subtasks.isNotEmpty()) add("${f.subtasksDone}/${f.subtasks.size}")
+                    if (f.steps.isNotEmpty() && f.currentStep == null) add("${f.subtasksDone}/${f.steps.size}")
                 }
                 Text(extra.joinToString(" · "), style = style(12.sp, W.muted), maxLines = 1)
             }
@@ -657,8 +664,14 @@ private fun FocusContent(board: Board) {
             Text(
                 f.task.title,
                 style = style(if (wide) 20.sp else 18.sp, W.ink, bold = true),
-                maxLines = if (tall) 4 else 3,
+                // The button finishes the current step, so there must be room to say which.
+                maxLines = if (tall) 4 else if (f.currentStep != null) 1 else 3,
             )
+
+            f.currentStep?.let {
+                Spacer(GlanceModifier.height(6.dp))
+                Text("Step ${f.steps.indexOf(it) + 1}: ${it.task.title}", style = style(13.5.sp, W.focusAccent, bold = true), maxLines = if (tall) 2 else 1)
+            }
 
             if ((wide || tall) && !f.task.kickoff_note.isNullOrBlank()) {
                 Spacer(GlanceModifier.height(6.dp))
@@ -698,10 +711,15 @@ private fun FocusContent(board: Board) {
                 }
             }
             Spacer(GlanceModifier.defaultWeight())
+            // A task with unfinished steps can't be finished; the button is for the current step.
+            val step = f.currentStep
             Box(
                 GlanceModifier.size(46.dp)
-                    .clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to f.task.id)))
-                    .semantics { contentDescription = "Complete ${f.task.title}" },
+                    .clickable(
+                        if (step?.canFinish == false) openApp(context, taskId = step.task.id)
+                        else actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to (step?.task ?: f.task).id)),
+                    )
+                    .semantics { contentDescription = "${if (step?.canFinish == false) "Open" else "Complete"} ${(step?.task ?: f.task).title}" },
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
@@ -711,7 +729,7 @@ private fun FocusContent(board: Board) {
                     colorFilter = ColorFilter.tint(W.focusActionBg),
                 )
                 Image(
-                    ImageProvider(R.drawable.ic_widget_check),
+                    ImageProvider(if (step?.canFinish == false) R.drawable.ic_widget_chevron else R.drawable.ic_widget_check),
                     contentDescription = null,
                     modifier = GlanceModifier.size(21.dp),
                     colorFilter = ColorFilter.tint(W.focusActionFg),
