@@ -5,12 +5,13 @@
 import type { TaskId, Timezone } from '@shared/parse';
 import { archivedBy, createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { subtreeIds } from '@shared/hierarchy';
-import { compareSiblings, projectFacts, projectPath } from '@shared/projects';
+import { compareOrderKeys, parseTaskQuery, queryOrderKey, queryUsesDates, readStoredQuery, runTaskQuery, type TaskQuery } from '@shared/taskQuery';
+import { compareSiblings, projectFacts, projectPath, type FactsClock } from '@shared/projects';
 import { resolveReminder } from '@shared/reminders';
 import { localParts } from '@shared/temporal';
-import type { Duty, Project, Reminder, Task } from '@shared/types';
+import type { Duty, Project, Reminder, SavedFilter, Task } from '@shared/types';
 import { parseEntityReadKey, parseLinkKey } from '@shared/wire/versions';
-import { COMMAND_ENVELOPE_PROPERTIES, COMMAND_VARIANTS } from './commands';
+import { COMMAND_ENVELOPE_PROPERTIES, COMMAND_VARIANTS, TASK_QUERY_JSON_SCHEMA } from './commands';
 import { CommandError } from './domain/commands';
 import { invalidInput } from './domain/temporalFoundation';
 import type { WorkspaceEngine } from './workspace/WorkspaceEngine';
@@ -19,6 +20,8 @@ export type ReadStore = Pick<
   WorkspaceEngine,
   | 'materializeDueDuties'
   | 'listProjects'
+  | 'listTags'
+  | 'listFilters'
   | 'listDuties'
   | 'listReminders'
   | 'listReminderFirings'
@@ -44,11 +47,11 @@ const DEFAULT_ORDER: Record<Sort, 1 | -1> = { created: -1, updated: -1, due: 1, 
 export const READ_TOOLS = [
   {
     name: 'find',
-    description: 'Search tasks, projects, duties or reminders (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id, newest first, acknowledged and cancelled omitted by default, each with its resolution; entity "inbox" lists reminder firings, newest due first, filterable by outcome and reminder_id). entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id (with its subprojects, unless include_subprojects is false), parent_id (a task id: its direct subtasks; null: top-level tasks only) and focused (true/false); preset "ready" restricts to unblocked, non-deferred pending tasks. Archiving a project hides it, its subprojects and their unfinished tasks from these results, and its tasks are never ready; ask for the archived project by project_id (or parent_id) to see them. Duties it stops stay listed, with stopped_by_project set and no next occurrence. entity "project" filters by status (default "active") and parent_id (a project id: its direct subprojects; null: top-level projects only). Order is sort (created, updated, due, deadline or readiness; default created) in the given order (asc or desc). Results are deterministic and page with nextCursor.',
+    description: 'Search tasks, projects, duties, reminders or saved filters (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id, newest first, acknowledged and cancelled omitted by default, each with its resolution; entity "filter" lists saved filters in the apps\' order, each with its query; entity "inbox" lists reminder firings, newest due first, filterable by outcome and reminder_id). entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id (with its subprojects, unless include_subprojects is false), parent_id (a task id: its direct subtasks; null: top-level tasks only) and focused (true/false); preset "ready" restricts to unblocked, non-deferred pending tasks. Archiving a project hides it, its subprojects and their unfinished tasks from these results, and its tasks are never ready; ask for the archived project by project_id (or parent_id) to see them. Duties it stops stay listed, with stopped_by_project set and no next occurrence. entity "project" filters by status (default "active") and parent_id (a project id: its direct subprojects; null: top-level projects only). Instead of preset, filter, sort and order, a task search can take filter_id (a saved filter) or query (the same question, unsaved), which also cover dates, waiting, deferred, kind, tags, priority and estimates; if it names a project or tag that was deleted, missing says which. Order is sort (created, updated, due, deadline or readiness; default created) in the given order (asc or desc). Results are deterministic and page with nextCursor.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
-        entity: { enum: ['task', 'project', 'duty', 'reminder', 'inbox'] },
+        entity: { enum: ['task', 'project', 'duty', 'reminder', 'inbox', 'filter'] },
         preset: { enum: ['ready'], description: 'Task only. Mutually exclusive with statuses.' },
         filter: {
           type: 'object', additionalProperties: false,
@@ -65,6 +68,8 @@ export const READ_TOOLS = [
             status: { enum: ['active', 'archived', 'paused', 'ended', 'acknowledged', 'cancelled'], description: 'Project: active (default) or archived. Duty: active, paused or ended (default: active and paused). Reminder: active, paused, acknowledged or cancelled (default: active and paused).' },
           },
         },
+        filter_id: { type: 'string', description: 'Task only. Run this saved filter (entity "filter" lists them). Takes only limit and cursor beside it.' },
+        query: { ...TASK_QUERY_JSON_SCHEMA, description: `Task only. ${TASK_QUERY_JSON_SCHEMA.description}` },
         sort: { enum: [...SORTS], description: 'Task only. Defaults to created.' },
         order: { enum: ['asc', 'desc'], description: 'Defaults to desc for created, updated and readiness, asc for due and deadline. Applies to projects too (by creation).' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `Defaults to ${DEFAULT_LIMIT}.` },
@@ -75,11 +80,11 @@ export const READ_TOOLS = [
   },
   {
     name: 'get_context',
-    description: 'Read one entity. depth 0 returns the row plus entity and structural revisions. The default depth 1 adds the neighborhood for a task (project, prerequisites, dependents, related tasks, reminders), a project (its path from the top level, the archived project that hides it if any, direct subprojects, and, for it and everything under it, ready tasks, task counts, facts such as overdue and next date, and unended duties), a duty (its project, the archived project that stops it if any, and the 20 most recent generated tasks) or a reminder (its task, its resolution and its 5 most recent inbox firings); links, settings and preferences have no neighborhood.',
+    description: 'Read one entity. depth 0 returns the row plus entity and structural revisions. The default depth 1 adds the neighborhood for a task (project, prerequisites, dependents, related tasks, reminders), a project (its path from the top level, the archived project that hides it if any, direct subprojects, and, for it and everything under it, ready tasks, task counts, facts such as overdue and next date, and unended duties), a duty (its project, the archived project that stops it if any, and the 20 most recent generated tasks) or a reminder (its task, its resolution and its 5 most recent inbox firings); a saved filter gets its query spelled out; links, settings and preferences have no neighborhood.',
     inputSchema: {
       type: 'object',
       oneOf: [
-        ...['task', 'project', 'duty', 'reminder'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' }, depth: { enum: [0, 1] } }, required: ['entity', 'id'] })),
+        ...['task', 'project', 'duty', 'reminder', 'filter'].map(entity => ({ type: 'object', additionalProperties: false, properties: { entity: { const: entity }, id: { type: 'string' }, depth: { enum: [0, 1] } }, required: ['entity', 'id'] })),
         { type: 'object', additionalProperties: false, properties: { entity: { const: 'link' }, from: { type: 'string' }, to: { type: 'string' }, linkType: { enum: ['blocks', 'related'] }, depth: { enum: [0, 1] } }, required: ['entity', 'from', 'to', 'linkType'] },
         { type: 'object', additionalProperties: false, properties: { entity: { const: 'settings' }, depth: { enum: [0, 1] } }, required: ['entity'] },
         { type: 'object', additionalProperties: false, properties: { entity: { const: 'preferences' } }, required: ['entity'] },
@@ -96,10 +101,10 @@ export const READ_TOOLS = [
   },
   {
     name: 'describe_commands',
-    description: 'Schema, an example and the error codes for one command family accepted by preview_changes / apply_changes. Call it before building a command you have not used. Families: task, project, duty, reminder, link, planning, preference.',
+    description: 'Schema, an example and the error codes for one command family accepted by preview_changes / apply_changes. Call it before building a command you have not used. Families: task, project, duty, reminder, filter, link, planning, preference.',
     inputSchema: {
       type: 'object', additionalProperties: false,
-      properties: { family: { enum: ['task', 'project', 'duty', 'reminder', 'link', 'planning', 'preference'] } },
+      properties: { family: { enum: ['task', 'project', 'duty', 'reminder', 'filter', 'link', 'planning', 'preference'] } },
       required: ['family'],
     },
   },
@@ -140,6 +145,9 @@ function compareKeys(a: SortKey, b: SortKey): number {
   return 0;
 }
 
+/** JSON with everything past ASCII escaped, because `btoa` throws on it and a key can hold a title. */
+const asciiJson = (value: unknown) => JSON.stringify(value).replace(/[\u0080-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 function decodeCursor(cursor: string): SortKey {
   try {
     const key: unknown = JSON.parse(atob(cursor.replace(/-/g, '+').replace(/_/g, '/')));
@@ -154,6 +162,7 @@ function pageKeyed<T>(
   cursor: unknown,
   dir: 1 | -1 = 1,
   tag?: string,
+  compare: (a: SortKey, b: SortKey) => number = compareKeys,
 ): { items: T[]; nextCursor: string | null } {
   let start = 0;
   if (cursor !== undefined) {
@@ -162,13 +171,13 @@ function pageKeyed<T>(
     if (tag !== undefined && after[0] !== tag) throw bad(['cursor'], 'cursor does not belong to this search; repeat the search without a cursor.');
     const shape = entries.length > 0 ? entries[0]!.key : after;
     if (after.length !== shape.length || after.some((part, i) => typeof part !== typeof shape[i])) throw bad(['cursor'], 'cursor does not belong to this search; repeat the search without a cursor.');
-    start = entries.findIndex(entry => dir * compareKeys(entry.key, after) > 0);
+    start = entries.findIndex(entry => dir * compare(entry.key, after) > 0);
     if (start < 0) start = entries.length;
   }
   const slice = entries.slice(start, start + limit);
   const last = slice[slice.length - 1];
   const nextCursor = last !== undefined && start + limit < entries.length
-    ? btoa(JSON.stringify(last.key)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    ? btoa(asciiJson(last.key)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     : null;
   return { items: slice.map(entry => entry.item), nextCursor };
 }
@@ -216,6 +225,12 @@ function scopeOf(projects: readonly Project[], id: string | null, nested = true)
   };
 }
 
+/** Now, and the day an instant falls on in the workspace's time zone; without one, in UTC. */
+const clockIn = (zone: Timezone | null): FactsClock => ({
+  now: new Date().toISOString(),
+  dayOf: instant => zone === null ? instant.slice(0, 10) : localParts(Date.parse(instant), zone).date,
+});
+
 const nameOf = (projects: readonly Project[], id: string | undefined) => {
   const project = projects.find(candidate => candidate.id === id);
   return project === undefined ? null : { id: project.id, title: project.title };
@@ -241,8 +256,52 @@ function projectScope(filter: Record<string, unknown>, projects: readonly Projec
   return scopeOf(projects, id, nested !== false);
 }
 
+/** A saved filter with its question readable, or `problem` when this version can't read it. */
+function presentFilter({ query_json: text, ...row }: SavedFilter): Omit<SavedFilter, 'query_json'> & { query: TaskQuery | null; problem?: string } {
+  const query = readStoredQuery(text);
+  return query.ok ? { ...row, query: query.value } : { ...row, query: null, problem: QUERY_PROBLEMS[query.error] };
+}
+const QUERY_PROBLEMS = {
+  newer: 'This filter was saved by a newer version of the app.',
+  unreadable: "This filter's question can't be read. Save it again with filter.set.",
+};
+
+/** Tasks by a saved filter or the same kind of question unsaved: the rule both apps follow. */
+async function findByQuery(args: Record<string, unknown>, db: ReadStore) {
+  if (args.entity !== 'task') throw bad(['entity'], 'filter_id and query find tasks; set entity to "task".');
+  if (args.filter_id !== undefined && args.query !== undefined) throw bad(['query'], 'Send filter_id or query, not both.');
+  for (const key of ['preset', 'filter', 'sort', 'order']) if (args[key] !== undefined) throw bad([key], `${key} does not go with filter_id or query; the query has its own fields for it.`);
+  const limit = limitOf(args.limit);
+  let query: TaskQuery;
+  if (args.filter_id !== undefined) {
+    const saved = (await db.listFilters()).find(filter => filter.id === args.filter_id);
+    if (saved === undefined) throw bad(['filter_id'], 'There is no saved filter with that ID. List them with find (entity "filter").');
+    const stored = readStoredQuery(saved.query_json);
+    if (!stored.ok) throw bad(['filter_id'], QUERY_PROBLEMS[stored.error]);
+    query = stored.value;
+  } else {
+    const parsed = parseTaskQuery(args.query);
+    if (!parsed.ok) throw new CommandError(invalidInput(parsed.error.map(issue => ({ ...issue, path: ['query', ...issue.path] }))), 400);
+    query = parsed.value;
+  }
+  const [tasks, links, projects, tags, settings] = await Promise.all([db.listAllTasks(), db.listAllLinks(), db.listProjects(), db.listTags(), db.getPlanningSettings()]);
+  const zone = settings?.timezone ?? null;
+  if (zone === null && queryUsesDates(query)) {
+    throw bad(args.query === undefined ? ['filter_id'] : ['query'], 'This question depends on what day it is, which needs a time zone: set the workspace timezone with a planning.set command.');
+  }
+  const clock = clockIn(zone);
+  const { tasks: found, missing, needsEdit } = runTaskQuery(query, { tasks, links, projects, tags }, clock);
+  const sort = query.sort ?? 'date';
+  const tag = `query:${sort}`;
+  const page = pageKeyed(found.map(item => ({ item, key: [tag, ...queryOrderKey(item, sort, clock)] })), limit, args.cursor, 1, tag, compareOrderKeys);
+  return { entity: 'task', ...page,
+    ...(missing.projects.length + missing.tags.length === 0 ? {} : { missing }),
+    ...(needsEdit ? { problem: 'The filter leaves out something that was deleted, so it finds nothing until it is changed.' } : {}) };
+}
+
 async function find(args: Record<string, unknown>, db: ReadStore) {
-  only(args, ['entity', 'preset', 'filter', 'sort', 'order', 'limit', 'cursor']);
+  only(args, ['entity', 'preset', 'filter', 'filter_id', 'query', 'sort', 'order', 'limit', 'cursor']);
+  if (args.filter_id !== undefined || args.query !== undefined) return findByQuery(args, db);
   const limit = limitOf(args.limit);
   const filter = args.filter === undefined ? {} : object(args.filter);
   only(filter, ['statuses', 'text', 'project_id', 'include_subprojects', 'parent_id', 'focused', 'status', 'task_id', 'outcome', 'reminder_id'], ['filter']);
@@ -293,6 +352,12 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
     return { entity: 'reminder', items: items.map(reminder => withResolution(reminder, tasks, zone)), nextCursor };
   }
 
+  if (args.entity === 'filter') {
+    for (const key of ['preset', 'filter', 'sort', 'order']) if (args[key] !== undefined) throw bad([key], `${key} does not apply to saved filters; they come in the apps' order.`);
+    const entries = (await db.listFilters()).sort(compareSiblings).map(row => ({ item: presentFilter(row), key: ['filter', row.position === null ? 1 : 0, row.position ?? 0, row.created_at, row.id] }));
+    return { entity: 'filter', ...pageKeyed(entries, limit, args.cursor, 1, 'filter') };
+  }
+
   if (args.entity === 'project') {
     if (args.preset !== undefined) throw bad(['preset'], 'Projects have no presets.');
     if (args.sort !== undefined) throw bad(['sort'], 'sort applies to tasks only; projects sort by creation (use order).');
@@ -329,7 +394,7 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
     return { entity: 'duty', ...sortAndPage(duties, limit, args.cursor, d => [tag, d.created_at, d.id], dir, tag) };
   }
 
-  if (args.entity !== 'task') throw bad(['entity'], 'entity must be "task", "project", "duty", "reminder" or "inbox".');
+  if (args.entity !== 'task') throw bad(['entity'], 'entity must be "task", "project", "duty", "reminder", "filter" or "inbox".');
   if ('status' in filter) throw bad(['filter', 'status'], 'status applies to projects only; use statuses for tasks.');
   const projects = await db.listProjects();
   const { covers, hides } = projectScope(filter, projects);
@@ -402,7 +467,12 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
   const key = parseEntityReadKey(rest);
   if (!key.ok) throw new CommandError(invalidInput(key.error), 400);
   const snapshot = await db.getEntitySnapshot(key.value);
-  if (depth === 0 || snapshot.row === null || snapshot.entity === 'tag' || snapshot.entity === 'filter') return snapshot;
+  if (depth === 0 || snapshot.row === null || snapshot.entity === 'tag') return snapshot;
+
+  if (snapshot.entity === 'filter') {
+    const { query, problem = null } = presentFilter(snapshot.row);
+    return { ...snapshot, context: { query, problem } };
+  }
 
   if (snapshot.entity === 'reminder') {
     const row = snapshot.row;
@@ -430,11 +500,7 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
     const { covers: scope, hides } = scopeOf(projects, snapshot.id);
     const within = (row: { project_id: string | null }) => row.project_id !== null && scope!.has(row.project_id);
     const [ready, tasks, duties, settings] = await Promise.all([db.listReadyTasks(scope), db.listAllTasks(), db.listDuties(), db.getPlanningSettings()]);
-    const zone = settings?.timezone ?? null;
-    const { open, done, ...facts } = projectFacts(tasks.filter(task => within(task) && !hides(task)), {
-      now: new Date().toISOString(),
-      dayOf: instant => zone === null ? instant.slice(0, 10) : localParts(Date.parse(instant), zone).date,
-    });
+    const { open, done, ...facts } = projectFacts(tasks.filter(task => within(task) && !hides(task)), clockIn(settings?.timezone ?? null));
     return {
       ...snapshot,
       context: {
@@ -504,6 +570,7 @@ const EXAMPLES: Record<string, unknown> = {
   project: { contractVersion: 2, commandId: 'c_example02', actor: 'llm', commands: [{ kind: 'project.archive', id: 'p_example1', expectedRevision: 2 }] },
   duty: { contractVersion: 2, commandId: 'c_example06', actor: 'llm', commands: [{ kind: 'duty.create', id: 'd_example1', expectedRevision: null, expectedStructuralRevision: 7, values: { title: 'Check the queue', notes: null, kickoffNote: null, taskType: 'action', project: null, catchUp: 'next', schedule: { rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', dtstart: '2026-10-06T14:00:00Z', timezone: 'America/Chicago' } } }] },
   reminder: { contractVersion: 2, commandId: 'c_example07', actor: 'llm', commands: [{ kind: 'reminder.create', id: 'r_example1', expectedRevision: null, expectedStructuralRevision: 7, values: { title: null, notes: null, taskId: 't_example1', trigger: { kind: 'task_date', role: 'deadline', offset: { kind: 'calendar_days', days: -1, localTime: '09:00' } }, pastDue: 'send_now' } }] },
+  filter: { contractVersion: 2, commandId: 'c_example08', actor: 'llm', commands: [{ kind: 'filter.set', id: 'f_example1', expectedRevision: null, values: { title: 'Quick things this week', position: null, query: { version: 1, show: ['ready'], when: ['overdue', 'week'], maxEstimateMinutes: 15 } } }] },
   link: { contractVersion: 2, commandId: 'c_example03', actor: 'llm', commands: [{ kind: 'link.add', from: 't_example1', to: 't_example2', linkType: 'blocks', expectedRevision: null, expectedStructuralRevision: 7 }] },
   preference: { contractVersion: 2, commandId: 'c_example05', actor: 'user', commands: [{ kind: 'preference.set', key: 'sort_by', value: 'due', expectedRevision: null }] },
   planning: { contractVersion: 2, commandId: 'c_example04', actor: 'user', commands: [{ kind: 'planning.set', expectedRevision: null, values: { timezone: 'America/Chicago', bufferMinutes: 10, workingHours: [{ weekday: 1, start: '09:00', end: '17:00' }] } }] },
@@ -514,6 +581,7 @@ const FAMILY_ERRORS = {
   project: ['invalid_state', 'invalid_transition'],
   duty: ['invalid_input', 'invalid_transition'],
   reminder: ['invalid_input', 'invalid_transition', 'unsupported'],
+  filter: ['revision_exhausted'],
   link: ['graph_cycle', 'invalid_state', 'already_applied'],
   planning: ['revision_conflict'],
   preference: ['revision_conflict', 'revision_exhausted'],
@@ -522,7 +590,7 @@ const FAMILY_ERRORS = {
 function describeCommands(args: Record<string, unknown>) {
   only(args, ['family']);
   const family = args.family;
-  if (typeof family !== 'string' || !(family in EXAMPLES)) throw bad(['family'], 'family must be one of task, project, duty, reminder, link, planning, preference.');
+  if (typeof family !== 'string' || !(family in EXAMPLES)) throw bad(['family'], 'family must be one of task, project, duty, reminder, filter, link, planning, preference.');
   return {
     contractVersion: 2,
     family,

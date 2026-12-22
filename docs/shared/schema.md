@@ -22,9 +22,9 @@ The PWA never imports schema directly; it uses the re-exported types from `share
 
 **`tags`** — Columns: `id` (text PK, prefixed `g_`), `title` (at most 50 characters), `position` (nullable real), `created_at`, `updated_at`. Titles are not unique in the database. A `tag_ids` entry may name a tag that no longer exists; readers ignore it.
 
-**`saved_filters`** — Columns: `id` (text PK, prefixed `f_`), `title`, `position` (nullable real), `query_json`, `created_at`, `updated_at`. The sync entity is called `filter`. Schemas check only that `query_json` is a JSON object with a whole-number `version`, because one row that fails its schema stops all syncing: a client that does not know the version must still be able to sync and list the filter. The query itself is parsed where it is evaluated.
+**`saved_filters`** — Columns: `id` (text PK, prefixed `f_`), `title`, `position` (nullable real), `query_json`, `created_at`, `updated_at`. The sync entity is called `filter`. Schemas check only that `query_json` is a JSON object with a whole-number `version`, because one row that fails its schema stops all syncing: a client that does not know the version must still be able to sync and list the filter. The query itself is parsed where it is evaluated; see [task-query.md](task-query.md).
 
-Migration 009 adds the tables and columns above. No command writes them yet; see `docs/plans/projects-and-filters.md`.
+Migration 009 adds the tables and columns above. Saved filters are written by `filter.set` and `filter.delete`; see [task-query.md](task-query.md).
 
 **`taskLinks`** — Directed dependency edges. Columns: `from_task_id` (FK → tasks, cascade), `to_task_id` (FK → tasks, cascade), `link_type` (`blocks | related`). Composite primary key on all three columns.
 

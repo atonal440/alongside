@@ -48,11 +48,13 @@ Resolves relative date/time expressions (such as `"tomorrow morning"`, `"end of 
 ### `find`
 Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `nextCursor`).
 
-- `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox'`
+- `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox' | 'filter'`
 - For `entity: "task"`:
   - `preset: "ready"` restricts to unblocked, non-deferred pending tasks (mutually exclusive with `filter.statuses`).
   - `filter`: `statuses` (`['pending']` default, or `['pending', 'done']`), `text` (case-insensitive substring in title/notes), `project_id` (with its subprojects unless `include_subprojects` is `false`), `parent_id` (task ID or `null` for top-level only), `focused` (`boolean`).
   - `sort`: `'created' | 'updated' | 'due' | 'deadline' | 'readiness'` (default `'created'`); `order`: `'asc' | 'desc'`.
+  - `filter_id` (a saved filter) or `query` (the same kind of question, unsaved) replaces `preset`, `filter`, `sort` and `order`; only `limit` and `cursor` go beside it. The fields are in [task-query.md](shared/task-query.md). A question that depends on the day needs the workspace time zone and is refused without one. `missing: {projects, tags}` lists what it names that was deleted, and `problem` says when it finds nothing because of that.
+- For `entity: "filter"`: every saved filter in the apps' order, each with its `query`. One this version can't read has `query: null` and says why in `problem`.
 - For `entity: "project"`: `filter.status` (`'active'` default or `'archived'`) and `filter.parent_id` (project ID, or `null` for top-level only).
 - An archived project hides itself, its subprojects and their unfinished tasks. `filter.project_id` naming a hidden project (or `filter.parent_id` naming the project or task) shows them; finished tasks always show; preset `ready` never returns them. A duty it stops keeps its status, and reads as `next_occurrence_at: null` with `stopped_by_project: {id, title}` (null otherwise).
 - For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused) and `filter.project_id` (with `include_subprojects`, as for tasks). Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
@@ -65,6 +67,7 @@ Reads a single entity at `depth: 0` (row + entity/structural revisions) or `dept
 - **`project`:** `path` from the top level and direct `subprojects`; then, over the project and everything under it, ready tasks, status counts, `facts` (overdue, undated, next date, last activity; days in the planning time zone, or UTC without one) and unended duties.
 - **`duty`:** project plus the 20 most recent materialized task instances.
 - **`reminder`:** parent task, current schedule resolution, and 5 most recent inbox firings.
+- **`filter`:** its parsed `query`, or `null` with the `problem`.
 - **`link`:** `{ entity: 'link', from, to, linkType }`.
 - **`settings` / `preferences`:** workspace planning settings or preference key/value map.
 
@@ -73,7 +76,7 @@ Returns recent workspace mutations sorted newest first (`{ entries }`). Merges `
 
 ### `describe_commands`
 Returns live JSON Schema variants, an example envelope, and exact error codes for one command family:
-`'task' | 'project' | 'duty' | 'reminder' | 'link' | 'planning' | 'preference'`.
+`'task' | 'project' | 'duty' | 'reminder' | 'filter' | 'link' | 'planning' | 'preference'`.
 
 ---
 
@@ -103,6 +106,7 @@ Executes a strict `CommandEnvelope` (standalone command, or 2–100 commands sha
 - **Command Families:**
   - `task.*`: `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set` (target date/all-day), `task.dates.set` (`availableFrom`/`deadline` `TemporalPoint`), `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete`.
   - `project.*`: `project.create`, `project.content.set`, `project.parent.set`, `project.archive`, `project.reopen`, `project.delete`.
+  - `filter.*`: `filter.set` (creates or replaces a saved filter), `filter.delete` (standalone only).
   - `duty.*`: `duty.create` (`SeriesRrule` + minute-UTC `dtstart` + optional `timezone` + `catchUp: 'next' | 'all'`), `duty.content.set`, `duty.status.set`.
   - `reminder.*`: `reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge`.
   - `link.*`: `link.add`, `link.remove` (`blocks` or `related`).

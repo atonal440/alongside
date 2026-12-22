@@ -4,8 +4,11 @@ import { localParts, parseTemporalPointText } from './temporal';
 
 type Node = Pick<Project, 'id' | 'parent_id'>;
 
+/** What orders projects under one parent, tags and saved filters. */
+type Sibling = Pick<Project, 'position' | 'created_at'> & { id: string };
+
 /** Siblings in display order: by position, then unpositioned ones oldest first. */
-export function compareSiblings(a: Pick<Project, 'position' | 'created_at' | 'id'>, b: Pick<Project, 'position' | 'created_at' | 'id'>): number {
+export function compareSiblings(a: Sibling, b: Sibling): number {
   // Two nulls are equal; subtracting infinities would give NaN.
   if (a.position !== b.position) return a.position === null ? 1 : b.position === null ? -1 : a.position - b.position;
   return a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
@@ -42,7 +45,8 @@ export interface ProjectFacts {
   last_activity: string | null;
 }
 
-function datesOf(task: Task, { now, dayOf }: FactsClock): { days: string[]; passed: boolean } {
+/** The days a task's own due date and deadline fall on, and whether its due day, due time or deadline has passed. Ancestors' dates don't count. */
+export function ownDates(task: Task, { now, dayOf }: FactsClock): { days: string[]; passed: boolean } {
   const days: string[] = [];
   let passed = false;
   if (task.due_date !== null) {
@@ -69,7 +73,7 @@ export function projectFacts(tasks: readonly Task[], clock: FactsClock): Project
     if (facts.last_activity === null || task.updated_at > facts.last_activity) facts.last_activity = task.updated_at;
     if (task.status !== 'pending') { facts.done++; continue; }
     facts.open++;
-    const { days, passed } = datesOf(task, clock);
+    const { days, passed } = ownDates(task, clock);
     if (passed) facts.overdue++;
     if (days.length === 0 && !open.has(task.parent_id ?? '')) facts.undated++;
     for (const day of days) if (day >= today && (facts.next_date === null || day < facts.next_date)) facts.next_date = day;

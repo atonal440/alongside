@@ -1,6 +1,6 @@
 import { parseSchema, type IsoDateTime } from '@shared/parse';
 import { resolveReminder } from '@shared/reminders';
-import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, SavedFilter, Tag, Task, TaskLink } from '@shared/types';
 import { CommandEnvelopeSchema, PlanningSettingsExportSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import { CapabilitiesInputSchema, ResolveTimeInputSchema, type Capabilities, type PlanningSettings, type TimeResolution } from '@shared/wire/planning';
 import { parseWorkspaceDeltaInput, type WorkspaceDelta, type WorkspaceDeltaInput, type WorkspaceSnapshot } from '@shared/wire/sync';
@@ -27,10 +27,12 @@ import {
   listCommandAuditSync,
   listDutiesSync,
   listDutyInstancesSync,
+  listFiltersSync,
   listProjectsSync,
   listReadyTasksSync,
   listRemindersSync,
   listSubtasksSync,
+  listTagsSync,
   listTasksSync,
   listTasksWithAncestorsSync,
 } from './queryService';
@@ -198,6 +200,14 @@ export class WorkspaceEngine {
 
   async listProjects(status?: Project['status']): Promise<Project[]> {
     return listProjectsSync(this.driver, status);
+  }
+
+  async listTags(): Promise<Tag[]> {
+    return listTagsSync(this.driver);
+  }
+
+  async listFilters(): Promise<SavedFilter[]> {
+    return listFiltersSync(this.driver);
   }
 
   async listDuties(): Promise<Duty[]> {

@@ -82,6 +82,20 @@ data class ProjectFacts(
 
 private fun Workspace.isListed(task: Task) = !task.isDone && task.parent_id?.let(::task)?.isDone != false
 
+/** The days a task's own due date and deadline fall on, and whether its due day, due time or deadline has passed. Ancestors' dates don't count. */
+class OwnDates(val dueDay: LocalDate?, val deadlineDay: LocalDate?, val passed: Boolean) {
+    val first: LocalDate? = listOfNotNull(dueDay, deadlineDay).minOrNull()
+}
+
+fun ownDates(task: Task, now: Instant, zone: ZoneId): OwnDates {
+    val due = parseInstant(task.due_date)
+    val dueDay = due?.let { dueDayOf(it, task.due_all_day ?: true, zone) }
+    val deadline = parseTemporalPoint(task.deadline)
+    val passed = (due != null && if (task.due_all_day == false) due <= now else dueDay!! < now.atZone(zone).toLocalDate()) ||
+        (deadline != null && deadline.deadlineBoundary() <= now)
+    return OwnDates(dueDay, deadline?.displayDate(), passed)
+}
+
 private fun Workspace.factsOf(tasks: List<Task>, now: Instant, zone: ZoneId): ProjectFacts {
     val today = now.atZone(zone).toLocalDate()
     var overdue = 0
@@ -89,14 +103,10 @@ private fun Workspace.factsOf(tasks: List<Task>, now: Instant, zone: ZoneId): Pr
     var next: LocalDate? = null
     for (task in tasks) {
         if (task.isDone) continue
-        val due = parseInstant(task.due_date)
-        val dueDay = due?.let { dueDayOf(it, task.due_all_day ?: true, zone) }
-        val deadline = parseTemporalPoint(task.deadline)
-        val late = (due != null && if (task.due_all_day == false) due <= now else dueDay!! < today) ||
-            (deadline != null && deadline.deadlineBoundary() <= now)
-        if (late) overdue++
-        if (due == null && deadline == null && isListed(task)) undated++
-        for (day in listOfNotNull(dueDay, deadline?.displayDate())) if (day >= today && (next == null || day < next)) next = day
+        val dates = ownDates(task, now, zone)
+        if (dates.passed) overdue++
+        if (dates.first == null && isListed(task)) undated++
+        for (day in listOfNotNull(dates.dueDay, dates.deadlineDay)) if (day >= today && (next == null || day < next)) next = day
     }
     return ProjectFacts(tasks.count { isListed(it) }, overdue, undated, next, tasks.mapNotNull { parseInstant(it.updated_at) }.maxOrNull())
 }
