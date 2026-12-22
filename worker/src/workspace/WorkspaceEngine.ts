@@ -119,9 +119,14 @@ export class WorkspaceEngine {
   /**
    * A notification button on the Android app's alarm: Done acknowledges the reminder, Snooze delays
    * it ten minutes. Both go through the planner with a deterministic command id fixed by the reminder,
-   * due time, and action, so a repeated tap replays the first result.
+   * due time, and action, so a repeated tap replays the first result. If the reminder was armed again
+   * for the same time since (set active after Done, or given its old time back after a snooze), the tap
+   * is a new one, and its id also carries the revision it acts on.
    */
   async runReminderAction(reminderId: string, dueAt: string, action: 'done' | 'snooze', now: Date = new Date()): Promise<ReminderActionResult> {
+    // Hashed before any read, so nothing can change between reading the reminder and acting on it.
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${reminderId}@${dueAt}:${action}`)));
+    const tapId = `c_rem${Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('')}`;
     const key = parseEntityReadKey({ entity: 'reminder', id: reminderId });
     if (!key.ok) return { result: 'unchanged', reason: 'reminder_missing' };
     const snapshot = readEntitySnapshotSync(this.driver, key.value);
@@ -129,16 +134,14 @@ export class WorkspaceEngine {
       return { result: 'unchanged', reason: 'reminder_missing' };
     }
     const reminder = snapshot.row;
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${reminderId}@${dueAt}:${action}`)));
-    const commandId = `c_rem${Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('')}`;
     const done = action === 'done' ? 'acknowledged' as const : 'snoozed' as const;
-    if (queryExists(this.driver, 'SELECT 1 AS found FROM command_receipts WHERE command_id = ?', commandId)) {
-      return this.actionResult(done, reminderId, now);
-    }
-    if (reminder.status !== 'active') return { result: 'unchanged', reason: `reminder_${reminder.status}` };
+    const tapped = queryExists(this.driver, 'SELECT 1 AS found FROM command_receipts WHERE command_id = ?', tapId);
+    const unchanged = (reason: string): ReminderActionResult => tapped ? this.actionResult(done, reminderId, now) : { result: 'unchanged', reason };
+    if (reminder.status !== 'active') return unchanged(`reminder_${reminder.status}`);
     const { tasks, planningZone } = readReminderContextSync(this.driver, reminder.task_id);
     const resolution = resolveReminder(reminder, tasks, planningZone);
-    if (resolution.state !== 'scheduled' || resolution.dueAt !== dueAt) return { result: 'unchanged', reason: 'superseded' };
+    if (resolution.state !== 'scheduled' || resolution.dueAt !== dueAt) return unchanged('superseded');
+    const commandId = tapped ? `${tapId}_${snapshot.version.revision}` : tapId;
     const command = action === 'done'
       ? { kind: 'reminder.acknowledge', id: reminder.id, expectedRevision: snapshot.version.revision }
       : { kind: 'reminder.snooze', id: reminder.id, expectedRevision: snapshot.version.revision, until: snoozeUntil(now, dueAt) };
