@@ -85,6 +85,15 @@ describe('RoutinesView', () => {
     await waitFor(() => expect(changeRoutineScheduleAction).toHaveBeenCalledOnce());
     expect(vi.mocked(changeRoutineScheduleAction).mock.calls[0]?.[1]).toEqual({ rrule: 'FREQ=DAILY', dtstart: '2030-01-07T12:00:00Z', timezone: null });
   });
+  test('does not offer a new schedule for a paused routine in an archived project', () => {
+    renderWithState(<RoutinesView />, {
+      duties: [{ ...WATER, status: 'paused', project_id: 'p_home' } as Duty], selectedRoutineId: 'd_water1',
+      projects: [makeProject({ id: 'p_home', title: 'Home', status: 'archived' })],
+    });
+    expect(screen.getByText('Resume')).toBeTruthy();
+    expect(screen.queryByText('Change schedule')).toBeNull();
+  });
+
   test('says when an archived project has stopped a routine, and offers only open projects', () => {
     renderWithState(<RoutinesView />, {
       duties: [{ ...WATER, project_id: 'p_attic' } as Duty], selectedRoutineId: 'd_water1',

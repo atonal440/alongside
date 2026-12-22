@@ -220,17 +220,32 @@ describe('menu', () => {
     expect(screen.getByRole('button', { name: 'Stop filtering by Home' })).toBeTruthy();
     expect(rowIds()).toEqual([]);
   });
+  test('counts what choosing a project will list, subprojects included', () => {
+    renderWithState(<MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} />, {
+      tasks: [makeTask({ id: 't_a', project_id: 'p_attic' }), makeTask({ id: 't_b', project_id: 'p_shelf' })],
+      projects: [
+        makeProject({ id: 'p_home', title: 'Home' }),
+        makeProject({ id: 'p_attic', title: 'Attic', parent_id: 'p_home' }),
+        makeProject({ id: 'p_shelf', title: 'Shelf', parent_id: 'p_home', status: 'archived' }),
+      ],
+    });
+    expect(screen.getByRole('button', { name: /^Home/ }).textContent).toBe('Home1');
+  });
+
   test('keeps archived projects behind a toggle, to open or reopen', () => {
     renderWithState(<><MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} /><TasksView /></>, {
       tasks: [makeTask({ id: 't_a', project_id: 'p_attic' })],
       projects: [
         makeProject({ id: 'p_home', title: 'Home', status: 'archived' }),
         makeProject({ id: 'p_attic', title: 'Attic', parent_id: 'p_home' }),
+        makeProject({ id: 'p_shelf', title: 'Shelf', parent_id: 'p_home', status: 'archived' }),
       ],
     });
     expect(rowIds()).toEqual([]);
     expect(screen.queryByRole('button', { name: /Attic|Home/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Archived/ }));
+    // Reopening this one alone would bring nothing back.
+    expect(screen.queryByRole('button', { name: 'Reopen Shelf' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reopen Home' }));
     expect(reopenProjectAction).toHaveBeenCalledWith('p_home', expect.anything(), expect.anything());
     fireEvent.click(screen.getByRole('button', { name: 'Home' }));

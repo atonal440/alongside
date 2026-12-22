@@ -1,6 +1,7 @@
 package com.atonal440.alongside.data
 
 import androidx.compose.runtime.Immutable
+import com.atonal440.alongside.data.sync.subtreeIds
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -212,6 +213,8 @@ data class Workspace(
     private val hiddenProjects: Map<String, String> by lazy { archivedBy(projects) }
     /** Projects that archiving does not hide: what lists and pickers offer. */
     val openProjects: List<Project> by lazy { projects.filter { it.id !in hiddenProjects } }
+    /** Archived projects that can be reopened on their own. One under another archived project comes back only with that. */
+    val archivedProjects: List<Project> by lazy { projects.filter { !it.isActive && !isHidden(it.parent_id) } }
     private val dutiesById: Map<String, Duty> by lazy { duties.asReversed().associateBy { it.id } }
     private val childrenByParent: Map<String, List<Task>> by lazy {
         tasks.asSequence()
@@ -246,6 +249,8 @@ data class Workspace(
     fun task(id: String): Task? = tasksById[id]
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
+    /** The project and everything under it. */
+    fun projectTree(id: String): Set<String> = subtreeIds(projects.associate { it.id to it.parent_id }, id)
     fun isHidden(projectId: String?): Boolean = projectId != null && projectId in hiddenProjects
     /** An active series makes nothing while an archived project hides it. */
     fun isStopped(duty: Duty): Boolean = duty.status == DutyStatus.ACTIVE && isHidden(duty.project_id)

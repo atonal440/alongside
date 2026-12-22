@@ -17,7 +17,7 @@ export interface ReminderMark {
   at: MinuteInstant;
 }
 
-/** Reminders with a time to ring, on tasks the filter keeps. */
+/** Reminders with a time to ring, on tasks the filter keeps. Those on tasks an archived project hides still ring, so they still show. */
 export function reminderMarks(reminders: readonly Reminder[], tasks: readonly Task[], zone: Timezone | null, filter: BoardFilter): ReminderMark[] {
   const matches = matcher(filter);
   const byId = new Map<string, Task>(tasks.map(t => [t.id, t]));

@@ -3,7 +3,6 @@ package com.atonal440.alongside.domain
 import androidx.compose.runtime.Immutable
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
-import com.atonal440.alongside.data.sync.subtreeIds
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -289,9 +288,8 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
     fun filtered(filters: Filters): List<TaskFacts> {
         val q = filters.query.trim()
         // A project means its subprojects too. Archived ones stay out unless one of them is what was picked.
-        val parents = ws.projects.associate { it.id to it.parent_id }
-        val picked = filters.projects.flatMapTo(mutableSetOf()) { subtreeIds(parents, it) }
-        val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf()) { subtreeIds(parents, it) }
+        val picked = filters.projects.flatMapTo(mutableSetOf(), ws::projectTree)
+        val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf(), ws::projectTree)
         return allFacts.asSequence()
             .filter { f -> !f.isHidden || f.task.project_id in opened }
             .filter { f -> filters.show.any { f.shows(it) } }

@@ -371,6 +371,7 @@ class TaskLogicTest {
                 Project("p_home", "Home", status = ProjectStatus.ARCHIVED),
                 Project("p_garden", "Garden", parent_id = "p_home"),
                 Project("p_work", "Work"),
+                Project("p_beds", "Beds", parent_id = "p_garden", status = ProjectStatus.ARCHIVED),
             ),
             tasks = listOf(
                 Task(id = "t_weeds", title = "Weeds", project_id = "p_garden"),
@@ -381,6 +382,7 @@ class TaskLogicTest {
         val board = Board(ws)
         fun shown(filters: Filters) = board.filtered(filters).map { it.task.id }
         assertEquals(listOf("p_work"), ws.openProjects.map { it.id })
+        assertEquals(listOf("p_home"), ws.archivedProjects.map { it.id })
         assertEquals(listOf("t_mail"), shown(Filters()))
         assertEquals(listOf("t_dug"), shown(Filters(show = setOf(Show.Done))))
         assertEquals(1, board.counts.pending)

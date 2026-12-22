@@ -113,7 +113,7 @@ fun ProjectsScreen(board: Board, onOpenProject: (String) -> Unit, onReopenProjec
     val inbox = remember(board, pending) {
         pending.filter { it.task.project_id == null || board.ws.project(it.task.project_id) == null }
     }
-    val archived = remember(board) { board.ws.projects.filter { !it.isActive }.sortedBy { it.title.lowercase() } }
+    val archived = remember(board) { board.ws.archivedProjects.sortedBy { it.title.lowercase() } }
 
     LazyColumn(
         modifier.fillMaxSize().navigationBarsPadding(),
@@ -132,7 +132,8 @@ fun ProjectsScreen(board: Board, onOpenProject: (String) -> Unit, onReopenProjec
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 pair.forEach { p ->
-                    val mine = pending.filter { it.task.project_id == p.id }
+                    // Tapping it lists its subprojects' tasks too, so they count.
+                    val mine = remember(board, p.id) { board.ws.projectTree(p.id).let { tree -> pending.filter { it.task.project_id in tree } } }
                     ProjectGridCard(
                         id = p.id,
                         title = p.title,

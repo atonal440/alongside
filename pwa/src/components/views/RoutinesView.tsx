@@ -86,7 +86,8 @@ function RoutineRow({ duty, projects, active, onOpen }: { duty: Duty; projects: 
 function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: (id: string | null) => void; onCancel: () => void }) {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
-  const openProjects = useMemo(() => { const hidden = archivedBy(state.projects); return state.projects.filter(p => !hidden.has(p.id)); }, [state.projects]);
+  const hidden = useMemo(() => archivedBy(state.projects), [state.projects]);
+  const openProjects = state.projects.filter(p => !hidden.has(p.id));
   const stopped = duty !== null && isStopped(duty, state.projects);
   const [title, setTitle] = useState(duty?.title ?? '');
   const [notes, setNotes] = useState(duty?.notes ?? '');
@@ -225,8 +226,8 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
                 <button className="btn-cancel" onClick={() => setConfirmEnd(false)}>Keep</button>
               </span>
             )}
-            {/* A new schedule is a new routine, which an archived project can't take. */}
-            {!stopped && <button className="btn-cancel" disabled={busy} onClick={() => setChangingSchedule(true)}>Change schedule</button>}
+            {/* A new schedule is a new routine, which an archived project can't take, so the old one would end for nothing. */}
+            {!hidden.has(duty.project_id ?? '') && <button className="btn-cancel" disabled={busy} onClick={() => setChangingSchedule(true)}>Change schedule</button>}
             <button className="btn-cancel" disabled={busy} onClick={() => setStatus(duty.status === 'paused' ? 'active' : 'paused')}>
               {duty.status === 'paused' ? 'Resume' : 'Pause'}
             </button>

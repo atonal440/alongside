@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { subtreeIds } from '@shared/hierarchy';
 import { archivedBy, createReadinessIndex, isReadyIndexed } from '@shared/readiness';
 import { reopenProjectAction } from '../../context/actions';
 import { useAppState } from '../../hooks/useAppState';
@@ -40,16 +41,21 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
 
   const projectCounts = useMemo(() => {
     const index = createReadinessIndex(state.tasks, state.links, state.projects);
-    const counts = new Map<string, number>();
+    const own = new Map<string, number>();
     for (const task of state.tasks) {
-      if (task.project_id && isReadyIndexed(task, index, nowIso)) counts.set(task.project_id, (counts.get(task.project_id) ?? 0) + 1);
+      if (task.project_id && isReadyIndexed(task, index, nowIso)) own.set(task.project_id, (own.get(task.project_id) ?? 0) + 1);
     }
-    return counts;
+    // Choosing a project shows its subprojects' tasks too, so they count.
+    return new Map<string, number>(state.projects.map(({ id }) => [id, [...subtreeIds(state.projects, id)].reduce((sum, at) => sum + (own.get(at) ?? 0), 0)]));
   }, [state.tasks, state.links, state.projects, nowIso]);
 
   const { open, archived } = useMemo(() => {
     const hidden = archivedBy(state.projects);
-    return { open: state.projects.filter(p => !hidden.has(p.id)), archived: state.projects.filter(p => p.status === 'archived') };
+    return {
+      open: state.projects.filter(p => !hidden.has(p.id)),
+      // One under another archived project comes back only with that, so it waits its turn.
+      archived: state.projects.filter(p => p.status === 'archived' && !hidden.has(p.parent_id ?? '')),
+    };
   }, [state.projects]);
 
   function go(view: AppState['currentView'], projectId?: string) {
