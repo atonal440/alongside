@@ -17,6 +17,7 @@ import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.sync.RetainedReason
 import com.atonal440.alongside.data.sync.byWhenMade
 import com.atonal440.alongside.data.sync.isWaitingBehindRefusal
+import com.atonal440.alongside.data.sync.linkKey
 import com.atonal440.alongside.data.sync.retainedGroup
 import java.time.Instant
 
@@ -41,8 +42,8 @@ data class Refusal(
     val gone: Boolean,
     /** Another refused change has to be decided first. */
     val waiting: Boolean,
-    /** An earlier change to the same thing is still undecided, so sending that one could change what this one finds. */
-    val follows: Boolean,
+    /** Another change to the same thing is undecided too. */
+    val contested: Boolean,
     /** How many other refused changes are sent, or discarded, along with it. */
     val sentAlong: Int,
     val discardedAlong: Int,
@@ -58,18 +59,19 @@ data class Refusal(
     /** Everything already is as the person wanted it. Not said while an earlier change waits: that one could still undo it. */
     val alreadyDone: Boolean get() = !waiting && fields.isNotEmpty() && fields.all { it.now != null && !it.differs }
     val canRetry: Boolean get() = !gone && !waiting && !alreadyDone
-    /** Whether it is sent when all are: also after the ones it waits for or follows. */
-    val inRetryAll: Boolean get() = !gone && (!alreadyDone || follows)
+    /**
+     * Whether it is sent when all are. One that is already so is sent too when others change the same thing: they only
+     * come out right when all of them are sent in order.
+     */
+    val inRetryAll: Boolean get() = !gone && (!alreadyDone || contested)
 }
 
 /** The refused changes in the order they were made, each against what [ws] holds now. */
 fun refusals(ops: List<RetainedOp>, ws: Workspace): List<Refusal> {
     val names = Names(ops, ws)
-    val written = HashSet<String>()
+    val touched = ops.associate { it.id to touches(it.op.intent) }
     return ops.sortedWith(byWhenMade).map { r ->
         val intent = r.op.intent
-        val follows = intent.writes.any { it in written }
-        written += intent.writes
         Refusal(
             id = r.id,
             subject = names.subject(intent),
@@ -79,12 +81,22 @@ fun refusals(ops: List<RetainedOp>, ws: Workspace): List<Refusal> {
             fields = names.fields(intent),
             gone = isGone(intent, ws) && !names.willExist(intent),
             waiting = isWaitingBehindRefusal(r, ops),
-            follows = follows,
+            contested = touched.any { (id, what) -> id != r.id && what.any { it in touched.getValue(r.id) } },
             sentAlong = retainedGroup(ops, r, Decision.RETRY).size - 1,
             discardedAlong = retainedGroup(ops, r, Decision.DISCARD).size - 1,
             sendsEverything = intent is Intent.SetDutyContent,
             creates = intent.creates,
         )
+    }
+}
+
+/** What a change writes. A `related` link has no direction, but an old one can be stored either way round. */
+private fun touches(intent: Intent): Set<String> {
+    fun link(from: String, to: String, type: LinkType) = if (type == LinkType.RELATED) setOf(linkKey(from, to, type), linkKey(to, from, type)) else setOf(linkKey(from, to, type))
+    return when (intent) {
+        is Intent.AddLink -> link(intent.fromId, intent.toId, intent.linkType)
+        is Intent.RemoveLink -> link(intent.fromId, intent.toId, intent.linkType)
+        else -> intent.writes.toSet()
     }
 }
 

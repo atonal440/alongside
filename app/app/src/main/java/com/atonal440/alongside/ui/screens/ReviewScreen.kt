@@ -87,7 +87,8 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
     var leftOut by rememberSaveable(stateSaver = leftOutSaver) { mutableStateOf(emptyMap<Long, Set<EditPart>>()) }
     fun Refusal.chosen() = choices - leftOut[id].orEmpty()
     // All but what was left out, not just what differs now: when all are sent, an earlier one can change the rest first.
-    fun Refusal.partsToSend() = leftOut[id].orEmpty().intersect(choices).takeIf { it.isNotEmpty() }?.let { EditPart.entries.toSet() - it }
+    // One that waits shows nothing to choose, so it is sent whole.
+    fun Refusal.partsToSend() = if (!canRetry) null else leftOut[id].orEmpty().intersect(choices).takeIf { it.isNotEmpty() }?.let { EditPart.entries.toSet() - it }
     var discarding by remember { mutableStateOf<Refusal?>(null) }
     var discardingAll by remember { mutableStateOf<List<RetainedOp>?>(null) }
 

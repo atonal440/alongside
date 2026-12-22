@@ -128,6 +128,16 @@ class ReviewTest {
         assertTrue(unfocus.waiting && unfocus.inRetryAll)
     }
 
+    @Test fun `one that is already so is sent with the others about the same thing`() {
+        val (high, low) = refusals(ops(Intent.SetPriority("t_fern", Priority.HIGH) to conflict, Intent.SetPriority("t_fern", Priority.LOW) to behind("t_fern")), ws)
+        assertTrue(high.alreadyDone && high.inRetryAll && low.inRetryAll)
+        // The link was stored the old way round.
+        val linked = ws.copy(tasks = ws.tasks + Task("t_soil", "Buy soil"), links = listOf(TaskLink("t_soil", "t_fern", LinkType.RELATED)))
+        val again = refusals(ops(Intent.RemoveLink("t_fern", "t_soil", "t_fern", LinkType.RELATED) to conflict, Intent.AddLink("t_fern", "t_fern", "t_soil", LinkType.RELATED) to refused), linked)
+        assertTrue(again.all { it.inRetryAll })
+        assertFalse(only(Intent.SetPriority("t_fern", Priority.HIGH)).inRetryAll)
+    }
+
     @Test fun `focusing shows the nap it would end, and napping the focus`() {
         val asleep = ws.copy(tasks = listOf(Task("t_fern", "Fern", defer_kind = DeferKind.SOMEDAY)))
         val focus = refusals(ops(Intent.Focus("t_fern", "2099-01-01T00:00:00Z") to conflict), asleep).single()
