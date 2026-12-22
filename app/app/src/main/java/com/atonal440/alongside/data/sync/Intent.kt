@@ -4,9 +4,11 @@ import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.LinkType
+import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.TaskType
+import com.atonal440.alongside.data.writeTagIds
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.security.SecureRandom
@@ -23,7 +25,7 @@ import java.security.SecureRandom
 sealed interface Intent {
     /**
      * The id of the entity whose row, and the workspace's structural revision, the envelope is built from: a task's, or
-     * a duty's for the intents whose [entity] is `duty`. (The name is kept: it is stored in queued commands.)
+     * a duty's or tag's for the intents whose [entity] says so. (The name is kept: it is stored in queued commands.)
      */
     val taskId: String
 
@@ -38,6 +40,9 @@ sealed interface Intent {
 
     /** Identities this intent writes, the first being the one its `base` guards. */
     val writes: List<String> get() = listOf(identity(entity, taskId))
+
+    /** Tags this intent puts on something. If making one of them is refused, this cannot be sent. */
+    val tagsUsed: List<String> get() = emptyList()
 
     /** The task as the server leaves it after this intent, for the optimistic view. */
     fun apply(task: Task, at: String): Task = task
@@ -83,8 +88,13 @@ sealed interface Intent {
         val dtstart: String,
         val timezone: String?,
         val kickoffNote: String? = null,
+        val priority: Priority? = null,
+        val setEstimate: Boolean = false,
+        val estimateMinutes: Int? = null,
+        val tagIds: List<String>? = null,
     ) : Intent {
         override val entity get() = "duty"
+        override val tagsUsed get() = tagIds.orEmpty()
         override val creates get() = true
         override val isStructural get() = true
         override fun describe() = "Repeat “$title”"
@@ -92,7 +102,8 @@ sealed interface Intent {
 
     /**
      * Rewrites a series' template (`duty.content.set`): future occurrences only; the schedule, project and kickoff note
-     * are kept as the server has them. [taskId] is the duty's id.
+     * are kept as the server has them, and so are the priority, estimate and tags when they are left out. [taskId] is
+     * the duty's id.
      */
     @Serializable @SerialName("duty.content")
     data class SetDutyContent(
@@ -101,8 +112,13 @@ sealed interface Intent {
         val notes: String?,
         val taskType: TaskType,
         val catchUp: DutyCatchUp,
+        val priority: Priority? = null,
+        val setEstimate: Boolean = false,
+        val estimateMinutes: Int? = null,
+        val tagIds: List<String>? = null,
     ) : Intent {
         override val entity get() = "duty"
+        override val tagsUsed get() = tagIds.orEmpty()
         override fun describe() = "Edit a repeat"
     }
 
@@ -151,6 +167,53 @@ sealed interface Intent {
     data class SetType(override val taskId: String, val taskType: TaskType) : Intent {
         override fun apply(task: Task, at: String) = task.copy(task_type = taskType, updated_at = at)
         override fun describe() = "Change task type"
+    }
+
+    @Serializable @SerialName("task.priority")
+    data class SetPriority(override val taskId: String, val priority: Priority) : Intent {
+        override fun apply(task: Task, at: String) = task.copy(priority = priority, updated_at = task.annotatedAt(at))
+        override fun describe() = "Change a task’s priority"
+    }
+
+    @Serializable @SerialName("task.estimate")
+    data class SetEstimate(override val taskId: String, val estimateMinutes: Int?) : Intent {
+        override fun apply(task: Task, at: String) = task.copy(estimate_minutes = estimateMinutes, updated_at = task.annotatedAt(at))
+        override fun describe() = "Change a task’s estimate"
+    }
+
+    /** Tags put on and taken off. The command replaces the whole list, which is built from the row at send time. */
+    @Serializable @SerialName("task.tags")
+    data class SetTags(override val taskId: String, val add: List<String>, val remove: List<String> = emptyList()) : Intent {
+        override val tagsUsed get() = add
+        override fun apply(task: Task, at: String) = task.copy(tag_ids = writeTagIds(task.tagIds - remove.toSet() + add), updated_at = task.annotatedAt(at))
+        override fun describe() = "Change a task’s tags"
+    }
+
+    @Serializable @SerialName("tag.create")
+    data class CreateTag(override val taskId: String, val title: String) : Intent {
+        override val entity get() = "tag"
+        override val creates get() = true
+        override val isStructural get() = true
+        override fun describe() = "Create tag “$title”"
+    }
+
+    /** Renames a tag (`tag.content.set`); its position is kept as the server has it. */
+    @Serializable @SerialName("tag.title")
+    data class RenameTag(override val taskId: String, val title: String) : Intent {
+        override val entity get() = "tag"
+        override fun describe() = "Rename a tag to “$title”"
+    }
+
+    /**
+     * Deletes a tag, which also takes it off every task and duty that carries it. [affected] lists those with the
+     * revision each is expected at; the engine fills it in when it queues this, because the deletion advances them all.
+     */
+    @Serializable @SerialName("tag.delete")
+    data class DeleteTag(override val taskId: String, val affected: List<AffectedRow> = emptyList()) : Intent {
+        override val entity get() = "tag"
+        override val isStructural get() = true
+        override val writes get() = listOf(identity("tag", taskId)) + affected.map { identity(it.entity, it.id) }
+        override fun describe() = "Delete a tag"
     }
 
     @Serializable @SerialName("task.project")
@@ -266,6 +329,34 @@ sealed interface Intent {
     data class Delete(override val taskId: String) : Intent {
         override val isStructural get() = true
         override fun describe() = "Delete a task"
+    }
+}
+
+/** One row a command changes besides the one it names (`shared/wire/affected.ts`). */
+@Serializable
+data class AffectedRow(val entity: String, val id: String, val expectedRevision: Long)
+
+/** `updated_at` after an edit that only annotates a task: it is read as when a finished task was finished, so there it stays. */
+private fun Task.annotatedAt(at: String) = if (isDone) updated_at else at
+
+/** What cannot land if this intent is refused. A new tag counts apart: only its making holds back its use, not a refused rename. */
+val Intent.blocks: List<String> get() = if (this is Intent.CreateTag) writes + "new tag:$taskId" else writes
+
+/** What must not have been refused ([blocks]) for this intent to be sent: what it writes, and new tags it puts on. */
+val Intent.heldBy: List<String> get() = writes + tagsUsed.map { "new tag:$it" }
+
+/**
+ * The same change with one tag's id in place of another's, for a tag that turned out to exist already. A rename or
+ * deletion keeps its id: it was meant for this phone's new tag, not for the other device's, so it is refused and
+ * shown for review.
+ */
+fun Intent.withTagReplaced(from: String, to: String): Intent {
+    fun List<String>.swap() = map { if (it == from) to else it }.distinct()
+    return when (this) {
+        is Intent.SetTags -> copy(add = add.swap(), remove = remove.swap())
+        is Intent.CreateDuty -> copy(tagIds = tagIds?.swap())
+        is Intent.SetDutyContent -> copy(tagIds = tagIds?.swap())
+        else -> this
     }
 }
 

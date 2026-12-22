@@ -6,6 +6,8 @@ import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.LinkType
+import com.atonal440.alongside.data.Priority
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.sync.Intent
@@ -28,6 +30,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -109,7 +112,7 @@ class SyncParityTest {
         }
 
         private fun expect(want: JsonObject, at: String) {
-            assertEquals("$at: unknown expectations", emptySet<String>(), want.keys - setOf("queue", "retained", "tasks", "duties", "links"))
+            assertEquals("$at: unknown expectations", emptySet<String>(), want.keys - setOf("queue", "retained", "tasks", "duties", "tags", "links"))
             val state = checkNotNull(store.state)
             want["queue"]?.let { expected ->
                 matches("$at: queue", expected, JsonArray(state.queue.map { op ->
@@ -124,6 +127,7 @@ class SyncParityTest {
             val ws = engine.workspace.value
             want["tasks"]?.let { rows("$at: tasks", it.jsonObject, ws.tasks.associate { t -> t.id to json.encodeToJsonElement<Task>(t) }) }
             want["duties"]?.let { rows("$at: duties", it.jsonObject, ws.duties.associate { d -> d.id to json.encodeToJsonElement<Duty>(d) }) }
+            want["tags"]?.let { rows("$at: tags", it.jsonObject, ws.tags.associate { t -> t.id to json.encodeToJsonElement<Tag>(t) }) }
             want["links"]?.let { expected ->
                 assertEquals("$at: links", expected.jsonArray.map { it.toString() }.sorted(),
                     ws.links.map { JsonArray(listOf(JsonPrimitive(it.from_task_id), JsonPrimitive(it.to_task_id), JsonPrimitive(it.link_type.wireValue))).toString() }.sorted())
@@ -216,11 +220,20 @@ class SyncParityTest {
         fun text(key: String) = raw.str(key)
         fun type() = json.decodeFromJsonElement<TaskType>(raw.getValue("taskType"))
         fun catchUp() = json.decodeFromJsonElement<DutyCatchUp>(raw.getValue("catchUp"))
+        fun priority() = raw["priority"]?.let { json.decodeFromJsonElement<Priority>(it) }
+        fun estimate() = raw["estimateMinutes"]?.jsonPrimitive?.intOrNull
+        fun ids(key: String) = raw[key]?.jsonArray?.map { it.jsonPrimitive.content }
         fun linkType() = json.decodeFromJsonElement<LinkType>(raw.getValue("linkType"))
         return when (val kind = text("kind")) {
             "task.create" -> Intent.Create(id, text("title")!!, text("notes"), type(), text("kickoffNote"))
             "task.content" -> Intent.SetContent(id, text("title"), "notes" in raw, text("notes"), "kickoffNote" in raw, text("kickoffNote"), "sessionLog" in raw, text("sessionLog"))
             "task.type" -> Intent.SetType(id, type())
+            "task.priority" -> Intent.SetPriority(id, priority()!!)
+            "task.estimate" -> Intent.SetEstimate(id, estimate())
+            "task.tags" -> Intent.SetTags(id, ids("add")!!, ids("remove")!!)
+            "tag.create" -> Intent.CreateTag(id, text("title")!!)
+            "tag.title" -> Intent.RenameTag(id, text("title")!!)
+            "tag.delete" -> Intent.DeleteTag(id)
             "task.project" -> Intent.SetProject(id, text("projectId"))
             "task.schedule" -> {
                 // Android always sets both halves of a due date together.
@@ -234,8 +247,8 @@ class SyncParityTest {
             "task.delete" -> Intent.Delete(id)
             "link.add" -> Intent.AddLink(text("from")!!, text("from")!!, text("to")!!, linkType())
             "link.remove" -> Intent.RemoveLink(text("from")!!, text("from")!!, text("to")!!, linkType())
-            "duty.create" -> Intent.CreateDuty(id, text("title")!!, text("notes"), type(), text("projectId"), catchUp(), text("rrule")!!, text("dtstart")!!, text("timezone"), text("kickoffNote"))
-            "duty.content" -> Intent.SetDutyContent(id, text("title")!!, text("notes"), type(), catchUp())
+            "duty.create" -> Intent.CreateDuty(id, text("title")!!, text("notes"), type(), text("projectId"), catchUp(), text("rrule")!!, text("dtstart")!!, text("timezone"), text("kickoffNote"), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"))
+            "duty.content" -> Intent.SetDutyContent(id, text("title")!!, text("notes"), type(), catchUp(), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"))
             "duty.status" -> Intent.SetDutyStatus(id, json.decodeFromJsonElement<DutyStatus>(raw.getValue("status")))
             else -> throw AssertionError("This runner has no Android intent for $kind")
         }

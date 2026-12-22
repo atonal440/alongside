@@ -5,24 +5,32 @@ import {
   LinkTypeSchema,
   MinuteInstantSchema,
   parseMinuteInstant,
+  PrioritySchema,
   ReminderIdSchema,
   SeriesRruleSchema,
+  TagIdSchema,
   TaskTypeSchema,
   TimezoneSchema,
   type IsoDateTime,
   type MinuteInstant,
+  type TagId,
   type TaskId,
   type TaskStatus,
 } from '@shared/parse';
 import { ReminderTriggerSchema } from '@shared/reminders';
+import { tagIdsOf, withTags } from '@shared/tags';
+import { AffectedRowsSchema } from '@shared/wire/affected';
+import { TagTitleSchema } from '@shared/wire/tagCommands';
 import {
   DUTY_CATCH_UP,
   DUTY_STATUSES,
+  ESTIMATE_MINUTES_MAX,
   REMINDER_TITLE_MAX,
   RowProjectIdSchema,
   RowTaskIdSchema,
   RowTextSchema,
   rowTitleSchema,
+  TASK_TAGS_MAX,
   TASK_TITLE_MAX,
 } from '@shared/wire/rows';
 import type { Task } from '../types';
@@ -41,6 +49,10 @@ const ndueDate = v.nullable(IsoDateTimeSchema);
 const nminute = v.nullable(MinuteInstantSchema);
 const catchUpSchema = v.picklist(DUTY_CATCH_UP);
 const dutyStatusSchema = v.picklist(DUTY_STATUSES);
+const estimateSchema = v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(ESTIMATE_MINUTES_MAX)));
+const tagIdsSchema = v.pipe(v.array(TagIdSchema), v.maxLength(TASK_TAGS_MAX));
+/** What a routine gives each task it makes. Left out of an edit, the server keeps what the routine has. */
+const dutyPlanning = { priority: v.optional(PrioritySchema), estimateMinutes: v.optional(estimateSchema), tagIds: v.optional(tagIdsSchema) };
 /** A reminder's own text; null shows the task's title. */
 const reminderTitleSchema = v.nullable(rowTitleSchema(REMINDER_TITLE_MAX));
 
@@ -48,6 +60,10 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('task.create'), id: RowTaskIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema }),
   v.object({ kind: v.literal('task.content'), id: RowTaskIdSchema, title: v.optional(titleSchema), notes: v.optional(ntext), kickoffNote: v.optional(ntext), sessionLog: v.optional(ntext) }),
   v.object({ kind: v.literal('task.type'), id: RowTaskIdSchema, taskType: TaskTypeSchema }),
+  v.object({ kind: v.literal('task.priority'), id: RowTaskIdSchema, priority: PrioritySchema }),
+  v.object({ kind: v.literal('task.estimate'), id: RowTaskIdSchema, estimateMinutes: estimateSchema }),
+  /** Tags put on and taken off. The command replaces the whole list, which is built from the row at send time. */
+  v.object({ kind: v.literal('task.tags'), id: RowTaskIdSchema, add: tagIdsSchema, remove: tagIdsSchema }),
   v.object({ kind: v.literal('task.project'), id: RowTaskIdSchema, projectId: nprojectId }),
   // `recurrence` is retired: only present on ops queued by an older build. buildEnvelope refuses these so they are retained for review instead of silently becoming a due-date edit.
   v.object({ kind: v.literal('task.schedule'), id: RowTaskIdSchema, dueDate: v.optional(ndueDate), dueAllDay: v.optional(v.nullable(v.boolean())), recurrence: v.optional(v.nullable(v.string())) }),
@@ -60,10 +76,18 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('link.remove'), from: RowTaskIdSchema, to: RowTaskIdSchema, linkType: LinkTypeSchema }),
   /** Start a routine (`duty.create`). `replaces` names the routine a "Change schedule" ended just before, so a refused end holds this create back instead of leaving two running. */
   v.object({ kind: v.literal('duty.create'), id: DutyIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema, projectId: nprojectId,
-    catchUp: catchUpSchema, rrule: SeriesRruleSchema, dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema), replaces: v.optional(DutyIdSchema) }),
+    catchUp: catchUpSchema, rrule: SeriesRruleSchema, dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema), replaces: v.optional(DutyIdSchema), ...dutyPlanning }),
   /** Rewrite a routine's template for occurrences still to come (`duty.content.set`); its kickoff note and project are kept as the server has them. */
-  v.object({ kind: v.literal('duty.content'), id: DutyIdSchema, title: titleSchema, notes: ntext, taskType: TaskTypeSchema, catchUp: catchUpSchema }),
+  v.object({ kind: v.literal('duty.content'), id: DutyIdSchema, title: titleSchema, notes: ntext, taskType: TaskTypeSchema, catchUp: catchUpSchema, ...dutyPlanning }),
   v.object({ kind: v.literal('duty.status'), id: DutyIdSchema, status: dutyStatusSchema }),
+  v.object({ kind: v.literal('tag.create'), id: TagIdSchema, title: TagTitleSchema }),
+  /** Rename a tag (`tag.content.set`); its position is kept as the server has it. */
+  v.object({ kind: v.literal('tag.title'), id: TagIdSchema, title: TagTitleSchema }),
+  /**
+   * Delete a tag, which also takes it off every task and routine that carries it. `affected` lists those with the
+   * revision each is expected at; `queueIntents` fills it in, because the deletion advances them all.
+   */
+  v.object({ kind: v.literal('tag.delete'), id: TagIdSchema, affected: v.optional(AffectedRowsSchema, []) }),
   v.object({ kind: v.literal('reminder.create'), id: ReminderIdSchema, taskId: RowTaskIdSchema, title: reminderTitleSchema, trigger: ReminderTriggerSchema }),
   /** Move a reminder (`reminder.trigger.set`); its past-due policy and expiry are kept as the server has them. */
   v.object({ kind: v.literal('reminder.trigger'), id: ReminderIdSchema, trigger: ReminderTriggerSchema }),
@@ -81,11 +105,13 @@ export type DutyIntent = Extract<Intent, { kind: 'duty.create' | 'duty.content' 
 export const isDutyIntent = (intent: Intent): intent is DutyIntent => intent.kind.startsWith('duty.');
 export type ReminderIntent = Extract<Intent, { kind: `reminder.${string}` }>;
 export const isReminderIntent = (intent: Intent): intent is ReminderIntent => intent.kind.startsWith('reminder.');
+export type TagIntent = Extract<Intent, { kind: `tag.${string}` }>;
+export const isTagIntent = (intent: Intent): intent is TagIntent => intent.kind.startsWith('tag.');
 /** A create has no revision to guard against: its identity has never existed. */
 export const isCreateIntent = (intent: Intent): boolean =>
-  intent.kind === 'task.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'planning.zone';
+  intent.kind === 'task.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'tag.create' || intent.kind === 'planning.zone';
 
-/** The task, routine or reminder an entity-scoped intent writes, or null for link and planning intents. */
+/** The task, routine, reminder or tag an entity-scoped intent writes, or null for link and planning intents. */
 export function intentEntityId(intent: Intent): string | null {
   return 'id' in intent ? intent.id : null;
 }
@@ -104,15 +130,39 @@ export function intentWrites(intent: Intent): string[] {
   if (intent.kind === 'planning.zone') return ['planning_settings:workspace'];
   if (isDutyIntent(intent)) return [`duty:${intent.id}`];
   if (isReminderIntent(intent)) return [`reminder:${intent.id}`];
+  if (intent.kind === 'tag.delete') return [`tag:${intent.id}`, ...intent.affected.map(row => `${row.entity}:${row.id}`)];
+  if (isTagIntent(intent)) return [`tag:${intent.id}`];
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : [])];
 }
 
+/** What cannot land if this intent is refused. A new tag counts apart: only its making holds back its use, not a refused rename. */
+export function intentBlocks(intent: Intent): string[] {
+  return intent.kind === 'tag.create' ? [...intentWrites(intent), `new tag:${intent.id}`] : intentWrites(intent);
+}
+
+/** The tags an intent puts on something. */
+export const intentTags = (intent: Intent): readonly TagId[] =>
+  intent.kind === 'task.tags' ? intent.add : isDutyIntent(intent) && intent.kind !== 'duty.status' ? intent.tagIds ?? [] : [];
+
 /**
- * Identities whose refusal must hold this intent back: what it writes, plus a routine it replaces. Kept apart from
- * `intentWrites` because a replacing create does not advance the old routine's revision.
+ * What must not have been refused (`intentBlocks`) for this intent to be sent: what it writes, plus a routine it
+ * replaces and new tags it puts on. Kept apart from `intentWrites` because it does not advance their revisions.
  */
 export function intentHeldBy(intent: Intent): string[] {
-  return intent.kind === 'duty.create' && intent.replaces ? [...intentWrites(intent), `duty:${intent.replaces}`] : intentWrites(intent);
+  return [...intentWrites(intent), ...intentTags(intent).map(id => `new tag:${id}`), ...(intent.kind === 'duty.create' && intent.replaces ? [`duty:${intent.replaces}`] : [])];
+}
+
+/**
+ * The same change with one tag's id in place of another's, for a tag that turned out to exist already, or without the
+ * tag when `to` is null. A rename or deletion keeps its id: it was meant for this device's new tag, not for the other
+ * device's, so it is refused and shown for review.
+ */
+export function withTagReplaced(intent: Intent, from: TagId, to: TagId | null): Intent {
+  const swap = (ids: readonly TagId[]) => [...new Set(ids.flatMap(id => (id !== from ? [id] : to === null ? [] : [to])))];
+  if (!intentTags(intent).includes(from) && !(intent.kind === 'task.tags' && intent.remove.includes(from))) return intent;
+  if (intent.kind === 'task.tags') return { ...intent, add: swap(intent.add), remove: swap(intent.remove) };
+  if ((intent.kind === 'duty.create' || intent.kind === 'duty.content') && intent.tagIds) return { ...intent, tagIds: swap(intent.tagIds) };
+  return intent;
 }
 
 export const linkIdentity = (from: string, to: string, type: string): string => `link:${JSON.stringify([from, to, type])}`;
@@ -140,6 +190,13 @@ export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?:
   if (Object.keys(content).length > 2) out.push(content);
 
   if (differs('task_type') && patch.task_type !== undefined) out.push({ kind: 'task.type', id: task.id, taskType: patch.task_type });
+  if (differs('priority') && patch.priority !== undefined) out.push({ kind: 'task.priority', id: task.id, priority: patch.priority });
+  if (differs('estimate_minutes')) out.push({ kind: 'task.estimate', id: task.id, estimateMinutes: patch.estimate_minutes ?? null });
+  if (differs('tag_ids') && patch.tag_ids !== undefined) {
+    const before = tagIdsOf(task);
+    const after = tagIdsOf({ tag_ids: patch.tag_ids });
+    out.push({ kind: 'task.tags', id: task.id, add: after.filter(id => !before.includes(id)), remove: before.filter(id => !after.includes(id)) });
+  }
   if (differs('project_id')) out.push({ kind: 'task.project', id: task.id, projectId: patch.project_id ?? null });
 
   if (differs('due_date') || differs('due_all_day')) {
@@ -167,6 +224,8 @@ export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?:
 /** Apply one task-scoped intent to a task, as the server would, for the optimistic view. */
 export function applyIntentToTask(task: Task, intent: Intent, at: IsoDateTime): Task {
   const touched: Task = { ...task, updated_at: at };
+  // As on the server: annotating a finished task leaves the time it was finished alone.
+  const annotated: Task = task.status === 'done' ? task : touched;
   switch (intent.kind) {
     case 'task.content':
       return { ...touched,
@@ -175,6 +234,9 @@ export function applyIntentToTask(task: Task, intent: Intent, at: IsoDateTime): 
         ...(intent.kickoffNote !== undefined ? { kickoff_note: intent.kickoffNote } : {}),
         ...(intent.sessionLog !== undefined ? { session_log: intent.sessionLog } : {}) };
     case 'task.type': return { ...touched, task_type: intent.taskType };
+    case 'task.priority': return { ...annotated, priority: intent.priority };
+    case 'task.estimate': return { ...annotated, estimate_minutes: intent.estimateMinutes };
+    case 'task.tags': return { ...annotated, tag_ids: withTags(task, intent.add, intent.remove) };
     case 'task.project': return { ...touched, project_id: intent.projectId };
     case 'task.schedule':
       return { ...touched,
@@ -197,6 +259,9 @@ export function describeIntent(intent: Intent): string {
     case 'task.create': return `Create “${intent.title}”`;
     case 'task.content': return `Edit task ${['title', 'notes', 'kickoffNote', 'sessionLog'].filter(f => f in intent).join(', ')}`;
     case 'task.type': return 'Change task type';
+    case 'task.priority': return 'Change a task’s priority';
+    case 'task.estimate': return 'Change a task’s estimate';
+    case 'task.tags': return 'Change a task’s tags';
     case 'task.project': return 'Move task to a project';
     case 'task.schedule': return 'Change due date';
     case 'task.defer': return 'Defer a task';
@@ -209,6 +274,9 @@ export function describeIntent(intent: Intent): string {
     case 'duty.create': return intent.replaces ? `Restart routine “${intent.title}” on a new schedule` : `Start routine “${intent.title}”`;
     case 'duty.content': return `Edit routine “${intent.title}”`;
     case 'duty.status': return intent.status === 'ended' ? 'End a routine' : intent.status === 'paused' ? 'Pause a routine' : 'Resume a routine';
+    case 'tag.create': return `Create tag “${intent.title}”`;
+    case 'tag.title': return `Rename a tag to “${intent.title}”`;
+    case 'tag.delete': return 'Delete a tag';
     case 'reminder.create': return intent.title ? `Set reminder “${intent.title}”` : 'Set a reminder';
     case 'reminder.trigger': return 'Move a reminder';
     case 'reminder.title': return 'Reword a reminder';

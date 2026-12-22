@@ -38,6 +38,7 @@ export function useSync() {
               links: result.links ?? [],
               duties: result.duties ?? [],
               reminders: result.reminders ?? [],
+              tags: result.tags ?? [],
               planningZone: result.planningZone ?? null,
             });
           }

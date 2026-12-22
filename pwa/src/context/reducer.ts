@@ -1,5 +1,5 @@
 import type { Timezone } from '@shared/parse';
-import type { Task, Project, TaskLink, Duty, Reminder } from '../types';
+import type { Task, Project, TaskLink, Duty, Reminder, Tag } from '../types';
 import { loadLayout, type OutlineScope, type TaskLayout } from '../domain/layout';
 
 export interface AppState {
@@ -8,6 +8,7 @@ export interface AppState {
   links: TaskLink[];
   duties: Duty[];
   reminders: Reminder[];
+  tags: Tag[];
   /** The workspace's time zone, or null until it is set. */
   planningZone: Timezone | null;
   currentView: 'tasks' | 'routines' | 'settings';
@@ -32,7 +33,7 @@ export interface AppState {
 }
 
 export type AppAction =
-  | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[]; duties: Duty[]; reminders: Reminder[]; planningZone: Timezone | null }
+  | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[]; duties: Duty[]; reminders: Reminder[]; tags: Tag[]; planningZone: Timezone | null }
   | { type: 'SET_VIEW'; view: AppState['currentView'] }
   | { type: 'SET_PROJECT_FILTER'; id: string | null }
   | { type: 'SET_EDITING'; id: string | null }
@@ -67,6 +68,7 @@ export function getInitialState(): AppState {
     links: [],
     duties: [],
     reminders: [],
+    tags: [],
     planningZone: null,
     currentView: 'tasks',
     taskLayout: loadLayout(),
@@ -88,7 +90,7 @@ export function getInitialState(): AppState {
 export function reducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'SET_DATA':
-      return { ...state, tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, planningZone: action.planningZone };
+      return { ...state, tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, tags: action.tags, planningZone: action.planningZone };
 
     case 'SET_VIEW':
       return { ...state, currentView: action.view, editingTaskId: null, detailTaskId: null };
@@ -138,6 +140,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
         links: [],
         duties: [],
         reminders: [],
+        tags: [],
         planningZone: null,
         currentView: 'tasks',
         outlineScope: 'open',

@@ -42,13 +42,19 @@ const cursor = (sequence: number) => ({ epoch: 1, sequence });
 
 /** A receipt the way the worker writes one: each identity one revision past what the command expected. */
 function receipt(envelope: Json): Json {
-  const changes = (envelope['commands'] as Json[]).map(command => {
-    const [entity] = (command['kind'] as string).split('.') as ['task' | 'duty' | 'link'];
+  const changes = (envelope['commands'] as Json[]).flatMap(command => {
+    const [entity] = (command['kind'] as string).split('.') as ['task' | 'duty' | 'link' | 'tag'];
     const id = entity === 'link' ? JSON.stringify([command['from'], command['to'], command['linkType']]) : command['id'] as string;
     const row = entity === 'link' ? { from_task_id: command['from'], to_task_id: command['to'], link_type: command['linkType'] } : { ...fixture.templates[entity].row, id };
     const revision = (command['expectedRevision'] as number | null) ?? 0;
-    const deletes = command['kind'] === 'task.delete' || command['kind'] === 'link.remove';
-    return { entity, id, before: revision === 0 ? null : { revision, row }, after: deletes ? { revision: revision + 1, deleted: true } : { revision: revision + 1, row } };
+    const deletes = command['kind'] === 'task.delete' || command['kind'] === 'link.remove' || command['kind'] === 'tag.delete';
+    const own = { entity, id, before: revision === 0 ? null : { revision, row }, after: deletes ? { revision: revision + 1, deleted: true } : { revision: revision + 1, row } };
+    // What a tag's deletion changes besides the tag.
+    const others = ((command['affected'] ?? []) as Json[]).map(({ entity: kind, id: key, expectedRevision }) => {
+      const carrier = (tags: string[], at: number) => ({ revision: at, row: { ...fixture.templates[kind].row, id: key, tag_ids: JSON.stringify(tags) } });
+      return { entity: kind, id: key, before: carrier([id], expectedRevision), after: carrier([], expectedRevision + 1) };
+    });
+    return [own, ...others];
   });
   return { contractVersion: 2, commandId: envelope['commandId'], payloadHash: 'a'.repeat(64), serverNow: '2026-10-02T10:00:00.123Z', applied: true, changes, warnings: [], refs: {} };
 }
@@ -119,12 +125,12 @@ async function run(scenario: Json): Promise<void> {
       await noteQueued();
     } else if (step['expect']) {
       const want = step['expect'] as Json;
-      const known = Object.keys(want).filter(key => !['queue', 'retained', 'tasks', 'duties', 'links'].includes(key));
+      const known = Object.keys(want).filter(key => !['queue', 'retained', 'tasks', 'duties', 'tags', 'links'].includes(key));
       expect(known, `${at}: unknown expectations`).toEqual([]);
       if (want['queue']) expect((await idbGetPendingOps()).map(op => ({ command: number(op.commandId), base: op.base, attempts: op.attempts })), `${at}: queue`).toMatchObject(want['queue']);
       if (want['retained']) expect((await idbGetRetainedOps()).map(r => ({ command: number(r.op.commandId), ...r.reason })), `${at}: retained`).toMatchObject(want['retained']);
       const view = await loadView(config.apiBase);
-      for (const [key, rows] of [['tasks', view.tasks], ['duties', view.duties]] as const) {
+      for (const [key, rows] of [['tasks', view.tasks], ['duties', view.duties], ['tags', view.tags]] as const) {
         if (!want[key]) continue;
         expect(rows.map(row => row.id).sort(), `${at}: ${key}`).toEqual(Object.keys(want[key]).sort());
         expect(Object.fromEntries(rows.map(row => [row.id, row])), `${at}: ${key}`).toMatchObject(want[key]);

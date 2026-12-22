@@ -1,9 +1,10 @@
-import type { Duty, Reminder, Task } from '../types';
+import type { Duty, Reminder, Tag, Task } from '../types';
 import type { Result } from '@shared/result';
 import { err } from '@shared/result';
 import type { ValidationError } from '@shared/parse';
 import { parseCommandEnvelope, type CommandEnvelope } from '@shared/wire/commands';
 import type { PendingOp } from '../api/pendingOps';
+import { withTags, tagIdsOf } from '@shared/tags';
 import { linkEndpoints } from './intent';
 
 export type CommandOp = Extract<PendingOp, { op: 'command' }>;
@@ -19,6 +20,8 @@ export interface BuildContext {
   duty?: Duty | null;
   /** Current server row of the reminder a reminder intent writes (null when it does not exist, e.g. a create). */
   reminder?: Reminder | null;
+  /** Current server row of the tag a tag intent writes (null when it does not exist, e.g. a create). */
+  tag?: Tag | null;
 }
 
 const missingBase = (): Result<CommandEnvelope, ValidationError[]> => err([{ path: ['base'], code: 'missing_base', message: 'This command has no base revision to guard against.' }]);
@@ -40,10 +43,18 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
       values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, project: null } });
   }
   const project = (id: string | null) => (id === null ? null : { id, expectedRevision: ctx.projectRevision ?? 0 });
+  const planning = (from: { priority?: unknown; estimateMinutes?: unknown; tagIds?: unknown }) => ({
+    ...(from.priority === undefined ? {} : { priority: from.priority }),
+    ...(from.estimateMinutes === undefined ? {} : { estimateMinutes: from.estimateMinutes }),
+    ...(from.tagIds === undefined ? {} : { tagIds: from.tagIds }),
+  });
+  if (intent.kind === 'tag.create') {
+    return wrap({ kind: 'tag.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S, values: { title: intent.title, position: null } });
+  }
   if (intent.kind === 'duty.create') {
     return wrap({ kind: 'duty.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
       values: { title: intent.title, notes: intent.notes, kickoffNote: intent.kickoffNote, taskType: intent.taskType, project: project(intent.projectId),
-        catchUp: intent.catchUp, schedule: { rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone } } });
+        catchUp: intent.catchUp, schedule: { rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone }, ...planning(intent) } });
   }
   if (intent.kind === 'link.add') {
     // A link identity never seen before has no revision to guard (null); a tombstone has one.
@@ -67,7 +78,15 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     const duty = ctx.duty ?? null;
     if (duty === null) return err([{ path: ['intent', 'id'], code: 'duty_missing', message: `Routine ${intent.id} does not exist on the server.` }]);
     return wrap({ kind: 'duty.content.set', id: intent.id, expectedRevision: base, values: { title: intent.title, notes: intent.notes,
-      kickoffNote: duty.kickoff_note, taskType: intent.taskType, project: project(duty.project_id), catchUp: intent.catchUp } });
+      kickoffNote: duty.kickoff_note, taskType: intent.taskType, project: project(duty.project_id), catchUp: intent.catchUp, ...planning(intent) } });
+  }
+  if (intent.kind === 'tag.delete') {
+    return wrap({ kind: 'tag.delete', id: intent.id, expectedRevision: base, expectedStructuralRevision: S, affected: intent.affected });
+  }
+  if (intent.kind === 'tag.title') {
+    const tag = ctx.tag ?? null;
+    if (tag === null) return err([{ path: ['intent', 'id'], code: 'tag_missing', message: `Tag ${intent.id} does not exist on the server.` }]);
+    return wrap({ kind: 'tag.content.set', id: intent.id, expectedRevision: base, values: { title: intent.title, position: tag.position } });
   }
   if (intent.kind === 'reminder.status') return wrap({ kind: 'reminder.status.set', id: intent.id, expectedRevision: base, status: intent.status });
   if (intent.kind === 'reminder.acknowledge') return wrap({ kind: 'reminder.acknowledge', id: intent.id, expectedRevision: base });
@@ -89,6 +108,9 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
         kickoffNote: intent.kickoffNote !== undefined ? intent.kickoffNote : row.kickoff_note,
         sessionLog: intent.sessionLog !== undefined ? intent.sessionLog : row.session_log } });
     case 'task.type': return wrap({ kind: 'task.type.set', id, expectedRevision: base, taskType: intent.taskType });
+    case 'task.priority': return wrap({ kind: 'task.priority.set', id, expectedRevision: base, priority: intent.priority });
+    case 'task.estimate': return wrap({ kind: 'task.estimate.set', id, expectedRevision: base, estimateMinutes: intent.estimateMinutes });
+    case 'task.tags': return wrap({ kind: 'task.tags.set', id, expectedRevision: base, tagIds: tagIdsOf({ tag_ids: withTags(row, intent.add, intent.remove) }) });
     case 'task.project':
       return wrap({ kind: 'task.project.set', id, expectedRevision: base, expectedStructuralRevision: S,
         project: intent.projectId === null ? null : { id: intent.projectId, expectedRevision: ctx.projectRevision ?? 0 } });

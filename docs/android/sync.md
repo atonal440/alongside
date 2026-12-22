@@ -69,10 +69,12 @@ right revision. It is stored with the queue, so a restart in the window is also 
 
 ## What is kept
 
-The snapshot and delta carry every entity; the app keeps tasks, projects, links and duties and
+The snapshot and delta carry every entity; the app keeps tasks, projects, links, duties and tags and
 drops planning settings, preferences, the action log and command audit (never read here, and the
 last two only grow). The cursor still advances past them, and the canonical file is only rewritten
-when something the app keeps changed or a snapshot was taken.
+when something the app keeps changed or a snapshot was taken. Keeping a new kind raises
+`CANONICAL_FORMAT`: a stored copy with an older number is still shown, and the next pull replaces it
+with a snapshot, since the cursor has already moved past the rows it left out.
 
 ## Sample mode
 

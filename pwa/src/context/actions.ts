@@ -1,4 +1,5 @@
 import type { Dispatch } from 'react';
+import { tagIdsOf } from '@shared/tags';
 import type { Duty, Reminder, Task, TaskLink } from '../types';
 import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
@@ -45,7 +46,7 @@ async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<A
   await queueIntents(intents, config.apiBase);
   try {
     const view = await loadView(config.apiBase);
-    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
+    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, tags: view.tags, planningZone: view.planningZone });
   } catch (error) {
     // The commands are stored, so this write succeeded; reporting a failure would invite doing it twice.
     if (intents.length === 0) throw error;
@@ -258,7 +259,8 @@ export async function changeRoutineScheduleAction(duty: Duty, schedule: Schedule
   await commit([
     { kind: 'duty.status', id: duty.id, status: 'ended' },
     { kind: 'duty.create', id, title: duty.title, notes: duty.notes, kickoffNote: duty.kickoff_note, taskType: duty.task_type, projectId: duty.project_id,
-      catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id },
+      catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id,
+      priority: duty.priority, estimateMinutes: duty.estimate_minutes, tagIds: tagIdsOf(duty) },
   ], config, dispatch);
   return id;
 }

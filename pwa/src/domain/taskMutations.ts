@@ -5,11 +5,12 @@ import {
   type DeferKind,
   type IsoDateTime,
   type NonEmptyString,
+  type Priority,
   type ProjectId,
   type TaskId,
   type TaskType,
 } from '@shared/parse';
-import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
+import { EMPTY_PLANNING_FIELDS, type TagIdsText } from '@shared/wire/rows';
 import { taskFromRow } from '@shared/domain/task';
 import { ok, err, type Result } from '@shared/result';
 
@@ -52,6 +53,9 @@ export interface TaskUpdatePatch {
   due_all_day?: boolean | null;
   task_type?: TaskType;
   project_id?: ProjectId | null;
+  priority?: Priority;
+  estimate_minutes?: number | null;
+  tag_ids?: TagIdsText;
   kickoff_note?: BoundedString<2000> | null;
   session_log?: BoundedString<10000> | null;
   defer_kind?: DeferKind;

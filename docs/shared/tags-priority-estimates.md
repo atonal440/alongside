@@ -41,6 +41,15 @@ lists every task and routine that carries the tag, with its revision, in `affect
 read as when a task was finished; setting a priority, an estimate or tags on a finished task keeps it for the
 same reason. A delete whose changes pass 800 KB is refused with `capacity_exceeded`: untag some tasks first.
 
+## In the sync engines
+
+- `task.tags` queues what to add and remove; the whole list is built from the row when it is sent.
+- `tag.delete` is queued with its `affected` list, worked out from the workspace plus what is queued ahead,
+  and counts as a write to each of those rows. A retry works it out again.
+- A `tag.create` refused with `title_taken` is dropped, and what was queued or is waiting for review uses the
+  existing tag instead. A rename or deletion of the dropped tag is left to be refused and reviewed.
+- Any other refused `tag.create` holds back what puts the tag on something. A refused rename does not.
+
 ## Reading and ordering
 
 `find` filters tasks and duties by `tags`, `priority` and `max_estimate_minutes`, sorts tasks by `priority`,

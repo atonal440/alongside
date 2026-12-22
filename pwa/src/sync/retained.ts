@@ -1,8 +1,9 @@
+import type { TagId } from '@shared/parse';
 import type { Task } from '../types';
-import { describeIntent, intentEntityId, intentWrites, isDutyIntent, isReminderIntent } from './intent';
+import { describeIntent, intentEntityId, intentWrites, isDutyIntent, isReminderIntent, isTagIntent, withTagReplaced } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
-import { idbDeleteRetainedOp, idbGetRetainedOps } from '../idb/retainedOps';
+import { idbDeleteRetainedOp, idbGetRetainedOps, idbPutRetainedOp } from '../idb/retainedOps';
 import { queueIntents } from './commit';
 
 /** One-line description of the intent a retained op preserves. */
@@ -11,7 +12,7 @@ export function describeRetainedOp(retained: RetainedOp): string {
 }
 
 const createdId = (op: PendingOp): string | null =>
-  op.intent.kind === 'task.create' || op.intent.kind === 'duty.create' || op.intent.kind === 'reminder.create' ? op.intent.id : null;
+  op.intent.kind === 'task.create' || op.intent.kind === 'duty.create' || op.intent.kind === 'reminder.create' || op.intent.kind === 'tag.create' ? op.intent.id : null;
 
 const madeOrder = (r: RetainedOp): [string, number, number] => [r.op.created_at, r.reason.kind === 'dependency' ? 1 : 0, r.id ?? 0];
 
@@ -62,9 +63,15 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[],
   const { intent } = retained.op;
   if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent)) return true;
   if (intent.kind === 'reminder.create') return tasks.some(t => t.id === intent.taskId);
-  if (isReminderIntent(intent) || intent.kind === 'planning.zone') return true;
+  if (isReminderIntent(intent) || isTagIntent(intent) || intent.kind === 'planning.zone') return true;
   return tasks.some(t => t.id === intent.id);
 }
+
+/** True for a change that has nothing left to say without this tag. Other changes lose just the tag (`discardRetainedOp`). */
+const isOnlyFor = ({ intent }: PendingOp, tag: TagId): boolean => {
+  if (isTagIntent(intent)) return intent.kind !== 'tag.create' && intent.id === tag;
+  return intent.kind === 'task.tags' && intent.add.includes(tag) && intent.remove.length === 0 && intent.add.length === 1;
+};
 
 /**
  * The retained ops to re-queue or discard together for `target`, each after what it needs. A refused
@@ -79,6 +86,7 @@ export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, ac
       return r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
     }
     const created = createdId(member.op);
+    if (action === 'discard' && intent.kind === 'tag.create') return isOnlyFor(r.op, intent.id);
     if (created === null || r.reason.kind !== 'dependency' || r.reason.dependsOn !== created) return false;
     return action === 'discard' || (!isReplacement(r)
       && !all.some(o => o !== member && o.reason.kind !== 'dependency' && refusalKey(o.op) === created && byWhenMade(o, r) < 0));
@@ -112,6 +120,13 @@ export async function discardRetainedOp(id: number): Promise<number> {
   const target = all.find(r => r.id === id);
   if (!target) return 0;
   const group = retainedGroup(all, target, 'discard');
+  const { intent: discarded } = target.op;
+  if (discarded.kind === 'tag.create') {
+    for (const r of all) {
+      const intent = withTagReplaced(r.op.intent, discarded.id, null);
+      if (!group.includes(r) && intent !== r.op.intent) await idbPutRetainedOp({ ...r, op: { ...r.op, intent } });
+    }
+  }
   for (const r of group) await idbDeleteRetainedOp(r.id!);
   return group.length;
 }

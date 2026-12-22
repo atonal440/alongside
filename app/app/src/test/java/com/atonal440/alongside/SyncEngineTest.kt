@@ -1,6 +1,7 @@
 package com.atonal440.alongside
 
 import com.atonal440.alongside.data.ApiException
+import com.atonal440.alongside.data.sync.CANONICAL_FORMAT
 import com.atonal440.alongside.data.sync.CanonicalWorkspace
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.sync.MemorySyncStore
@@ -236,7 +237,7 @@ class SyncEngineTest {
         val retained = e.retained.value
         assertEquals(2, retained.size)
         assertTrue(retained[0].reason is RetainedReason.Rejected)
-        assertEquals(RetainedReason.Dependency("t_newnew", "Not sent because the task it depends on was rejected."), retained[1].reason)
+        assertEquals(RetainedReason.Dependency("t_newnew", "Not sent because what it depends on was rejected."), retained[1].reason)
         assertNull(e.task("t_newnew"))
         assertEquals("Ok", e.task("t_fine1")!!.title)
     }
@@ -293,6 +294,20 @@ class SyncEngineTest {
         val other = engine()
         runBlocking { other.load("https://other.example") }
         assertTrue(other.workspace.value.tasks.isEmpty())
+    }
+
+    @Test
+    fun `a stored copy from a build that kept fewer kinds is shown, then replaced by a snapshot`() = runBlocking {
+        server.put("t_aaaaa")
+        loaded().sync()
+        store.canonical = store.canonical!!.copy(format = 1)
+        val e = loaded(engine())
+        assertEquals(1, e.workspace.value.tasks.size)
+        e.sync()
+        assertEquals(2, server.snapshotRequests)
+        e.sync()
+        assertEquals(2, server.snapshotRequests)
+        assertEquals(CANONICAL_FORMAT, store.canonical!!.format)
     }
 
     @Test
