@@ -1,5 +1,6 @@
 package com.atonal440.alongside
 
+import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.SavedFilter
@@ -13,7 +14,9 @@ import com.atonal440.alongside.domain.CurrentFilter
 import com.atonal440.alongside.domain.FilterProblem
 import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.INBOX_QUERY
+import com.atonal440.alongside.domain.QueryGroup
 import com.atonal440.alongside.domain.QueryKind
+import com.atonal440.alongside.domain.toStore
 import com.atonal440.alongside.domain.QueryProjects
 import com.atonal440.alongside.domain.QueryShow
 import com.atonal440.alongside.domain.QuerySort
@@ -68,8 +71,9 @@ class FiltersTest {
         assertFalse(query.sameAs(query.copy(sort = QuerySort.Title)))
         // What was finished is sorted by its last change anyway, so by date is a choice there.
         val done = all.copy(show = listOf(QueryShow.Done))
-        assertTrue(done.sameAs(done.copy(sort = QuerySort.Updated)))
         assertFalse(done.sameAs(done.copy(sort = QuerySort.Date)))
+        assertEquals(done.copy(sort = QuerySort.Updated), done.toStore())
+        assertEquals(READY, READY.copy(text = " ").toStore())
         assertFalse(READY.copy(text = "  ").isWorthSaving)
         assertTrue(all.isWorthSaving)
     }
@@ -134,6 +138,7 @@ class FiltersTest {
         assertNull(changed.saved)
         assertEquals(15, changed.query!!.maxEstimateMinutes)
         assertTrue(ChosenFilter("f_garden").on(gone).isPlainReady)
+        assertTrue(ChosenFilter(draft = READY.copy(group = QueryGroup.Project)).on(gone).isPlainReady)
     }
 
     @Test fun `a filter that cannot be read is open but asks nothing`() {
@@ -168,6 +173,7 @@ class FiltersTest {
         assertEquals(listOf("t_big"), ids(all))
         assertEquals(listOf("t_big"), ids(all.copy(whens = listOf(QueryWhen.None))))
         assertEquals(listOf("t_step"), ids(all.copy(whens = listOf(QueryWhen.Overdue))))
+        assertEquals(listOf("t_big"), ids(all.copy(whens = listOf(QueryWhen.None, QueryWhen.Later))))
         assertEquals(listOf("t_step"), ids(all.copy(text = " step ")))
         assertEquals(listOf("t_new", "t_old"), ids(all.copy(show = listOf(QueryShow.Done))))
     }
@@ -191,6 +197,9 @@ class FiltersTest {
         assertEquals(2, board.showCounts[QueryShow.Focused])
         assertEquals(setOf("t_big", "t_held"), ids(READY))
         assertEquals(setOf("t_big", "t_held", "t_left"), ids(all))
+        // One under a step that is only ready still shows.
+        val deep = Board(tasks.copy(tasks = tasks.tasks.map { if (it.id == "t_big") it.copy(defer_kind = DeferKind.SOMEDAY) else it } + Task(id = "t_deep", title = "Deep", parent_id = "t_step1", focused_until = soon) + Task(id = "t_step1", title = "Step", parent_id = "t_big")))
+        assertEquals(setOf("t_focus", "t_held", "t_deep"), deep.listed(all.copy(show = listOf(QueryShow.Ready, QueryShow.Focused))).tasks.map { it.task.id }.toSet())
         assertEquals(setOf("t_over"), ids(all.copy(show = listOf(QueryShow.Done))))
     }
 }

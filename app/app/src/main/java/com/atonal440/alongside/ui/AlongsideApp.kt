@@ -117,6 +117,8 @@ fun AlongsideApp(vm: AppViewModel) {
 
     var filtersOpen by remember { mutableStateOf(false) }
     var editingFilter by remember { mutableStateOf<String?>(null) }
+    // A sync can put a filter this app can't read under the open sheet, which must not come back with the next one.
+    LaunchedEffect(filter.query == null) { if (filter.query == null) filtersOpen = false }
     var newTaskOpen by remember { mutableStateOf(false) }
     var napFor by remember { mutableStateOf<String?>(null) }
     var seriesFor by remember { mutableStateOf<String?>(null) }

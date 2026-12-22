@@ -262,7 +262,7 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
                 }
                 Choices("Order by") {
                     QuerySort.entries.forEach { by ->
-                        choice(by.label, by == (draft.sort ?: draft.usualSort)) { draft = draft.copy(sort = by.takeIf { it != draft.usualSort }) }
+                        choice(by.label, by == (draft.sort ?: draft.usualSort)) { draft = draft.copy(sort = by).let { if (it.usualSort == QuerySort.Date && by == QuerySort.Date) it.copy(sort = null) else it } }
                     }
                 }
                 Spacer(Modifier.height(4.dp))

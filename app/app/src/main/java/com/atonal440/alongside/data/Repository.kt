@@ -281,8 +281,10 @@ class Repository private constructor(private val context: Context) {
     /** Saves a filter last in the list. The caller mints [id], so it can open it. */
     suspend fun createFilter(id: String, title: String, query: TaskQuery) {
         ensureLoaded()
-        val last = workspace.value.filters.maxOfOrNull { it.position ?: 0.0 } ?: 0.0
-        write(Intent.CreateFilter(id, title, last + 1, query))
+        val places = workspace.value.filters.map { it.position }
+        // Without a place it follows the others that have none, which come after the rest.
+        val position = if (null in places) null else (places.filterNotNull().maxOrNull() ?: 0.0) + 1
+        write(Intent.CreateFilter(id, title, position, query))
     }
 
     /** Changes what a filter is called or asks. False when it was deleted on another device meanwhile. */
@@ -297,8 +299,14 @@ class Repository private constructor(private val context: Context) {
 
     /** Moves a filter one place up (-1) or down (1). */
     suspend fun moveFilter(id: String, by: Int) = moves.withLock {
-        if (workspace.value.filter(id)?.isReadable != true) return@withLock
-        place(workspace.value.savedFilters.map { it.id to it.position }, id, by) { Intent.EditFilter(it.id, position = it.position, after = it.after) }
+        val ws = workspace.value
+        val filters = ws.savedFilters
+        val to = filters.indexOfFirst { it.id == id } + by
+        if (ws.filter(id) == null || to !in filters.indices) return@withLock
+        val places = placeAt(filters.filterNot { it.id == id }.map { it.id to it.position }, id, to)
+        // A place is sent with the query, so a filter that can't be read can't be moved, nor make room for another.
+        if (places.any { ws.filter(it.id)?.isReadable == false }) extraMessages.tryEmit("Not moved: a filter this version of the app can't read is in the way.")
+        else write(*places.map { Intent.EditFilter(it.id, position = it.position, after = it.after) }.toTypedArray())
     }
 
     suspend fun deleteFilter(id: String) {

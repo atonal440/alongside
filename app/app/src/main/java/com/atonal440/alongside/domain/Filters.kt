@@ -75,6 +75,12 @@ fun TaskQuery.withTags(change: QueryTags.() -> QueryTags) = copy(tags = (tags ?:
 /** The query as it can be run and stored: the search box may hold spaces, alone or around the words. */
 fun TaskQuery.tidied() = copy(text = text?.trim()?.ifEmpty { null })
 
+/**
+ * As it is stored. A query that names no order is sorted by date everywhere else, so one that is
+ * not here says how it is.
+ */
+fun TaskQuery.toStore(): TaskQuery = tidied().let { it.copy(sort = it.sort ?: it.usualSort.takeIf { by -> by != QuerySort.Date }) }
+
 /** Without the projects and tags that have been deleted. Leaving out something deleted leaves out nothing. */
 fun TaskQuery.withoutMissing(ws: Workspace): TaskQuery {
     fun known(ids: List<String>?) = ids?.filter { ws.tag(it) != null }?.ifEmpty { null }
@@ -94,10 +100,11 @@ private fun TaskQuery.inOneOrder() = copy(
     show = show?.sorted(), whens = whens?.sorted(), kinds = kinds?.sorted(), priority = priority?.sorted(),
     projects = projects?.run { copy(ids = ids.sortedBy { it.orEmpty() }, exclude = exclude == true) },
     tags = tags?.run { QueryTags(any?.sorted(), all?.sorted(), none?.sorted()) },
-    sort = sort ?: usualSort,
+    // Named or not, by date is by date, except where that is not the usual order.
+    sort = sort ?: QuerySort.Date.takeIf { usualSort == it },
 )
 
-/** The order of a query that names none: what was finished is wanted latest first, and the rest by date. */
+/** The order the list has when the query names none: what was finished is wanted latest first, and the rest by date. */
 val TaskQuery.usualSort: QuerySort get() = if (show == listOf(QueryShow.Done)) QuerySort.Updated else QuerySort.Date
 
 /** Whether there is anything in it worth a name. */
@@ -139,27 +146,27 @@ fun TaskQuery.describe(ws: Workspace): List<String> {
 
 // ---------- What the list shows ----------
 
-/** Whether the query asks about what a subtask has for itself: a short or overdue errand is often a step of something bigger. */
-private val TaskQuery.findsSubtasks: Boolean
-    get() = tags != null || priority != null || maxEstimateMinutes != null || text != null || whens?.any { it != QueryWhen.None } == true
+/** Whether the query asks about something else a subtask has for itself: a short errand is often a step of something bigger. */
+private val TaskQuery.findsSubtasks: Boolean get() = tags != null || priority != null || maxEstimateMinutes != null || text != null
 
 /**
  * The rows of the task list for a query. A subtask is one of its own when the query asks about what it has for itself, when
- * its task is finished, or when it was asked for by kind or status and its task was not found. That it is ready or done is
- * no reason: its task shows that.
+ * its task is finished, or when it was asked for by kind or status and its task is not a row. That it is ready, done or
+ * without a date is no reason: its task shows that.
  */
 fun Board.listed(query: TaskQuery): QueryResult {
     val tidy = query.tidied()
     val found = find(tidy.copy(sort = tidy.sort ?: tidy.usualSort))
     if (tidy.findsSubtasks) return found
-    val ids = found.tasks.mapTo(HashSet()) { it.task.id }
+    val dated = tidy.whens?.minus(QueryWhen.None)?.ifEmpty { null }?.let { whens -> find(tidy.copy(whens = whens)).tasks.mapTo(HashSet()) { it.task.id } }.orEmpty()
     val asked = tidy.show.orEmpty() - QueryShow.Ready - QueryShow.Done
-    fun isRow(facts: TaskFacts): Boolean {
-        val above = ws.ancestors(facts.task)
-        if (above.isEmpty() || (!facts.isDone && facts.hasDoneAncestor)) return true
-        return (tidy.kinds != null || asked.any { shows(facts, it) }) && above.none { it.id in ids }
+    val rows = HashSet<String>()
+    // Tasks before what is under them.
+    for ((facts, above) in found.tasks.map { it to ws.ancestors(it.task) }.sortedBy { it.second.size }) {
+        val own = above.isEmpty() || facts.task.id in dated || (!facts.isDone && facts.hasDoneAncestor)
+        if (own || ((tidy.kinds != null || asked.any { shows(facts, it) }) && above.none { it.id in rows })) rows += facts.task.id
     }
-    return found.copy(tasks = found.tasks.filter(::isRow))
+    return found.copy(tasks = found.tasks.filter { it.task.id in rows })
 }
 
 /** The tasks a subtask is under, nearest first. */
@@ -196,7 +203,7 @@ data class CurrentFilter(
     val changed: Boolean = false,
 ) {
     /** The list as it opens, with its Focus section and what is on the side. */
-    val isPlainReady: Boolean get() = saved == null && query?.tidied()?.sameAs(READY) == true
+    val isPlainReady: Boolean get() = saved == null && query?.isWorthSaving == false
 }
 
 /** While there is no draft the saved filter is followed, so an edit from another device shows at once. */
