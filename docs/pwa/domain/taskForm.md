@@ -45,6 +45,12 @@ type FieldErrors = Partial<Record<keyof TaskFormInput, string>>;
 
 All errors are collected before returning — a single submit can surface multiple field errors at once.
 
+The patch's `due_all_day` is `null` when there is no due date and never set without one: the worker refuses an all-day flag on an undated task.
+
+## `changedTaskFields(patch, opened): TaskUpdatePatch`
+
+Keeps only the parts of a parsed patch that differ from the task the form was opened on. The due date and its all-day flag travel together, and so do the defer fields, because the server takes each group as one change.
+
 ## `parseQuickAddTitle(raw: string): Result<NonEmptyString<200>, string>`
 
 Validates a quick-add title from `AddBar`. Same rules as the `title` field above. Returns an `err(message)` with a single human-readable string on failure (not a field-errors map, since `AddBar` has only one field).

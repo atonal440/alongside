@@ -15,6 +15,7 @@ import {
   TASK_SESSION_LOG_MAX,
 } from '@shared/wire/rows';
 import { localDateOf } from '../utils/design';
+import type { Task } from '../types';
 import type { TaskUpdatePatch } from './taskMutations';
 
 export interface TaskFormInput {
@@ -99,8 +100,9 @@ export function parseTaskForm(input: TaskFormInput): Result<TaskUpdatePatch, Fie
   // due_date with a real time-of-day to the noon-UTC all-day anchor (mirrors
   // existingDeferUntil).
   let dueDate: IsoDateTime | null = null;
-  let dueAllDay = true;
+  let dueAllDay: boolean | null = null; // Null exactly when there is no due date; the worker refuses any other pairing.
   if (input.dueDate !== '') {
+    dueAllDay = true;
     if (input.existingDueDate && localDateOf(input.existingDueDate) === input.dueDate) {
       dueDate = input.existingDueDate as IsoDateTime;
       dueAllDay = input.existingDueAllDay ?? true;
@@ -154,6 +156,27 @@ export function parseTaskForm(input: TaskFormInput): Result<TaskUpdatePatch, Fie
   };
 
   return ok(patch);
+}
+
+/** The stored values an edit form was opened on. */
+export type TaskFormOrigin = Pick<Task, 'title' | 'notes' | 'kickoff_note' | 'session_log' | 'due_date' | 'defer_kind' | 'defer_until'>;
+
+/**
+ * The part of a parsed form the user actually changed since opening it. A sync can bring in another
+ * device's edit while the form is open; sending the untouched fields too would write the older values
+ * back over that edit, and the revision guard could not tell.
+ */
+export function changedTaskFields(patch: TaskUpdatePatch, opened: TaskFormOrigin): TaskUpdatePatch {
+  const { title, notes, kickoff_note, session_log, due_date, due_all_day, defer_kind, defer_until, focused_until } = patch;
+  return {
+    ...(title !== undefined && title !== opened.title ? { title } : {}),
+    ...(notes !== undefined && notes !== (opened.notes || null) ? { notes } : {}),
+    ...(kickoff_note !== undefined && kickoff_note !== (opened.kickoff_note || null) ? { kickoff_note } : {}),
+    ...(session_log !== undefined && session_log !== (opened.session_log || null) ? { session_log } : {}),
+    ...(due_date !== undefined && due_all_day !== undefined && due_date !== opened.due_date ? { due_date, due_all_day } : {}),
+    ...(defer_kind !== undefined && defer_until !== undefined && (defer_kind !== opened.defer_kind || defer_until !== opened.defer_until)
+      ? { defer_kind, defer_until, ...(focused_until !== undefined ? { focused_until } : {}) } : {}),
+  };
 }
 
 // Parse a quick-add title (AddBar). Returns a human error string on failure.
