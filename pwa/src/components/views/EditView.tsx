@@ -2,11 +2,11 @@ import { useRef, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import { parseHistoryState } from '../../hooks/useHistory';
 import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction } from '../../context/actions';
-import { parseTaskForm, type FieldErrors } from '../../domain/taskForm';
+import { changedTaskFields, parseTaskForm, type FieldErrors, type TaskFormOrigin } from '../../domain/taskForm';
 import { localDateOf } from '../../utils/design';
 import type { TaskUpdatePatch } from '../../domain/taskMutations';
 import { parseTaskId, type TaskId } from '@shared/parse';
-import type { TaskLink } from '../../types';
+import type { Task, TaskLink } from '../../types';
 
 export function EditView() {
   const { state, dispatch } = useAppState();
@@ -14,8 +14,13 @@ export function EditView() {
   const leaving = useRef(false);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
 
-  const task = state.tasks.find(t => t.id === state.editingTaskId);
+  /** The task as last seen, so a sync that removes it (deleted on another device) can't take unsaved text with it. */
+  const lastSeen = useRef<Task | null>(null);
+  const live = state.tasks.find(t => t.id === state.editingTaskId);
+  if (live) lastSeen.current = live;
+  const task = live ?? (lastSeen.current?.id === state.editingTaskId ? lastSeen.current : undefined);
   if (!task) return null;
+  const taskGone = !live && !leaving.current;
 
   /** Finish `write`, then step back to where the editor was opened. A failed write keeps the editor, and its text, open. */
   async function leaveAfter(write: () => Promise<void>) {
@@ -42,6 +47,7 @@ export function EditView() {
   return (
     <EditForm
       key={task.id}
+      taskGone={taskGone}
       task={{
         id: task.id,
         title: task.title,
@@ -74,17 +80,9 @@ export function EditView() {
 }
 
 interface EditFormProps {
-  task: {
-    id: TaskId;
-    title: string;
-    notes: string | null;
-    kickoff_note: string | null;
-    due_date: string | null;
-    due_all_day: boolean | null;
-    session_log: string | null;
-    defer_kind: 'none' | 'until' | 'someday';
-    defer_until: string | null;
-  };
+  /** The task is gone, so nothing can be saved; the form stays up so its text can be copied. */
+  taskGone: boolean;
+  task: TaskFormOrigin & Pick<Task, 'id' | 'due_all_day'>;
   taskLinks: TaskLink[];
   otherTasks: { id: TaskId; title: string }[];
   taskMap: Record<string, { id: TaskId; title: string }>;
@@ -97,9 +95,11 @@ interface EditFormProps {
 
 type DeferKind = EditFormProps['task']['defer_kind'];
 
-function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
+function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
   const { dispatch } = useAppState();
-  const [title, setTitle] = useState(task.title);
+  // Saving compares with what the form was opened on, not with `task`, which a sync can change underneath it.
+  const [opened] = useState(task);
+  const [title, setTitle] = useState<string>(task.title);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [kickoff, setKickoff] = useState(task.kickoff_note ?? '');
   // due_date is a UTC instant (Decision 4); the date input needs its date
@@ -122,20 +122,23 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
       sessionLog,
       deferKind,
       deferUntil,
-      ...(task.defer_until !== null ? { existingDeferUntil: task.defer_until } : {}),
-      ...(task.due_date !== null ? { existingDueDate: task.due_date } : {}),
-      ...(task.due_all_day !== null ? { existingDueAllDay: task.due_all_day } : {}),
+      ...(opened.defer_until !== null ? { existingDeferUntil: opened.defer_until } : {}),
+      ...(opened.due_date !== null ? { existingDueDate: opened.due_date } : {}),
+      ...(opened.due_all_day !== null ? { existingDueAllDay: opened.due_all_day } : {}),
     });
     if (!result.ok) {
       setFieldErrors(result.error);
       return;
     }
     setFieldErrors({});
-    onSave(result.value);
+    onSave(changedTaskFields(result.value, opened));
   }
 
   return (
     <div className="edit-form">
+      {taskGone && (
+        <p className="field-error" role="alert">This task no longer exists (it may have been deleted on another device), so it can't be saved. Copy any text you want to keep before you close this.</p>
+      )}
       <label htmlFor="edit-title">Title</label>
       <input
         id="edit-title"
@@ -247,7 +250,7 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
           })
         )}
       </div>
-      {otherTasks.length > 0 && (
+      {otherTasks.length > 0 && !taskGone && (
         <div className="link-add-row">
           <select value={linkToId} onChange={e => setLinkToId(e.target.value)}>
             <option value="">— add relationship —</option>
@@ -280,11 +283,12 @@ function EditForm({ task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDe
         <button
           className="btn-save"
           onClick={handleSave}
+          disabled={taskGone}
         >
           Save
         </button>
         <button className="btn-cancel" onClick={onCancel}>Cancel</button>
-        <button className="btn-delete" onClick={onDelete}>Delete</button>
+        <button className="btn-delete" onClick={onDelete} disabled={taskGone}>Delete</button>
       </div>
     </div>
   );
