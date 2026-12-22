@@ -14,6 +14,13 @@ import java.time.temporal.ChronoUnit
 /** Stands for tasks with no project where a project id is asked for. */
 const val INBOX = "inbox"
 
+/** One step of a task, and how many of its own steps are done. */
+@Immutable
+data class Step(val task: Task, val stepsDone: Int, val stepsTotal: Int) {
+    /** The worker refuses to finish a task while a step of it is unfinished. */
+    val canFinish: Boolean get() = !task.isDone && stepsDone == stepsTotal
+}
+
 /** Everything the list and widgets need to know about one task, worked out once per frame. */
 @Immutable
 class TaskFacts(
@@ -26,6 +33,9 @@ class TaskFacts(
 ) {
     val subtasks = ws.children(task.id)
     val subtasksDone = subtasks.count { it.isDone }
+    val steps: List<Step> = subtasks.map { step -> ws.children(step.id).let { own -> Step(step, own.count { it.isDone }, own.size) } }
+    /** The first unfinished step. While there is one the task can't be finished, so it has no check: this step has. */
+    val currentStep: Step? = if (task.isDone) null else steps.firstOrNull { !it.task.isDone }
     val tags: List<Tag> = ws.tagsOf(task)
     val target: Instant? = parseInstant(task.due_date)
     val targetAllDay = task.due_all_day ?: true

@@ -158,8 +158,8 @@ fun ListScreen(
                             TaskRow(
                                 facts = facts,
                                 projectTitle = projectTitle(facts.task.project_id),
-                                onOpen = { onOpenTask(facts.task.id) },
-                                onComplete = { onComplete(facts.task.id) },
+                                onOpen = onOpenTask,
+                                onComplete = onComplete,
                                 index = index,
                                 count = focus.size,
                                 emphasized = true,
@@ -180,8 +180,8 @@ fun ListScreen(
                         TaskRow(
                             facts = facts,
                             projectTitle = projectTitle(facts.task.project_id),
-                            onOpen = { onOpenTask(facts.task.id) },
-                            onComplete = { onComplete(facts.task.id) },
+                            onOpen = onOpenTask,
+                            onComplete = onComplete,
                             index = index,
                             count = rest.size,
                         )
@@ -218,8 +218,8 @@ fun ListScreen(
                         TaskRow(
                             facts = facts,
                             projectTitle = projectTitle(facts.task.project_id),
-                            onOpen = { onOpenTask(facts.task.id) },
-                            onComplete = { onComplete(facts.task.id) },
+                            onOpen = onOpenTask,
+                            onComplete = onComplete,
                             index = index,
                             count = visible.size,
                             emphasized = facts.isFocused,

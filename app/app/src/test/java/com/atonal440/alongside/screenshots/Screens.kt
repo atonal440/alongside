@@ -1,15 +1,19 @@
 package com.atonal440.alongside.screenshots
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.SampleData
+import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.ai.ModelAvailability
 import com.atonal440.alongside.data.ai.ModelOutcome
 import com.atonal440.alongside.data.sync.SyncStatus
@@ -23,6 +27,7 @@ import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
+import com.atonal440.alongside.ui.components.TaskRow
 import com.atonal440.alongside.ui.screens.DetailScreen
 import com.atonal440.alongside.ui.screens.EditTaskScreen
 import com.atonal440.alongside.ui.screens.ListScreen
@@ -66,6 +71,16 @@ val screenCases: List<ScreenCase> = listOf(
     ScreenCase("tasks") {
         WithDock(Tab.Tasks) {
             TaskList(ChosenFilter())
+        }
+    },
+    ScreenCase("steps") {
+        // The middle step is current, so both neighbors peek in.
+        val ws = board.ws.copy(tasks = board.ws.tasks.map { if (it.id == "t_tax_2") it.copy(status = TaskStatus.PENDING) else it })
+        LazyColumn(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(listOf("t_tax", "t_duties", "t_key")) { id ->
+                val facts = Board(ws).facts(id)!!
+                TaskRow(facts, ws.project(facts.task.project_id)?.title, onOpen = {}, onComplete = {}, emphasized = facts.isFocused)
+            }
         }
     },
     ScreenCase("saved-filter") {

@@ -29,7 +29,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -84,11 +83,12 @@ import com.atonal440.alongside.ui.components.FilterChip
 import com.atonal440.alongside.ui.components.IconBtn
 import com.atonal440.alongside.ui.components.MarkdownText
 import com.atonal440.alongside.ui.components.MorphShape
-import com.atonal440.alongside.ui.components.PebbleCheck
 import com.atonal440.alongside.ui.components.PrimaryButton
 import com.atonal440.alongside.ui.components.PriorityTag
 import com.atonal440.alongside.ui.components.ProjectDot
 import com.atonal440.alongside.ui.components.SectionLabel
+import com.atonal440.alongside.ui.components.StepCheck
+import com.atonal440.alongside.ui.components.StepsRing
 import com.atonal440.alongside.ui.components.Tag
 import com.atonal440.alongside.ui.components.TonalButton
 import com.atonal440.alongside.ui.theme.LocalColors
@@ -214,13 +214,19 @@ fun DetailScreen(
                 }
             }
 
-            Text(
-                task.title,
-                style = Type.title,
-                color = c.ink,
-                textDecoration = if (facts.isDone) TextDecoration.LineThrough else null,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp),
-            )
+            Row(
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!facts.isDone && facts.steps.isNotEmpty()) StepsRing(facts.subtasksDone, facts.steps.size, size = 52.dp)
+                Text(
+                    task.title,
+                    style = Type.title,
+                    color = c.ink,
+                    textDecoration = if (facts.isDone) TextDecoration.LineThrough else null,
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
             FlowRow(
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
@@ -263,7 +269,7 @@ fun DetailScreen(
                 }
             }
 
-            val next = facts.subtasks.firstOrNull { !it.isDone }
+            val next = facts.currentStep?.task
             if (task.kickoff_note != null || next != null) {
                 KickoffCard(
                     note = task.kickoff_note,
@@ -350,34 +356,8 @@ fun DetailScreen(
                     actionLabel = if (facts.subtasks.size < 2) null else if (reordering) "Done" else "Reorder",
                     onAction = { reordering = !reordering },
                 )
-                val subtaskProgress by animateFloatAsState(
-                    targetValue = facts.subtasksDone.toFloat() / facts.subtasks.size.coerceAtLeast(1),
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                    label = "subtaskProgress",
-                )
-                Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${facts.subtasksDone} of ${facts.subtasks.size} complete",
-                            style = Type.meta,
-                            color = c.muted,
-                        )
-                        if (facts.subtasksDone == facts.subtasks.size) {
-                            Tag("All set", c.limeContainer, c.onLimeContainer)
-                        }
-                    }
-                    LinearWavyProgressIndicator(
-                        progress = { subtaskProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = if (facts.subtasksDone == facts.subtasks.size) c.lime else c.focusAccent,
-                        trackColor = c.segOff,
-                    )
-                }
-                facts.subtasks.forEachIndexed { index, sub ->
+                facts.steps.forEachIndexed { index, step ->
+                    val sub = step.task
                     val isNext = sub == next
                     SegmentedListItem(
                         onClick = { onOpenTask(sub.id) },
@@ -389,7 +369,7 @@ fun DetailScreen(
                         ),
                         contentPadding = PaddingValues(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                         leadingContent = {
-                            PebbleCheck(sub.title, done = sub.isDone, onComplete = { onComplete(sub.id) })
+                            StepCheck(step, onComplete = { onComplete(sub.id) })
                         },
                         trailingContent = if (reordering && facts.subtasks.size > 1) {
                             {
@@ -550,10 +530,22 @@ fun DetailScreen(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val step = facts.currentStep
+                val number = facts.steps.indexOf(step) + 1
                 PrimaryButton(
-                    text = "Mark done",
-                    icon = AppIcons.Check,
-                    onClick = { onComplete(task.id) },
+                    text = when {
+                        step == null -> "Mark done"
+                        step.canFinish -> "Step $number done"
+                        else -> "Open step $number"
+                    },
+                    icon = if (step == null || step.canFinish) AppIcons.Check else null,
+                    onClick = {
+                        when {
+                            step == null -> onComplete(task.id)
+                            step.canFinish -> onComplete(step.task.id)
+                            else -> onOpenTask(step.task.id)
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 if (facts.isDeferred) {
