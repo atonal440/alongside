@@ -8,7 +8,7 @@ Active roadmap and design plans that still contain unshipped work:
   and later refinements).
 - [Implementation checklist](power-user-todo-implementation-todo.md): slice
   breakdown and acceptance criteria for the remaining roadmap work.
-- [Projects, subprojects and saved filters](projects-and-filters.md): next up, shared
+- [Projects, subprojects and saved filters](projects-and-filters.md): built, shared
   with tags, priority and estimates.
 - [Reminders](reminders.md): Slice 5 design notes (`WorkspaceDO` alarm
   dispatcher, inbox firings, and Android alarm integration). Note that Web Push
