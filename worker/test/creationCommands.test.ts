@@ -4,6 +4,7 @@ import { parseEntityReadKey, parseEntitySnapshot } from '@shared/wire/versions';
 import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { commandHash } from '../src/domain/commands';
 import { COMMAND_TOOLS, handleCommandRequest } from '../src/commands';
+import { presentRows } from '../src/present';
 import { handleMcpRequest } from '../src/mcp';
 import { createTestWorkspace } from './helpers/testWorkspace';
 
@@ -203,7 +204,7 @@ describe('creation/read boundaries', () => {
         method: 'POST',
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apply_changes', arguments: envelope } }),
       });
-      expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: result } });
+      expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: presentRows(result) } });
       const read = new Request('https://test/api/v2/entity', { method: 'POST', body: JSON.stringify(key('task')) });
       const snapshot = await (await handleCommandRequest(read, new URL(read.url), ws.engine))!.json();
       expect(parseEntitySnapshot(snapshot).ok).toBe(true);
@@ -211,7 +212,7 @@ describe('creation/read boundaries', () => {
       const conflict = (await handleCommandRequest(stale, new URL(stale.url), ws.engine))!;
       expect(conflict.status).toBe(409);
       expect(parseFoundationErrorEnvelope(await conflict.json()).ok).toBe(true);
-      expect(COMMAND_TOOLS.find(tool => tool.name === 'apply_changes')?.inputSchema.properties.commands.items.oneOf).toHaveLength(33);
+      expect(COMMAND_TOOLS.find(tool => tool.name === 'apply_changes')?.inputSchema.properties.commands.items.oneOf).toHaveLength(39);
     } finally {
       ws.close();
     }

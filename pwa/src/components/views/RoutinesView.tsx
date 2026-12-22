@@ -5,8 +5,10 @@ import {
 } from '../../context/actions';
 import { endedRoutines, liveRoutines, nextLabel, ruleLabel, type Schedule } from '../../domain/routines';
 import { projectColor } from '../../utils/design';
+import { changedPlanning, formatEstimate, planningInput, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
+import { PlanningFields } from '../common/PlanningFields';
 import { SchedulePicker } from '../routines/SchedulePicker';
-import type { Duty, Project } from '../../types';
+import type { Duty, Project, Tag } from '../../types';
 import { archivedBy } from '@shared/readiness';
 import type { Result } from '@shared/result';
 import { boundedStringSchema, nonEmptyStringSchema, parseProjectId, parseSchema } from '@shared/parse';
@@ -42,13 +44,13 @@ export function RoutinesView() {
       <div className="routines-layout">
         <div className="routines-list" aria-label="Routines">
           {live.length === 0 && <div className="page-empty">No routines yet.</div>}
-          {live.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
+          {live.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} tags={state.tags} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
           {ended.length > 0 && (
             <button className="btn-cancel routines-ended-toggle" onClick={() => setShowEnded(v => !v)} aria-expanded={showEnded}>
               {showEnded ? 'Hide ended' : `Show ended (${ended.length})`}
             </button>
           )}
-          {showEnded && ended.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
+          {showEnded && ended.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} tags={state.tags} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
         </div>
 
         {creating && <RoutineEditor key="new" duty={null} onDone={id => { setCreating(false); dispatch({ type: 'SET_ROUTINE', id }); }} onCancel={() => setCreating(false)} />}
@@ -64,7 +66,7 @@ function isStopped(duty: Duty, projects: readonly Project[]): boolean {
 }
 const STOPPED = 'Stopped by an archived project';
 
-function RoutineRow({ duty, projects, active, onOpen }: { duty: Duty; projects: Project[]; active: boolean; onOpen: () => void }) {
+function RoutineRow({ duty, projects, tags, active, onOpen }: { duty: Duty; projects: Project[]; tags: Tag[]; active: boolean; onOpen: () => void }) {
   const project = duty.project_id ? projects.find(p => p.id === duty.project_id) : undefined;
   const stopped = isStopped(duty, projects);
   const next = stopped ? null : nextLabel(duty);
@@ -77,6 +79,9 @@ function RoutineRow({ duty, projects, active, onOpen }: { duty: Duty; projects: 
         {duty.status === 'ended' && <span className="routine-chip ended">Ended</span>}
         {stopped && <span className="routine-chip ended">{STOPPED}</span>}
         {duty.status === 'active' && next && <span>Next {next}</span>}
+        {duty.priority !== 'none' && <span>{PRIORITY_LABELS[duty.priority]}</span>}
+        {duty.estimate_minutes !== null && <span>{formatEstimate(duty.estimate_minutes)}</span>}
+        {tagsOn(duty, tags).map(tag => <span key={tag.id}>@{tag.title}</span>)}
         {project && <span className="routine-project"><span className="dot" style={{ background: projectColor(project.id) }} />{project.title}</span>}
       </span>
     </button>
@@ -94,11 +99,22 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
   const [taskType, setTaskType] = useState<RoutineTemplate['taskType']>(duty?.task_type === 'plan' ? 'plan' : 'action');
   const [catchUp, setCatchUp] = useState<RoutineTemplate['catchUp']>(duty?.catch_up === 'all' ? 'all' : 'next');
   const [projectId, setProjectId] = useState<string>(duty?.project_id ?? openProjects.find(p => p.id === state.selectedProjectId)?.id ?? '');
+  const [planning, setPlanning] = useState(() => planningInput(duty ?? undefined));
+  /** What the three fields were when the editor opened or last saved, so a sync underneath isn't taken for an edit. */
+  const [opened, setOpened] = useState(duty ?? undefined);
+  const [saves, setSaves] = useState(0);
   const [schedule, setSchedule] = useState<Result<Schedule, string>>({ ok: false, error: '' });
   const [changingSchedule, setChangingSchedule] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setConfirmEnd(false); }, [changingSchedule]);
+  // Saving can turn typed names into tags, so start over from the saved routine.
+  useEffect(() => {
+    if (saves === 0 || !duty) return;
+    setOpened(duty);
+    setPlanning(planningInput(duty));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saves]);
 
   const ended = duty?.status === 'ended';
   const trimmedTitle = title.trim();
@@ -107,12 +123,19 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
   const notesParsed = trimmedNotes ? parseSchema(boundedStringSchema(TASK_NOTES_MAX), trimmedNotes) : null;
   const titleError = trimmedTitle.length > TASK_TITLE_MAX ? `Titles can be up to ${TASK_TITLE_MAX} characters.` : null;
   const notesError = trimmedNotes.length > TASK_NOTES_MAX ? `Notes can be up to ${TASK_NOTES_MAX} characters.` : null;
-  const template: RoutineTemplate | null = titleParsed.ok && (notesParsed === null || notesParsed.ok)
-    ? { title: titleParsed.value, notes: notesParsed?.ok ? notesParsed.value : null, taskType, catchUp }
+  const planned = changedPlanning(planning, state.tags, opened);
+  const template: RoutineTemplate | null = titleParsed.ok && (notesParsed === null || notesParsed.ok) && planned.ok
+    ? {
+      title: titleParsed.value, notes: notesParsed?.ok ? notesParsed.value : null, taskType, catchUp,
+      ...(planned.value.priority !== undefined ? { priority: planned.value.priority } : {}),
+      ...(planned.value.estimate_minutes !== undefined ? { estimateMinutes: planned.value.estimate_minutes } : {}),
+      ...(planned.value.tags ? { tags: planned.value.tags } : {}),
+    }
     : null;
   const templateValid = template !== null;
   const templateChanged = duty !== null && template !== null && (template.title !== duty.title || template.notes !== (duty.notes ?? null)
-    || template.taskType !== duty.task_type || template.catchUp !== duty.catch_up);
+    || template.taskType !== duty.task_type || template.catchUp !== duty.catch_up
+    || template.priority !== undefined || template.estimateMinutes !== undefined || template.tags !== undefined);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -131,12 +154,14 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
       parsedProjectId = parsed.value;
     }
     const id = await createRoutineAction({ ...template, projectId: parsedProjectId }, schedule.value, config, dispatch);
+    if (id === null) return;
     dispatch({ type: 'SET_TOAST', message: 'Routine started' });
     onDone(id);
   });
   const save = () => run(async () => {
     if (!duty || !template) return;
-    await updateRoutineAction(duty.id, template, config, dispatch);
+    if (!await updateRoutineAction(duty.id, template, config, dispatch)) return;
+    setSaves(n => n + 1);
     dispatch({ type: 'SET_TOAST', message: 'Saved. Changes apply to the ones still to come.' });
   });
   const setStatus = (status: 'active' | 'paused' | 'ended') => run(async () => {
@@ -148,8 +173,8 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
   const reschedule = () => run(async () => {
     if (!duty || !schedule.ok || !template) return;
     // Save any template edits first, so the new routine starts from what is on screen.
-    if (templateChanged) await updateRoutineAction(duty.id, template, config, dispatch);
-    const id = await changeRoutineScheduleAction({ ...duty, title: template.title, notes: template.notes, task_type: template.taskType, catch_up: template.catchUp }, schedule.value, config, dispatch);
+    if (templateChanged && !await updateRoutineAction(duty.id, template, config, dispatch)) return;
+    const id = await changeRoutineScheduleAction(duty, schedule.value, config, dispatch);
     dispatch({ type: 'SET_TOAST', message: 'Old routine ended; new schedule started' });
     setChangingSchedule(false);
     onDone(id);
@@ -188,6 +213,8 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
         <option value="next">Only make the latest</option>
         <option value="all">Make every one</option>
       </select>
+
+      <PlanningFields idPrefix="routine" value={planning} errors={planned.ok ? {} : planned.error} disabled={ended || busy} onChange={setPlanning} />
 
       {duty === null && openProjects.length > 0 && (
         <>

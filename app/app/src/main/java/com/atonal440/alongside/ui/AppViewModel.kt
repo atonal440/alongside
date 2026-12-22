@@ -17,7 +17,10 @@ import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.Filters
 import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.NapChoice
+import com.atonal440.alongside.domain.PlanningDraft
+import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.Show
+import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.TaskEditDraft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -90,6 +93,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
 
+    private val _showTags = MutableStateFlow(false)
+    val showTags: StateFlow<Boolean> = _showTags.asStateFlow()
+
     /** Set when a widget's "Add" button launched the app; the shell opens the new-task sheet. */
     val newTaskRequested = MutableStateFlow(false)
 
@@ -99,15 +105,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = repo.refreshInBackground()
 
     fun selectTab(tab: Tab) { _tab.value = tab }
-    fun open(taskId: String) { _detail.update { it + taskId } }
+    fun open(taskId: String) {
+        // Tags covers the whole app, so a task opened from a widget or a reminder would stay hidden under it.
+        _showTags.value = false
+        _detail.update { it + taskId }
+    }
     fun back(): Boolean {
         if (_detail.value.isNotEmpty()) { _detail.update { it.dropLast(1) }; return true }
+        if (_showTags.value) { _showTags.value = false; return true }
         if (_showSettings.value) { _showSettings.value = false; return true }
         if (_project.value.isNotEmpty()) { _project.update { it.dropLast(1) }; return true }
         if (_tab.value != Tab.Tasks) { _tab.value = Tab.Tasks; return true }
         return false
     }
     fun openSettings(open: Boolean) { _showSettings.value = open }
+    fun openTags(open: Boolean) { _showTags.value = open }
 
     fun setFilters(filters: Filters) { _filters.value = filters }
     fun quickView(show: Show) { _filters.update { it.copy(show = setOf(show)) } }
@@ -116,6 +128,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Tasks with no project have no page of their own; the task list narrows to them. */
     fun showInbox() {
         _filters.value = Filters(projects = setOf(INBOX))
+        _tab.value = Tab.Tasks
+    }
+
+    fun showTag(tagId: String) {
+        _filters.value = taggedWith(tagId)
+        _showTags.value = false
         _tab.value = Tab.Tasks
     }
 
@@ -178,18 +196,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         availableFrom: LocalDate? = null,
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
+        planning: PlanningDraft = PlanningDraft(),
         onCreated: (String?) -> Unit = {},
     ) = viewModelScope.launch {
         val id = repo.create(
             title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
-            kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat,
+            kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning,
         )
         onCreated(id)
     }
 
-    fun editSeries(id: String, title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) = viewModelScope.launch {
-        repo.editSeries(id, title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, plan, catchUpAll)
-    }
+    fun editSeries(id: String, initial: SeriesDraft, draft: SeriesDraft) = viewModelScope.launch { repo.editSeries(id, initial, draft) }
+
+    fun saveTag(id: String?, title: String) = viewModelScope.launch { repo.saveTag(id, title) }
+    fun deleteTag(id: String) = viewModelScope.launch { repo.deleteTag(id) }
 
     fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) = viewModelScope.launch {
         repo.editTask(task, initial, draft)

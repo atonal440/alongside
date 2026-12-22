@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
@@ -70,9 +71,11 @@ import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.domain.TemporalPoint
 import com.atonal440.alongside.domain.dateLabel
 import com.atonal440.alongside.domain.displayDate
+import com.atonal440.alongside.domain.formatEstimate
 import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.friendlyStamp
 import com.atonal440.alongside.domain.friendlyTime
+import com.atonal440.alongside.domain.label
 import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.recurrenceLabel
 import com.atonal440.alongside.ui.components.AppIcons
@@ -83,6 +86,7 @@ import com.atonal440.alongside.ui.components.MarkdownText
 import com.atonal440.alongside.ui.components.MorphShape
 import com.atonal440.alongside.ui.components.PebbleCheck
 import com.atonal440.alongside.ui.components.PrimaryButton
+import com.atonal440.alongside.ui.components.PriorityTag
 import com.atonal440.alongside.ui.components.ProjectDot
 import com.atonal440.alongside.ui.components.SectionLabel
 import com.atonal440.alongside.ui.components.Tag
@@ -248,6 +252,14 @@ fun DetailScreen(
                         Text(project?.title ?: "Inbox", style = Type.tag, color = c.ink)
                         Icon(AppIcons.ChevronRight, null, Modifier.size(12.dp), tint = c.muted)
                     }
+                }
+                if (task.priority != Priority.NONE || task.estimate_minutes != null || facts.tags.isNotEmpty()) {
+                    val edit = Modifier.clickable(onClickLabel = "Edit") { onEdit(EditSection.Planning) }
+                    if (task.priority != Priority.NONE) PriorityTag(task.priority, edit, "${task.priority.label} priority")
+                    task.estimate_minutes?.let { Tag("Takes ${formatEstimate(it)}", c.soft, c.ink, edit) }
+                    facts.tags.forEach { Tag("@${it.title}", c.card, c.ink, edit) }
+                } else if (!facts.isDone) {
+                    Tag("+ Priority, time, tags", c.soft, c.muted, Modifier.clickable { onEdit(EditSection.Planning) })
                 }
             }
 

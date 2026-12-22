@@ -54,6 +54,18 @@ describe('retained reliable commands', () => {
     expect(await discardRetainedOp(9999)).toBe(0);
   });
 
+  test('discarding a refused tag takes only what is about that tag; other changes stay, without it', async () => {
+    const held = { kind: 'dependency', dependsOn: 'g_new001', message: 'dep' } as const;
+    await idbRetainOp(command({ kind: 'tag.create', id: 'g_new001', title: 'home' }), { kind: 'rejected', status: 400, message: 'bad' });
+    await idbRetainOp(command({ kind: 'task.tags', id: 't_abc001', add: ['g_new001'], remove: [] }), held);
+    await idbRetainOp(command({ kind: 'task.tags', id: 't_abc001', add: ['g_new001', 'g_old001'], remove: [] }), held);
+    await idbRetainOp(command({ kind: 'task.complete', id: 't_abc001', successorId: null }), held);
+    const [create] = await idbGetRetainedOps();
+    expect(await discardRetainedOp(create!.id!)).toBe(2);
+    expect((await idbGetRetainedOps()).map(r => r.op.intent)).toEqual([
+      { kind: 'task.tags', id: 't_abc001', add: ['g_old001'], remove: [] }, { kind: 'task.complete', id: 't_abc001', successorId: null }]);
+  });
+
   test('a refused project is retried and discarded together with what was going into it, at any depth', async () => {
     const held = { kind: 'dependency', dependsOn: 'p_new0001', message: 'dep' } as const;
     const retain = async () => {

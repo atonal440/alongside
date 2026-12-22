@@ -1,18 +1,18 @@
-import type { Duty, Reminder, Task } from '../types';
+import type { Duty, Reminder, Tag, Task } from '../types';
 import { markUpgradeRequired, type ApiConfig } from './client';
 import type { ApiResult } from './result';
 import { api } from './endpoints';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../sync/envelope';
 import { parseCommandEnvelope, type CommandEnvelope, type ChangesResult } from '@shared/wire/commands';
-import { parseProjectId, parseTaskId } from '@shared/parse';
+import { parseProjectId, parseTaskId, type TagId } from '@shared/parse';
 import { parseEntityReadKey } from '@shared/wire/versions';
 import type { RetainedReason } from './retainedOps';
 import type { StoredPendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
 import { messageFromResult, heldBehind, ATTEMPTS_CAP } from './syncPolicy';
-import { intentEntityId, intentWrites, isCreateIntent, isDutyIntent, isProjectIntent, isReminderIntent, type Intent } from '../sync/intent';
+import { intentEntityId, intentWrites, isCreateIntent, isDutyIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced, type Intent } from '../sync/intent';
 import { currentWorkspace } from '../sync/pull';
-import { idbRetainOp } from '../idb/retainedOps';
+import { idbGetRetainedOps, idbPutRetainedOp, idbRetainOp } from '../idb/retainedOps';
 import { idbLandOp } from '../idb/landedOps';
 import { idbGetPendingOps, idbDeletePendingOp, idbPutPendingOp } from '../idb/pendingOps';
 
@@ -51,6 +51,31 @@ async function holdDependents(refused: StoredPendingOp): Promise<number[]> {
     await idbDeletePendingOp(op.id);
   }
   return held.map(op => op.id);
+}
+
+// The tag that already has the name a refused `tag.create` asked for: another device made it first.
+function existingTag(op: StoredPendingOp, result: ApiResult<unknown>): { from: TagId; to: TagId } | null {
+  if (op.intent.kind !== 'tag.create' || result.kind !== 'http' || result.body.contractError?.code !== 'title_taken') return null;
+  const current = result.body.contractError.currentEntity;
+  return current?.entity === 'tag' && current.row !== null ? { from: op.intent.id, to: current.row.id } : null;
+}
+
+// Use the existing tag instead: drop the create, and point everything queued or waiting for review at
+// that tag. Returns what changed in the queue.
+async function mergeIntoTag(op: StoredPendingOp, { from, to }: { from: TagId; to: TagId }): Promise<StoredPendingOp[]> {
+  const changed: StoredPendingOp[] = [];
+  for (const later of await idbGetPendingOps()) {
+    const intent = withTagReplaced(later.intent, from, to);
+    if (later.id <= op.id || intent === later.intent) continue;
+    changed.push({ ...later, intent });
+    await idbPutPendingOp({ ...later, intent });
+  }
+  for (const retained of await idbGetRetainedOps()) {
+    const intent = withTagReplaced(retained.op.intent, from, to);
+    if (intent !== retained.op.intent) await idbPutRetainedOp({ ...retained, op: { ...retained.op, intent } });
+  }
+  await idbDeletePendingOp(op.id);
+  return changed;
 }
 
 // The revision the server gave each identity the command wrote, so a later read can tell exactly when
@@ -111,7 +136,7 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
   if (intent.kind === 'task.create' || intent.kind === 'task.delete' || intent.kind === 'task.complete'
     || intent.kind === 'task.project' || intent.kind === 'task.parent' || intent.kind === 'project.create'
     || intent.kind === 'project.parent' || intent.kind === 'project.delete' || intent.kind === 'link.add' || intent.kind === 'link.remove'
-    || intent.kind === 'duty.create' || intent.kind === 'reminder.create') {
+    || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'tag.create' || intent.kind === 'tag.delete') {
     return null;
   }
   // The first planning settings replace nothing, and these project commands name every field they set, so there is nothing to read.
@@ -121,6 +146,7 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
   let row: Task | null = null;
   let duty: Duty | null = null;
   let reminder: Reminder | null = null;
+  let tag: Tag | null = null;
 
   if (isDutyIntent(intent)) {
     const img = ws.entities.get(`duty:${intent.id}`);
@@ -133,13 +159,17 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
     const img = ws.entities.get(`reminder:${intent.id}`);
     if (!img || img.entity !== 'reminder' || img.row === null || img.revision !== op.base) return null;
     reminder = img.row;
+  } else if (isTagIntent(intent)) {
+    const img = ws.entities.get(`tag:${intent.id}`);
+    if (!img || img.entity !== 'tag' || img.row === null || img.revision !== op.base) return null;
+    tag = img.row;
   } else {
     const img = ws.entities.get(`task:${intent.id}`);
     if (!img || img.entity !== 'task' || img.row === null || img.revision !== op.base) return null;
     row = img.row;
   }
 
-  return { row, duty, reminder, structuralRevision: 0, projectRevision: null };
+  return { row, duty, reminder, tag, structuralRevision: 0, projectRevision: null };
 }
 
 /**
@@ -160,6 +190,7 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
         let row: Task | null = null;
         let duty: Duty | null = null;
         let reminder: Reminder | null = null;
+        let tag: Tag | null = null;
         let structuralRevision: number;
         if (isDutyIntent(op.intent)) {
           const target = await api.entity({ entity: 'duty', id: op.intent.id }, config);
@@ -176,6 +207,11 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           const target = await api.entity({ entity: 'reminder', id: op.intent.id }, config);
           if (target.kind !== 'ok') return { result: failedRead(target), op };
           reminder = target.value.entity === 'reminder' ? target.value.row : null;
+          structuralRevision = target.value.structuralRevision;
+        } else if (isTagIntent(op.intent)) {
+          const target = await api.entity({ entity: 'tag', id: op.intent.id }, config);
+          if (target.kind !== 'ok') return { result: failedRead(target), op };
+          tag = target.value.entity === 'tag' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         } else {
           const taskId = parseTaskId(lookupTaskId(op));
@@ -204,7 +240,7 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           if (parent.kind !== 'ok') return { result: failedRead(parent), op };
           parentRevision = parent.value.version?.revision ?? null;
         }
-        ctx = { row, duty, reminder, structuralRevision, projectRevision, parentRevision };
+        ctx = { row, duty, reminder, tag, structuralRevision, projectRevision, parentRevision };
       }
       const built = buildEnvelope(op, ctx);
       if (!built.ok) return { result: synthetic(422, built.error[0]?.message ?? 'The change could not be expressed as a command.'), op };
@@ -261,9 +297,11 @@ async function flushQueue(config: ApiConfig): Promise<FlushSummary> {
   const rejected: string[] = [];
   let halted = false;
   const skippedIds = new Set<number>();
+  const rewritten = new Map<number, StoredPendingOp>();
 
-  for (const op of ops) {
-    if (skippedIds.has(op.id)) continue;
+  for (const queued of ops) {
+    if (skippedIds.has(queued.id)) continue;
+    const op = rewritten.get(queued.id) ?? queued;
 
     const { result, op: live } = await sendCommand(op, config);
 
@@ -279,6 +317,12 @@ async function flushQueue(config: ApiConfig): Promise<FlushSummary> {
     if (result.kind === 'ok') {
       if (!await settleAccepted(live, result.value as ChangesResult)) _unreconciled = true;
       flushed++;
+      continue;
+    }
+
+    const existing = existingTag(op, result);
+    if (existing !== null) {
+      for (const changed of await mergeIntoTag(op, existing)) rewritten.set(changed.id, changed);
       continue;
     }
 

@@ -1,10 +1,14 @@
 import type { Dispatch } from 'react';
-import type { Duty, Reminder, Task, TaskLink } from '../types';
+import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
+import { EMPTY_PLANNING_FIELDS, TASK_TAGS_MAX } from '@shared/wire/rows';
+import type { Duty, Reminder, Tag, Task, TaskLink } from '../types';
+import type { TagChange, TagTitle } from '../domain/planning';
 import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
-import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, ProjectId, ReminderId, TaskId, TaskStatus, Timezone } from '@shared/parse';
+import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, Priority, ProjectId, ReminderId, TagId, TaskId, TaskStatus, Timezone } from '@shared/parse';
 import { loadView } from '../sync/view';
+import type { OverlayView } from '../sync/overlay';
 import { queueIntents } from '../sync/commit';
 import { intentsFromPatch, type Intent, type ReminderIntent } from '../sync/intent';
 import { genId } from '../utils/genId';
@@ -22,10 +26,11 @@ import {
   subtasksOf,
   type DeferInput,
   type LocalMutationError,
+  type TaskEdit,
   type TaskUpdatePatch,
   type TaskWrite,
 } from '../domain/taskMutations';
-import type { Result } from '@shared/result';
+import { err, ok, type Result } from '@shared/result';
 import type { PROJECT_TITLE_MAX } from '@shared/wire/rows';
 import type { ReminderTrigger } from '@shared/reminders';
 
@@ -51,7 +56,7 @@ async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<A
   await queueIntents(intents, config.apiBase);
   try {
     const view = await loadView(config.apiBase);
-    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
+    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, tags: view.tags, planningZone: view.planningZone });
   } catch (error) {
     // The commands are stored, so this write succeeded; reporting a failure would invite doing it twice.
     if (intents.length === 0) throw error;
@@ -75,20 +80,48 @@ function mutate(
   id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-  apply: (task: Task) => Result<TaskWrite, LocalMutationError> | null,
+  /** `before` is what must be queued ahead of the task's own change, such as a tag it puts on. */
+  apply: (task: Task, view: OverlayView) => Result<TaskWrite & { before?: Intent[] }, LocalMutationError> | null,
 ): Promise<boolean> {
   return serialized(async () => {
-    const task = (await loadView(config.apiBase)).tasks.find(t => t.id === id);
+    const view = await loadView(config.apiBase);
+    const task = view.tasks.find(t => t.id === id);
     if (!task) return false;
-    const mutation = apply(task);
+    const mutation = apply(task, view);
     if (mutation === null) return false;
     if (!mutation.ok) {
       dispatch({ type: 'SET_TOAST', message: mutation.error.message });
       return false;
     }
-    await commit(intentsFromPatch(task, mutation.value.body as TaskUpdatePatch & { status?: TaskStatus }), config, dispatch);
+    const { body, before = [] } = mutation.value;
+    await commit([...before, ...intentsFromPatch(task, body as TaskUpdatePatch & { status?: TaskStatus })], config, dispatch);
     return true;
   });
+}
+
+/** A row's tags after a change, with the commands that make the new ones. A name that has been taken meanwhile is that tag. */
+function changeTags(row: { tag_ids: string }, change: TagChange, tags: readonly Tag[]): Result<{ tagIds: Task['tag_ids']; before: Intent[] }, LocalMutationError> {
+  const before: Intent[] = [];
+  const made = change.create.map(title => {
+    const existing = tags.find(tag => tagTitleKey(tag.title) === tagTitleKey(title));
+    if (existing) return existing.id;
+    const id = genId('g');
+    before.push({ kind: 'tag.create', id, title });
+    return id;
+  });
+  // A tag can be deleted on another device while a form that picked it is open.
+  const picked = change.add.filter(id => tags.some(tag => tag.id === id));
+  const tagIds = withTags(row, [...picked, ...made], change.remove);
+  if (tagIdsOf({ tag_ids: tagIds }).length > TASK_TAGS_MAX) return err({ code: 'too_many_tags', message: `At most ${TASK_TAGS_MAX} tags.` });
+  return ok({ tagIds, before });
+}
+
+function applyEdit(task: Task, { tags: change, ...patch }: TaskEdit, tags: readonly Tag[]): Result<TaskWrite & { before?: Intent[] }, LocalMutationError> {
+  if (!change) return applyUpdate(task, patch, nowIso());
+  const changed = changeTags(task, change, tags);
+  if (!changed.ok) return changed;
+  const write = applyUpdate(task, { ...patch, tag_ids: changed.value.tagIds }, nowIso());
+  return write.ok ? ok({ ...write.value, before: changed.value.before }) : write;
 }
 
 /** The new task's id, so quick-add can refine it once the date parser and model have read the text. */
@@ -134,32 +167,32 @@ export function detachStepAction(id: TaskId, config: ApiConfig, dispatch: Dispat
 }
 
 /**
- * Quick-add's follow-up edit. `patchFor` sees the task as it is when the edit is applied,
+ * Quick-add's follow-up edit. `editFor` sees the task as it is when the edit is applied,
  * so it leaves alone anything the user changed meanwhile. Null means nothing to apply.
  */
 export async function refineTaskAction(
   id: TaskId,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-  patchFor: (task: Task) => TaskUpdatePatch | null,
+  editFor: (task: Task) => TaskEdit | null,
 ): Promise<boolean> {
-  return mutate(id, config, dispatch, task => {
-    const patch = patchFor(task);
-    return patch === null ? null : applyUpdate(task, patch, nowIso());
+  return mutate(id, config, dispatch, (task, view) => {
+    const edit = editFor(task);
+    return edit === null ? null : applyEdit(task, edit, view.tags);
   });
 }
 
 /** False when nothing was saved, because the edit was refused or the task is gone; the person is told which. */
 export async function updateTaskAction(
   id: TaskId,
-  updates: TaskUpdatePatch,
+  updates: TaskEdit,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
 ): Promise<boolean> {
   let found = false;
-  const saved = await mutate(id, config, dispatch, task => {
+  const saved = await mutate(id, config, dispatch, (task, view) => {
     found = true;
-    return applyUpdate(task, updates, nowIso());
+    return applyEdit(task, updates, view.tags);
   });
   if (!found) dispatch({ type: 'SET_TOAST', message: 'That task no longer exists.' });
   return saved;
@@ -336,23 +369,49 @@ export interface RoutineTemplate {
   notes: BoundedString<10000> | null;
   taskType: 'action' | 'plan';
   catchUp: 'next' | 'all';
+  /** Left out of an edit, the routine keeps what it has. */
+  priority?: Priority;
+  estimateMinutes?: number | null;
+  tags?: TagChange;
 }
 
-/** Start a routine. The worker makes each task when its occurrence comes due. */
+/** The template as a queued command carries it, with the commands that make its new tags. Null when it can't be saved; the user has been told. */
+function routineFields({ tags: change, ...template }: RoutineTemplate, row: { tag_ids: string }, tags: readonly Tag[], dispatch: Dispatch<AppAction>):
+  { fields: Omit<RoutineTemplate, 'tags'> & { tagIds?: TagId[] }; before: Intent[] } | null {
+  if (!change) return { fields: template, before: [] };
+  const changed = changeTags(row, change, tags);
+  if (!changed.ok) {
+    dispatch({ type: 'SET_TOAST', message: changed.error.message });
+    return null;
+  }
+  return { fields: { ...template, tagIds: tagIdsOf({ tag_ids: changed.value.tagIds }) }, before: changed.value.before };
+}
+
+/** Start a routine. The worker makes each task when its occurrence comes due. Null when it could not be started; the user has been told. */
 export async function createRoutineAction(
   template: RoutineTemplate & { projectId: ProjectId | null },
   schedule: Schedule,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-): Promise<DutyId> {
-  const id = genId('d');
-  await commit([{ kind: 'duty.create', id, ...template, kickoffNote: null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
-  return id;
+): Promise<DutyId | null> {
+  return serialized(async () => {
+    const written = routineFields(template, EMPTY_PLANNING_FIELDS, (await loadView(config.apiBase)).tags, dispatch);
+    if (!written) return null;
+    const id = genId('d');
+    await commit([...written.before, { kind: 'duty.create', id, projectId: template.projectId, ...written.fields, kickoffNote: null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
+    return id;
+  });
 }
 
-/** Rewrite a routine's template; tasks it already made are not touched. */
-export async function updateRoutineAction(id: DutyId, template: RoutineTemplate, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  await commit([{ kind: 'duty.content', id, ...template }], config, dispatch);
+/** Rewrite a routine's template; tasks it already made are not touched. False when it could not be saved; the user has been told. */
+export async function updateRoutineAction(id: DutyId, template: RoutineTemplate, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const view = await loadView(config.apiBase);
+    const written = routineFields(template, view.duties.find(d => d.id === id) ?? EMPTY_PLANNING_FIELDS, view.tags, dispatch);
+    if (!written) return false;
+    await commit([...written.before, { kind: 'duty.content', id, ...written.fields }], config, dispatch);
+    return true;
+  });
 }
 
 export async function setRoutineStatusAction(id: DutyId, status: 'active' | 'paused' | 'ended', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
@@ -361,16 +420,43 @@ export async function setRoutineStatusAction(id: DutyId, status: 'active' | 'pau
 
 /**
  * A routine's schedule is fixed once it exists, so changing it ends this routine and starts a new one with the same
- * template. Two commands, queued in that order; the new one names the old so a refused end holds it back.
+ * template as it is now, edits queued just before included. Two commands, queued in that order; the new one names the
+ * old so a refused end holds it back.
  */
-export async function changeRoutineScheduleAction(duty: Duty, schedule: Schedule, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<DutyId> {
+export async function changeRoutineScheduleAction(opened: Duty, schedule: Schedule, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<DutyId> {
   const id = genId('d');
+  const duty = (await loadView(config.apiBase)).duties.find(d => d.id === opened.id) ?? opened;
   await commit([
     { kind: 'duty.status', id: duty.id, status: 'ended' },
     { kind: 'duty.create', id, title: duty.title, notes: duty.notes, kickoffNote: duty.kickoff_note, taskType: duty.task_type, projectId: duty.project_id,
-      catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id },
+      catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id,
+      priority: duty.priority, estimateMinutes: duty.estimate_minutes, tagIds: tagIdsOf(duty) },
   ], config, dispatch);
   return id;
+}
+
+// ---------- Tags ----------
+
+/** Rename a tag, or make one when `id` is null. False when another tag has the name; the user has been told. */
+export function saveTagAction(id: TagId | null, title: TagTitle, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const { tags } = await loadView(config.apiBase);
+    const taken = tags.find(tag => tag.id !== id && tagTitleKey(tag.title) === tagTitleKey(title));
+    if (taken) {
+      dispatch({ type: 'SET_TOAST', message: `There is already a tag called “${taken.title}”.` });
+      return false;
+    }
+    await commit([id === null ? { kind: 'tag.create', id: genId('g'), title } : { kind: 'tag.title', id, title }], config, dispatch);
+    return true;
+  });
+}
+
+/** Delete a tag and take it off every task and routine. The rows it changes are worked out when it is queued. */
+export function deleteTagAction(id: TagId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const { tags } = await loadView(config.apiBase);
+    if (tags.some(tag => tag.id === id)) await commit([{ kind: 'tag.delete', id, affected: [] }], config, dispatch);
+  });
 }
 
 // ---------- Reminders ----------

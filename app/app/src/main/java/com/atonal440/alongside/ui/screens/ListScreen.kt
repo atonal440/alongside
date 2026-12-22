@@ -95,6 +95,7 @@ fun ListScreen(
     onOpenTask: (String) -> Unit,
     onComplete: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTags: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalColors.current
@@ -136,7 +137,7 @@ fun ListScreen(
             Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 128.dp),
         ) {
-            item(key = "header") { Header(board, name, sync, onOpenSettings, onRefresh) }
+            item(key = "header") { Header(board, name, sync, onOpenSettings, onOpenTags, onRefresh) }
             item(key = "search") { SearchBar(filters, board.counts.pending, onSearch, onOpenFilters) }
             item(key = "chips") { QuickChips(board, filters, onQuickView) }
 
@@ -240,6 +241,7 @@ private fun Header(
     name: String,
     sync: SyncStatus,
     onOpenSettings: () -> Unit,
+    onOpenTags: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val c = LocalColors.current
@@ -288,6 +290,11 @@ private fun Header(
                         text = { Text("Sync now", style = Type.label) },
                         leadingIcon = { Icon(AppIcons.Sync, null, Modifier.size(18.dp)) },
                         onClick = { menu = false; onRefresh() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Tags", style = Type.label) },
+                        leadingIcon = { Icon(AppIcons.Tag, null, Modifier.size(18.dp)) },
+                        onClick = { menu = false; onOpenTags() },
                     )
                     DropdownMenuItem(
                         text = { Text("Settings", style = Type.label) },

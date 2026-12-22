@@ -68,6 +68,18 @@ describe('filter commands', () => {
 });
 
 describe('finding tasks by a filter', () => {
+  it('names the tags on what it finds and in the question itself', async () => {
+    const { refs } = await run({ kind: 'tag.create', clientRef: 'home', values: { title: 'home', position: null } }) as Json;
+    const tag = refs.home as string;
+    await run({ kind: 'task.tags.set', id: await createTask('Sweep'), tagIds: [tag] });
+    const id = await save('Home', { tags: { any: [tag] } });
+    const names = { tags: { [tag]: 'home' } };
+    expect(await read({ entity: 'task', filter_id: id })).toMatchObject({ items: [{ title: 'Sweep' }], ...names });
+    expect(await read({ entity: 'task', query: { version: 1, text: 'sweep' } })).toMatchObject(names);
+    expect(await read({ entity: 'filter' })).toMatchObject(names);
+    expect(await callReadTool('get_context', { entity: 'filter', id }, ws.engine)).toMatchObject(names);
+  });
+
   it('answers a saved filter and the same question unsaved alike, in pages', async () => {
     for (const title of ['call Ana', 'Call Bo', 'call Cy', 'write to Di']) await createTask(title);
     const id = await save('Calls', { text: 'CALL', sort: 'title' });

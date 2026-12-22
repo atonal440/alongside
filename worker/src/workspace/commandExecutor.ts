@@ -1,8 +1,9 @@
 import { nanoid } from 'nanoid';
-import { parseCommandId, parseEventInstant, parseSchema, type CommandId, type EventInstant } from '@shared/parse';
+import { parseCommandId, parseEventInstant, parseSchema, parseTagId, type CommandId, type EventInstant } from '@shared/parse';
 import { MAX_PROJECT_DEPTH, MAX_TASK_DEPTH } from '@shared/hierarchy';
 import { readStoredQuery } from '@shared/taskQuery';
 import { parseTemporalPoint, temporalPointText } from '@shared/temporal';
+import { TASK_TAGS_MAX } from '@shared/wire/rows';
 import { CommandEnvelopeSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import type { ReceiptTool } from '@shared/wire/receipts';
 import { parseEntityKey, parseEntityReadKey, parseLinkKey, type EntitySnapshot } from '@shared/wire/versions';
@@ -27,6 +28,7 @@ import type { ParentPin, Placement, TreeSnapshot } from '../domain/placement';
 import { isDutyCommand, planDutyCommand } from '../domain/dutyCommands';
 import { isFilterCommand, planFilterCommand } from '../domain/filterCommands';
 import { isReminderCommand, planReminderCommand } from '../domain/reminderCommands';
+import { isTagCommand, planTagCommand, planTaskTagsCommand } from '../domain/tagCommands';
 import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
 import type { Op, Plan } from '../domain/Op';
 import { invalidInput } from '../domain/temporalFoundation';
@@ -43,6 +45,8 @@ import {
   readReceiptSync,
   readProjectMembersSync,
   readReminderContextSync,
+  readTagMembersSync,
+  readTagsSync,
   readSubprojectsSync,
   validateBatchGraphSync,
 } from './readers';
@@ -51,6 +55,8 @@ import { refuseVerb, SYNC_TASK_VERBS, type Json, type SyncVerbCtx } from './tool
 
 const COMMAND_ID = /^c_[0-9A-Za-z_-]{5,64}$/;
 const REF = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+type PinEntity = 'task' | 'project' | 'duty' | 'reminder' | 'tag' | 'filter';
 
 async function derivedId(prefix: string, commandId: string, index: number): Promise<string> {
   const bytes = new TextEncoder().encode(`alongside:id:v1:${prefix}:${commandId}:${index}`);
@@ -91,6 +97,8 @@ function defaultSyncReader(driver: SqlDriver): SyncCommandReader {
     link: key => readLinkContextSync(driver, key),
     deletion: key => readDeleteContextSync(driver, key),
     children: ids => readChildrenSync(driver, ids),
+    tags: () => readTagsSync(driver),
+    tagMembers: id => readTagMembersSync(driver, id),
     subprojects: ids => readSubprojectsSync(driver, ids),
   };
 }
@@ -237,7 +245,17 @@ function planOneCommandSync(driver: SqlDriver, input: CommandEnvelope, hash: str
     const current = reader.entity({ entity: 'duty', id: command.id });
     const selected = command.kind === 'duty.status.set' ? null : command.values.project;
     const project = selected === null ? null : reader.entity({ entity: 'project', id: selected.id });
-    return planDutyCommand(input, current, project, hash, clock);
+    const tagIds = command.kind === 'duty.status.set' ? [] : command.values.tagIds ?? [];
+    const tags = new Map(tagIds.map(id => [id as string, reader.entity({ entity: 'tag', id })]));
+    return planDutyCommand(input, current, project, tags, hash, clock);
+  }
+  if (isTagCommand(command)) {
+    const members = command.kind === 'tag.delete' ? reader.tagMembers(command.id) : null;
+    return planTagCommand(input, reader.entity({ entity: 'tag', id: command.id }), reader.tags(), id => reader.entity({ entity: 'tag', id }), members, hash, clock);
+  }
+  if (command.kind === 'task.tags.set') {
+    const tags = new Map(command.tagIds.map(id => [id as string, reader.entity({ entity: 'tag', id })]));
+    return planTaskTagsCommand(input, reader.entity({ entity: 'task', id: command.id }), tags, hash, clock);
   }
   if (isReminderCommand(command)) {
     const current = reader.entity({ entity: 'reminder', id: command.id });
@@ -378,11 +396,11 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
     const structural = readEntityVersionSync(driver, probe.value).structuralRevision;
 
     const snapshots = new Map<string, EntitySnapshot>();
-    const refs = new Map<string, { id: string; entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter' }>();
+    const refs = new Map<string, { id: string; entity: PinEntity }>();
     const predicted = new Map<string, { revision: number }>();
     const written = (entity: string, id: string, revision: number) => predicted.set(`${entity}:${id}`, { revision });
 
-    const read = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', id: string, path: string[]) => {
+    const read = (entity: PinEntity, id: string, path: string[]) => {
       const key = `${entity}:${id}`;
       let snapshot = snapshots.get(key);
       if (!snapshot) {
@@ -393,7 +411,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       }
       return snapshot;
     };
-    const resolve = (value: unknown, entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', path: string[]): { id: string; created: boolean } => {
+    const resolve = (value: unknown, entity: PinEntity, path: string[]): { id: string; created: boolean } => {
       if (typeof value !== 'string') throw fail(path, `Expected a ${entity} ID or @clientRef.`);
       if (!value.startsWith('@')) return { id: value, created: false };
       const ref = refs.get(value.slice(1));
@@ -401,7 +419,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       if (ref.entity !== entity) throw fail(path, `"${value}" refers to a ${ref.entity}, not a ${entity}.`);
       return { id: ref.id, created: true };
     };
-    const revisionOf = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', id: string, path: string[]): number => {
+    const revisionOf = (entity: PinEntity, id: string, path: string[]): number => {
       const local = predicted.get(`${entity}:${id}`);
       if (local) return local.revision;
       const snapshot = read(entity, id, path);
@@ -409,7 +427,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       return snapshot.version.revision;
     };
     const overlay = new Map<string, Json>();
-    const liveRow = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', id: string, path: string[]) => {
+    const liveRow = (entity: PinEntity, id: string, path: string[]) => {
       const key = `${entity}:${id}`;
       const pending = overlay.get(key);
       if (predicted.get(key)?.revision === 1 && pending && !snapshots.has(key)) return pending;
@@ -417,8 +435,12 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
       if (snapshot.row === null) throw fail(path, `${entity} ${id} does not exist.`);
       return { ...(snapshot.row as Json), ...(pending ?? {}) };
     };
-    const remember = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', id: string, fields: Json) =>
+    const remember = (entity: PinEntity, id: string, fields: Json) =>
       overlay.set(`${entity}:${id}`, { ...(overlay.get(`${entity}:${id}`) ?? {}), ...fields });
+    const tagRefs = (value: unknown, path: string[]): string[] => {
+      if (!Array.isArray(value)) throw fail(path, 'Expected a list of tag IDs or @clientRefs.');
+      return value.map((item, i) => resolve(item, 'tag', [...path, String(i)]).id);
+    };
     const pin = (entity: 'task' | 'project', value: unknown, path: string[]) => {
       if (value === null) return null;
       const { id } = resolve(value, entity, path);
@@ -454,7 +476,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           if (key !== 'kind' && !allowedKeys.includes(key)) throw fail([...at, key], `Unknown key "${key}" for ${String(command.kind)}.`);
         }
       };
-      const idOf = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter') => resolve(command.id, entity, [...at, 'id']).id;
+      const idOf = (entity: PinEntity) => resolve(command.id, entity, [...at, 'id']).id;
       const clientRef = () => {
         if (command.clientRef === undefined) return {};
         if (typeof command.clientRef !== 'string' || !REF.test(command.clientRef)) {
@@ -468,20 +490,20 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
         }
         return command.values as Json;
       };
-      const register = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', id: string) => {
+      const register = (entity: PinEntity, id: string) => {
         if (typeof command.clientRef === 'string') {
           if (refs.has(command.clientRef)) throw fail([...at, 'clientRef'], `clientRef "${command.clientRef}" is used twice.`);
           refs.set(command.clientRef, { id, entity });
         }
         written(entity, id, 1);
       };
-      const edit = (entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter', id: string) => {
+      const edit = (entity: PinEntity, id: string) => {
         const revision = revisionOf(entity, id, [...at, 'id']);
         if (!predicted.has(`${entity}:${id}`)) written(entity, id, revision + 1);
         return revision;
       };
       const standalone = () => {
-        if ((args.commands as unknown[]).length > 1) throw fail(at, `${{ reminder: 'Reminder', filter: 'Filter' }[String(command.kind).split('.')[0]!] ?? 'Duty'} commands are standalone; send one command per call.`);
+        if ((args.commands as unknown[]).length > 1) throw fail(at, `${command.kind === 'tag.delete' ? 'Deleting a tag is' : `${{ reminder: 'Reminder', filter: 'Filter' }[String(command.kind).split('.')[0]!] ?? 'Duty'} commands are`} standalone; send one command per call.`);
       };
       const only = (input: Json, allowedKeys: string[], path: string[]) => {
         for (const key of Object.keys(input)) if (!allowedKeys.includes(key)) throw fail([...path, key], `Unknown key "${key}".`);
@@ -564,7 +586,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           keys('clientRef', 'values');
           standalone();
           const input = values();
-          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'schedule'], [...at, 'values']);
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'schedule', 'priority', 'estimateMinutes', 'tagIds'], [...at, 'values']);
           if (input.schedule === null || typeof input.schedule !== 'object' || Array.isArray(input.schedule)) {
             throw fail([...at, 'values', 'schedule'], 'schedule must be an object with rrule and dtstart.');
           }
@@ -586,6 +608,9 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
               project: project(input.project ?? null, [...at, 'values', 'project']),
               catchUp: input.catchUp ?? 'next',
               schedule: { rrule: schedule.rrule, dtstart: schedule.dtstart, timezone },
+              priority: input.priority ?? 'none',
+              estimateMinutes: input.estimateMinutes ?? null,
+              tagIds: tagRefs(input.tagIds ?? [], [...at, 'values', 'tagIds']),
             },
           });
           register('duty', id);
@@ -596,7 +621,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           standalone();
           const id = idOf('duty');
           const input = values();
-          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp'], [...at, 'values']);
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'priority', 'estimateMinutes', 'tagIds'], [...at, 'values']);
           const row = liveRow('duty', id, [...at, 'id']);
           const current: Json = {
             title: row.title,
@@ -604,8 +629,10 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             kickoffNote: row.kickoff_note,
             taskType: row.task_type,
             catchUp: row.catch_up,
+            priority: row.priority,
+            estimateMinutes: row.estimate_minutes,
           };
-          const merged = { ...current, ...input };
+          const merged = { ...current, ...input, ...(input.tagIds === undefined ? {} : { tagIds: tagRefs(input.tagIds, [...at, 'values', 'tagIds']) }) };
           const selected = input.project !== undefined ? input.project : (row.project_id ?? null);
           commands.push({
             kind: command.kind,
@@ -638,6 +665,58 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           keys('id', 'taskType');
           const id = idOf('task');
           commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), taskType: command.taskType });
+          break;
+        }
+        case 'task.priority.set': {
+          keys('id', 'priority');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), priority: command.priority });
+          break;
+        }
+        case 'task.estimate.set': {
+          keys('id', 'estimateMinutes');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), estimateMinutes: command.estimateMinutes });
+          break;
+        }
+        case 'task.tags.set': {
+          keys('id', 'tagIds');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), tagIds: tagRefs(command.tagIds, [...at, 'tagIds']) });
+          break;
+        }
+        case 'tag.create': {
+          keys('clientRef', 'values');
+          const input = values();
+          only(input, ['title', 'position'], [...at, 'values']);
+          const id = `g_${nanoid(5)}`;
+          const created = { title: input.title, position: input.position ?? null };
+          commands.push({ kind: command.kind, id, ...clientRef(), expectedRevision: null, expectedStructuralRevision: structural, values: created });
+          register('tag', id);
+          remember('tag', id, created);
+          break;
+        }
+        case 'tag.content.set': {
+          keys('id', 'values');
+          const id = idOf('tag');
+          const input = values();
+          only(input, ['title', 'position'], [...at, 'values']);
+          const row = liveRow('tag', id, [...at, 'id']);
+          const merged = { title: row.title, position: row.position, ...input };
+          commands.push({ kind: command.kind, id, expectedRevision: edit('tag', id), values: merged });
+          remember('tag', id, merged);
+          break;
+        }
+        case 'tag.delete': {
+          keys('id');
+          standalone();
+          const id = idOf('tag');
+          const expectedRevision = edit('tag', id);
+          const tagId = parseTagId(id);
+          if (!tagId.ok) throw fail([...at, 'id'], `"${id}" is not a valid tag ID.`);
+          const members = readTagMembersSync(driver, tagId.value);
+          commands.push({ kind: command.kind, id, expectedRevision, expectedStructuralRevision: structural,
+            affected: [...members.tasks, ...members.duties].map(member => ({ entity: member.entity, id: member.id, expectedRevision: member.version!.revision })) });
           break;
         }
         case 'task.reopen': {
@@ -922,6 +1001,9 @@ export async function executeToolVerbSync(
   if (!parsedCommandId.ok) throw refuseVerb('commandId must look like c_ followed by 5–64 letters, digits, _ or -.', ['commandId']);
   const commandId = parsedCommandId.value;
   const derivedTaskId = await derivedId('t', commandId, 0);
+  // One ID per tag name the call might create, in the order given. A retry after a lost reply mints the same ones.
+  const derivedTagIds = await Promise.all(Array.from({ length: Array.isArray(args.tags) ? Math.min(args.tags.length, TASK_TAGS_MAX) : 0 },
+    (_, index) => derivedId('g', commandId, index)));
   const compile = SYNC_TASK_VERBS[tool];
 
   return driver.transactionSync(() => {
@@ -943,6 +1025,8 @@ export async function executeToolVerbSync(
       structural,
       expectedRevision: expectedRevision as number | null | undefined,
       derivedTaskId,
+      derivedTagIds,
+      tags: () => readTagsSync(driver),
       read(entity, id) {
         const key = parseEntityReadKey({ entity, id });
         if (!key.ok) throw refuseVerb(key.error[0]?.message ?? `Invalid ${entity} id.`);

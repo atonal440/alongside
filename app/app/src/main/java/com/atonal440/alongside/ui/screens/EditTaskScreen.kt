@@ -294,6 +294,10 @@ fun EditTaskScreen(
                 }
             }
 
+            EditorCard(Modifier.bringIntoViewRequester(requesters.getValue(EditSection.Planning))) {
+                PlanningFields(draft.planning, board.ws) { draft = draft.copy(planning = it) }
+            }
+
             // 3. Kickoff note
             Surface(
                 shape = RoundedCornerShape(24.dp),

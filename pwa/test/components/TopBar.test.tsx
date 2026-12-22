@@ -24,7 +24,7 @@ describe('TopBar capture preview', () => {
     await userEvent.type(box(), 'water plants every sunday');
     expect(box()).toHaveAccessibleDescription(/^Adds the routine water plants · Weekly on Sun · first /);
     await userEvent.type(box(), '{Enter}');
-    expect(sent()).toEqual([['water plants every sunday', { projectId: null, asTask: false }]]);
+    expect(sent()).toEqual([['water plants every sunday', { projectId: null, asTask: false, names: { projects: [], tags: [] } }]]);
   });
 
   test('keeping it as a task lasts for that text only', async () => {

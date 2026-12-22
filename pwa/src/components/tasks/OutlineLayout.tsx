@@ -1,5 +1,5 @@
 import { useAppState } from '../../hooks/useAppState';
-import { projectSections, type BoardFilter, type BoardItem, type Bucket } from '../../domain/board';
+import { isSearching, projectSections, type BoardFilter, type BoardItem, type Bucket } from '../../domain/board';
 import type { OutlineScope, TaskGrouping } from '../../domain/layout';
 import { EmptyState } from '../common/EmptyState';
 import { TaskRow } from './TaskRow';
@@ -97,7 +97,7 @@ export function OutlineLayout({ items, done, filter, grouping, nowIso, cursorId,
   const { state: { outlineScope, tasks } } = useAppState();
   const byProject = grouping === 'project' && outlineScope !== 'done';
   const groups = groupsFor(outlineScope, { items, done, tasks, filter, grouping });
-  if (groups.every(group => group.items.length === 0)) return <EmptyState message={EMPTY[outlineScope]} />;
+  if (groups.every(group => group.items.length === 0)) return <EmptyState message={isSearching(filter) ? 'Nothing here matches the filter.' : EMPTY[outlineScope]} />;
   return (
     <div className={`outline${byProject ? ' by-project' : ''}`}>
       {groups.map(group => (

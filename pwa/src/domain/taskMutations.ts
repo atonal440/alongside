@@ -1,16 +1,18 @@
 import type { Task } from '@shared/types';
+import type { TagChange } from './planning';
 import {
   parseIsoDateTime,
   type BoundedString,
   type DeferKind,
   type IsoDateTime,
   type NonEmptyString,
+  type Priority,
   type ProjectId,
   type TaskId,
   type TaskType,
 } from '@shared/parse';
 import { storedDateRoleProblem, type TemporalPointText } from '@shared/temporal';
-import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
+import { EMPTY_PLANNING_FIELDS, type TagIdsText } from '@shared/wire/rows';
 import { taskFromRow } from '@shared/domain/task';
 import { ok, err, type Result } from '@shared/result';
 
@@ -58,12 +60,18 @@ export interface TaskUpdatePatch {
   deadline?: TemporalPointText | null;
   task_type?: TaskType;
   project_id?: ProjectId | null;
+  priority?: Priority;
+  estimate_minutes?: number | null;
+  tag_ids?: TagIdsText;
   kickoff_note?: BoundedString<2000> | null;
   session_log?: BoundedString<10000> | null;
   defer_kind?: DeferKind;
   defer_until?: IsoDateTime | null;
   focused_until?: IsoDateTime | null;
 }
+
+/** An edit to a task: its fields, and which tags to put on or take off. */
+export type TaskEdit = Omit<TaskUpdatePatch, 'tag_ids'> & { tags?: TagChange };
 
 // Max focus window, mirrors worker/src/mcp.ts MAX_FOCUS_HOURS.
 const MAX_FOCUS_HOURS = 24;

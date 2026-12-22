@@ -16,7 +16,7 @@ import java.io.IOException
 
 /** The canonical workspace on disk: derived cache, so anything unreadable just reads as a miss. */
 @Serializable
-data class CanonicalFile(val source: String, val cursor: SyncCursor, val images: List<SyncImage>)
+data class CanonicalFile(val source: String, val cursor: SyncCursor, val images: List<SyncImage>, val format: Int = 1)
 
 /** The two files the sync engine owns. Writes are atomic per file and throw [IOException] on failure. */
 interface SyncStore {
@@ -133,6 +133,7 @@ fun canonicalFromWorkspace(ws: Workspace): CanonicalWorkspace {
     ws.projects.mapTo(images) { SyncImage("project", it.id, 1, row = json.encodeToJsonElement(it).jsonObject) }
     ws.duties.mapTo(images) { SyncImage("duty", it.id, 1, row = json.encodeToJsonElement(it).jsonObject) }
     ws.tasks.mapTo(images) { SyncImage("task", it.id, 1, row = json.encodeToJsonElement(it).jsonObject) }
+    ws.tags.mapTo(images) { SyncImage("tag", it.id, 1, row = json.encodeToJsonElement(it).jsonObject) }
     ws.links.mapTo(images) { SyncImage("link", linkKey(it.from_task_id, it.to_task_id, it.link_type), 1, row = json.encodeToJsonElement(it).jsonObject) }
     return CanonicalWorkspace(SyncCursor(1, 1), images.associateBy { it.id })
 }

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Filters
 import com.atonal440.alongside.domain.INBOX
@@ -67,8 +68,11 @@ import com.atonal440.alongside.domain.Order
 import com.atonal440.alongside.domain.Show
 import com.atonal440.alongside.domain.When
 import com.atonal440.alongside.domain.flatten
+import com.atonal440.alongside.domain.formatEstimate
+import com.atonal440.alongside.domain.label
 import com.atonal440.alongside.domain.pathTitle
 import com.atonal440.alongside.domain.projectTreeOf
+import com.atonal440.alongside.domain.tagOrder
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.ExpressiveBadge
 import com.atonal440.alongside.ui.components.FilterChip
@@ -219,6 +223,42 @@ fun FiltersSheet(board: Board, current: Filters, onApply: (Filters) -> Unit, onD
                     }
                 }
                 Column {
+                    SheetLabel("Priority")
+                    ChipFlow {
+                        Priority.entries.reversed().forEach { p ->
+                            FilterChip(
+                                p.label, selected = p in draft.priorities, height = 40.dp, sheetStyle = true,
+                                onClick = { draft = draft.copy(priorities = draft.priorities.toggle(p)) },
+                            )
+                        }
+                    }
+                }
+                Column {
+                    SheetLabel("Takes at most")
+                    ChipFlow {
+                        COMMON_ESTIMATES.forEach { minutes ->
+                            val on = draft.maxEstimateMinutes == minutes
+                            FilterChip(
+                                formatEstimate(minutes), selected = on, height = 40.dp, sheetStyle = true,
+                                onClick = { draft = draft.copy(maxEstimateMinutes = if (on) null else minutes) },
+                            )
+                        }
+                    }
+                }
+                if (board.ws.tags.isNotEmpty()) {
+                    Column {
+                        SheetLabel("Any of these tags")
+                        ChipFlow {
+                            board.ws.tags.sortedWith(tagOrder).forEach { tag ->
+                                FilterChip(
+                                    "@${tag.title}", selected = tag.id in draft.tags, height = 40.dp, sheetStyle = true,
+                                    onClick = { draft = draft.copy(tags = draft.tags.toggle(tag.id)) },
+                                )
+                            }
+                        }
+                    }
+                }
+                Column {
                     SheetLabel("Order by")
                     Segmented(Order.entries.map { it.label }, Order.entries.indexOf(draft.order)) {
                         draft = draft.copy(order = Order.entries[it])
@@ -295,6 +335,7 @@ internal fun Field(
     minLines: Int = if (singleLine) 1 else 2,
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.Sentences,
 ) {
     val c = LocalColors.current
     var focused by remember { mutableStateOf(false) }
@@ -319,7 +360,7 @@ internal fun Field(
                 minLines = minLines,
                 textStyle = style.copy(color = c.ink),
                 cursorBrush = SolidColor(c.focusAccent),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
+                keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = imeAction),
                 keyboardActions = KeyboardActions(onAny = { onImeAction?.invoke() }),
                 modifier = modifier
                     .fillMaxWidth()

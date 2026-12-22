@@ -18,6 +18,7 @@ export type PreCheck =
   | { kind: 'task.exists'; id: TaskId }
   | { kind: 'project.exists'; id: ProjectId }
   | { kind: 'duty.exists'; id: Duty['id'] }
+  | { kind: 'tag.exists'; id: Tag['id'] }
   /** No subtask of this task is pending. */
   | { kind: 'task.no_open_children'; id: TaskId }
   /** The task has no parent and no subtasks, so it may change project on its own. */
@@ -47,6 +48,9 @@ export type Op =
   | { kind: 'project.replace'; row: ProjectRow }
   | { kind: 'project.delete'; id: ProjectId }
   | { kind: 'project.delete_empty'; id: ProjectId }
+  | { kind: 'tag.insert'; row: Tag }
+  | { kind: 'tag.replace'; row: Tag }
+  | { kind: 'tag.delete'; id: Tag['id'] }
   | { kind: 'link.insert'; row: TaskLinkRow }
   | { kind: 'link.delete'; from: TaskId; to: TaskId; linkType: LinkType }
   | { kind: 'pref.upsert'; entry: PreferenceEntry }

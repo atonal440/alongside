@@ -4,6 +4,7 @@ import com.atonal440.alongside.data.AlongsideApi
 import com.atonal440.alongside.data.ApiException
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.LinkType
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,6 +81,8 @@ class SyncEngine(
     private var loaded = false
     private var source = ""
     private var canonical: CanonicalWorkspace? = null
+    /** The stored copy is from a build that kept fewer kinds of entity: show it, and replace it on the next pull. */
+    private var canonicalOutdated = false
     private var state = SyncState()
     private var storageWarned = false
     private var stuckNoticeFired = false
@@ -143,6 +146,7 @@ class SyncEngine(
             source = newSource
             state = SyncState(source = newSource)
             canonical = sample?.let(::canonicalFromWorkspace)
+            canonicalOutdated = false
             loaded = true
             _status.value = SyncStatus.Idle
             publish()
@@ -172,7 +176,8 @@ class SyncEngine(
         val at = STAMP.format(now())
         return intents.fold(this) { s, made ->
             val ahead = s.landed + s.queue
-            val intent = withAffected(made, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }
+            val live = withoutDeletedTags(made, canonical) ?: return@fold s
+            val intent = withAffected(live, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }
             val base = if (intent.creates) null else predictBase(canonical, ahead, intent.writes[0])
             s.copy(nextId = s.nextId + 1, queue = s.queue + QueuedOp(s.nextId, mintId("c"), intent, base, at))
         }
@@ -245,6 +250,8 @@ class SyncEngine(
     private sealed interface Sent {
         data object Applied : Sent
         class Refused(val status: Int, val code: String?, val message: String, val currentRevision: Long?) : Sent
+        /** A tag could not be made because [id] already has its name. */
+        class TagExists(val id: String) : Sent
         class Transient(val message: String) : Sent
     }
 
@@ -257,6 +264,14 @@ class SyncEngine(
                     // Held in `landed` until a pull has absorbed it, so the view and the revisions
                     // predicted for later writes keep counting it.
                     if (!update(gen, republish = false) { s -> s.copy(queue = s.queue.filterNot { it.id == op.id }, landed = s.landed + op, landedAt = if (s.landed.isEmpty()) canonical?.cursor else s.landedAt) }) return null
+                }
+                is Sent.TagExists -> {
+                    // Another device made this tag first: use that one, here and in everything queued or waiting for review.
+                    val merged = update(gen) { s ->
+                        fun QueuedOp.merged() = copy(intent = intent.withTagReplaced(op.intent.taskId, sent.id))
+                        s.copy(queue = s.queue.filterNot { it.id == op.id }.map { it.merged() }, retained = s.retained.map { it.copy(op = it.op.merged()) })
+                    }
+                    if (!merged) return null
                 }
                 is Sent.Refused -> if (!retain(op, sent, gen)) return null
                 is Sent.Transient -> {
@@ -302,6 +317,7 @@ class SyncEngine(
         } catch (e: EnvelopeRefused) {
             return Sent.Refused(422, null, e.message.orEmpty(), null)
         } catch (e: ApiException) {
+            if (op.intent is Intent.CreateTag && e.existingTag != null) return Sent.TagExists(e.existingTag)
             return if (e.isDurable()) Sent.Refused(e.status, e.code, e.message.orEmpty(), e.currentRevision) else Sent.Transient(e.friendly())
         } catch (e: SyncContractException) {
             return Sent.Transient("The server sent something this app couldn't read.")
@@ -334,6 +350,7 @@ class SyncEngine(
                     if (intent is Intent.SetDutyContent && duty.project_id != null) return null
                     BuildContext(null, structuralRevision = 0L, projectRevision = null, duty = duty)
                 }
+                "tag" -> BuildContext(null, structuralRevision = 0L, projectRevision = null, tag = AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), image.row))
                 else -> {
                     val task = AlongsideApi.json.decodeFromJsonElement(Task.serializer(), image.row)
                     BuildContext(task, structuralRevision = 0L, projectRevision = null)
@@ -355,7 +372,7 @@ class SyncEngine(
         suspend fun revisionOf(entity: String, id: String?) = id?.let { EntityRead.parse(api.entity(entity, it)).revision }
         val projectRevision = revisionOf("project", if (intent is Intent.SetDutyContent) target.duty?.project_id else intent.projectRef)
         val parentRevision = revisionOf(if (intent.entity == "project") "project" else "task", intent.parentRef)
-        return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty, parentRevision))
+        return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty, parentRevision, target.tag))
     }
 
     /** Move a refused command, and the ones behind it that can no longer be sent, out of the queue. */
@@ -390,7 +407,7 @@ class SyncEngine(
 
     /** Returns a message when the pull failed, null when the canonical copy is current. */
     private suspend fun pull(api: SyncApi, gen: Int): String? = try {
-        val base = synchronized(lock) { canonical }
+        val base = synchronized(lock) { canonical.takeUnless { canonicalOutdated } }
         val result = if (base == null) bootstrap(api) else try {
             catchUp(api, base)
         } catch (e: ResetRequired) {
@@ -405,8 +422,9 @@ class SyncEngine(
         withContext(io) {
             synchronized(lock) {
                 if (gen == generation) {
-                    if (result.persist) store.saveCanonical(CanonicalFile(source, result.next.cursor, result.next.images.values.toList()))
+                    if (result.persist) store.saveCanonical(CanonicalFile(source, result.next.cursor, result.next.images.values.toList(), CANONICAL_FORMAT))
                     canonical = result.next
+                    canonicalOutdated = false
                     state = state.copy(landed = emptyList(), landedAt = null, syncedAtMillis = now().toEpochMilli())
                     persistState()
                     publish()
@@ -494,7 +512,7 @@ class SyncEngine(
         return try {
             val images = file.images.associateBy { it.id }
             if (images.size != file.images.size || findDanglingReference(images.values) != null) return null
-            CanonicalWorkspace(file.cursor, images).also { it.view }
+            CanonicalWorkspace(file.cursor, images).also { it.view; canonicalOutdated = file.format < CANONICAL_FORMAT }
         } catch (e: SerializationException) {
             null
         }
@@ -515,7 +533,7 @@ internal fun SyncState.withStoredLinkEnds(canonical: CanonicalWorkspace?): SyncS
 }
 
 /** What `POST /api/v2/entity` says about one entity. */
-class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Long, val duty: Duty? = null) {
+class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Long, val duty: Duty? = null, val tag: Tag? = null) {
     companion object {
         fun parse(json: JsonObject): EntityRead {
             val structural = json.long("structuralRevision") ?: throw SyncContractException("An entity read has no structural revision.")
@@ -524,6 +542,7 @@ class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Lo
             return try {
                 when (json.str("entity")) {
                     "duty" -> EntityRead(null, revision, structural, raw?.let { AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), it) })
+                    "tag" -> EntityRead(null, revision, structural, tag = raw?.let { AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), it) })
                     // Read only for the revision a command names it at.
                     "project" -> EntityRead(null, revision, structural)
                     else -> EntityRead(raw?.let { AlongsideApi.json.decodeFromJsonElement(Task.serializer(), it) }, revision, structural)

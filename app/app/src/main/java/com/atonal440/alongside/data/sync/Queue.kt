@@ -2,11 +2,15 @@ package com.atonal440.alongside.data.sync
 
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyStatus
+import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.archivedBy
+import com.atonal440.alongside.data.writeTagIds
+import com.atonal440.alongside.domain.tagTitleKey
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -114,9 +118,27 @@ fun withAffected(intent: Intent, view: () -> Workspace, revisionOf: (String) -> 
                     rows("duty", ws.duties.filter { it.project_id == intent.taskId }.map { it.id }),
             )
         }
+        is Intent.DeleteTag -> {
+            val ws = view()
+            intent.copy(
+                affected = rows("task", ws.tasks.filter { intent.taskId in it.tagIds }.map { it.id }) +
+                    rows("duty", ws.duties.filter { intent.taskId in it.tagIds }.map { it.id }),
+            )
+        }
         else -> intent
     }
 }
+
+/**
+ * Leaves out tags that the server has said are deleted. That can happen on another device after a change that puts one
+ * on something was made; a retry must then not name it again, or a new series could never be saved. A tag that is
+ * merely unknown here stays: it may be waiting to be made, or be another device's and not pulled yet. Null when that
+ * leaves nothing to change.
+ */
+fun withoutDeletedTags(intent: Intent, canonical: CanonicalWorkspace?): Intent? =
+    intent.tagsUsed.filter { id -> canonical?.images?.get(identity("tag", id))?.let { it.row == null } == true }
+        .fold(intent) { left, id -> left.withTagReplaced(id, null) }
+        .takeUnless { it is Intent.SetTags && it.add.isEmpty() && it.remove.isEmpty() }
 
 enum class SkipReason { TaskMissing, TaskExists, Invalid }
 
@@ -132,7 +154,7 @@ class OverlayView(val workspace: Workspace, val outcomes: List<SkipReason?>)
 fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): OverlayView {
     if (ops.isEmpty()) {
         return OverlayView(
-            Workspace(base?.tasks.orEmpty(), base?.projects.orEmpty(), base?.links.orEmpty(), syncedAtMillis, base?.duties.orEmpty()),
+            Workspace(base?.tasks.orEmpty(), base?.projects.orEmpty(), base?.links.orEmpty(), syncedAtMillis, base?.duties.orEmpty(), base?.tags.orEmpty()),
             emptyList(),
         )
     }
@@ -145,6 +167,8 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
     base?.projects?.forEach { projects[it.id] = it }
     val duties = LinkedHashMap<String, Duty>()
     base?.duties?.forEach { duties[it.id] = it }
+    val tags = LinkedHashMap<String, Tag>()
+    base?.tags?.forEach { tags[it.id] = it }
 
     fun hasSubtasks(id: String) = tasks.values.any { it.parent_id == id }
     fun hasOpenSubtasks(id: String) = tasks.values.any { it.parent_id == id && it.status == com.atonal440.alongside.data.TaskStatus.PENDING }
@@ -248,12 +272,18 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                     id = intent.taskId, title = intent.title, notes = intent.notes, kickoff_note = intent.kickoffNote,
                     task_type = intent.taskType, project_id = intent.projectId, rrule = intent.rrule, dtstart = intent.dtstart, timezone = intent.timezone,
                     catch_up = intent.catchUp, next_occurrence_at = intent.dtstart, created_at = at, updated_at = at,
+                    priority = intent.priority ?: Priority.NONE, estimate_minutes = intent.estimateMinutes, tag_ids = writeTagIds(intent.tagIds.orEmpty()),
                 )
                 null
             }
             is Intent.SetDutyContent -> {
                 val duty = duties[intent.taskId] ?: return@map SkipReason.TaskMissing
-                duties[intent.taskId] = duty.copy(title = intent.title, notes = intent.notes, task_type = intent.taskType, catch_up = intent.catchUp, updated_at = at)
+                duties[intent.taskId] = duty.copy(
+                    title = intent.title, notes = intent.notes, task_type = intent.taskType, catch_up = intent.catchUp, updated_at = at,
+                    priority = intent.priority ?: duty.priority,
+                    estimate_minutes = if (intent.setEstimate) intent.estimateMinutes else duty.estimate_minutes,
+                    tag_ids = intent.tagIds?.let(::writeTagIds) ?: duty.tag_ids,
+                )
                 null
             }
             is Intent.SetDutyStatus -> {
@@ -265,6 +295,25 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                     next_occurrence_at = if (intent.status == com.atonal440.alongside.data.DutyStatus.ENDED) null else duty.next_occurrence_at,
                     updated_at = at,
                 )
+                null
+            }
+            is Intent.CreateTag -> {
+                if (intent.taskId in tags) return@map SkipReason.TaskExists
+                // Two devices may each have made this tag. It still shows, so what carries it has a name until they are merged.
+                tags[intent.taskId] = Tag(intent.taskId, intent.title, created_at = at, updated_at = at)
+                null
+            }
+            is Intent.RenameTag -> {
+                val tag = tags[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (tags.values.any { it.id != tag.id && tagTitleKey(it.title) == tagTitleKey(intent.title) }) return@map SkipReason.Invalid
+                tags[tag.id] = tag.copy(title = intent.title, updated_at = at)
+                null
+            }
+            is Intent.DeleteTag -> {
+                val id = intent.taskId
+                tags.remove(id) ?: return@map SkipReason.TaskMissing
+                tasks.replaceAll { _, task -> if (id in task.tagIds) task.copy(tag_ids = writeTagIds(task.tagIds - id)) else task }
+                duties.replaceAll { _, duty -> if (id in duty.tagIds) duty.copy(tag_ids = writeTagIds(duty.tagIds - id)) else duty }
                 null
             }
             is Intent.Delete -> {
@@ -299,5 +348,5 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
             }
         }
     }
-    return OverlayView(Workspace(tasks.values.toList(), projects.values.toList(), links.values.toList(), syncedAtMillis, duties.values.toList()), outcomes)
+    return OverlayView(Workspace(tasks.values.toList(), projects.values.toList(), links.values.toList(), syncedAtMillis, duties.values.toList(), tags.values.toList()), outcomes)
 }

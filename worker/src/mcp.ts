@@ -1,9 +1,11 @@
 import * as v from 'valibot';
+import { PRIORITIES } from '@shared/parse';
+import { ESTIMATE_MINUTES_MAX, TASK_TAGS_MAX } from '@shared/wire/rows';
 import { COMMAND_TOOLS } from './commands';
 import { CommandError } from './domain/commands';
 import { DomainOperationError } from './domain/errors';
 import { FOUNDATION_TOOLS, FoundationInputError } from './foundation';
-import { presentDateRoles } from './present';
+import { presentRows } from './present';
 import { READ_TOOLS } from './reads';
 import { ADMIN_TOOL_NAMES, annotate } from './toolSurface';
 import type { WorkspaceClient } from './workspace/doBackend';
@@ -45,12 +47,15 @@ function mcpError(id: string | number | null | undefined, code: number, message:
 }
 
 const SERVER_INSTRUCTIONS = `
-Alongside stores tasks, projects, saved filters, links, focus windows and a change history. It does not prescribe a workflow; follow the user's own.
+Alongside stores tasks, projects, tags, saved filters, links, focus windows and a change history. It does not prescribe a workflow; follow the user's own.
 
-Reading: find lists tasks or projects (sort, order and filters such as focused are arguments), get_context reads one entity with its neighborhood, get_history reads past changes. A saved filter is a named question that both apps show as a view; find runs one with filter_id, or an unsaved one with query.
+Reading: find lists tasks, projects or tags (sort, order and filters such as focused, tags and priority are arguments), get_context reads one entity with its neighborhood, get_history reads past changes. A saved filter is a named question that both apps show as a view; find runs one with filter_id, or an unsaved one with query.
 Writing: the verbs (add_task, complete_task, and so on) and apply_changes all go through the same planner. Pass a commandId so a retry replays the first result instead of repeating the change.
 Preferences are stored values the user has set; get_context({ entity: "preferences" }) reads them and apply_changes with a preference.set command changes one when the user asks.
 `.trim();
+
+const priorityArg = { type: 'string', enum: [...PRIORITIES], description: 'How much it matters, separate from its dates. "none" means not judged.' };
+const tagsArg = (note: string) => ({ type: 'array', maxItems: TASK_TAGS_MAX, items: { type: 'string' }, description: `Tag names or IDs, e.g. ["errands", "phone"]. Names match without regard to case, and a name not in use yet creates the tag. ${note}` });
 
 const TOOL_DEFS = [
   ...FOUNDATION_TOOLS,
@@ -69,6 +74,9 @@ const TOOL_DEFS = [
         task_type: { type: 'string', enum: ['action', 'plan'], description: '"action" (default) or "plan".' },
         project_id: { type: 'string', description: 'Associate with a project.' },
         kickoff_note: { type: 'string', description: 'Where to start next time.' },
+        priority: priorityArg,
+        estimate_minutes: { type: 'integer', minimum: 1, maximum: ESTIMATE_MINUTES_MAX, description: 'How long it should take.' },
+        tags: tagsArg('Tags cut across projects.'),
         parent_id: { type: 'string', description: 'Make this a subtask of that task. The parent must be in the same project (set project_id to match). Nests up to 32 deep.' },
         position: { type: 'number', description: 'Sort key among siblings, ascending. Only used with parent_id.' },
         deadline: { type: 'string', description: 'Hard deadline, distinct from due_date (the target to aim for). A bare YYYY-MM-DD allows completion throughout that local day; an ISO datetime with offset is a moment. Needs timezone or a workspace timezone.' },
@@ -123,6 +131,9 @@ const TOOL_DEFS = [
         project_id: { type: ['string', 'null'], description: 'Move to project, or null to remove. Its subtasks move along.' },
         kickoff_note: { type: 'string', description: 'Where to start next time.' },
         session_log: { type: 'string', description: 'What happened this session.' },
+        priority: priorityArg,
+        estimate_minutes: { type: ['integer', 'null'], minimum: 1, maximum: ESTIMATE_MINUTES_MAX, description: 'How long it should take; null clears it.' },
+        tags: tagsArg('Replaces the whole list; [] clears it.'),
         parent_id: { type: ['string', 'null'], description: 'Make this a subtask of that task (same project, no loops, up to 32 deep), or null to make it top level.' },
         position: { type: ['number', 'null'], description: 'Sort key among siblings, ascending; null clears it.' },
         deadline: { type: ['string', 'null'], description: 'Hard deadline, distinct from due_date (the target to aim for). YYYY-MM-DD or ISO datetime with offset; null clears it. Needs timezone or a workspace timezone.' },
@@ -257,7 +268,7 @@ export async function handleMcpRequest(
         }
         const raw = await workspace.callMcpTool(params.name, params.arguments ?? {}, options);
         // Portable documents and the sync feed keep the stored spelling so they restore exactly.
-        const result = PORTABLE_TOOLS.has(params.name) ? raw : presentDateRoles(raw);
+        const result = PORTABLE_TOOLS.has(params.name) ? raw : presentRows(raw);
         return mcpResponse(body.id, {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
           structuredContent: result,

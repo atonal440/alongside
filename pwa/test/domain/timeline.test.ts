@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Timezone } from '@shared/parse';
 import { agendaDays, planDay, type BoardFilter } from '../../src/domain/board';
+import { NO_PLANNING_FILTER } from '../../src/domain/planning';
 import { comingOccurrences, reminderMarks } from '../../src/domain/timeline';
 import type { Duty, Reminder } from '../../src/types';
 import { makeProject, makeTask } from '../helpers/fixtures';
@@ -12,7 +13,7 @@ process.env.TZ = 'UTC';
 const NOW = '2026-12-22T11:00:00.000Z';
 const TODAY = '2026-12-22';
 const UTC = 'UTC' as Timezone;
-const ALL: BoardFilter = { projectId: null, query: '', projects: [] };
+const ALL: BoardFilter = { projectId: null, query: '', projects: [], tags: [], planning: NO_PLANNING_FILTER };
 const duty = (id: string, extra: Record<string, unknown> = {}) => dutyRow(id, {
   status: 'active', rrule: 'FREQ=DAILY', dtstart: '2026-12-01T12:00:00Z', timezone: null, next_occurrence_at: '2026-12-23T12:00:00Z', ...extra,
 }) as unknown as Duty;
@@ -38,7 +39,7 @@ describe('comingOccurrences', () => {
     const home = duty('d_a', { title: 'Water plants', project_id: 'p_home', rrule: 'FREQ=WEEKLY', dtstart: '2026-12-02T12:00:00Z' });
     expect(days([home], { ...ALL, projectId: 'p_home' })).toEqual(['2026-12-23']);
     expect(days([home], { ...ALL, projectId: 'p_other' })).toEqual([]);
-    expect(days([home], { ...ALL, query: 'house', projects: [makeProject({ id: 'p_home', title: 'House' })] })).toEqual(['2026-12-23']);
+    expect(days([home], { ...ALL, query: 'house', projects: [makeProject({ id: 'p_home', title: 'House' })], tags: [], planning: NO_PLANNING_FILTER })).toEqual(['2026-12-23']);
     expect(days([home], { ...ALL, query: 'taxes' })).toEqual([]);
     const archived = [makeProject({ id: 'p_home', status: 'archived' })];
     for (const projectId of [null, 'p_home']) expect(days([home], { ...ALL, projectId, projects: archived })).toEqual([]);

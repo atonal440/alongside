@@ -1,7 +1,8 @@
 import { parseDueDateTime, type ProjectId } from '@shared/parse';
 import { subtreeIds } from '@shared/hierarchy';
 import { archivedBy, createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
-import type { Project, Task, TaskLink } from '../types';
+import { tagIdsOf } from '@shared/tags';
+import type { Project, Tag, Task, TaskLink } from '../types';
 import {
   datePointDay,
   isBlocked,
@@ -14,6 +15,7 @@ import {
   sortTasksIndexed,
 } from '../utils/design';
 import { stepsOf } from '../utils/steps';
+import { matchesPlanning, planningFilterSize, type PlanningFields, type PlanningFilter } from './planning';
 import { flattenTree, projectTree, type ProjectNode } from './projects';
 import type { TaskUpdatePatch } from './taskMutations';
 import type { ComingOccurrence, ReminderMark } from './timeline';
@@ -47,9 +49,11 @@ export interface BoardItem {
 export interface BoardFilter {
   /** Narrows to this project and its subprojects. */
   projectId: string | null;
-  /** Matched against the title and project name. */
+  /** Matched against the title, the project name and `@` with each tag's name. */
   query: string;
   projects: readonly Project[];
+  tags: readonly Tag[];
+  planning: PlanningFilter;
 }
 
 /** A local calendar day as `YYYY-MM-DD`. */
@@ -85,12 +89,19 @@ function bucketOf(task: Task, day: DayKey | null, today: DayKey, index: Readines
 
 const FAR = '9999-99-99';
 
-export function matcher({ projectId, query, projects }: BoardFilter): (task: Pick<Task, 'title' | 'project_id'>) => boolean {
+export function matcher({ projectId, query, projects, tags, planning }: BoardFilter): (task: Pick<Task, 'title' | 'project_id'> & PlanningFields) => boolean {
   const needle = query.trim().toLowerCase();
+  const tagTitles = new Map<string, string>(tags.map(tag => [tag.id, tag.title]));
+  const text = (task: Pick<Task, 'title' | 'project_id' | 'tag_ids'>) =>
+    [task.title, projectTitle(task, projects), ...tagIdsOf(task).flatMap(id => (tagTitles.has(id) ? [`@${tagTitles.get(id)}`] : []))].join(' ').toLowerCase();
   const scope = projectId ? subtreeIds(projects, projectId) : null;
   return task => (!scope || (task.project_id !== null && scope.has(task.project_id)))
-    && (!needle || `${task.title} ${projectTitle(task, projects)}`.toLowerCase().includes(needle));
+    && matchesPlanning(task, planning)
+    && (!needle || text(task).includes(needle));
 }
+
+/** Looking for something, rather than at everything or one project: matching steps are then listed by themselves. */
+export const isSearching = (filter: BoardFilter): boolean => filter.query.trim() !== '' || planningFilterSize(filter.planning) > 0;
 
 /** Leaves out what an archived project hides, unless that project is the one being looked at. */
 function shown({ projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): (task: Pick<Task, 'project_id'>) => boolean {
@@ -102,13 +113,13 @@ function shown({ projectId, projects }: Pick<BoardFilter, 'projectId' | 'project
 /**
  * Open tasks, bucketed and in reading order. Steps appear under their parent. One is listed as well
  * when it has its own date, deferral or focus, or it would be missing from where that puts it; when
- * its parent is finished, so nothing else shows it; and when a search matches it.
+ * its parent is finished, so nothing else shows it; and when a search or filter matches it.
  */
 export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
   const index = createReadinessIndex(tasks, links);
   const matches = matcher(filter);
   const isShown = shown(filter);
-  const searching = filter.query.trim() !== '';
+  const searching = isSearching(filter);
   const today = todayKey(nowIso);
   const days = new Map(tasks.map(t => [t.id, dayOf(t)]));
   const day = (t: Task) => days.get(t.id) ?? null;
@@ -170,15 +181,17 @@ const isPutOff = (item: BoardItem) => item.bucket === 'deferred' || item.bucket 
 /**
  * The items as one column for each project directly under the chosen one (or at the top level), with a section for each
  * project below that. The chosen project's own tasks come first and tasks in no project last. Each item appears exactly
- * once, deferred ones at the end of their section. Empty projects are included, so that a task can be dropped there.
+ * once, deferred ones at the end of their section; a step stays under its parent, except in a search. Empty projects are
+ * included, so that a task can be dropped there.
  */
-export function projectColumns(items: readonly BoardItem[], tasks: readonly Task[], { projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectColumn[] {
+export function projectColumns(items: readonly BoardItem[], tasks: readonly Task[], filter: BoardFilter): ProjectColumn[] {
+  const { projectId, projects } = filter;
   const inside = projectId ? subtreeIds(projects, projectId) : null;
   const shows = shown({ projectId, projects });
   const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && shows({ project_id: p.id })));
   const drawn = new Set<string>(flattenTree(roots).map(node => node.project.id));
   const byProject = new Map<string | null, BoardItem[]>();
-  for (const item of withoutNestedSteps(items, tasks)) {
+  for (const item of isSearching(filter) ? items : withoutNestedSteps(items, tasks)) {
     const id = item.task.project_id !== null && drawn.has(item.task.project_id) ? item.task.project_id : null;
     byProject.set(id, [...(byProject.get(id) ?? []), item]);
   }
@@ -198,7 +211,7 @@ export function projectColumns(items: readonly BoardItem[], tasks: readonly Task
 }
 
 /** The same as one list of sections, without the empty ones, each titled with its path. */
-export function projectSections(items: readonly BoardItem[], tasks: readonly Task[], filter: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectSection[] {
+export function projectSections(items: readonly BoardItem[], tasks: readonly Task[], filter: BoardFilter): ProjectSection[] {
   return projectColumns(items, tasks, filter)
     .flatMap(column => column.sections.map((section, i) => (i === 0 ? section : { ...section, title: `${column.title} / ${section.title}` })))
     .filter(section => section.items.length > 0);
@@ -209,7 +222,7 @@ const DONE_LIMIT = 200;
 /** Finished tasks, most recently finished first; steps only when searching. Layouts list them flat, so their bucket is never read. */
 export function buildDone(tasks: readonly Task[], filter: BoardFilter): BoardItem[] {
   const matches = matcher(filter);
-  const searching = filter.query.trim() !== '';
+  const searching = isSearching(filter);
   return tasks
     .filter(t => t.status === 'done' && (!t.parent_id || searching) && matches(t))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
@@ -370,7 +383,9 @@ export interface TimelineExtras {
 }
 const NO_EXTRAS: TimelineExtras = { reminders: [], occurrences: [] };
 
-const spanFrom = (startMin: number): Span => ({ startMin, endMin: Math.min(DAY_MINUTES, startMin + DEFAULT_EVENT_MINUTES) });
+/** A shorter estimate still takes the default length, or its box would be too small to read. */
+const spanFrom = (startMin: number, minutes: number | null = null): Span =>
+  ({ startMin, endMin: Math.min(DAY_MINUTES, startMin + Math.max(DEFAULT_EVENT_MINUTES, minutes ?? 0)) });
 
 /**
  * One day of the agenda. Deferred and someday tasks stay out: they aren't on the calendar yet. Their
@@ -388,7 +403,7 @@ export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string
   }
   const coming = extras.occurrences.filter(o => o.day === day);
   const events: (TimelineEntry & Span)[] = [
-    ...onDay.map(item => ({ kind: 'task' as const, item, ...spanFrom(minuteOfDay(item.task.due_date!)) })),
+    ...onDay.map(item => ({ kind: 'task' as const, item, ...spanFrom(minuteOfDay(item.task.due_date!), item.task.estimate_minutes) })),
     ...coming.filter(o => !o.allDay).map(occurrence => ({ kind: 'occurrence' as const, occurrence, ...spanFrom(minuteOfDay(occurrence.at)) })),
     ...extras.reminders.filter(mark => localDateOf(mark.at) === day).map(mark => ({ kind: 'reminder' as const, mark, ...spanFrom(minuteOfDay(mark.at)) })),
   ];

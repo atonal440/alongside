@@ -6,8 +6,8 @@ import {
   type FilterId,
   type ProjectId,
   type ReminderId,
-  type TagId,
   type Revision,
+  type TagId,
   type TaskId,
   type Timezone,
 } from '@shared/parse';
@@ -19,6 +19,7 @@ import {
   entityStorageKey,
   parseEntitySnapshot,
   parseEntityVersionResponse,
+  parseEntityReadKey,
   parseLinkSnapshot,
   type EntityKey,
   type EntityReadKey,
@@ -28,9 +29,12 @@ import {
   type LinkSnapshot,
 } from '@shared/wire/versions';
 import { CommandError, type ChildState, type PreferenceState, type SubprojectState } from '../domain/commands';
-import type { Task } from '@shared/types';
+import type { TagMembers } from '../domain/tagCommands';
+import { compareTags } from '@shared/tags';
+import type { Tag, Task } from '@shared/types';
 import {
   ExistsFlagRowSchema,
+  IdRowSchema,
   SqlFlagSchema,
   StructuralRevisionRowSchema,
   queryFirst,
@@ -38,7 +42,7 @@ import {
   queryRows,
 } from './db';
 import { chunkedIn, type SqlDriver } from './sqlDriver';
-import { DUTIES_TABLE, ENTITY_TABLES, TASKS_TABLE, TASK_LINKS_TABLE } from './tables';
+import { DUTIES_TABLE, ENTITY_TABLES, TAGS_TABLE, TASKS_TABLE, TASK_LINKS_TABLE } from './tables';
 
 /** A task or routine that belongs to a project. */
 export type ProjectMember = Extract<EntitySnapshot, { entity: 'task' | 'duty' }>;
@@ -300,6 +304,23 @@ export function readChildrenSync(driver: SqlDriver, ids: readonly string[]): Chi
       ...chunk,
     ),
   );
+}
+
+
+/** Every live tag, in the order both apps list them. */
+export function readTagsSync(driver: SqlDriver): Tag[] {
+  return TAGS_TABLE.selectAll(driver).sort(compareTags);
+}
+
+/** The tasks and routines whose `tag_ids` hold this tag, by ID. */
+export function readTagMembersSync(driver: SqlDriver, id: TagId): TagMembers {
+  const members = (entity: 'task' | 'duty', table: 'tasks' | 'duties') => queryRows(driver, IdRowSchema, `${table}:tagged`,
+    `SELECT id FROM ${table} WHERE EXISTS (SELECT 1 FROM json_each(tag_ids) WHERE value=?) ORDER BY id`, id).map(row => {
+    const key = parseEntityReadKey({ entity, id: row.id });
+    if (!key.ok) throw new Error('Stored tag member failed validation.');
+    return readEntitySnapshotSync(driver, key.value);
+  });
+  return { tasks: members('task', 'tasks'), duties: members('duty', 'duties') };
 }
 
 export function readSubprojectsSync(driver: SqlDriver, ids: readonly string[]): SubprojectState[] {

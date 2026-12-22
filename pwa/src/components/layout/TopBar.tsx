@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
+import { openProjects } from '../../domain/projects';
 import { captureTask, describeRoutine, readRepeat } from '../../quickadd/capture';
 import { SYNC_TEXT } from './syncText';
 
@@ -19,10 +20,11 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
   const archived = project !== undefined && archivedBy(state.projects).has(project.id);
   const target = archived ? undefined : project;
 
+  const names = useMemo(() => ({ projects: openProjects(state.projects), tags: state.tags }), [state.projects, state.tags]);
   const routine = useMemo(() => {
-    const repeat = readRepeat(draft.trim());
+    const repeat = readRepeat(draft.trim(), undefined, undefined, names);
     return repeat.kind === 'routine' ? repeat.routine : null;
-  }, [draft]);
+  }, [draft, names]);
 
   function change(text: string) {
     setDraft(text);
@@ -38,7 +40,7 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || !captureTask(text, config, dispatch, { projectId: target?.id ?? null, asTask }).accepted) return;
+    if (!text || !captureTask(text, config, dispatch, { projectId: target?.id ?? null, asTask, names }).accepted) return;
     change('');
     if (archived) dispatch({ type: 'SET_TOAST', message: 'Added with no project, because this one is archived.' });
   }
@@ -64,7 +66,7 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
         <span className="kbd capture-hint" aria-hidden="true">c</span>
         {routine && (
           <div className="capture-preview">
-            <span id="capture-preview">{asTask ? 'Adds a plain task with the text as typed' : <>Adds the routine <b>{routine.title}</b> · {describeRoutine(routine)}</>}</span>
+            <span id="capture-preview">{asTask ? 'Adds a plain task with the repeat left in its title' : <>Adds the routine <b>{routine.title}</b> · {describeRoutine(routine)}</>}</span>
             <button type="button" onClick={toggleAsTask}>{asTask ? 'Make it a routine' : 'Keep as a task'}</button>
           </div>
         )}

@@ -38,13 +38,16 @@ A task is **ready** when it is pending, not deferred, already available (its own
 | `due_date` is in the past | +10 |
 | `due_date` is within the next 24h | +7 |
 | `due_date` within the next 7 days | +3 |
+| `priority` low / normal / high / urgent | −3 / +2 / +6 / +11 |
 | `deadline` boundary passed / within 24h / within 7 days | +12 / +9 / +4 |
 
 **Indexed variants.** Scoring or filtering a whole list with the plain functions rebuilds the task map and rescans every link per task. `createReadinessIndex(tasks, links, projects)` builds one `ReadinessIndex` (tasks by id, incoming `blocks` edges, open-subtask counts, and a per-task effective-date cache); `readinessIndexed`, `isReadyIndexed` and `readinessScoreIndexed` take it in place of `links`/`tasks`, and `effectiveDates`, `isAvailable`, `hasDoneAncestor` and `hasActiveBlocker` accept it in place of the task list. The plain functions are thin wrappers that build an index per call, so both give identical results. An index (and its cache) is valid only for the `tasks`/`links` it was built from: build a new one whenever they change.
 
+Priority orders ready work and never makes a task ready or holds it back: a blocked urgent task still scores 5. Tasks without a priority (`none`) score as they did before priorities existed.
+
 The target and the hard deadline do not add: the larger of the two bumps applies, so a hard deadline presses a little harder than a target at the same distance.
 
-`due_date` is a UTC instant (Decision 4, `docs/plans/duties/02-timestamp-model.md`) — the due window compares instants against `nowIso`, not calendar days; there is no date-only "today" bucket at this layer (the PWA's `formatDue`/`TaskMeta` labels handle the viewer-local "Due today" distinction separately, on top of this score). Max possible score: 77. No clamping applied — consumers use values for relative ordering only.
+`due_date` is a UTC instant (Decision 4, `docs/plans/duties/02-timestamp-model.md`) — the due window compares instants against `nowIso`, not calendar days; there is no date-only "today" bucket at this layer (the PWA's `formatDue`/`TaskMeta` labels handle the viewer-local "Due today" distinction separately, on top of this score). Max possible score: 88. No clamping applied — consumers use values for relative ordering only.
 
 ## See Also
 

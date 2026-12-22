@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { describeCapture, dueFromParse, planCapture, describeRoutine, readRepeat, type CaptureDeps } from '../../src/quickadd/capture';
 import { browserZone } from '../../src/domain/routines';
+import type { ProjectId, TagId } from '@shared/parse';
 import type { QuickAddParse } from '@shared/quickadd/parser';
 
 const NOW = new Date(2026, 11, 5, 21, 46); // Sat 5 Dec 2026, 9:46 PM in whatever zone the test runs in
@@ -109,8 +110,37 @@ describe('planCapture', () => {
   });
 });
 
+describe('marks', () => {
+  const names = { projects: [{ id: 'p_gar01' as ProjectId, title: 'Garden' }], tags: [{ id: 'g_aaaa1' as TagId, title: 'outdoors' }] };
+
+  it('are lifted out before the date parser and the model see the text', async () => {
+    const d = deps({ parse: parsed({ date: '2026-12-06', rest: 'mow' }) });
+    const r = await planCapture('mow tomorrow #garden @outdoors @noisy !! ~45m', d, NOW, names);
+    expect(d.parseSpy).toHaveBeenCalledWith('mow tomorrow', '2026-12-05T21:46');
+    expect(d.interpretSpy).toHaveBeenCalledWith('mow', expect.any(AbortSignal));
+    expect(r.ok && r.value).toMatchObject({ title: 'mow', interpreted: true, marks: { project: names.projects[0], tags: names.tags, newTags: ['noisy'], priority: 'high', estimateMinutes: 45 } });
+  });
+
+  it('a repeat stays in the title without its marks', async () => {
+    const r = await planCapture('mow every sunday ~45m', deps({ parse: parsed({ recurrence: 'FREQ=WEEKLY;BYDAY=SU', rest: 'mow' }) }), NOW, names);
+    expect(r.ok && r.value).toMatchObject({ title: 'mow every sunday', interpreted: true, marks: { estimateMinutes: 45 } });
+  });
+
+  it('still count when the date parser fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const r = await planCapture('mow !low', deps({ parse: new Error('no parser') }), NOW, names);
+    expect(r.ok && r.value).toMatchObject({ title: 'mow', interpreted: true, marks: { priority: 'low' } });
+    warn.mockRestore();
+  });
+
+  it('text that is only marks stays the title', async () => {
+    const r = await planCapture('@outdoors !high', deps(), NOW, names);
+    expect(r.ok && r.value).toMatchObject({ title: '@outdoors !high', interpreted: false, marks: { tags: [], priority: null } });
+  });
+});
+
 describe('describeCapture', () => {
-  const base = { title: 'Call mom' as never, notes: null, taskType: 'action' as const, dueDate: null, dueAllDay: true, approx: false, interpreted: false };
+  const base = { title: 'Call mom' as never, notes: null, taskType: 'action' as const, dueDate: null, dueAllDay: true, approx: false, interpreted: false, marks: { project: null, tags: [], newTags: [], priority: null, estimateMinutes: null } };
 
   it('says nothing for a plain add', () => {
     expect(describeCapture(base)).toBeNull();

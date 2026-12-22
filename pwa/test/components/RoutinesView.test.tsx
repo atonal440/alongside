@@ -13,7 +13,7 @@ vi.mock('../../src/context/actions', async (importOriginal) => {
   return {
     ...original,
     createRoutineAction: vi.fn(async () => 'd_new001'),
-    updateRoutineAction: vi.fn(),
+    updateRoutineAction: vi.fn(async () => true),
     setRoutineStatusAction: vi.fn(),
     changeRoutineScheduleAction: vi.fn(async () => 'd_new002'),
   };
@@ -58,6 +58,16 @@ describe('RoutinesView', () => {
     expect(await screen.findByText('That repeat rule is not one Alongside supports.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Repeat rule (RRULE)'), { target: { value: 'FREQ=MONTHLY;BYDAY=2TU' } });
     await waitFor(() => expect((screen.getByText('Start routine') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  test('gives its tasks a priority, an estimate and tags, and saves only what changed', async () => {
+    renderWithState(<RoutinesView />, { duties: [duty('d_water1', { title: 'Water plants', estimate_minutes: 20 })], selectedRoutineId: 'd_water1' });
+    expect((screen.getByLabelText('Estimate') as HTMLInputElement).value).toBe('20m');
+    fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'low' } });
+    fireEvent.change(screen.getByLabelText('Tags'), { target: { value: 'garden' } });
+    fireEvent.click(screen.getByText('Save changes'));
+    await waitFor(() => expect(updateRoutineAction).toHaveBeenCalledOnce());
+    expect(vi.mocked(updateRoutineAction).mock.calls[0]?.[1]).toEqual({ title: 'Water plants', notes: null, taskType: 'action', catchUp: 'next', priority: 'low', tags: { add: [], remove: [], create: ['garden'] } });
   });
 
   test('edits, pauses and ends an existing routine, ending only after confirming', async () => {

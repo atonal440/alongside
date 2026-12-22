@@ -61,7 +61,10 @@ import com.atonal440.alongside.data.ai.OnDeviceQuickAdd
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.INBOX
+import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
+import com.atonal440.alongside.domain.QuickAddMarks
+import com.atonal440.alongside.domain.QuickAddMarks.Name
 import com.atonal440.alongside.domain.QuickAddParser
 import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.friendlyLocalTime
@@ -164,6 +167,7 @@ internal fun QuickAddCanvas(
     var parseNote by remember { mutableStateOf<String?>(null) }
     var showNotes by remember { mutableStateOf(draft.notes.isNotBlank()) }
     var showKickoff by remember { mutableStateOf(draft.kickoff.isNotBlank()) }
+    var showPlanning by remember { mutableStateOf(!draft.planning.isSameAs(PlanningDraft())) }
     var showOpens by remember { mutableStateOf(draft.availableFrom != null) }
     var showWaiting by remember { mutableStateOf(draft.waitingOn.isNotEmpty()) }
     var waitingQuery by remember { mutableStateOf("") }
@@ -179,11 +183,24 @@ internal fun QuickAddCanvas(
 
     BackHandler(onBack = onDismiss)
 
+    val activeProjects = remember(board.ws) { board.ws.projects.filter { !board.ws.isHidden(it.id) } }
+
     fun interpretPhrase() {
         val raw = phrase.trim()
         if (raw.isEmpty()) return
-        val parsed = QuickAddParser.parse(raw, LocalDateTime.now(Clock.zone))
-        val updated = draft.applyParsed(parsed)
+        // Marks come out first, so a tag or project name is never read as a date.
+        val marks = QuickAddMarks.read(raw, activeProjects.map { Name(it.id, it.title) }, board.ws.tags.map { Name(it.id, it.title) })
+        val marked = draft.applyMarks(marks, board.ws.tags)
+        if (!marked.planning.isSameAs(PlanningDraft())) showPlanning = true
+        if (marks.rest.isBlank()) {
+            // Only marks: they add to what is already filled in.
+            draft = marked
+            phrase = ""
+            parseNote = null
+            return
+        }
+        val parsed = QuickAddParser.parse(marks.rest, LocalDateTime.now(Clock.zone))
+        val updated = marked.applyParsed(parsed)
         draft = updated
         phrase = ""
         parseNote = if (parsed.approx) "Guessed schedule from phrasing — check date/time." else null
@@ -216,6 +233,7 @@ internal fun QuickAddCanvas(
                 parseNote = null
                 showNotes = false
                 showKickoff = false
+                showPlanning = false
                 showOpens = false
                 showWaiting = false
                 waitingQuery = ""
@@ -225,6 +243,7 @@ internal fun QuickAddCanvas(
         }
     }
 
+    val hasPlanning = !draft.planning.isSameAs(PlanningDraft())
     val openTasks = remember(board.ws.tasks) { board.ws.tasks.filter { !it.isDone } }
     val waitingMatches = remember(openTasks, waitingQuery, draft.waitingOn) {
         val q = waitingQuery.trim()
@@ -333,7 +352,7 @@ internal fun QuickAddCanvas(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)) {
                             if (phrase.isEmpty()) {
-                                Text("e.g. call dentist friday at 2pm", style = Type.body, color = c.muted.copy(alpha = 0.7f))
+                                Text("e.g. call dentist friday 2pm @phone ~15m", style = Type.body, color = c.muted.copy(alpha = 0.7f))
                             }
                             BasicTextField(
                                 value = phrase,
@@ -480,6 +499,11 @@ internal fun QuickAddCanvas(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
+                    text = if (showPlanning || hasPlanning) "Priority, time, tags ✓" else "+ Priority, time, tags",
+                    selected = showPlanning || hasPlanning,
+                    onClick = { showPlanning = !showPlanning },
+                )
+                FilterChip(
                     text = if (showNotes) "Notes ✓" else "+ Notes",
                     selected = showNotes,
                     onClick = { showNotes = !showNotes },
@@ -508,6 +532,14 @@ internal fun QuickAddCanvas(
                         selected = showWaiting || draft.waitingOn.isNotEmpty(),
                         onClick = { showWaiting = !showWaiting },
                     )
+                }
+            }
+
+            if (showPlanning || !draft.planning.isValid) {
+                Surface(shape = RoundedCornerShape(22.dp), color = c.card, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.padding(16.dp)) {
+                        PlanningFields(draft.planning, board.ws) { draft = draft.copy(planning = it) }
+                    }
                 }
             }
 

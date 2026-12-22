@@ -6,6 +6,7 @@ import { ruleLabel } from '../../domain/routines';
 import { currentStep, stepsOf } from '../../utils/steps';
 import { datePointDay, datePointLabel, projectColor } from '../../utils/design';
 import { StepCheck } from '../task/StepList';
+import { PlanningChips } from '../common/PlanningChips';
 import { TaskCheck } from './TaskCheck';
 import type { TaskActions } from './types';
 import type { Task } from '../../types';
@@ -79,6 +80,7 @@ export function TaskRow({ item, nowIso, actions, cursor, variant = 'line', dragg
             Deadline {formatDay(deadlineDay, 'monthDate')}
           </span>
         )}
+        <PlanningChips row={task} />
         {project && (
           <span className="chip chip-project">
             <span className="dot" style={{ background: projectColor(project.id) }} />

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseChangesPreview, parseChangesResult, parseCommandEnvelope } from '@shared/wire/commands';
 import { COMMAND_TOOLS } from '../src/commands';
 import worker from '../src/index';
+import { presentRows } from '../src/present';
 import { handleMcpRequest } from '../src/mcp';
 import { applyPlanSync } from '../src/workspace/planExecutor';
 import { createTestWorkspace } from './helpers/testWorkspace';
@@ -155,7 +156,7 @@ it('shares batch schemas, preview and receipt replay across REST/MCP', async () 
     const result = await response.json();
     expect(parseChangesResult(result).ok).toBe(true);
     const rpc = new Request('https://test/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apply_changes', arguments: envelope } }) });
-    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: result } });
+    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: presentRows(result) } });
     const tool = COMMAND_TOOLS.find(tool => tool.name === 'apply_changes');
     expect(tool?.inputSchema.properties.commands.maxItems).toBe(100);
     expect(tool?.inputSchema.properties.expectedStructuralRevision.type).toBe('integer');
