@@ -4,7 +4,8 @@
  */
 import type { TaskId, Timezone } from '@shared/parse';
 import { createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
-import { compareSiblings, projectFacts, projectPath, projectSubtree } from '@shared/projects';
+import { subtreeIds } from '@shared/hierarchy';
+import { compareSiblings, projectFacts, projectPath } from '@shared/projects';
 import { resolveReminder } from '@shared/reminders';
 import { localParts } from '@shared/temporal';
 import type { Reminder, Task } from '@shared/types';
@@ -208,7 +209,7 @@ async function projectScope(filter: Record<string, unknown>, db: ReadStore): Pro
     return undefined;
   }
   if (typeof id !== 'string') throw bad(['filter', 'project_id'], 'project_id must be a string.');
-  return nested === false ? new Set([id]) : projectSubtree(await db.listProjects(), id);
+  return nested === false ? new Set([id]) : subtreeIds(await db.listProjects(), id);
 }
 
 async function find(args: Record<string, unknown>, db: ReadStore) {
@@ -383,7 +384,7 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
   }
   if (snapshot.entity === 'project') {
     const projects = await db.listProjects();
-    const scope = projectSubtree(projects, snapshot.id);
+    const scope = subtreeIds(projects, snapshot.id);
     const within = (row: { project_id: string | null }) => row.project_id !== null && scope.has(row.project_id);
     const [ready, tasks, duties, settings] = await Promise.all([db.listReadyTasks(scope), db.listAllTasks(), db.listDuties(), db.getPlanningSettings()]);
     const zone = settings?.timezone ?? null;

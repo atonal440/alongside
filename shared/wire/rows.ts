@@ -72,7 +72,7 @@ export function rowTitleSchema<const Max extends number>(max: Max) {
 }
 
 /** Sorts siblings in a tree or list; null sorts by the view's own rule. */
-const RowPositionSchema = v.nullable(v.pipe(v.number(), v.finite()));
+export const RowPositionSchema = v.nullable(v.pipe(v.number(), v.finite()));
 
 export type TagIdsText = Brand<string, 'TagIdsText'>;
 

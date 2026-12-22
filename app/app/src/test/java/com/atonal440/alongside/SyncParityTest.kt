@@ -6,6 +6,8 @@ import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.LinkType
+import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.data.ProjectStatus
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.sync.Intent
@@ -25,6 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.int
@@ -109,7 +112,7 @@ class SyncParityTest {
         }
 
         private fun expect(want: JsonObject, at: String) {
-            assertEquals("$at: unknown expectations", emptySet<String>(), want.keys - setOf("queue", "retained", "tasks", "duties", "links"))
+            assertEquals("$at: unknown expectations", emptySet<String>(), want.keys - setOf("queue", "retained", "tasks", "projects", "duties", "links"))
             val state = checkNotNull(store.state)
             want["queue"]?.let { expected ->
                 matches("$at: queue", expected, JsonArray(state.queue.map { op ->
@@ -123,6 +126,7 @@ class SyncParityTest {
             }
             val ws = engine.workspace.value
             want["tasks"]?.let { rows("$at: tasks", it.jsonObject, ws.tasks.associate { t -> t.id to json.encodeToJsonElement<Task>(t) }) }
+            want["projects"]?.let { rows("$at: projects", it.jsonObject, ws.projects.associate { p -> p.id to json.encodeToJsonElement<Project>(p) }) }
             want["duties"]?.let { rows("$at: duties", it.jsonObject, ws.duties.associate { d -> d.id to json.encodeToJsonElement<Duty>(d) }) }
             want["links"]?.let { expected ->
                 assertEquals("$at: links", expected.jsonArray.map { it.toString() }.sorted(),
@@ -216,12 +220,19 @@ class SyncParityTest {
         fun text(key: String) = raw.str(key)
         fun type() = json.decodeFromJsonElement<TaskType>(raw.getValue("taskType"))
         fun catchUp() = json.decodeFromJsonElement<DutyCatchUp>(raw.getValue("catchUp"))
+        fun position() = raw["position"]?.jsonPrimitive?.doubleOrNull
         fun linkType() = json.decodeFromJsonElement<LinkType>(raw.getValue("linkType"))
         return when (val kind = text("kind")) {
-            "task.create" -> Intent.Create(id, text("title")!!, text("notes"), type(), text("kickoffNote"))
+            "task.create" -> Intent.Create(id, text("title")!!, text("notes"), type(), text("kickoffNote"), text("projectId"), parentId = text("parentId"), position = position())
             "task.content" -> Intent.SetContent(id, text("title"), "notes" in raw, text("notes"), "kickoffNote" in raw, text("kickoffNote"), "sessionLog" in raw, text("sessionLog"))
             "task.type" -> Intent.SetType(id, type())
             "task.project" -> Intent.SetProject(id, text("projectId"))
+            "task.parent" -> Intent.SetParent(id, text("parentId"), position())
+            "project.create" -> Intent.CreateProject(id, text("title")!!, text("parentId"), position())
+            "project.title" -> Intent.RenameProject(id, text("title")!!)
+            "project.parent" -> Intent.SetProjectParent(id, text("parentId"), position())
+            "project.status" -> Intent.SetProjectStatus(id, json.decodeFromJsonElement<ProjectStatus>(raw.getValue("status")))
+            "project.delete" -> Intent.DeleteProject(id)
             "task.schedule" -> {
                 // Android always sets both halves of a due date together.
                 raw.getValue("dueDate")

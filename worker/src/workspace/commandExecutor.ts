@@ -118,6 +118,23 @@ function readPlacement(reader: SyncCommandReader, entity: TreeSnapshot['entity']
   return { parent, ancestors, height };
 }
 
+/** Every task under this one, level by level. */
+function readSteps(reader: SyncCommandReader, id: string) {
+  const seen = new Set([id]);
+  const steps: Extract<EntitySnapshot, { entity: 'task' }>[] = [];
+  for (let level = [id]; level.length > 0;) {
+    const children = reader.children(level).filter(child => !seen.has(child.id));
+    for (const child of children) {
+      seen.add(child.id);
+      const step = reader.entity({ entity: 'task', id: child.id });
+      if (step.entity !== 'task') throw new Error('Expected a task.');
+      steps.push(step);
+    }
+    level = children.map(child => child.id);
+  }
+  return steps;
+}
+
 export function planCommandSync(
   driver: SqlDriver,
   input: CommandEnvelope,
@@ -170,7 +187,7 @@ export function planCommandSync(
   if (command.kind === 'task.project.set') {
     const current = reader.entity({ entity: 'task', id: command.id });
     const project = command.project === null ? null : reader.entity({ entity: 'project', id: command.project.id });
-    return planTaskProjectCommand(input, current, project, reader.children([command.id]), hash, clock);
+    return planTaskProjectCommand(input, current, project, readSteps(reader, command.id), hash, clock);
   }
   if (command.kind === 'task.parent.set' || command.kind === 'project.parent.set') {
     const current = reader.entity(commandEntityKey(command));
@@ -327,6 +344,22 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
     const project = (value: unknown, path: string[]) => pin('project', value, path);
     /** Tasks this batch deletes or moves to another project, so deleting their old one leaves them alone. */
     const movedTasks = new Set<string>();
+    /** Parents this batch has set, by task; null for a task it made top level or deleted. */
+    const parents = new Map<string, string | null>();
+    /** The task's steps at every level, as the batch so far leaves them. */
+    const stepsOf = (id: string): string[] => {
+      const found = new Set([id]);
+      for (let level = [id]; level.length > 0;) {
+        const wanted = new Set(level);
+        level = [
+          ...readChildrenSync(driver, level).filter(child => !parents.has(child.id)).map(child => child.id as string),
+          ...[...parents].filter(([, parent]) => parent !== null && wanted.has(parent)).map(([child]) => child),
+        ].filter(child => !found.has(child));
+        for (const child of level) found.add(child);
+      }
+      found.delete(id);
+      return [...found];
+    };
 
     const commands: Json[] = [];
     for (const [index, raw] of (args.commands as unknown[]).entries()) {
@@ -394,6 +427,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             },
           });
           register('task', id);
+          if (typeof input.parent === 'string') parents.set(id, resolve(input.parent, 'task', [...at, 'values', 'parent']).id);
           remember('task', id, {
             title: input.title,
             notes: input.notes ?? null,
@@ -584,14 +618,16 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
         case 'task.project.set': {
           keys('id', 'project');
           const id = idOf('task');
+          const steps = stepsOf(id);
           commands.push({
             kind: command.kind,
             id,
             expectedRevision: edit('task', id),
             expectedStructuralRevision: structural,
             project: project(command.project, [...at, 'project']),
+            ...(steps.length === 0 ? {} : { affected: steps.map(step => ({ entity: 'task', id: step, expectedRevision: edit('task', step) })) }),
           });
-          movedTasks.add(id);
+          for (const moved of [id, ...steps]) movedTasks.add(moved);
           break;
         }
         case 'task.parent.set': {
@@ -612,6 +648,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             position,
           });
           remember('task', id, { parent_id: parent?.id ?? null, position });
+          parents.set(id, parent?.id ?? null);
           break;
         }
         case 'project.parent.set': {
@@ -626,6 +663,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           const id = idOf('task');
           commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), expectedStructuralRevision: structural });
           movedTasks.add(id);
+          parents.set(id, null);
           break;
         }
         case 'project.delete': {
@@ -807,6 +845,9 @@ export async function executeToolVerbSync(
         const key = parseLinkKey({ entity: 'link', from, to, linkType });
         if (!key.ok) throw refuseVerb(key.error[0]?.message ?? 'Invalid link key.');
         return readLinkContextSync(driver, key.value).current;
+      },
+      steps(id) {
+        return readSteps(defaultSyncReader(driver), id).map(step => ({ entity: 'task', id: step.id, expectedRevision: step.version?.revision ?? 0 }));
       },
       getPlanningSettings() {
         return readPlanningSettingsSync(driver);

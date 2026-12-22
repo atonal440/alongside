@@ -35,7 +35,7 @@ pwa/src/
 ├── hooks/        useAppState, useHistory, useNavigate, useShortcuts, useSync
 ├── idb/          db, canonical, pendingOps, landedOps, retainedOps
 ├── quickadd/     capture.ts (shared TS parser + Workers AI interpret fallback)
-├── sync/         canonical, envelope, intent, ledger, overlay, pull, refresh, retained, view
+├── sync/         affected, canonical, envelope, intent, ledger, overlay, pull, refresh, retained, view
 ├── utils/        design, genId, steps
 └── components/   common/, layout/ (TopBar, MenuDrawer, RetainedOps), routines/, task/, tasks/, views/
 ```

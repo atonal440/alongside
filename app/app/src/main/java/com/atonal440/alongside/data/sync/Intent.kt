@@ -4,6 +4,7 @@ import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.LinkType
+import com.atonal440.alongside.data.ProjectStatus
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.TaskType
@@ -19,11 +20,17 @@ import java.security.SecureRandom
  * commands. The kinds mirror `pwa/src/sync/intent.ts`; the app adds the rest (content, type,
  * links) as it grows the screens that make them.
  */
+/** A row a command changes besides the one it names, at the revision this phone expects it to have by then. */
+@Serializable
+data class AffectedRow(val entity: String, val id: String, val expectedRevision: Long) {
+    val identity: String get() = identity(entity, id)
+}
+
 @Serializable
 sealed interface Intent {
     /**
-     * The id of the entity whose row, and the workspace's structural revision, the envelope is built from: a task's, or
-     * a duty's for the intents whose [entity] is `duty`. (The name is kept: it is stored in queued commands.)
+     * The id of the entity whose row, and the workspace's structural revision, the envelope is built from: a task's
+     * unless [entity] says otherwise. (The name is kept: it is stored in queued commands.)
      */
     val taskId: String
 
@@ -38,6 +45,18 @@ sealed interface Intent {
 
     /** Identities this intent writes, the first being the one its `base` guards. */
     val writes: List<String> get() = listOf(identity(entity, taskId))
+
+    /** The project and the parent task or project this names, whose current revisions the command carries. */
+    val projectRef: String? get() = null
+    val parentRef: String? get() = null
+
+    /** Identities that must exist for this intent to make sense: what it writes, plus what it names. */
+    val needs: List<String>
+        get() = writes + listOfNotNull(
+            identity(entity, taskId),
+            projectRef?.let { identity("project", it) },
+            parentRef?.let { identity(if (entity == "project") "project" else "task", it) },
+        )
 
     /** The task as the server leaves it after this intent, for the optimistic view. */
     fun apply(task: Task, at: String): Task = task
@@ -56,8 +75,14 @@ sealed interface Intent {
         val dueAllDay: Boolean? = null,
         val availableFrom: String? = null,
         val waitingOn: List<String> = emptyList(),
+        /** Makes it a step, in its parent's project; [projectId] is then ignored. */
+        val parentId: String? = null,
+        val position: Double? = null,
     ) : Intent {
         override val creates get() = true
+        override val projectRef get() = projectId.takeIf { parentId == null }
+        override val parentRef get() = parentId
+        override val needs get() = super.needs + waitingOn.map(::taskIdentity)
         override val isStructural get() = true
         override val writes: List<String>
             get() = buildList {
@@ -86,6 +111,7 @@ sealed interface Intent {
     ) : Intent {
         override val entity get() = "duty"
         override val creates get() = true
+        override val projectRef get() = projectId
         override val isStructural get() = true
         override fun describe() = "Repeat “$title”"
     }
@@ -153,11 +179,63 @@ sealed interface Intent {
         override fun describe() = "Change task type"
     }
 
+    /** Moves a task, with all its steps, to another project or out of one. [affected] is filled in when it is queued ([withAffected]). */
     @Serializable @SerialName("task.project")
-    data class SetProject(override val taskId: String, val projectId: String?) : Intent {
+    data class SetProject(override val taskId: String, val projectId: String?, val affected: List<AffectedRow> = emptyList()) : Intent {
         override val isStructural get() = true
+        override val writes get() = listOf(taskIdentity(taskId)) + affected.map { it.identity }
+        override val projectRef get() = projectId
         override fun apply(task: Task, at: String) = task.copy(project_id = projectId, updated_at = at)
-        override fun describe() = "Move task to a project"
+        override fun describe() = if (projectId == null) "Take a task out of its project" else "Move task to a project"
+    }
+
+    /** Makes a task a step of another, reorders it there, or makes it top level again. */
+    @Serializable @SerialName("task.parent")
+    data class SetParent(override val taskId: String, val parentId: String?, val position: Double?) : Intent {
+        override val isStructural get() = true
+        override val parentRef get() = parentId
+        override fun apply(task: Task, at: String) = task.copy(parent_id = parentId, position = position.takeIf { parentId != null }, updated_at = at)
+        override fun describe() = if (parentId == null) "Make a step its own task" else "Move a step"
+    }
+
+    /** [taskId] is the project's id here and in the other `project.*` intents. */
+    @Serializable @SerialName("project.create")
+    data class CreateProject(override val taskId: String, val title: String, val parentId: String? = null, val position: Double? = null) : Intent {
+        override val entity get() = "project"
+        override val creates get() = true
+        override val isStructural get() = true
+        override val parentRef get() = parentId
+        override fun describe() = "Create project “$title”"
+    }
+
+    @Serializable @SerialName("project.title")
+    data class RenameProject(override val taskId: String, val title: String) : Intent {
+        override val entity get() = "project"
+        override fun describe() = "Rename a project to “$title”"
+    }
+
+    /** Moves a project, with what is under it, or reorders it among its siblings. */
+    @Serializable @SerialName("project.parent")
+    data class SetProjectParent(override val taskId: String, val parentId: String?, val position: Double?) : Intent {
+        override val entity get() = "project"
+        override val isStructural get() = true
+        override val parentRef get() = parentId
+        override fun describe() = "Move a project"
+    }
+
+    @Serializable @SerialName("project.status")
+    data class SetProjectStatus(override val taskId: String, val status: ProjectStatus) : Intent {
+        override val entity get() = "project"
+        override fun describe() = if (status == ProjectStatus.ARCHIVED) "Archive a project" else "Reopen a project"
+    }
+
+    /** Deletes a project; its tasks and routines are kept, with no project. [affected] is filled in when it is queued. */
+    @Serializable @SerialName("project.delete")
+    data class DeleteProject(override val taskId: String, val affected: List<AffectedRow> = emptyList()) : Intent {
+        override val entity get() = "project"
+        override val isStructural get() = true
+        override val writes get() = listOf(identity(entity, taskId)) + affected.map { it.identity }
+        override fun describe() = "Delete a project"
     }
 
     /** Sets or clears the due date (the soft target). Repeating work is a duty, so this never touches a repeat rule. */
@@ -203,6 +281,7 @@ sealed interface Intent {
         val canonicalFrom get() = if (linkType == LinkType.RELATED && fromId > toId) toId else fromId
         val canonicalTo get() = if (linkType == LinkType.RELATED && fromId > toId) fromId else toId
         override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
+        override val needs get() = super.needs + taskIdentity(fromId) + taskIdentity(toId)
         override fun describe() = if (linkType == LinkType.RELATED) "Link related tasks" else "Link tasks"
     }
 
@@ -219,6 +298,7 @@ sealed interface Intent {
     ) : Intent {
         override val isStructural get() = true
         override val writes get() = listOf(identity("link", linkKey(fromId, toId, linkType)))
+        override val needs get() = super.needs + taskIdentity(fromId) + taskIdentity(toId)
         override fun describe() = if (linkType == LinkType.RELATED) "Unlink related tasks" else "Unlink tasks"
     }
 
@@ -269,13 +349,27 @@ sealed interface Intent {
     }
 }
 
-/** Does this intent touch [taskId] (as its target, or as a linked/successor task)? */
-fun Intent.references(taskId: String): Boolean =
-    this.taskId == taskId ||
-        (this is Intent.Create && taskId in waitingOn) ||
-        (this is Intent.Complete && successorId == taskId) ||
-        (this is Intent.AddLink && (fromId == taskId || toId == taskId)) ||
-        (this is Intent.RemoveLink && (fromId == taskId || toId == taskId))
+/**
+ * The commands in [later] that must be held back now that [refused] was, in order. A command is held when it writes
+ * something the refused one (or one held already) wrote, because its revision guard counted on that write, or when it
+ * needs something that one would have created.
+ */
+fun heldBehind(refused: Intent, later: List<QueuedOp>): List<QueuedOp> {
+    val written = HashSet<String>()
+    val created = HashSet<String>()
+    fun lost(intent: Intent) {
+        written += intent.writes
+        if (intent.creates) created += intent.writes[0]
+    }
+    lost(refused)
+    return later.filter { op ->
+        // An undo deletes the successor before reopening; without that, both occurrences would be pending.
+        val undo = refused is Intent.Delete && (op.intent as? Intent.Reopen)?.spawnedId == refused.taskId
+        val held = undo || op.intent.writes.any { it in written } || op.intent.needs.any { it in created }
+        if (held) lost(op.intent)
+        held
+    }
+}
 
 private val random = SecureRandom()
 private const val ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

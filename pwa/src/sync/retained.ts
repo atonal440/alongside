@@ -1,5 +1,5 @@
 import type { Task } from '../types';
-import { describeIntent, intentEntityId, intentWrites, isDutyIntent, isReminderIntent } from './intent';
+import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isProjectIntent, isReminderIntent } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
 import { idbDeleteRetainedOp, idbGetRetainedOps } from '../idb/retainedOps';
@@ -10,8 +10,8 @@ export function describeRetainedOp(retained: RetainedOp): string {
   return describeIntent(retained.op.intent);
 }
 
-const createdId = (op: PendingOp): string | null =>
-  op.intent.kind === 'task.create' || op.intent.kind === 'duty.create' || op.intent.kind === 'reminder.create' ? op.intent.id : null;
+/** The identity a create would have made. */
+const createdIdentity = (op: PendingOp): string | null => (createsEntity(op.intent) ? intentWrites(op.intent)[0]! : null);
 
 const madeOrder = (r: RetainedOp): [string, number, number] => [r.op.created_at, r.reason.kind === 'dependency' ? 1 : 0, r.id ?? 0];
 
@@ -38,9 +38,16 @@ const isScheduleChange = (end: RetainedOp, start: RetainedOp): boolean =>
   isReplacement(start) && start.op.intent.kind === 'duty.create' && end.op.intent.kind === 'duty.status' && end.op.intent.status === 'ended'
   && end.op.intent.id === start.op.intent.replaces && end.op.created_at === start.op.created_at;
 
+/** True when `earlier` was made before `r` and writes something `r` writes or needs, so sending `r` first would get it refused, or undone later. */
+const comesFirst = (earlier: RetainedOp, r: RetainedOp): boolean => {
+  if (earlier.id === r.id || byWhenMade(earlier, r) >= 0) return false;
+  const uses = new Set([...intentWrites(r.op.intent), ...intentNeeds(r.op.intent)]);
+  return intentWrites(earlier.op.intent).some(identity => uses.has(identity));
+};
+
 /**
  * True while a held-back change still has the refused change it was held behind, or another change held
- * behind the same one, made before it. Those are decided first so that retries keep the order the changes
+ * behind the same one, or any that writes what it uses, made before it. Those are decided first so that retries keep the order the changes
  * were made in; once they are retried or discarded, this one can be retried on its own.
  */
 export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly RetainedOp[]): boolean {
@@ -49,6 +56,7 @@ export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly Retai
   return all.some(other => other.id !== retained.id && byWhenMade(other, retained) < 0 && (
     (other.reason.kind === 'dependency' && other.reason.dependsOn === reason.dependsOn)
     || refusalKey(other.op) === reason.dependsOn
+    || comesFirst(other, retained)
   ));
 }
 
@@ -60,36 +68,54 @@ export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly Retai
 export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[], all: readonly RetainedOp[]): boolean {
   if (isWaitingBehindRefusal(retained, all) || isReplacement(retained)) return false;
   const { intent } = retained.op;
-  if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent)) return true;
+  if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent) || isProjectIntent(intent)) return true;
   if (intent.kind === 'reminder.create') return tasks.some(t => t.id === intent.taskId);
   if (isReminderIntent(intent) || intent.kind === 'planning.zone') return true;
   return tasks.some(t => t.id === intent.id);
 }
 
+/** True when `r` belongs with `member` because both came from one save: a routine's schedule change, or an edit of a reminder. */
+const isSameSave = (r: RetainedOp, member: RetainedOp): boolean => {
+  if (isScheduleChange(member, r) || isScheduleChange(r, member)) return true;
+  const { intent } = member.op;
+  return isReminderIntent(intent) && intent.kind !== 'reminder.create'
+    && r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
+};
+
+/** True when `r` was held back and needs something that `member` creates. */
+const needsCreated = (r: RetainedOp, member: RetainedOp): boolean => {
+  const created = createdIdentity(member.op);
+  return created !== null && r.reason.kind === 'dependency' && intentNeeds(r.op.intent).includes(created);
+};
+
 /**
- * The retained ops to re-queue or discard together for `target`, each after what it needs. A refused
- * create takes the changes that need what it creates; a retry leaves out any that also wait behind another
- * refusal still undecided. Both halves of a routine's schedule change always go together, and so do the
- * held parts of the same save of a reminder, since one edit of a reminder can be several commands.
+ * The retained ops to re-queue or discard together for `target`, in the order they were made. A refused create takes
+ * the changes that need what it creates, and those that need what they create in turn. Other changes held behind it,
+ * such as an edit of a task that was to move into a refused project, stay for the user to decide. Parts of one save go
+ * together (`isSameSave`). A retry also leaves out a change that another one, still undecided, `comesFirst` for.
  */
 export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, action: 'retry' | 'discard'): RetainedOp[] {
-  const needs = (r: RetainedOp, member: RetainedOp): boolean => {
-    const { intent } = member.op;
-    if (isReminderIntent(intent) && intent.kind !== 'reminder.create') {
-      return r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
-    }
-    const created = createdId(member.op);
-    if (created === null || r.reason.kind !== 'dependency' || r.reason.dependsOn !== created) return false;
-    return action === 'discard' || (!isReplacement(r)
-      && !all.some(o => o !== member && o.reason.kind !== 'dependency' && refusalKey(o.op) === created && byWhenMade(o, r) < 0));
-  };
-  const group = new Set([target]);
   const ordered = [...all].sort(byWhenMade);
-  // A Set visits members added while it is being iterated, so this follows chains.
-  for (const member of group) {
-    for (const r of ordered) if (needs(r, member) || isScheduleChange(member, r) || isScheduleChange(r, member)) group.add(r);
+  const group = new Set([target]);
+  const belongs = (r: RetainedOp): boolean => {
+    const members = [...group];
+    if (members.some(member => isSameSave(r, member))) return true;
+    if (!members.some(member => needsCreated(r, member))) return false;
+    return action === 'discard' || (!isReplacement(r) && !all.some(other => !group.has(other) && comesFirst(other, r)));
+  };
+  // Until nothing is added: a member can bring in a change that sorts before it, if the clock was set back in between.
+  for (let size = 0; size !== group.size;) {
+    size = group.size;
+    for (const r of ordered) if (!group.has(r) && belongs(r)) group.add(r);
   }
-  return [...group];
+  const sorted = new Set<RetainedOp>();
+  const place = (r: RetainedOp) => {
+    if (sorted.has(r)) return;
+    for (const creator of group) if (creator !== r && needsCreated(r, creator)) place(creator);
+    sorted.add(r);
+  };
+  for (const r of ordered) if (group.has(r)) place(r);
+  return [...sorted];
 }
 
 /** Put the user's intent back in the queue (original order) and forget the retained copies. */

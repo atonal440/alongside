@@ -33,8 +33,15 @@ the same project is still an accepted write and advances the task revision.
 Membership follows existing compatibility behavior: archived projects may be
 selected, and done tasks may change membership. This does not reopen either
 entity. It changes only the task's project pointer and update time; neither the
-project row nor links are rewritten. Hierarchy/project-consistency rules will
-extend this planner when hierarchy lands in Slice 3.
+project row nor links are rewritten.
+
+A task's subtasks, at every level and finished ones too, move with it in the same
+command. `affected` lists each as `{entity: "task", id, expectedRevision}`; loose
+intent and `update_task` fill it in. A list that differs from the stored subtree is a
+`revision_conflict` at `commands.<n>.affected`, because clients predict the revisions of
+edits queued behind the move. A command without the list, from an app that predates
+it, is refused as `invalid_transition` when there are subtasks. The result lists the
+task first, then its subtasks, which change only `project_id` and keep `updated_at`.
 
 `task.type.set` requires `id`, numeric `expectedRevision` and `taskType` equal to
 `action` or `plan`. It changes only task type/update time and needs no structural
@@ -121,9 +128,8 @@ Rules that depend on subtasks, using the same reader:
   or complete children and parent in one batch in that order.
 - A task with subtasks cannot be deleted. Project deletion detaches the whole
   subtree together, because a hierarchy always sits in one project.
-- A subtask cannot change project on its own, and a task with subtasks cannot
-  change project; make it top level (or move the subtree one task at a time
-  from the leaves up) first.
+- A subtask cannot change project on its own; make it top level first, or move
+  its parent. A task with subtasks takes them along (see Membership above).
 - A completion successor of a legacy recurring task starts top level.
 
 The legacy REST routes (complete, project change, delete, project creation with tasks) enforce the same rules with guards inside the same atomic statement or batch, so a subtask attached concurrently cannot slip past a stale read.
@@ -133,7 +139,7 @@ restore validate the whole document instead: every parent exists, shares the
 child's project, and no chain loops or exceeds the depth limit.
 
 Not in this slice: group node roles, an opt-in `all_children_done` completion
-policy, cancel cascades, subtree-wide project moves, blocks links between an
+policy, cancel cascades, blocks links between an
 ancestor and a descendant, and inherited effective dates.
 
 ## Date roles

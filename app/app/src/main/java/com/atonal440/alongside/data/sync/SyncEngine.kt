@@ -157,16 +157,20 @@ class SyncEngine(
         if (intents.isEmpty()) return
         withContext(io) {
             synchronized(lock) {
-                val at = now().toWire()
-                var next = state
-                for (intent in intents) {
-                    val base = if (intent.creates) null else predictBase(canonical, next.landed + next.queue, intent.writes[0])
-                    next = next.copy(nextId = next.nextId + 1, queue = next.queue + QueuedOp(next.nextId, mintId("c"), intent, base, at))
-                }
-                state = next
+                state = state.enqueue(intents)
                 persistState()
                 publish()
             }
+        }
+    }
+
+    private fun SyncState.enqueue(intents: List<Intent>): SyncState {
+        val at = now().toWire()
+        return intents.fold(this) { s, made ->
+            val ahead = s.landed + s.queue
+            val intent = withAffected(made, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }
+            val base = if (intent.creates) null else predictBase(canonical, ahead, intent.writes[0])
+            s.copy(nextId = s.nextId + 1, queue = s.queue + QueuedOp(s.nextId, mintId("c"), intent, base, at))
         }
     }
 
@@ -175,14 +179,8 @@ class SyncEngine(
         synchronized(lock) {
             val chosen = state.retained.filter { it.id in ids }.sortedBy { it.id }
             if (chosen.isEmpty()) return@withContext
-            val at = now().toWire()
-            var next = state
-            for (r in chosen) {
-                val intent = r.op.intent
-                val base = if (intent.creates) null else predictBase(canonical, next.landed + next.queue, intent.writes[0])
-                next = next.copy(nextId = next.nextId + 1, queue = next.queue + QueuedOp(next.nextId, mintId("c"), intent, base, at))
-            }
-            state = next.copy(retained = next.retained.filterNot { it.id in ids })
+            val queued = state.enqueue(chosen.map { it.op.intent })
+            state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
             persistState()
             publish()
         }
@@ -316,6 +314,8 @@ class SyncEngine(
     private fun localBuildContext(op: QueuedOp): BuildContext? {
         val intent = op.intent
         if (intent.isStructural) return null
+        // These name every field they set, so there is nothing to read.
+        if (intent.entity == "project") return BuildContext(null, structuralRevision = 0L, projectRevision = null)
         val base = op.base ?: return null
         val ws = synchronized(lock) { canonical } ?: return null
         val key = identity(intent.entity, intent.taskId)
@@ -346,20 +346,15 @@ class SyncEngine(
         }
         val intent = op.intent
         val target = EntityRead.parse(api.entity(intent.entity, intent.taskId))
-        val projectId = when (intent) {
-            is Intent.Create -> intent.projectId
-            is Intent.SetProject -> intent.projectId
-            is Intent.CreateDuty -> intent.projectId
-            is Intent.SetDutyContent -> target.duty?.project_id
-            else -> null
-        }
-        // Ask the server, not the local cache: a project edited on another device since the last pull
-        // would otherwise fail this command's project guard with a revision conflict.
-        val projectRevision = projectId?.let { EntityRead.parse(api.entity("project", it)).revision }
-        return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty))
+        // Ask the server, not the local cache: a project or parent edited on another device since the last pull
+        // would otherwise fail this command's guard on it with a revision conflict.
+        suspend fun revisionOf(entity: String, id: String?) = id?.let { EntityRead.parse(api.entity(entity, it)).revision }
+        val projectRevision = revisionOf("project", if (intent is Intent.SetDutyContent) target.duty?.project_id else intent.projectRef)
+        val parentRevision = revisionOf(if (intent.entity == "project") "project" else "task", intent.parentRef)
+        return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty, parentRevision))
     }
 
-    /** Move a refused command, and for a refused create the commands queued on its task, out of the queue. */
+    /** Move a refused command, and the ones behind it that can no longer be sent, out of the queue. */
     private fun retain(op: QueuedOp, refused: Sent.Refused, gen: Int): Boolean {
         val reason = if (refused.code == REVISION_CONFLICT) RetainedReason.Conflict(refused.status, refused.message, refused.currentRevision)
         else RetainedReason.Rejected(refused.status, refused.message)
@@ -367,27 +362,14 @@ class SyncEngine(
             var id = s.nextId
             val retained = ArrayList(s.retained)
             retained += RetainedOp(id++, op, reason)
-            var queue = s.queue.filterNot { it.id == op.id }
-            val created = op.intent.taskId.takeIf { op.intent.creates }
-            if (created != null) {
-                // The task will never exist on the server, so everything aimed at it would fail too.
-                val (dependents, rest) = queue.partition { it.intent.references(created) }
-                dependents.forEach { retained += RetainedOp(id++, it, RetainedReason.Dependency(created, "Not sent because the task it depends on was rejected.")) }
-                queue = rest
-            }
-            // Later commands on the same identity were guarded assuming this one would land. After a
-            // refusal those guards no longer mean anything (another device's write could even match
-            // one by coincidence and let a delete through), so they wait for an explicit retry.
-            val (stale, current) = queue.partition { later -> later.intent.writes.any { it in op.intent.writes } }
-            stale.forEach { retained += RetainedOp(id++, it, RetainedReason.Dependency(op.intent.taskId, "Not sent because an earlier change to the same task was refused.")) }
-            queue = current
-            val deleted = (op.intent as? Intent.Delete)?.taskId
-            if (deleted != null) {
-                // An undo deletes the successor before reopening; without that, both occurrences would be pending.
-                val (dependents, rest) = queue.partition { (it.intent as? Intent.Reopen)?.spawnedId == deleted }
-                dependents.forEach { retained += RetainedOp(id++, it, RetainedReason.Dependency(deleted, "Not sent because the repeat it replaces couldn't be removed.")) }
-                queue = rest
-            }
+            // Later commands were guarded assuming this one would land. After a refusal those guards no longer mean
+            // anything (another device's write could even match one by coincidence and let a delete through), so they
+            // wait for an explicit retry.
+            val held = heldBehind(op.intent, s.queue.dropWhile { it.id != op.id }.drop(1))
+            val why = if (op.intent.creates) "Not sent because what it depends on was rejected." else "Not sent because an earlier change to the same thing was refused."
+            held.forEach { retained += RetainedOp(id++, it, RetainedReason.Dependency(op.intent.taskId, why)) }
+            val gone = held.mapTo(hashSetOf(op.id)) { it.id }
+            val queue = s.queue.filterNot { it.id in gone }
             s.copy(nextId = id, queue = queue, retained = retained)
         }
         if (kept) {

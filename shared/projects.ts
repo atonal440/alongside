@@ -11,21 +11,6 @@ export function compareSiblings(a: Pick<Project, 'position' | 'created_at' | 'id
   return a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
 }
 
-/** The project and everything under it. Loop-safe; an unknown ID is a set of itself. */
-export function projectSubtree(projects: readonly Node[], id: string): Set<string> {
-  const childrenOf = new Map<string, string[]>();
-  for (const project of projects) {
-    if (project.parent_id === null) continue;
-    const siblings = childrenOf.get(project.parent_id);
-    if (siblings) siblings.push(project.id);
-    else childrenOf.set(project.parent_id, [project.id]);
-  }
-  const found = new Set([id]);
-  // A set visits members added while it is being walked.
-  for (const at of found) for (const child of childrenOf.get(at) ?? []) found.add(child);
-  return found;
-}
-
 /** The project's ancestors from the top down, ending with itself. Loop-safe; a missing parent ends the chain. */
 export function projectPath<Row extends Node>(projects: readonly Row[], id: string): Row[] {
   const byId = new Map<string, Row>(projects.map(project => [project.id, project]));

@@ -146,6 +146,11 @@ identity it was made against.
   first. A create has `base: null` and uses a client-minted task ID, so nothing is rebound after it
   flushes. If another device wrote the entity meanwhile the server's revision differs and the
   command is refused with `revision_conflict`; nothing is silently overwritten.
+- **Rows a change moves along.** Moving a task to another project moves its steps at every level, and deleting a project
+  takes its tasks and routines out of it. `withAffected` (`affected.ts`) records those rows in the intent when it is
+  queued, a retry included, each with its predicted revision. `intentWrites` counts them, so an edit queued behind the
+  move gets the right `base`. The command sends the list and the worker refuses it as a conflict if the rows differ,
+  so nothing moves that the user did not see. These rows keep their `updated_at`: apps read it as when a task was finished.
 - **Sending.** `sendCommand` (`api/sync.ts`) asks the server for the target row and the aggregate
   (structural) revision just before sending, builds the envelope (`envelope.ts`, which parses it
   with the shared schema), **persists it on the op before the first send**, and resends exactly
@@ -153,10 +158,12 @@ identity it was made against.
   the server's receipt, never applied twice. Only a `structural_conflict`, which proves nothing
   was applied, discards the stored envelope and rebuilds once with the new aggregate revision.
 - **Outcomes.** Success drops the op. `revision_conflict` retains it as a `conflict` with the
-  server's current revision; other 4xx are retained as `rejected`; a refused create retains the
-  commands queued on its task as dependencies; 5xx/network/426 keep it queued and halt the flush.
-- **After a refusal.** Every later queued command that writes an identity the refused one wrote is
-  retained too, as a `dependency` ("an earlier change to the same task was refused"), and not sent. Its
+  server's current revision; other 4xx are retained as `rejected`; 5xx/network/426 keep it queued and halt the flush.
+- **After a refusal.** `heldBehind` (`api/syncPolicy.ts`) picks the later commands that can no longer be sent; they are
+  retained too, as a `dependency`. Behind a refused create that is everything that needs what it would have made
+  (`intentNeeds`): for a project its subprojects, the tasks and routines going into it and the steps of those tasks.
+  Behind any refusal it is every command that writes an identity the refused one wrote. Both rules also apply behind a
+  held command. A command's
   `base` was predicted assuming the refused command would land, so it no longer means anything, and
   another device's write could make it match by coincidence (focus, then delete, a task at rev 1; a
   second device edits it to rev 2; the focus conflicts and the delete's base 2 would match and delete
@@ -165,6 +172,7 @@ identity it was made against.
   retried or discarded (`isWaitingBehindRefusal`). They are never re-queued as a group the way a refused
   create's dependents are, so retrying a rename cannot also send a delete made after it. A retried
   change keeps its `created_at`, so one that is refused again still comes before the changes made after it.
+  A refused create takes along only what needs what it creates; an edit of a task that already existed stays on its own.
   There are two exceptions (`retainedGroup`). The end and the create of a routine's schedule change are
   retried or discarded together, and the create is never offered alone, so two are not left side by side.
   The held parts of one save of a reminder go along with the refused part, since one edit can be several commands.

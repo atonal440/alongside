@@ -1,5 +1,6 @@
 import type { ApiResult } from './result';
 import type { PendingOp } from './pendingOps';
+import { createsEntity, intentHeldBy, intentNeeds, intentWrites } from '../sync/intent';
 
 // Flush stops retrying after this many transient failures on a single op.
 // At the 30s cycle that's ~12 minutes before the "stuck" notice fires.
@@ -16,13 +17,23 @@ export function messageFromResult(result: ApiResult<unknown>): string {
   return 'Unexpected error';
 }
 
-// Returns true if the op references taskId in any payload position.
-export function referencesTaskId(op: PendingOp, taskId: string): boolean {
-  const { intent } = op;
-  if (intent.kind === 'link.add' || intent.kind === 'link.remove') {
-    return intent.from === taskId || intent.to === taskId;
-  }
-  if (intent.kind === 'planning.zone') return false;
-  if (intent.kind === 'reminder.create' && intent.taskId === taskId) return true;
-  return intent.id === taskId || (intent.kind === 'task.complete' && intent.successorId === taskId);
+/**
+ * The commands queued after `refused` that must be held back with it, in order. A command is held when it writes something
+ * the refused one (or one held already) wrote, because its revision guard counted on that write, or when it needs something
+ * that one would have created.
+ */
+export function heldBehind<Op extends PendingOp>(refused: PendingOp, later: readonly Op[]): Op[] {
+  const written = new Set<string>();
+  const created = new Set<string>();
+  const lost = ({ intent }: PendingOp) => {
+    const writes = intentWrites(intent);
+    for (const identity of writes) written.add(identity);
+    if (createsEntity(intent)) created.add(writes[0]!);
+  };
+  lost(refused);
+  return later.filter(op => {
+    const held = intentHeldBy(op.intent).some(identity => written.has(identity)) || intentNeeds(op.intent).some(identity => created.has(identity));
+    if (held) lost(op);
+    return held;
+  });
 }
