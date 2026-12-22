@@ -9,7 +9,7 @@ import {
   type TaskId,
   type TaskType,
 } from '@shared/parse';
-import type { TemporalPointText } from '@shared/temporal';
+import { storedDateRoleProblem, type TemporalPointText } from '@shared/temporal';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import { taskFromRow } from '@shared/domain/task';
 import { ok, err, type Result } from '@shared/result';
@@ -113,6 +113,7 @@ export function applyUpdate(
   nowIso: IsoDateTime,
 ): Result<TaskWrite, LocalMutationError> {
   const updated: Task = { ...task, ...patch, updated_at: nowIso };
+  if (storedDateRoleProblem(updated)) return err({ code: 'empty_window', message: 'The deadline has to be after the start date.' });
   const parsed = taskFromRow(updated);
   if (!parsed.ok) {
     const first = parsed.error[0]!;

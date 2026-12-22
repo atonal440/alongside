@@ -78,12 +78,16 @@ export function foreignZone(text: string | null | undefined): Timezone | null {
 }
 
 const same = (a: DayTime, b: DayTime) => a.day === b.day && a.time === b.time;
+/** "7/3/26" typed into a date box is the year 26, which is a complete date to the browser. */
+const badYear = (day: string) => /^\d{4}-/.test(day) && day < '1970';
+const BAD_YEAR = 'Check the year; it needs four digits.';
 const NO_SUCH_TIME = 'That time does not exist on that day, because the clocks change.';
 
 /** A start date or deadline from its fields; an unchanged one stays as stored. */
 function parsePoint(fields: DayTime, existing: TemporalPointText | null | undefined): Result<TemporalPointText | null, string> {
   if (existing && same(fields, pointFields(existing))) return ok(existing);
   if (fields.day === '') return ok(null);
+  if (badYear(fields.day)) return err(BAD_YEAR);
   const timezone = foreignZone(existing) ?? browserZone();
   if (fields.time !== '' && !parseIsoDate(fields.day).ok) return err('Invalid date.');
   const at = fields.time === '' ? null : zonedInstant(fields.day, fields.time, timezone);
@@ -159,7 +163,8 @@ export function parseTaskForm(input: TaskFormInput): Result<TaskUpdatePatch, Fie
     const day = parseDueDateTime(due.day);
     const at = day.ok && due.time !== '' ? zonedInstant(due.day, due.time, browserZone()) : null;
     const r = at ? parseDueDateTime(at.toISOString()) : day;
-    if (!r.ok) errors.dueDate = r.error[0]?.message ?? 'Invalid date.';
+    if (badYear(due.day)) errors.dueDate = BAD_YEAR;
+    else if (!r.ok) errors.dueDate = r.error[0]?.message ?? 'Invalid date.';
     else if (due.time !== '' && at === null) errors.dueDate = NO_SUCH_TIME;
     else dueDate = r.value;
   }
@@ -181,7 +186,9 @@ export function parseTaskForm(input: TaskFormInput): Result<TaskUpdatePatch, Fie
       errors.deferUntil = 'Please select a date.';
     } else {
       const dateResult = parseIsoDate(input.deferUntil);
-      if (!dateResult.ok) {
+      if (badYear(input.deferUntil)) {
+        errors.deferUntil = BAD_YEAR;
+      } else if (!dateResult.ok) {
         errors.deferUntil = 'Invalid date.';
       } else {
         // Preserve the original timestamp when date is unchanged so editing an

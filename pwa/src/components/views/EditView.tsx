@@ -23,12 +23,15 @@ export function EditView() {
   if (!task) return null;
   const taskGone = !live && !leaving.current;
 
-  /** Finish `write`, then step back to where the editor was opened. A failed write keeps the editor, and its text, open. */
-  async function leaveAfter(write: () => Promise<void>) {
+  /** Finish `write`, then step back to where the editor was opened. A write that failed or was refused (`false`) keeps the editor, and its text, open. */
+  async function leaveAfter(write: () => Promise<void | boolean>) {
     if (leaving.current) return;
     leaving.current = true;
     try {
-      await write();
+      if (await write() === false) {
+        leaving.current = false;
+        return;
+      }
     } catch {
       leaving.current = false;
       dispatch({ type: 'SET_TOAST', message: "Couldn't save on this device. Try again." });
@@ -112,7 +115,7 @@ function unfinishedDates(form: HTMLElement | null): FieldErrors {
   const errors: FieldErrors = {};
   for (const input of form?.querySelectorAll('input') ?? []) {
     const field = DATE_FIELDS[input.id];
-    if (field && input.validity.badInput) errors[field] = 'Finish this date or time, or clear it.';
+    if (field && !input.disabled && input.validity.badInput) errors[field] = 'Finish this date or time, or clear it.';
   }
   return errors;
 }

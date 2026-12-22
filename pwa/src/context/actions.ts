@@ -149,13 +149,14 @@ export async function refineTaskAction(
   });
 }
 
-export async function updateTaskAction(
+/** False when the edit was refused (the person is told why) or the task is gone. */
+export function updateTaskAction(
   id: TaskId,
   updates: TaskUpdatePatch,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
-): Promise<void> {
-  await mutate(id, config, dispatch, task => applyUpdate(task, updates, nowIso()));
+): Promise<boolean> {
+  return mutate(id, config, dispatch, task => applyUpdate(task, updates, nowIso()));
 }
 
 export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {

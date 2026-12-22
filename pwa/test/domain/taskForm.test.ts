@@ -340,6 +340,12 @@ describe('parseTaskForm — start and deadline', () => {
     expect(problems({ deadlineDate: '2026-02-30', deadlineTime: '10:00' }).deadlineDate).toBeDefined();
   });
 
+  test('a two-digit year is refused everywhere a date is typed', () => {
+    const day = '0026-07-03';
+    const all = problems({ dueDate: day, startDate: day, deadlineDate: day, deadlineTime: '09:00', deferKind: 'until', deferUntil: day });
+    expect(Object.keys(all).sort()).toEqual(['deadlineDate', 'deferUntil', 'dueDate', 'startDate']);
+  });
+
   test('a deadline before the start is refused, unless neither was touched', () => {
     expect(problems({ startDate: '2026-07-05', deadlineDate: '2026-07-03' }).deadlineDate).toMatch(/after the start/);
     expect(problems({ startDate: '2026-07-03', deadlineDate: '2026-07-03' })).toEqual({});

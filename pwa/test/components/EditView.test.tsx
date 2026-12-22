@@ -169,6 +169,17 @@ describe('EditView — project, kind and dates', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/Finish this date/);
   });
 
+  test('a refused save keeps the editor open', async () => {
+    vi.mocked(updateTaskAction).mockResolvedValueOnce(false);
+    renderEditView();
+    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Long notes' } });
+    await save();
+    expect(updateTaskAction).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText(/notes/i)).toHaveValue('Long notes');
+    await save();
+    expect(updateTaskAction).toHaveBeenCalledTimes(2);
+  });
+
   test('a deadline before the start is explained and not saved', async () => {
     renderEditView();
     fireEvent.change(screen.getByLabelText(/^start date/i), { target: { value: '2026-07-05' } });

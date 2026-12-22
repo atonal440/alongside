@@ -133,10 +133,12 @@ describe('readRepeat', () => {
   });
 
   it('is unusable when the text limits the repeat in a way the parser does not read', () => {
-    for (const text of ['take pills daily until November 1', 'take meds daily except weekends', 'stretch every day for two weeks', 'call every monday and every other friday']) {
-      expect([text, readRepeat(text, undefined, NOW).kind]).toEqual([text, 'unusable']);
+    const limits = ['until November 1', 'until 5pm', 'through November 1', 'thru friday', 'through the 15th', 'through 12/31', 'before november 1', 'by november 1', 'except weekends',
+      'not on weekends', 'besides sunday', 'ending friday', '10 times', 'for two weeks', 'for a few weeks', 'for eleven days', 'for 3 months', 'and every other friday'];
+    for (const limit of limits) expect([limit, readRepeat(`take pills daily ${limit}`, undefined, NOW).kind]).toEqual([limit, 'unusable']);
+    for (const text of ['work through the inbox every monday', 'take out the bins every day by 9am', 'drive to school every monday', 'cook for the week every sunday', 'pay rent every month starting november 1', 'plan the week every friday']) {
+      expect([text, readRepeat(text, undefined, NOW).kind]).toEqual([text, 'routine']);
     }
-    expect(readRepeat('work through the inbox every monday', undefined, NOW).kind).toBe('routine');
   });
 
   it('is nothing for text that does not repeat, and unusable without a title', () => {

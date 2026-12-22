@@ -42,13 +42,18 @@ export interface RoutinePlan {
 }
 
 /**
- * Words that limit or add to a repeat. The parser doesn't read them and leaves them in the title, so a routine made
- * from "take pills daily until November 1" would never stop.
+ * Words that limit a repeat, looked for in the typed text because the parser reads "until 5pm" as a plain time. It has
+ * no way to say when a repeat ends or what it skips, so a routine made from such text would run too often or for ever.
+ * A match only costs a routine: the text becomes a task and the person is told.
  */
-const UNREAD_LIMIT = new RegExp(
-  '\\b(?:until|till|except|excluding|but not|every|starting|beginning'
-  + '|(?:through|thru|from|after) (?:the )?(?:\\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|next|end)'
-  + '|for (?:the )?(?:next )?(?:\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve) (?:more )?(?:days?|weeks?|months?|years?|times))\\b', 'i');
+const A_DAY = '(?:the )?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*|next|end|tomorrow|christmas|\\d+(?:st|nd|rd|th)|\\d+[/-]\\d+)';
+const LIMITS_REPEAT = new RegExp(
+  "\\b(?:until|till|except|excluding|besides|unless|ending|ends|up to|but not|not (?:on|in|at|during)"
+  + `|(?:through|thru|before|by|to) ${A_DAY}`
+  + '|for (?!the (?:day|week|month|year))(?:the next |next )?(?:a (?:few |couple (?:of )?)?|[a-z]+ |\\d+ )?(?:more )?(?:days?|weeks?|months?|years?)'
+  + "|(?:\\d+|[a-z]+) times$)\\b|'til\\b", 'i');
+/** Left in the title, these mean the text held a second repeat or a start the parser didn't read. */
+const SECOND_REPEAT = /\b(?:every|starting|beginning)\b|\b(?:daily|weekly|monthly|yearly|and)$/i;
 
 /** Whether the text says to repeat, and the routine it stands for; `unusable` when no routine can hold that repeat. */
 export function readRepeat(text: string, parse: CaptureDeps['parse'] = parseQuickAdd, now: Date = new Date()): { kind: 'none' } | { kind: 'unusable' } | { kind: 'routine'; routine: RoutinePlan } {
@@ -56,7 +61,7 @@ export function readRepeat(text: string, parse: CaptureDeps['parse'] = parseQuic
   try { parsed = parse(text, localClock(now)); } catch { return { kind: 'none' }; }
   if (!parsed.recurrence) return { kind: 'none' };
   const title = parseQuickAddTitle(parsed.rest);
-  if (!title.ok || UNREAD_LIMIT.test(title.value)) return { kind: 'unusable' };
+  if (!title.ok || LIMITS_REPEAT.test(text.trim()) || SECOND_REPEAT.test(title.value)) return { kind: 'unusable' };
   const schedule = scheduleFor(parsed.recurrence, parsed.date ?? localClock(now).slice(0, 10), parsed.time, browserZone());
   const first = schedule.ok ? firstOccurrence(schedule.value) : null;
   if (!schedule.ok || first === null) return { kind: 'unusable' };
