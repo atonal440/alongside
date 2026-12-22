@@ -6,7 +6,7 @@ import type { TagChange, TagTitle } from '../domain/planning';
 import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
-import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, Priority, ProjectId, ReminderId, TagId, TaskId, TaskStatus, Timezone } from '@shared/parse';
+import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, Priority, ProjectId, FilterId, ReminderId, TagId, TaskId, TaskStatus, Timezone } from '@shared/parse';
 import { loadView } from '../sync/view';
 import type { OverlayView } from '../sync/overlay';
 import { queueIntents } from '../sync/commit';
@@ -14,6 +14,7 @@ import { intentsFromPatch, type Intent, type ReminderIntent } from '../sync/inte
 import { genId } from '../utils/genId';
 import { stepsOf } from '../utils/steps';
 import { placeAt } from '../domain/order';
+import { nextPosition, sortedFilters } from '../domain/filters';
 import { subprojectsOf } from '../domain/projects';
 import {
   applyUpdate,
@@ -31,10 +32,12 @@ import {
   type TaskWrite,
 } from '../domain/taskMutations';
 import { err, ok, type Result } from '@shared/result';
-import type { PROJECT_TITLE_MAX } from '@shared/wire/rows';
+import type { FILTER_TITLE_MAX, PROJECT_TITLE_MAX } from '@shared/wire/rows';
+import { readStoredQuery, type TaskQuery } from '@shared/taskQuery';
 import type { ReminderTrigger } from '@shared/reminders';
 
 export type ProjectTitle = NonEmptyString<typeof PROJECT_TITLE_MAX>;
+export type FilterTitle = NonEmptyString<typeof FILTER_TITLE_MAX>;
 
 // Registered by useSync so that actions can ask for a prompt sync after queueing a command.
 let _requestSync: (() => void) | null = null;
@@ -56,7 +59,7 @@ async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<A
   await queueIntents(intents, config.apiBase);
   try {
     const view = await loadView(config.apiBase);
-    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, tags: view.tags, planningZone: view.planningZone });
+    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, tags: view.tags, filters: view.filters, planningZone: view.planningZone });
   } catch (error) {
     // The commands are stored, so this write succeeded; reporting a failure would invite doing it twice.
     if (intents.length === 0) throw error;
@@ -456,6 +459,56 @@ export function deleteTagAction(id: TagId, config: ApiConfig, dispatch: Dispatch
   return serialized(async () => {
     const { tags } = await loadView(config.apiBase);
     if (tags.some(tag => tag.id === id)) await commit([{ kind: 'tag.delete', id, affected: [] }], config, dispatch);
+  });
+}
+
+// ---------- Saved filters ----------
+
+/** Save a filter after the ones there are. */
+export function createFilterAction(title: FilterTitle, query: TaskQuery, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<FilterId> {
+  return serialized(async () => {
+    const { filters } = await loadView(config.apiBase);
+    const id = genId('f');
+    await commit([{ kind: 'filter.create', id, title, position: nextPosition(filters), query }], config, dispatch);
+    return id;
+  });
+}
+
+export interface FilterChanges {
+  title?: FilterTitle;
+  query?: TaskQuery;
+  /** Which filter to put it before (null for last). */
+  beforeId?: FilterId | null;
+}
+
+/** False when the filter is gone; the user has been told. */
+export function updateFilterAction(id: FilterId, { beforeId, ...values }: FilterChanges, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const { filters } = await loadView(config.apiBase);
+    if (!filters.some(filter => filter.id === id)) {
+      dispatch({ type: 'SET_TOAST', message: 'That filter was deleted on another device.' });
+      return false;
+    }
+    const intents: Intent[] = Object.keys(values).length > 0 ? [{ kind: 'filter.edit', id, ...values }] : [];
+    if (beforeId !== undefined) {
+      const others = sortedFilters(filters).filter(filter => filter.id !== id);
+      const index = beforeId === null ? -1 : others.findIndex(filter => filter.id === beforeId);
+      const places = placeAt(others, id, index < 0 ? others.length : index);
+      // A place is sent with the query, so a filter that can't be read can't be moved to make room.
+      const stuck = places.some(({ id: moved }) => filters.some(filter => filter.id === moved && !readStoredQuery(filter.query_json).ok));
+      if (stuck) dispatch({ type: 'SET_TOAST', message: "Not moved: a filter this version of the app can't read is in the way." });
+      else intents.push(...places.map((write): Intent => ({ kind: 'filter.edit', ...write })));
+    }
+    await commit(intents, config, dispatch);
+    return true;
+  });
+}
+
+/** Delete a saved filter. No task changes. */
+export function deleteFilterAction(id: FilterId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const { filters } = await loadView(config.apiBase);
+    if (filters.some(filter => filter.id === id)) await commit([{ kind: 'filter.delete', id }], config, dispatch);
   });
 }
 

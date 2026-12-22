@@ -1,8 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { archivedBy } from '@shared/readiness';
+import { readStoredQuery } from '@shared/taskQuery';
 import { reopenProjectAction } from '../../context/actions';
 import { useAppState } from '../../hooks/useAppState';
 import { useNavigate } from '../../hooks/useNavigate';
+import { useNow } from '../../hooks/useNow';
+import { buildBoard, buildDone } from '../../domain/board';
+import { sortedFilters } from '../../domain/filters';
 import { loadFolded, saveFolded, TASK_LAYOUTS, LAYOUT_LABELS, type TaskLayout } from '../../domain/layout';
 import { openCounts, projectTree, type ProjectNode } from '../../domain/projects';
 import { logOut } from '../../domain/session';
@@ -19,7 +23,7 @@ interface Props {
 /** Layout, destinations and projects: out of the way until asked for. */
 export function MenuDrawer({ onClose, onShowHelp, onNewProject }: Props) {
   const { state, dispatch } = useAppState();
-  const { goTo, showLayout } = useNavigate();
+  const { goTo, openFilter, showLayout } = useNavigate();
   const configured = Boolean(state.apiBase && state.authToken);
   const sync = configured ? state.syncStatus : 'logged-out';
   const [folded, setFolded] = useState(loadFolded);
@@ -49,6 +53,17 @@ export function MenuDrawer({ onClose, onShowHelp, onNewProject }: Props) {
       archived: state.projects.filter(p => p.status === 'archived' && !hidden.has(p.parent_id ?? '')),
     };
   }, [state.projects, state.tasks]);
+
+  const nowIso = useNow();
+  const filters = useMemo(() => {
+    const { tasks, links, projects, tags } = state;
+    return sortedFilters(state.filters).map(filter => {
+      const query = readStoredQuery(filter.query_json);
+      if (!query.ok) return { filter, found: null };
+      const board = { query: query.value, projectId: null, projects, tags };
+      return { filter, found: buildBoard(tasks, links, nowIso, board).length + (query.value.show ? buildDone(tasks, links, nowIso, board).length : 0) };
+    });
+  }, [state, nowIso]);
 
   const onTasks = state.currentView === 'tasks';
 
@@ -124,9 +139,21 @@ export function MenuDrawer({ onClose, onShowHelp, onNewProject }: Props) {
           </button>
         </div>
 
+        {filters.length > 0 && (
+          <div className="menu-section">
+            <div className="menu-label">Saved filters</div>
+            {filters.map(({ filter, found }) => (
+              <button key={filter.id} className={`menu-item${onTasks && state.openFilterId === filter.id ? ' active' : ''}`} onClick={() => { openFilter(filter.id); onClose(); }}>
+                <span className="menu-item-title">{filter.title}</span>
+                {found === null ? <span className="menu-item-hint">Can’t be read</span> : <span className="menu-count" title="Tasks it finds">{found}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="menu-section menu-projects">
           <div className="menu-label">Projects<button className="menu-new" onClick={onNewProject}>New project</button></div>
-          <button className={`menu-item${onTasks && !state.selectedProjectId ? ' active' : ''}`} onClick={() => go('tasks')}>
+          <button className={`menu-item${onTasks && !state.selectedProjectId && !state.openFilterId ? ' active' : ''}`} onClick={() => go('tasks')}>
             <span className="menu-item-title">All projects</span>
           </button>
           {state.projects.length === 0 && <div className="menu-empty">No projects yet</div>}

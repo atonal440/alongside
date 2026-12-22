@@ -1,6 +1,7 @@
 import type { Timezone } from '@shared/parse';
-import type { Task, Project, TaskLink, Duty, Reminder, Tag } from '../types';
-import { NO_PLANNING_FILTER, type PlanningFilter } from '../domain/planning';
+import type { Task, Project, TaskLink, Duty, Reminder, SavedFilter, Tag } from '../types';
+import type { TaskQuery } from '@shared/taskQuery';
+import { settledDraft } from '../domain/filters';
 import { loadGrouping, loadLayout, type OutlineScope, type TaskGrouping, type TaskLayout } from '../domain/layout';
 
 export interface AppState {
@@ -10,6 +11,8 @@ export interface AppState {
   duties: Duty[];
   reminders: Reminder[];
   tags: Tag[];
+  /** Saved filters, unordered. */
+  filters: SavedFilter[];
   /** The workspace's time zone, or null until it is set. */
   planningZone: Timezone | null;
   currentView: 'tasks' | 'routines' | 'tags' | 'settings';
@@ -20,10 +23,10 @@ export interface AppState {
   outlineScope: OutlineScope;
   /** The day (YYYY-MM-DD) open in the timeline; null follows today. */
   timelineDay: string | null;
-  /** The text in the task filter. */
-  taskQuery: string;
-  /** The tags, priorities and estimate the task list is narrowed to. */
-  planningFilter: PlanningFilter;
+  /** The saved filter that is open; `selectedProjectId` is null meanwhile. */
+  openFilterId: string | null;
+  /** What the task list is narrowed to besides a project: a filter of its own, or changes to the open saved one. See `currentFilter`. */
+  filterDraft: TaskQuery | null;
   /** The task the keyboard cursor is on. */
   cursorTaskId: string | null;
   selectedProjectId: string | null;
@@ -38,9 +41,10 @@ export interface AppState {
 }
 
 export type AppAction =
-  | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[]; duties: Duty[]; reminders: Reminder[]; tags: Tag[]; planningZone: Timezone | null }
+  | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[]; duties: Duty[]; reminders: Reminder[]; tags: Tag[]; filters: SavedFilter[]; planningZone: Timezone | null }
   | { type: 'SET_VIEW'; view: AppState['currentView'] }
-  | { type: 'SET_PROJECT_FILTER'; id: string | null }
+  /** Look at one project, one saved filter, or everything. */
+  | { type: 'SET_PLACE'; projectId: string | null; filterId: string | null }
   | { type: 'SET_EDITING'; id: string | null }
   | { type: 'SET_DETAIL'; id: string | null }
   | { type: 'SET_ROUTINE'; id: string | null }
@@ -48,8 +52,9 @@ export type AppAction =
   | { type: 'SET_GROUPING'; grouping: TaskGrouping }
   | { type: 'SET_OUTLINE_SCOPE'; scope: OutlineScope }
   | { type: 'SET_TIMELINE_DAY'; day: string | null }
-  | { type: 'SET_TASK_QUERY'; query: string }
-  | { type: 'SET_PLANNING_FILTER'; filter: PlanningFilter }
+  | { type: 'SET_FILTER_DRAFT'; query: TaskQuery | null }
+  /** This draft is saved. One changed meanwhile stays. */
+  | { type: 'DROP_FILTER_DRAFT'; saved: TaskQuery | null }
   | { type: 'SET_CURSOR'; id: string | null }
   | { type: 'SET_SYNC_STATUS'; status: AppState['syncStatus'] }
   | { type: 'SET_TOAST'; message: string | null }
@@ -76,14 +81,15 @@ export function getInitialState(): AppState {
     duties: [],
     reminders: [],
     tags: [],
+    filters: [],
     planningZone: null,
     currentView: 'tasks',
     taskLayout: loadLayout(),
     taskGrouping: loadGrouping(),
     outlineScope: 'open',
     timelineDay: null,
-    taskQuery: '',
-    planningFilter: NO_PLANNING_FILTER,
+    openFilterId: null,
+    filterDraft: null,
     cursorTaskId: null,
     selectedProjectId: null,
     editingTaskId: null,
@@ -98,14 +104,20 @@ export function getInitialState(): AppState {
 
 export function reducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
-    case 'SET_DATA':
-      return { ...state, tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, tags: action.tags, planningZone: action.planningZone };
+    case 'SET_DATA': {
+      const open = (filters: readonly SavedFilter[]) => filters.find(filter => filter.id === state.openFilterId);
+      return { ...state, filterDraft: settledDraft(state.filterDraft, open(state.filters), open(action.filters)), tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, tags: action.tags, filters: action.filters, planningZone: action.planningZone };
+    }
 
     case 'SET_VIEW':
       return { ...state, currentView: action.view, editingTaskId: null, detailTaskId: null };
 
-    case 'SET_PROJECT_FILTER':
-      return { ...state, selectedProjectId: action.id, detailTaskId: null };
+    case 'SET_PLACE':
+      return {
+        ...state, selectedProjectId: action.projectId, openFilterId: action.filterId, detailTaskId: null,
+        // A filter of its own carries over from project to project. Changes to a saved one belong to that one.
+        filterDraft: action.filterId === state.openFilterId ? state.filterDraft : null,
+      };
 
     case 'SET_EDITING':
       return { ...state, editingTaskId: action.id };
@@ -129,11 +141,11 @@ export function reducer(state: AppState, action: AppAction): AppState {
     case 'SET_TIMELINE_DAY':
       return { ...state, timelineDay: action.day };
 
-    case 'SET_TASK_QUERY':
-      return { ...state, taskQuery: action.query };
+    case 'SET_FILTER_DRAFT':
+      return { ...state, filterDraft: action.query };
 
-    case 'SET_PLANNING_FILTER':
-      return { ...state, planningFilter: action.filter };
+    case 'DROP_FILTER_DRAFT':
+      return state.filterDraft === action.saved ? { ...state, filterDraft: null } : state;
 
     case 'SET_CURSOR':
       return { ...state, cursorTaskId: action.id };
@@ -156,12 +168,13 @@ export function reducer(state: AppState, action: AppAction): AppState {
         duties: [],
         reminders: [],
         tags: [],
+        filters: [],
         planningZone: null,
         currentView: 'tasks',
         outlineScope: 'open',
         timelineDay: null,
-        taskQuery: '',
-        planningFilter: NO_PLANNING_FILTER,
+        openFilterId: null,
+        filterDraft: null,
         cursorTaskId: null,
         selectedProjectId: null,
         editingTaskId: null,

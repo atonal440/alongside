@@ -2,6 +2,7 @@ package com.atonal440.alongside
 
 import com.atonal440.alongside.data.AlongsideApi
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
@@ -35,12 +36,12 @@ class TaskQueryTest {
         Workspace(
             tasks = AlongsideApi.json.decodeFromJsonElement<List<Task>>(fixture.getValue("tasks")),
             projects = AlongsideApi.json.decodeFromJsonElement<List<Project>>(fixture.getValue("projects")),
+            tags = AlongsideApi.json.decodeFromJsonElement<List<Tag>>(fixture.getValue("tags")),
             links = AlongsideApi.json.decodeFromJsonElement<List<TaskLink>>(fixture.getValue("links")),
         ),
         Instant.parse(text("now")),
         ZoneId.of(text("timezone")),
     )
-    private val tags = fixture.getValue("tags").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }.toSet()
 
     @Test
     fun `a query finds what the shared cases say`() {
@@ -48,7 +49,7 @@ class TaskQueryTest {
             val name = case.getValue("name").jsonPrimitive.content
             val stored = JsonObject(mapOf("version" to JsonPrimitive(1)) + case.getValue("query").jsonObject).toString()
             val query = (readStoredQuery(stored) as? StoredQuery.Read ?: error("$name: can't read $stored")).query
-            val result = board.find(query, tags)
+            val result = board.find(query)
             assertEquals(name, case["finds"].ids(), result.tasks.map { it.task.id })
             val missing = case["missing"]?.jsonObject
             assertEquals(name, missing?.get("projects").ids(), result.missingProjects)

@@ -3,6 +3,7 @@ package com.atonal440.alongside.data.sync
 import com.atonal440.alongside.data.AlongsideApi
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.data.SavedFilter
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
@@ -44,18 +45,25 @@ fun linkKey(from: String, to: String, type: String) = JsonArray(listOf(JsonPrimi
 fun linkKey(from: String, to: String, type: com.atonal440.alongside.data.LinkType) = linkKey(from, to, type.wireValue)
 
 /**
- * Entities the app keeps. Everything else (reminders, saved filters, planning settings,
+ * Entities the app keeps. Everything else (reminders, planning settings,
  * preferences, the action log, command audit) is not read here, so it is dropped on arrival while
  * the sync cursor still advances past it. Adding a kind therefore needs a fresh snapshot:
  * raise [CANONICAL_FORMAT].
  */
-private val KEPT = setOf("task", "project", "link", "duty", "tag")
+private val KEPT = setOf("task", "project", "link", "duty", "tag", "filter")
 
-/** What the stored canonical copy holds. One with an older number is shown, but the next pull replaces it whole. 2: tags. */
-const val CANONICAL_FORMAT = 2
+/** What the stored canonical copy holds. One with an older number is shown, but the next pull replaces it whole. 2: tags. 3: saved filters. */
+const val CANONICAL_FORMAT = 3
 
 /** The typed rows of a canonical workspace, decoded once per pull. */
-class CanonicalView(val tasks: List<Task>, val projects: List<Project>, val links: List<TaskLink>, val duties: List<Duty> = emptyList(), val tags: List<Tag> = emptyList())
+class CanonicalView(
+    val tasks: List<Task>,
+    val projects: List<Project>,
+    val links: List<TaskLink>,
+    val duties: List<Duty> = emptyList(),
+    val tags: List<Tag> = emptyList(),
+    val filters: List<SavedFilter> = emptyList(),
+)
 
 /**
  * The server's last committed workspace as the phone knows it: one image per identity plus the
@@ -76,6 +84,7 @@ class CanonicalWorkspace(
         val links = ArrayList<TaskLink>()
         val duties = ArrayList<Duty>()
         val tags = ArrayList<Tag>()
+        val filters = ArrayList<SavedFilter>()
         for (image in images.values) {
             val row = image.row ?: continue
             when (image.entity) {
@@ -83,10 +92,11 @@ class CanonicalWorkspace(
                 "project" -> projects += AlongsideApi.json.decodeFromJsonElement(Project.serializer(), row)
                 "duty" -> duties += AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), row)
                 "tag" -> tags += AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), row)
+                "filter" -> filters += AlongsideApi.json.decodeFromJsonElement(SavedFilter.serializer(), row)
                 "link" -> links += AlongsideApi.json.decodeFromJsonElement(TaskLink.serializer(), row)
             }
         }
-        CanonicalView(tasks, projects, links, duties, tags)
+        CanonicalView(tasks, projects, links, duties, tags, filters)
     }
 
     val view: CanonicalView
@@ -151,6 +161,7 @@ object SyncWire {
                 "project" -> AlongsideApi.json.decodeFromJsonElement(Project.serializer(), row).takeIf { it.id == key }
                 "duty" -> AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), row).takeIf { it.id == key }
                 "tag" -> AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), row).takeIf { it.id == key }
+                "filter" -> AlongsideApi.json.decodeFromJsonElement(SavedFilter.serializer(), row).takeIf { it.id == key }
                 else -> AlongsideApi.json.decodeFromJsonElement(TaskLink.serializer(), row)
                     .takeIf { linkKey(it.from_task_id, it.to_task_id, it.link_type) == key }
             }
@@ -171,6 +182,7 @@ object SyncWire {
         val links = ArrayList<TaskLink>()
         val duties = ArrayList<Duty>()
         val tags = ArrayList<Tag>()
+        val filters = ArrayList<SavedFilter>()
         for (element in entities) {
             val (img, decoded) = imageWithDecoded(element) ?: continue
             if (!seenIds.add(img.id)) bad("The snapshot repeats an identity.")
@@ -180,11 +192,12 @@ object SyncWire {
                 is Project -> projects += decoded
                 is Duty -> duties += decoded
                 is Tag -> tags += decoded
+                is SavedFilter -> filters += decoded
                 is TaskLink -> links += decoded
             }
         }
         findDanglingReference(images)?.let { bad(it) }
-        return Snapshot(cursor, images, CanonicalView(tasks, projects, links, duties, tags))
+        return Snapshot(cursor, images, CanonicalView(tasks, projects, links, duties, tags, filters))
     }
 
     fun delta(json: JsonObject): DeltaPage {
@@ -297,6 +310,8 @@ private fun updateCanonicalView(
     baseView.duties.forEach { duties[it.id] = it }
     val tags = LinkedHashMap<String, Tag>(baseView.tags.size)
     baseView.tags.forEach { tags[it.id] = it }
+    val filters = LinkedHashMap<String, SavedFilter>(baseView.filters.size)
+    baseView.filters.forEach { filters[it.id] = it }
 
     for (id in changedIds) {
         val image = images[id] ?: continue
@@ -307,8 +322,9 @@ private fun updateCanonicalView(
             "project" -> if (row == null) projects.remove(image.key) else projects[image.key] = (ready as? Project) ?: AlongsideApi.json.decodeFromJsonElement(Project.serializer(), row)
             "duty" -> if (row == null) duties.remove(image.key) else duties[image.key] = (ready as? Duty) ?: AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), row)
             "tag" -> if (row == null) tags.remove(image.key) else tags[image.key] = (ready as? Tag) ?: AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), row)
+            "filter" -> if (row == null) filters.remove(image.key) else filters[image.key] = (ready as? SavedFilter) ?: AlongsideApi.json.decodeFromJsonElement(SavedFilter.serializer(), row)
             "link" -> if (row == null) links.remove(image.key) else links[image.key] = (ready as? TaskLink) ?: AlongsideApi.json.decodeFromJsonElement(TaskLink.serializer(), row)
         }
     }
-    return CanonicalView(tasks.values.toList(), projects.values.toList(), links.values.toList(), duties.values.toList(), tags.values.toList())
+    return CanonicalView(tasks.values.toList(), projects.values.toList(), links.values.toList(), duties.values.toList(), tags.values.toList(), filters.values.toList())
 }

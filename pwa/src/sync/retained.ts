@@ -1,6 +1,6 @@
 import type { TagId } from '@shared/parse';
 import type { Task } from '../types';
-import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced } from './intent';
+import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
 import { idbDeleteRetainedOp, idbGetRetainedOps, idbPutRetainedOp } from '../idb/retainedOps';
@@ -69,7 +69,7 @@ export function isWaitingBehindRefusal(retained: RetainedOp, all: readonly Retai
 export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[], all: readonly RetainedOp[]): boolean {
   if (isWaitingBehindRefusal(retained, all) || isReplacement(retained)) return false;
   const { intent } = retained.op;
-  if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent) || isProjectIntent(intent)) return true;
+  if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent) || isProjectIntent(intent) || isFilterIntent(intent)) return true;
   if (intent.kind === 'reminder.create') return tasks.some(t => t.id === intent.taskId);
   if (isReminderIntent(intent) || isTagIntent(intent) || intent.kind === 'planning.zone') return true;
   return tasks.some(t => t.id === intent.id);
@@ -81,10 +81,16 @@ const isOnlyFor = ({ intent }: PendingOp, tag: TagId): boolean => {
   return intent.kind === 'task.tags' && intent.add.includes(tag) && intent.remove.length === 0 && intent.add.length === 1;
 };
 
-/** True for two of the writes that put a step or a project in its place among its siblings (`placeAt`). */
+/** Which list a write puts something in its place in (`placeAt`), or null for any other write. */
+const placedIn = ({ op: { intent } }: RetainedOp): string | null => {
+  if (intent.kind === 'task.parent' || intent.kind === 'project.parent') return `${intent.kind} ${intent.parentId}`;
+  return intent.kind === 'filter.edit' && intent.position !== undefined ? 'filter' : null;
+};
+
+/** True for two of the writes that order one list. */
 const isSameMove = (a: RetainedOp, b: RetainedOp): boolean => {
-  const [x, y] = [a.op.intent, b.op.intent];
-  return (x.kind === 'task.parent' || x.kind === 'project.parent') && x.kind === y.kind && x.parentId === y.parentId && a.op.created_at === b.op.created_at;
+  const list = placedIn(a);
+  return list !== null && list === placedIn(b) && a.op.created_at === b.op.created_at;
 };
 
 /** True when `r` belongs with `member` because both came from one save: a routine's schedule change, or an edit of a reminder. */

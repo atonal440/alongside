@@ -3,8 +3,13 @@ package com.atonal440.alongside.data.sync
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.ProjectStatus
+import com.atonal440.alongside.data.SavedFilter
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
+import com.atonal440.alongside.domain.StoredQuery
+import com.atonal440.alongside.domain.TaskQuery
+import com.atonal440.alongside.domain.readStoredQuery
+import com.atonal440.alongside.domain.toJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +33,8 @@ class BuildContext(
     val parentRevision: Long? = null,
     /** Current server row of the tag the intent writes, for the intents whose target is a tag. */
     val tag: Tag? = null,
+    /** Current server row of the saved filter the intent writes, for the intents whose target is one. */
+    val filter: SavedFilter? = null,
 )
 
 /** The change cannot be expressed as a command; it is retained as rejected rather than sent. */
@@ -165,6 +172,11 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("values", buildJsonObject { put("title", intent.title); put("position", JsonNull) })
         })
     }
+    fun filterSet(id: String, revision: Long?, title: String, at: Double?, query: TaskQuery) = wrap(buildJsonObject {
+        put("kind", "filter.set"); put("id", id); put("expectedRevision", revision)
+        put("values", buildJsonObject { put("title", title); put("position", position(at)); put("query", query.toJson()) })
+    })
+    if (intent is Intent.CreateFilter) return filterSet(intent.taskId, null, intent.title, intent.position, intent.query)
     if (intent is Intent.CreateProject) {
         return wrap(buildJsonObject {
             put("kind", "project.create")
@@ -188,6 +200,16 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("expectedRevision", base)
             put("expectedStructuralRevision", structural)
         })
+    }
+    if (intent is Intent.DeleteFilter) {
+        return wrap(buildJsonObject { put("kind", "filter.delete"); put("id", intent.taskId); put("expectedRevision", base) })
+    }
+    if (intent is Intent.EditFilter) {
+        val filter = ctx.filter ?: throw EnvelopeRefused("That saved filter no longer exists on the server.")
+        // The command replaces all three. A query from a newer app can't be sent back as it is, so then the edit is refused.
+        val query = intent.query ?: (readStoredQuery(filter.query_json) as? StoredQuery.Read)?.query
+            ?: throw EnvelopeRefused("This version of the app can't read that filter, so it wasn't changed. Update the app first.")
+        return filterSet(intent.taskId, base, intent.title ?: filter.title, intent.position ?: filter.position, query)
     }
     if (intent is Intent.RenameTag) {
         val tag = ctx.tag ?: throw EnvelopeRefused("That tag no longer exists on the server.")
@@ -255,6 +277,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
         when (intent) {
             is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus -> error("handled above")
             is Intent.AddLink, is Intent.RemoveLink, is Intent.CreateTag, is Intent.RenameTag, is Intent.DeleteTag -> error("handled above")
+            is Intent.CreateFilter, is Intent.EditFilter, is Intent.DeleteFilter -> error("handled above")
             is Intent.CreateProject, is Intent.RenameProject, is Intent.SetProjectParent, is Intent.SetProjectStatus, is Intent.DeleteProject -> error("handled above")
             is Intent.SetContent -> buildJsonObject {
                 put("kind", "task.content.set"); put("id", id); put("expectedRevision", base)

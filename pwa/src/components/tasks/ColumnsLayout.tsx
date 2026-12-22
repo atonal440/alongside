@@ -6,11 +6,11 @@ import { DRAG_TYPE, TaskRow } from './TaskRow';
 import type { LayoutProps, TaskActions } from './types';
 import type { Task } from '../../types';
 
-/** Part of a column. Every section takes drops, and `place` makes a dropped task belong there. */
+/** Part of a column. A section with `place`, which makes a dropped task belong there, takes drops. */
 interface Section {
   key: string;
   label: string;
-  place: (task: Task) => void;
+  place?: (task: Task) => void;
   late?: boolean;
   items: BoardItem[];
 }
@@ -61,13 +61,14 @@ function dateColumns(items: BoardItem[], nowIso: string, actions: TaskActions): 
 }
 
 function columnsByProject(items: BoardItem[], tasks: readonly Task[], filter: BoardFilter, actions: TaskActions): Column[] {
+  const archived = archivedBy(filter.projects);
   return projectColumns(items, tasks, filter).map(column => ({
     key: column.projectId ?? '',
     title: column.title,
     sections: column.sections.map((section, i) => ({
       key: section.projectId ?? '',
       label: i === 0 ? 'No subproject' : section.title,
-      place: task => actions.moveToProject(task, section.projectId),
+      ...(archived.has(section.projectId ?? '') ? {} : { place: (task: Task) => actions.moveToProject(task, section.projectId) }),
       items: section.items,
     })),
   }));
@@ -77,15 +78,15 @@ function columnsByProject(items: BoardItem[], tasks: readonly Task[], filter: Bo
  * Columns by time or by project. Cards drag between them to change when they are due, or which project they are in;
  * when the columns don't fit, as on a phone, they swipe sideways.
  */
-export function ColumnsLayout({ items, filter, grouping, nowIso, cursorId, actions }: LayoutProps) {
+export function ColumnsLayout({ items, done, filter, whole, grouping, nowIso, cursorId, actions }: LayoutProps) {
   const { state: { tasks } } = useAppState();
   const byProject = grouping === 'project';
   // Tasks can't be moved between archived projects.
-  const frozen = byProject && filter.projectId !== null && archivedBy(filter.projects).has(filter.projectId);
+  const archived = byProject ? archivedBy(filter.projects) : null;
   const [over, setOver] = useState<string | null>(null);
 
-  function onDragOver(event: DragEvent, key: string) {
-    if (!event.dataTransfer.types.includes(DRAG_TYPE)) return;
+  function onDragOver(event: DragEvent, key: string, section: Section) {
+    if (!section.place || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
     event.preventDefault();
     setOver(key);
   }
@@ -97,13 +98,15 @@ export function ColumnsLayout({ items, filter, grouping, nowIso, cursorId, actio
     // Putting a card back where it was changes nothing.
     if (section.items.some(item => item.task.id === id)) return;
     const task = items.find(item => item.task.id === id)?.task;
-    if (task) section.place(task);
+    if (task) section.place?.(task);
   }
 
   const columns = byProject ? columnsByProject(items, tasks, filter, actions) : dateColumns(items, nowIso, actions);
+  // Finishing a task takes its check, not a drag.
+  const finished: Column[] = whole && done.length > 0 ? [{ key: 'done', title: 'Done', sections: [{ key: 'done', label: 'Done', items: done }] }] : [];
   return (
     <div className={`columns${byProject ? ' by-project' : ''}`}>
-      {columns.map(column => (
+      {[...columns, ...finished].map(column => (
         <section key={column.key} className="column" aria-label={column.title}>
           <h2 className="column-title">
             {column.title}
@@ -118,7 +121,7 @@ export function ColumnsLayout({ items, filter, grouping, nowIso, cursorId, actio
                   className={`column-section${over === key ? ' over' : ''}`}
                   role="group"
                   aria-label={section.label}
-                  onDragOver={event => onDragOver(event, key)}
+                  onDragOver={event => onDragOver(event, key, section)}
                   onDragLeave={() => setOver(null)}
                   onDrop={event => onDrop(event, section)}
                 >
@@ -126,7 +129,7 @@ export function ColumnsLayout({ items, filter, grouping, nowIso, cursorId, actio
                   {section.items.map(item => (
                     <TaskRow key={item.task.id} item={item} nowIso={nowIso} actions={actions} cursor={cursorId === item.task.id} variant="card" showDeferral={byProject}
                       // A step stays in its parent's project.
-                      draggable={byProject ? !frozen && !item.task.parent_id : true} />
+                      draggable={item.task.status !== 'pending' ? false : byProject ? !archived?.has(item.task.project_id ?? '') && !item.task.parent_id : true} />
                   ))}
                 </div>
               );

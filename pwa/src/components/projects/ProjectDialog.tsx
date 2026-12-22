@@ -5,6 +5,7 @@ import { PROJECT_TITLE_MAX } from '@shared/wire/rows';
 import {
   archiveProjectAction, createProjectAction, deleteProjectAction, reopenProjectAction, updateProjectAction, type ProjectChanges,
 } from '../../context/actions';
+import { namedByLine } from '../../domain/filters';
 import { affectedBy, parentChoices, subprojectsOf, type Affected } from '../../domain/projects';
 import { useAppState } from '../../hooks/useAppState';
 import { useNavigate } from '../../hooks/useNavigate';
@@ -88,7 +89,7 @@ export function ProjectDialog({ project, parentId = null, onClose }: Props) {
   if (project && step !== 'edit') {
     const deleting = step === 'delete';
     const affected = affectedBy(project.id, step, state, nowIso);
-    const lines = deleting ? deleteLines(affected, hidden.has(project.id)) : archiveLines(affected);
+    const lines = deleting ? deleteLines(affected, hidden.has(project.id), namedByLine(project.id, state.filters)) : archiveLines(affected);
     const confirm = () => run(async () => {
       if (!deleting) await archiveProjectAction(project.id, config, dispatch);
       else if (await deleteProjectAction(project.id, config, dispatch)) goTo('tasks', project.parent_id);
@@ -160,13 +161,14 @@ function archiveLines({ subprojects, open, activeRoutines, reminders, waiting }:
   ];
 }
 
-function deleteLines({ subprojects, open, tasks, routines, activeRoutines }: Affected, isHidden: boolean): string[] {
+function deleteLines({ subprojects, open, tasks, routines, activeRoutines }: Affected, isHidden: boolean, named: readonly string[]): string[] {
   if (subprojects > 0) return [`It has ${count(subprojects, 'subproject')}. Move or delete ${subprojects === 1 ? 'that' : 'those'} first.`];
   const kept = [...(tasks > 0 ? [count(tasks, 'task')] : []), ...(routines > 0 ? [count(routines, 'routine')] : [])];
   return [
     kept.length > 0 ? `Its ${kept.join(' and ')} ${tasks + routines === 1 ? 'stays' : 'stay'}, with no project.` : 'It is empty.',
     ...(isHidden && open > 0 ? [`${count(open, 'open task')} will be back in your lists.`] : []),
     ...(isHidden && activeRoutines > 0 ? [`${count(activeRoutines, 'active routine')} will be paused.`] : []),
+    ...named,
     "This can't be undone.",
   ];
 }

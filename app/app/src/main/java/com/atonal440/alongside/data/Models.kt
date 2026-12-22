@@ -204,6 +204,19 @@ data class Tag(
     val updated_at: String = "",
 )
 
+/** A named question over all tasks. [query_json] is read with `readStoredQuery`, because a newer app may have written it. */
+@Immutable
+@Serializable
+data class SavedFilter(
+    val id: String,
+    val title: String,
+    @Serializable(with = FiniteDoubleSerializer::class)
+    val position: Double? = null,
+    val query_json: String,
+    val created_at: String = "",
+    val updated_at: String = "",
+)
+
 @Immutable
 @Serializable
 data class TaskLink(
@@ -233,6 +246,8 @@ data class Workspace(
     val syncedAtMillis: Long? = null,
     val duties: List<Duty> = emptyList(),
     val tags: List<Tag> = emptyList(),
+    /** Unordered; see [savedFilters]. */
+    val filters: List<SavedFilter> = emptyList(),
 ) {
     // Indices keep the first row for a repeated id, as the old firstOrNull lookups did. They stay out of the primary constructor so serialization, equals, hashCode and copy stay unchanged.
     private val tasksById: Map<String, Task> by lazy { tasks.asReversed().associateBy { it.id } }
@@ -278,6 +293,8 @@ data class Workspace(
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
     fun tag(id: String): Tag? = tagsById[id]
+    /** Saved filters in list order, as sibling projects are ordered: by position, then the rest oldest first. */
+    val savedFilters: List<SavedFilter> by lazy { filters.sortedWith(compareBy<SavedFilter, Double?>(nullsLast()) { it.position }.thenBy { it.created_at }.thenBy { it.id }) }
     /** In list order. An id whose tag is gone is left out. */
     fun tagsOf(ids: List<String>): List<Tag> = if (ids.isEmpty()) emptyList() else ids.mapNotNull(::tag).sortedWith(tagOrder)
     fun tagsOf(task: Task): List<Tag> = tagsOf(task.tagIds)
@@ -293,7 +310,7 @@ data class Workspace(
 
     /** True when all workspace entities match, ignoring metadata such as [syncedAtMillis]. */
     fun sameContentAs(other: Workspace): Boolean =
-        tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties && tags == other.tags
+        tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties && tags == other.tags && filters == other.filters
 }
 
 /**

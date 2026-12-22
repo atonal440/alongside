@@ -14,11 +14,11 @@ const HOUR_PX = 48;
  * shows when reminders ring and the tasks routines are about to make.
  */
 export function TimelineLayout({ items, filter, nowIso, cursorId, actions }: LayoutProps) {
-  const { state: { timelineDay, tasks, reminders, duties, planningZone }, dispatch } = useAppState();
+  const { state: { timelineDay, tasks, links, reminders, duties, planningZone }, dispatch } = useAppState();
   const { goTo } = useNavigate();
   const today = todayKey(nowIso);
-  const marks = useMemo(() => reminderMarks(reminders, tasks, planningZone, filter), [reminders, tasks, planningZone, filter]);
-  const occurrences = useMemo(() => comingOccurrences(duties, filter, today), [duties, filter, today]);
+  const marks = useMemo(() => reminderMarks(reminders, tasks, links, planningZone, filter, nowIso), [reminders, tasks, links, planningZone, filter, nowIso]);
+  const occurrences = useMemo(() => comingOccurrences(duties, filter, nowIso), [duties, filter, nowIso]);
   const days = useMemo(() => agendaDays(items, nowIso, occurrences), [items, nowIso, occurrences]);
   // The app can stay open past midnight; fall back to today when the picked day has left the strip.
   const day = days.find(d => d.day === timelineDay)?.day ?? today;

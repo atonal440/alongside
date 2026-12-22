@@ -1,5 +1,5 @@
 import type { Brand } from '@shared/brand';
-import type { Task, Project, TaskLink } from '@shared/types';
+import type { Task, Project, SavedFilter, TaskLink } from '@shared/types';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 
 type Unbrand<T> =
@@ -57,4 +57,16 @@ export function makeLink(overrides: FixtureOverrides<TaskLink> = {}): TaskLink {
     link_type: 'blocks',
     ...overrides,
   } as TaskLink;
+}
+
+export function makeFilter(overrides: FixtureOverrides<SavedFilter> = {}): SavedFilter {
+  return {
+    id: 'f_test1',
+    title: 'Test filter',
+    position: null,
+    query_json: '{"version":1}',
+    created_at: '2026-06-09T10:00:00.000Z',
+    updated_at: '2026-06-09T10:00:00.000Z',
+    ...overrides,
+  } as SavedFilter;
 }

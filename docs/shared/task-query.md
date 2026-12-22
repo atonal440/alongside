@@ -16,7 +16,7 @@ Every field but `version` is optional. Different fields must all match; within a
 | `tags` | `{any?, all?, none?}`, at least one of them |
 | `priority` | Any of the priorities |
 | `maxEstimateMinutes` | Tasks with no estimate do not match |
-| `text` | In the title, the notes or the project's path (`Home / Garden`), ignoring case |
+| `text` | In the title, the notes, the project's path (`Home / Garden`) or a tag written `@tag`, ignoring case |
 | `sort` | `date` (default), `priority`, `created`, `updated`, `title` |
 | `group` | `date` or `project`: how a view groups the list. It does not change what is found. |
 
@@ -26,7 +26,7 @@ Every field but `version` is optional. Different fields must all match; within a
 - **`waiting`** means an unfinished task blocks it. `deferred` means put off to a day, or its start date has not come.
 - **Archived projects** stay hidden unless the query names the hidden project. Then its tasks are judged as if it were open. Finished tasks always show.
 - **Steps** are found on their own, like any task.
-- **Order** is total and the same everywhere: `queryOrderKey` gives a key that ascends, with text compared by UTF-16 code unit. By date, tasks with a time come first within their day and undated ones come last.
+- **Order** is total and the same everywhere: `queryOrderKey` gives a key that ascends, with text compared by UTF-16 code unit. By date, tasks with a time come first within their day and undated ones come last. A query without a `sort` is by date; the apps list one for nothing but `done` latest change first instead, until a sort is chosen.
 
 ## Deleted projects and tags
 

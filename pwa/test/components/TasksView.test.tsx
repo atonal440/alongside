@@ -70,13 +70,13 @@ describe('priority, estimate and tags', () => {
     expect(rowIds()).toEqual(['t_call']);
     press('Escape');
     expect(screen.queryByRole('group', { name: 'Filter by' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Filters: @home, @phone, up to 1h' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filters: @home or @phone, up to 1h' }));
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(rowIds().sort()).toEqual(['t_call', 't_tidy']);
   });
 
   test('a filter by a tag that has been deleted no longer narrows the list', () => {
-    renderWithState(<TasksView />, { ...state, planningFilter: { tagIds: ['g_gonee' as TagId], priorities: [], maxEstimateMinutes: null } });
+    renderWithState(<TasksView />, { ...state, filterDraft: { version: 1, tags: { any: ['g_gonee' as TagId] } } });
     expect(rowIds()).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Filters' })).toBeTruthy();
   });

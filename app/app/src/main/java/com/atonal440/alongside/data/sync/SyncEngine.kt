@@ -4,6 +4,7 @@ import com.atonal440.alongside.data.AlongsideApi
 import com.atonal440.alongside.data.ApiException
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.LinkType
+import com.atonal440.alongside.data.SavedFilter
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
@@ -335,7 +336,7 @@ class SyncEngine(
         val intent = op.intent
         if (intent.isStructural) return null
         // These name every field they set, so there is nothing to read.
-        if (intent.entity == "project") return BuildContext(null, structuralRevision = 0L, projectRevision = null)
+        if (intent.entity == "project" || intent is Intent.CreateFilter || intent is Intent.DeleteFilter) return BuildContext(null, structuralRevision = 0L, projectRevision = null)
         val base = op.base ?: return null
         val ws = synchronized(lock) { canonical } ?: return null
         val key = identity(intent.entity, intent.taskId)
@@ -351,6 +352,7 @@ class SyncEngine(
                     BuildContext(null, structuralRevision = 0L, projectRevision = null, duty = duty)
                 }
                 "tag" -> BuildContext(null, structuralRevision = 0L, projectRevision = null, tag = AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), image.row))
+                "filter" -> BuildContext(null, structuralRevision = 0L, projectRevision = null, filter = AlongsideApi.json.decodeFromJsonElement(SavedFilter.serializer(), image.row))
                 else -> {
                     val task = AlongsideApi.json.decodeFromJsonElement(Task.serializer(), image.row)
                     BuildContext(task, structuralRevision = 0L, projectRevision = null)
@@ -372,7 +374,7 @@ class SyncEngine(
         suspend fun revisionOf(entity: String, id: String?) = id?.let { EntityRead.parse(api.entity(entity, it)).revision }
         val projectRevision = revisionOf("project", if (intent is Intent.SetDutyContent) target.duty?.project_id else intent.projectRef)
         val parentRevision = revisionOf(if (intent.entity == "project") "project" else "task", intent.parentRef)
-        return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty, parentRevision, target.tag))
+        return buildEnvelope(op, BuildContext(target.row, target.structuralRevision, projectRevision, target.duty, parentRevision, target.tag, target.filter))
     }
 
     /** Move a refused command, and the ones behind it that can no longer be sent, out of the queue. */
@@ -533,7 +535,7 @@ internal fun SyncState.withStoredLinkEnds(canonical: CanonicalWorkspace?): SyncS
 }
 
 /** What `POST /api/v2/entity` says about one entity. */
-class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Long, val duty: Duty? = null, val tag: Tag? = null) {
+class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Long, val duty: Duty? = null, val tag: Tag? = null, val filter: SavedFilter? = null) {
     companion object {
         fun parse(json: JsonObject): EntityRead {
             val structural = json.long("structuralRevision") ?: throw SyncContractException("An entity read has no structural revision.")
@@ -543,6 +545,7 @@ class EntityRead(val row: Task?, val revision: Long?, val structuralRevision: Lo
                 when (json.str("entity")) {
                     "duty" -> EntityRead(null, revision, structural, raw?.let { AlongsideApi.json.decodeFromJsonElement(Duty.serializer(), it) })
                     "tag" -> EntityRead(null, revision, structural, tag = raw?.let { AlongsideApi.json.decodeFromJsonElement(Tag.serializer(), it) })
+                    "filter" -> EntityRead(null, revision, structural, filter = raw?.let { AlongsideApi.json.decodeFromJsonElement(SavedFilter.serializer(), it) })
                     // Read only for the revision a command names it at.
                     "project" -> EntityRead(null, revision, structural)
                     else -> EntityRead(raw?.let { AlongsideApi.json.decodeFromJsonElement(Task.serializer(), it) }, revision, structural)

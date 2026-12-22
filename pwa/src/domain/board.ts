@@ -1,7 +1,7 @@
 import { parseDueDateTime, type ProjectId } from '@shared/parse';
 import { subtreeIds } from '@shared/hierarchy';
 import { archivedBy, createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
-import { tagIdsOf } from '@shared/tags';
+import { runTaskQuery, type TaskQuery } from '@shared/taskQuery';
 import type { Project, Tag, Task, TaskLink } from '../types';
 import {
   datePointDay,
@@ -11,11 +11,10 @@ import {
   isSomeday,
   localDateOf,
   localTimeOf,
-  projectTitle,
   sortTasksIndexed,
 } from '../utils/design';
 import { stepsOf } from '../utils/steps';
-import { matchesPlanning, planningFilterSize, type PlanningFields, type PlanningFilter } from './planning';
+import { isNarrowed, withProject } from './filters';
 import { flattenTree, projectTree, type ProjectNode } from './projects';
 import type { TaskUpdatePatch } from './taskMutations';
 import type { ComingOccurrence, ReminderMark } from './timeline';
@@ -47,13 +46,12 @@ export interface BoardItem {
 }
 
 export interface BoardFilter {
+  /** What to list. Its projects are ignored while `projectId` is set. */
+  query: TaskQuery;
   /** Narrows to this project and its subprojects. */
   projectId: string | null;
-  /** Matched against the title, the project name and `@` with each tag's name. */
-  query: string;
   projects: readonly Project[];
   tags: readonly Tag[];
-  planning: PlanningFilter;
 }
 
 /** A local calendar day as `YYYY-MM-DD`. */
@@ -89,19 +87,23 @@ function bucketOf(task: Task, day: DayKey | null, today: DayKey, index: Readines
 
 const FAR = '9999-99-99';
 
-export function matcher({ projectId, query, projects, tags, planning }: BoardFilter): (task: Pick<Task, 'title' | 'project_id'> & PlanningFields) => boolean {
-  const needle = query.trim().toLowerCase();
-  const tagTitles = new Map<string, string>(tags.map(tag => [tag.id, tag.title]));
-  const text = (task: Pick<Task, 'title' | 'project_id' | 'tag_ids'>) =>
-    [task.title, projectTitle(task, projects), ...tagIdsOf(task).flatMap(id => (tagTitles.has(id) ? [`@${tagTitles.get(id)}`] : []))].join(' ').toLowerCase();
-  const scope = projectId ? subtreeIds(projects, projectId) : null;
-  return task => (!scope || (task.project_id !== null && scope.has(task.project_id)))
-    && matchesPlanning(task, planning)
-    && (!needle || text(task).includes(needle));
+/** Looking for something, rather than at everything or one project: matching steps are then listed by themselves. */
+export const isSearching = (filter: BoardFilter): boolean => isNarrowed(filter.query);
+
+const clockAt = (nowIso: string) => ({ now: nowIso, dayOf: localDateOf });
+
+/** The filter's query with some fields changed, run over these tasks. */
+function find(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, { query, projectId, projects, tags }: BoardFilter, part: Partial<TaskQuery>): Task[] {
+  return runTaskQuery({ ...withProject(query, projectId), ...part }, { tasks, links, projects, tags }, clockAt(nowIso)).tasks;
 }
 
-/** Looking for something, rather than at everything or one project: matching steps are then listed by themselves. */
-export const isSearching = (filter: BoardFilter): boolean => filter.query.trim() !== '' || planningFilterSize(filter.planning) > 0;
+/** The ids of the tasks the filter keeps, finished or not unless it says so itself, and also those an archived project hides. */
+export function keptIds(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): ReadonlySet<string> {
+  const opened = { ...filter, projects: filter.projects.map((project): Project => ({ ...project, status: 'active' })) };
+  // The cheapest order, as it is not used.
+  const run = (part: Partial<TaskQuery>) => find(tasks, links, nowIso, opened, { sort: 'updated', ...part });
+  return new Set([...run({}), ...(filter.query.show ? [] : run({ show: ['done'] }))].map(task => task.id));
+}
 
 /** Leaves out what an archived project hides, unless that project is the one being looked at. */
 function shown({ projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): (task: Pick<Task, 'project_id'>) => boolean {
@@ -117,8 +119,6 @@ function shown({ projectId, projects }: Pick<BoardFilter, 'projectId' | 'project
  */
 export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
   const index = createReadinessIndex(tasks, links);
-  const matches = matcher(filter);
-  const isShown = shown(filter);
   const searching = isSearching(filter);
   const today = todayKey(nowIso);
   const days = new Map(tasks.map(t => [t.id, dayOf(t)]));
@@ -126,9 +126,9 @@ export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], n
   const byDay = (a: Task, b: Task) =>
     (day(a) ?? FAR).localeCompare(day(b) ?? FAR) || (a.due_date ?? FAR).localeCompare(b.due_date ?? FAR);
   const standsAlone = (t: Task) => searching || day(t) !== null || isFocused(t, nowIso) || isDeferred(t, nowIso) || isSomeday(t) || hasDoneAncestor(t, index);
-  const open = tasks.filter(t => t.status === 'pending' && matches(t) && isShown(t)
-    && (!t.parent_id || standsAlone(t)));
-  return sortTasksIndexed(open, index, nowIso, byDay).map(task => {
+  const { sort } = filter.query;
+  const open = find(tasks, links, nowIso, filter, { sort: sort ?? 'created' }).filter(t => t.status === 'pending' && (!t.parent_id || standsAlone(t)));
+  return (sort ? open : sortTasksIndexed(open, index, nowIso, byDay)).map(task => {
     const parent = task.parent_id ? index.byId.get(task.parent_id) : undefined;
     return {
       task,
@@ -188,7 +188,9 @@ export function projectColumns(items: readonly BoardItem[], tasks: readonly Task
   const { projectId, projects } = filter;
   const inside = projectId ? subtreeIds(projects, projectId) : null;
   const shows = shown({ projectId, projects });
-  const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && shows({ project_id: p.id })));
+  // A filter can name an archived project, which then has items although it is hidden.
+  const used = new Set<string | null>(items.map(item => item.task.project_id));
+  const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && (used.has(p.id) || shows({ project_id: p.id }))));
   const drawn = new Set<string>(flattenTree(roots).map(node => node.project.id));
   const byProject = new Map<string | null, BoardItem[]>();
   for (const item of isSearching(filter) ? items : withoutNestedSteps(items, tasks)) {
@@ -219,13 +221,16 @@ export function projectSections(items: readonly BoardItem[], tasks: readonly Tas
 
 const DONE_LIMIT = 200;
 
-/** Finished tasks, most recently finished first; steps only when searching. Layouts list them flat, so their bucket is never read. */
-export function buildDone(tasks: readonly Task[], filter: BoardFilter): BoardItem[] {
-  const matches = matcher(filter);
+/**
+ * Finished tasks, most recently finished first unless the filter is sorted; steps only when searching. When the filter
+ * says what to show, they are part of what it finds, or none. Layouts list them flat, so their bucket is never read.
+ */
+export function buildDone(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
+  const { show, sort } = filter.query;
+  if (show && !show.includes('done')) return [];
   const searching = isSearching(filter);
-  return tasks
-    .filter(t => t.status === 'done' && (!t.parent_id || searching) && matches(t))
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+  return find(tasks, links, nowIso, filter, { show: ['done'], sort: sort ?? 'updated' })
+    .filter(t => !t.parent_id || searching)
     .slice(0, DONE_LIMIT)
     .map(task => ({ task, steps: stepsOf(task, tasks), bucket: 'undated', day: null, focused: false, blocked: false }));
 }

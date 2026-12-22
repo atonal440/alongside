@@ -36,7 +36,7 @@ export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer' | 'rem
     toggleFocus: task => void (isFocused(task) ? unfocusTaskAction : focusTaskAction)(task.id, config, dispatch),
     edit(id) {
       dispatch({ type: 'SET_EDITING', id });
-      pushNav({ view: state.currentView, projectId: state.selectedProjectId, detailId: state.detailTaskId, editId: id });
+      pushNav({ view: state.currentView, projectId: state.selectedProjectId, filterId: state.openFilterId, detailId: state.detailTaskId, editId: id });
     },
     dismissReminder: id => void dismissReminderAction(id, config, dispatch),
     resumeReminder: id => void resumeReminderAction(id, config, dispatch),

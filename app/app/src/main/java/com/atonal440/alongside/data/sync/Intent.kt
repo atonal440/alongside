@@ -10,6 +10,8 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.writeTagIds
+import com.atonal440.alongside.domain.QueryTags
+import com.atonal440.alongside.domain.TaskQuery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.security.SecureRandom
@@ -248,6 +250,34 @@ sealed interface Intent {
         override fun describe() = "Delete a tag"
     }
 
+    /** Saves a filter (`filter.set`). */
+    @Serializable @SerialName("filter.create")
+    data class CreateFilter(override val taskId: String, val title: String, val position: Double?, val query: TaskQuery) : Intent {
+        override val entity get() = "filter"
+        override val creates get() = true
+        override fun describe() = "Save filter “$title”"
+    }
+
+    /** Renames, moves or rewrites a saved filter. What is null is kept as the server has it. [after] is as for [SetParent]. */
+    @Serializable @SerialName("filter.edit")
+    data class EditFilter(
+        override val taskId: String, val title: String? = null, val position: Double? = null, val query: TaskQuery? = null, val after: String? = null,
+    ) : Intent {
+        override val entity get() = "filter"
+        override val follows get() = listOfNotNull(after?.let { identity("filter", it) })
+        override fun describe() = when {
+            title != null -> "Rename a saved filter to “$title”"
+            query != null -> "Change a saved filter"
+            else -> "Move a saved filter"
+        }
+    }
+
+    @Serializable @SerialName("filter.delete")
+    data class DeleteFilter(override val taskId: String) : Intent {
+        override val entity get() = "filter"
+        override fun describe() = "Delete a saved filter"
+    }
+
     /** Moves a task, with all its steps, to another project or out of one. [affected] is filled in when it is queued ([withAffected]). */
     @Serializable @SerialName("task.project")
     data class SetProject(override val taskId: String, val projectId: String?, val affected: List<AffectedRow> = emptyList()) : Intent {
@@ -428,12 +458,15 @@ private fun Task.annotatedAt(at: String) = if (isDone) updated_at else at
 
 /**
  * The same change with one tag's id in place of another's, for a tag that turned out to exist already, or without the
- * tag when [to] is null. A rename or deletion keeps its id: it was meant for this phone's new tag, not for the other
+ * tag when [to] is null, except in a saved filter: that would find more without it, so it goes on naming what is gone. A rename or deletion keeps its id: it was meant for this phone's new tag, not for the other
  * device's, so it is refused and shown for review.
  */
 fun Intent.withTagReplaced(from: String, to: String?): Intent {
     fun List<String>.swap() = mapNotNull { if (it == from) to else it }.distinct()
+    fun TaskQuery.swapped() = if (to == null) this else copy(tags = tags?.run { QueryTags(any?.swap(), all?.swap(), none?.swap()) })
     return when (this) {
+        is Intent.CreateFilter -> copy(query = query.swapped())
+        is Intent.EditFilter -> copy(query = query?.swapped())
         is Intent.SetTags -> copy(add = add.swap(), remove = remove.swap())
         is Intent.CreateDuty -> copy(tagIds = tagIds?.swap())
         is Intent.SetDutyContent -> copy(tagIds = tagIds?.swap())

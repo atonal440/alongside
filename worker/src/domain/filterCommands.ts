@@ -1,4 +1,5 @@
 import { parseRevision, parseSchema, type EventInstant } from '@shared/parse';
+import { taskQueryText } from '@shared/taskQuery';
 import type { ChangesResult, CommandEnvelope } from '@shared/wire/commands';
 import { FilterRowSchema } from '@shared/wire/rows';
 import type { EntitySnapshot } from '@shared/wire/versions';
@@ -41,7 +42,7 @@ export function planFilterCommand(input: CommandEnvelope, current: EntitySnapsho
     op = { kind: 'filter.delete', id: command.id };
   } else {
     const { title, position, query } = command.values;
-    const row = parseSchema(FilterRowSchema, { id: command.id, title, position, query_json: JSON.stringify(query), created_at: current.row?.created_at ?? now, updated_at: now });
+    const row = parseSchema(FilterRowSchema, { id: command.id, title, position, query_json: taskQueryText(query), created_at: current.row?.created_at ?? now, updated_at: now });
     if (!row.ok) throw new CommandError(invalidInput(row.error.map(issue => ({ ...issue, path: ['commands', '0', 'values', ...issue.path] }))), 400);
     change = { entity: 'filter', id: command.id, before, after: { revision, row: row.value } };
     op = { kind: before === null ? 'filter.insert' : 'filter.replace', row: row.value };

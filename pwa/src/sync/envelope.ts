@@ -1,6 +1,7 @@
-import type { Duty, Reminder, Tag, Task } from '../types';
+import type { Duty, Reminder, SavedFilter, Tag, Task } from '../types';
 import type { Result } from '@shared/result';
 import { err, ok } from '@shared/result';
+import { readStoredQuery } from '@shared/taskQuery';
 import { parseTemporalPointText } from '@shared/temporal';
 import type { ValidationError } from '@shared/parse';
 import { parseCommandEnvelope, type CommandEnvelope } from '@shared/wire/commands';
@@ -25,6 +26,8 @@ export interface BuildContext {
   reminder?: Reminder | null;
   /** Current server row of the tag a tag intent writes (null when it does not exist, e.g. a create). */
   tag?: Tag | null;
+  /** Current server row of the saved filter an edit writes. */
+  filter?: SavedFilter | null;
 }
 
 const missingBase = (): Result<CommandEnvelope, ValidationError[]> => err([{ path: ['base'], code: 'missing_base', message: 'This command has no base revision to guard against.' }]);
@@ -81,6 +84,9 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
   if (intent.kind === 'planning.zone') {
     return wrap({ kind: 'planning.set', expectedRevision: null, values: { timezone: intent.timezone, workingHours: [], bufferMinutes: 0 } });
   }
+  if (intent.kind === 'filter.create') {
+    return wrap({ kind: 'filter.set', id: intent.id, expectedRevision: null, values: { title: intent.title, position: intent.position, query: intent.query } });
+  }
   if (base === null) return missingBase();
   if (intent.kind === 'link.remove') {
     return wrap({ kind: 'link.remove', from: intent.from, to: intent.to, linkType: intent.linkType, expectedRevision: base, expectedStructuralRevision: S });
@@ -119,6 +125,16 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
       ? wrap({ kind: 'reminder.content.set', id: intent.id, expectedRevision: base, values: { title: intent.title, notes: reminder.notes } })
       : wrap({ kind: 'reminder.trigger.set', id: intent.id, expectedRevision: base,
         values: { trigger: intent.trigger, pastDue: reminder.past_due, expiresAfterMinutes: reminder.expires_after_minutes } });
+  }
+  if (intent.kind === 'filter.delete') return wrap({ kind: 'filter.delete', id: intent.id, expectedRevision: base });
+  if (intent.kind === 'filter.edit') {
+    const filter = ctx.filter ?? null;
+    if (filter === null) return err([{ path: ['intent', 'id'], code: 'filter_missing', message: `Saved filter ${intent.id} does not exist on the server.` }]);
+    // The command replaces all three. A query from a newer app can't be sent back as it is, so then the edit is refused.
+    const query = intent.query !== undefined ? ok(intent.query) : readStoredQuery(filter.query_json);
+    if (!query.ok) return err([{ path: ['intent'], code: 'unreadable_query', message: "This version of the app can't read that filter, so it wasn't changed. Reload to update." }]);
+    return wrap({ kind: 'filter.set', id: intent.id, expectedRevision: base,
+      values: { title: intent.title ?? filter.title, position: intent.position !== undefined ? intent.position : filter.position, query: query.value } });
   }
   const row = ctx.row;
   if (row === null) return missingRow(intent.id);

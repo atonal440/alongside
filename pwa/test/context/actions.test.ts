@@ -26,10 +26,14 @@ import {
   updateRoutineAction,
   changeRoutineScheduleAction,
   saveTagAction,
+  createFilterAction,
+  deleteFilterAction,
+  updateFilterAction,
   deleteTagAction,
 } from '../../src/context/actions';
 import type { ReminderTrigger } from '@shared/reminders';
 import type { Duty, Reminder } from '../../src/types';
+import { sortedFilters } from '../../src/domain/filters';
 import type { TagChange, TagTitle } from '../../src/domain/planning';
 import type { Schedule } from '../../src/domain/routines';
 import type { AppAction } from '../../src/context/reducer';
@@ -394,5 +398,39 @@ describe('projects', () => {
     expect(await idbGetPendingOps()).toHaveLength(1);
     expect(await deleteProjectAction(pid('p_bbbbb'), config, dispatch)).toBe(true);
     expect(lastData(actions)?.tasks[0]?.project_id).toBeNull();
+  });
+});
+
+describe('saved filters', () => {
+  const name = (title: string) => title as NonEmptyString<200>;
+  const titles = (actions: AppAction[]) => sortedFilters(lastData(actions)!.filters).map(filter => filter.title);
+
+  test('new ones go last, and one can be put before another', async () => {
+    const stub = await seed([]);
+    const { actions, dispatch } = makeDispatch();
+    const first = await createFilterAction(name('First'), { version: 1 }, config, dispatch);
+    await createFilterAction(name('Second'), { version: 1, text: 'a' }, config, dispatch);
+    const third = await createFilterAction(name('Third'), { version: 1 }, config, dispatch);
+    expect(titles(actions)).toEqual(['First', 'Second', 'Third']);
+    await updateFilterAction(third, { title: name('3rd'), beforeId: first }, config, dispatch);
+    expect(titles(actions)).toEqual(['3rd', 'First', 'Second']);
+    await updateFilterAction(third, { beforeId: null }, config, dispatch);
+    expect(titles(actions)).toEqual(['First', 'Second', '3rd']);
+    stub.restore();
+  });
+
+  test('changing what one asks leaves its name, and changing a deleted one says so', async () => {
+    const stub = await seed([]);
+    const { actions, dispatch } = makeDispatch();
+    const id = await createFilterAction(name('Calls'), { version: 1 }, config, dispatch);
+    await updateFilterAction(id, { query: { version: 1, text: 'call' } }, config, dispatch);
+    expect(lastData(actions)!.filters).toMatchObject([{ title: 'Calls', query_json: '{"version":1,"text":"call"}' }]);
+    await deleteFilterAction(id, config, dispatch);
+    expect(titles(actions)).toEqual([]);
+    const queued = (await idbGetPendingOps()).length;
+    await updateFilterAction(id, { title: name('X') }, config, dispatch);
+    expect(actions.at(-1)).toEqual({ type: 'SET_TOAST', message: 'That filter was deleted on another device.' });
+    expect(await idbGetPendingOps()).toHaveLength(queued);
+    stub.restore();
   });
 });

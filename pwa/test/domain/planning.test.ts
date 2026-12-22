@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { TASK_TAGS_MAX } from '@shared/wire/rows';
 import {
-  addDraft, changedPlanning, describePlanningFilter, formatEstimate, matchesPlanning, NO_PLANNING_FILTER, parseEstimate, planningInput, tagsOn, toggled,
+  addDraft, changedPlanning, formatEstimate, parseEstimate, planningInput, tagsOn,
 } from '../../src/domain/planning';
 import { makeTask } from '../helpers/fixtures';
 import { tagRow } from '../helpers/syncFixtures';
@@ -67,30 +67,5 @@ describe('changedPlanning', () => {
   test('reports each field that can’t be read', () => {
     const result = changedPlanning({ priority: 'low', estimate: 'soon', tags: draft('@@') }, TAGS, row);
     expect(!result.ok && Object.keys(result.error)).toEqual(['estimate', 'tags']);
-  });
-});
-
-describe('filtering', () => {
-  const matches = (over: Partial<typeof NO_PLANNING_FILTER>) => (task: Parameters<typeof matchesPlanning>[0]) => matchesPlanning(task, { ...NO_PLANNING_FILTER, ...over });
-
-  test('fields must all hold, and any value in one will do', () => {
-    const task = makeTask({ priority: 'high', estimate_minutes: 30, tag_ids: '["g_phone"]' });
-    expect(matches({})(task)).toBe(true);
-    expect(matches({ tagIds: [HOME.id, PHONE.id], priorities: ['high', 'urgent'], maxEstimateMinutes: 30 })(task)).toBe(true);
-    expect(matches({ tagIds: [PHONE.id], priorities: ['low'] })(task)).toBe(false);
-    expect(matches({ maxEstimateMinutes: 15 })(task)).toBe(false);
-  });
-
-  test('a task without an estimate is not one that is short', () => {
-    expect(matches({ maxEstimateMinutes: 120 })(makeTask())).toBe(false);
-  });
-
-  test('is described in a few words', () => {
-    expect(describePlanningFilter({ tagIds: [PHONE.id], priorities: ['low', 'urgent'], maxEstimateMinutes: 60 }, TAGS)).toBe('@phone, Urgent, Low, up to 1h');
-  });
-
-  test('toggled adds what is missing and removes what is there', () => {
-    expect(toggled(['a'], 'b')).toEqual(['a', 'b']);
-    expect(toggled(['a', 'b'], 'a')).toEqual(['b']);
   });
 });

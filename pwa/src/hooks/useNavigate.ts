@@ -7,13 +7,16 @@ import type { AppState } from '../context/reducer';
 export function useNavigate() {
   const { state, dispatch } = useAppState();
 
-  function goTo(view: AppState['currentView'], projectId: string | null = null) {
-    dispatch({ type: 'SET_PROJECT_FILTER', id: projectId });
+  function move(view: AppState['currentView'], projectId: string | null, filterId: string | null) {
+    dispatch({ type: 'SET_PLACE', projectId, filterId });
     dispatch({ type: 'SET_VIEW', view });
-    pushNav({ view, projectId, detailId: null, editId: null });
+    pushNav({ view, projectId, filterId, detailId: null, editId: null });
   }
 
-  /** Show tasks in this layout and remember it on this device. The project filter carries over. */
+  const goTo = (view: AppState['currentView'], projectId: string | null = null) => move(view, projectId, null);
+  const openFilter = (id: string) => move('tasks', null, id);
+
+  /** Show tasks in this layout and remember it on this device. The project or saved filter that is open carries over. */
   function showLayout(layout: TaskLayout) {
     saveLayout(layout);
     dispatch({ type: 'SET_LAYOUT', layout });
@@ -21,8 +24,8 @@ export function useNavigate() {
     if (state.currentView === 'tasks' && !state.editingTaskId) {
       dispatch({ type: 'SET_DETAIL', id: null });
       closeDetailNav();
-    } else goTo('tasks', state.selectedProjectId);
+    } else move('tasks', state.selectedProjectId, state.openFilterId);
   }
 
-  return { goTo, showLayout };
+  return { goTo, openFilter, showLayout };
 }

@@ -27,7 +27,7 @@ const STATE = {
 
 function Where() {
   const { state } = useAppState();
-  return <output>{state.currentView} {state.outlineScope} {state.planningFilter.tagIds.join()}</output>;
+  return <output>{state.currentView} {state.outlineScope} {state.filterDraft?.tags?.any?.join()}</output>;
 }
 
 beforeEach(() => { vi.clearAllMocks(); });
