@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReminderId, TaskId } from '@shared/parse';
-import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { closeDetailNav, openDetailNav } from '../../hooks/useHistory';
-import { useNavigate } from '../../hooks/useNavigate';
 import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
-import { deferTaskAction, reopenProjectAction } from '../../context/actions';
+import { deferTaskAction } from '../../context/actions';
 import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
-import type { TaskLayout } from '../../domain/layout';
+import { saveGrouping, type TaskLayout } from '../../domain/layout';
 import type { DeferInput } from '../../domain/taskMutations';
 import { currentStep, stepsOf } from '../../utils/steps';
+import { ProjectHeader } from '../projects/ProjectHeader';
 import { DeferMenu } from '../task/DeferMenu';
 import { ReminderDialog } from '../task/ReminderDialog';
 import { ColumnsLayout } from './ColumnsLayout';
@@ -34,8 +33,7 @@ const LAYOUTS: Record<TaskLayout, (props: LayoutProps) => JSX.Element> = {
 /** The tasks screen. It owns what the three layouts share: the filtered tasks, the keyboard cursor, and the details. */
 export function TasksView() {
   const { state, dispatch } = useAppState();
-  const { tasks, links, projects, taskLayout, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
-  const { goTo } = useNavigate();
+  const { tasks, links, projects, taskLayout, taskGrouping: grouping, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
   const nowIso = useNow();
   const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
   const [deferId, setDeferId] = useState<TaskId | null>(null);
@@ -48,7 +46,6 @@ export function TasksView() {
   // A sync can delete the project the list is narrowed to; the filter ends with it.
   const project = projects.find(p => p.id === selectedProjectId);
   const projectId = project?.id ?? null;
-  const archived = projects.find(p => p.id === archivedBy(projects).get(projectId ?? ''));
   const filter: BoardFilter = useMemo(() => ({ projectId, query, projects }), [projectId, query, projects]);
   const items = useMemo(() => buildBoard(tasks, links, nowIso, filter), [tasks, links, nowIso, filter]);
   const done = useMemo(() => buildDone(tasks, filter), [tasks, filter]);
@@ -106,12 +103,25 @@ export function TasksView() {
     if (task) run(task);
   }
 
-  /** An open task's current step owns the check, so x finishes that first. */
+  /** An open task's current step owns the check, so x finishes that first, or that step's own current step. */
   function check(task: Task) {
     if (task.status !== 'pending') return;
-    const step = currentStep(stepsOf(task, tasks));
-    if (step) actions.completeStep(step.id);
-    else actions.toggle(task);
+    const first = currentStep(stepsOf(task, tasks));
+    if (!first) return actions.toggle(task);
+    let step = first;
+    const seen = new Set<string>([task.id]);
+    for (let next: Task | undefined = first; next && !seen.has(next.id); next = currentStep(stepsOf(next, tasks))) {
+      seen.add(next.id);
+      step = next;
+    }
+    actions.completeStep(step.id);
+  }
+
+  function toggleGrouping() {
+    if (taskLayout === 'timeline') return;
+    const next = grouping === 'project' ? 'date' : 'project';
+    saveGrouping(next);
+    dispatch({ type: 'SET_GROUPING', grouping: next });
   }
 
   useShortcuts([
@@ -123,6 +133,7 @@ export function TasksView() {
     { keys: 'r', run: () => onKeyTask(task => { if (task.status === 'pending') actions.remind(task.id); }) },
     { keys: 'e', run: () => onKeyTask(task => actions.edit(task.id)) },
     { keys: 'o', run: () => onKeyTask(task => openTask(task.id)) },
+    { keys: 'p', run: toggleGrouping },
     { keys: '/', run: () => filterRef.current?.focus() },
   ]);
 
@@ -154,17 +165,11 @@ export function TasksView() {
   return (
     <div className="tasks-view">
       <div className="tasks-main">
+        {project && <ProjectHeader key={project.id} project={project} nowIso={nowIso} />}
         <div className="tasks-toolbar">
-          {taskLayout === 'outline' && <ScopeTabs items={items} done={done} />}
-          {project && (
-            <button className="project-filter" onClick={() => goTo('tasks')} aria-label={`Stop filtering by ${project.title}`}>
-              {project.title}<span aria-hidden="true">×</span>
-            </button>
-          )}
-          {archived && (
-            <button className="project-reopen" onClick={() => void reopenProjectAction(archived.id, { apiBase: state.apiBase, authToken: state.authToken }, dispatch)}>
-              Archived. Reopen{archived.id === projectId ? '' : ` ${archived.title}`}
-            </button>
+          {taskLayout === 'outline' && <ScopeTabs items={items} done={done} tasks={tasks} filter={filter} grouping={grouping} />}
+          {taskLayout !== 'timeline' && (
+            <button className={`scope-chip${grouping === 'project' ? ' active' : ''}`} aria-pressed={grouping === 'project'} onClick={toggleGrouping}>By project</button>
           )}
           <input
             ref={filterRef}
@@ -178,7 +183,7 @@ export function TasksView() {
           />
         </div>
         <div className="tasks-list" ref={listRef}>
-          <Layout items={items} done={done} filter={filter} nowIso={nowIso} cursorId={cursorId} actions={actions} />
+          <Layout items={items} done={done} filter={filter} grouping={grouping} nowIso={nowIso} cursorId={cursorId} actions={actions} />
         </div>
       </div>
       <Details task={taskById(detailTaskId)} docked={docked} actions={actions} onClose={closeDetail} />

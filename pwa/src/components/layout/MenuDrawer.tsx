@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { subtreeIds } from '@shared/hierarchy';
-import { archivedBy, createReadinessIndex, isReadyIndexed } from '@shared/readiness';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { archivedBy } from '@shared/readiness';
 import { reopenProjectAction } from '../../context/actions';
 import { useAppState } from '../../hooks/useAppState';
-import { useNow } from '../../hooks/useNow';
 import { useNavigate } from '../../hooks/useNavigate';
-import { TASK_LAYOUTS, LAYOUT_LABELS, type TaskLayout } from '../../domain/layout';
+import { loadFolded, saveFolded, TASK_LAYOUTS, LAYOUT_LABELS, type TaskLayout } from '../../domain/layout';
+import { openCounts, projectTree, type ProjectNode } from '../../domain/projects';
 import { logOut } from '../../domain/session';
 import { projectColor } from '../../utils/design';
 import { SYNC_TEXT } from './syncText';
@@ -14,15 +13,16 @@ import type { AppState } from '../../context/reducer';
 interface Props {
   onClose: () => void;
   onShowHelp: () => void;
+  onNewProject: () => void;
 }
 
 /** Layout, destinations and projects: out of the way until asked for. */
-export function MenuDrawer({ onClose, onShowHelp }: Props) {
+export function MenuDrawer({ onClose, onShowHelp, onNewProject }: Props) {
   const { state, dispatch } = useAppState();
   const { goTo, showLayout } = useNavigate();
-  const nowIso = useNow();
   const configured = Boolean(state.apiBase && state.authToken);
   const sync = configured ? state.syncStatus : 'logged-out';
+  const [folded, setFolded] = useState(loadFolded);
   const [showArchived, setShowArchived] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -39,36 +39,55 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const projectCounts = useMemo(() => {
-    const index = createReadinessIndex(state.tasks, state.links, state.projects);
-    const own = new Map<string, number>();
-    for (const task of state.tasks) {
-      if (task.project_id && isReadyIndexed(task, index, nowIso)) own.set(task.project_id, (own.get(task.project_id) ?? 0) + 1);
-    }
-    // Choosing a project shows its subprojects' tasks too, so they count.
-    return new Map<string, number>(state.projects.map(({ id }) => [id, [...subtreeIds(state.projects, id)].reduce((sum, at) => sum + (own.get(at) ?? 0), 0)]));
-  }, [state.tasks, state.links, state.projects, nowIso]);
-
-  const { open, archived } = useMemo(() => {
+  const { open, archived, counts } = useMemo(() => {
     const hidden = archivedBy(state.projects);
+    const visible = state.projects.filter(p => !hidden.has(p.id));
     return {
-      open: state.projects.filter(p => !hidden.has(p.id)),
+      open: projectTree(visible),
+      counts: openCounts(visible, state.tasks),
       // One under another archived project comes back only with that, so it waits its turn.
       archived: state.projects.filter(p => p.status === 'archived' && !hidden.has(p.parent_id ?? '')),
     };
-  }, [state.projects]);
+  }, [state.projects, state.tasks]);
+
+  const onTasks = state.currentView === 'tasks';
 
   function go(view: AppState['currentView'], projectId?: string) {
     goTo(view, projectId);
     onClose();
   }
 
+  function toggleFold(id: string) {
+    const next = new Set(folded);
+    if (!next.delete(id)) next.add(id);
+    saveFolded(next);
+    setFolded(next);
+  }
+
+  const projectRow = ({ project, depth, children }: ProjectNode): JSX.Element => {
+    const shut = folded.has(project.id);
+    return (
+      <Fragment key={project.id}>
+        <div className="menu-project" style={{ paddingLeft: depth * 16 }}>
+          {children.length > 0 ? (
+            <button className={`row-caret${shut ? '' : ' open'}`} aria-expanded={!shut} aria-label={`Subprojects of ${project.title}`} onClick={() => toggleFold(project.id)} />
+          ) : <span className="row-caret" aria-hidden="true" />}
+          <button className={`menu-item${onTasks && state.selectedProjectId === project.id ? ' active' : ''}`} onClick={() => go('tasks', project.id)}>
+            <span className="dot" style={{ background: projectColor(project.id) }} />
+            <span className="menu-item-title">{project.title}</span>
+            <span className="menu-count" title="Open tasks">{counts.get(project.id) ?? 0}</span>
+          </button>
+        </div>
+        {!shut && children.map(projectRow)}
+      </Fragment>
+    );
+  };
+
   function chooseLayout(layout: TaskLayout) {
     showLayout(layout);
     onClose();
   }
 
-  const onTasks = state.currentView === 'tasks';
   return (
     <div className="menu-scrim" onClick={onClose}>
       <div className="menu-drawer" role="dialog" aria-modal="true" aria-label="Menu" onClick={event => event.stopPropagation()}>
@@ -103,22 +122,12 @@ export function MenuDrawer({ onClose, onShowHelp }: Props) {
         </div>
 
         <div className="menu-section menu-projects">
-          <div className="menu-label">Projects</div>
+          <div className="menu-label">Projects<button className="menu-new" onClick={onNewProject}>New project</button></div>
           <button className={`menu-item${onTasks && !state.selectedProjectId ? ' active' : ''}`} onClick={() => go('tasks')}>
             <span className="menu-item-title">All projects</span>
           </button>
           {state.projects.length === 0 && <div className="menu-empty">No projects yet</div>}
-          {open.map(project => (
-            <button
-              key={project.id}
-              className={`menu-item${onTasks && state.selectedProjectId === project.id ? ' active' : ''}`}
-              onClick={() => go('tasks', project.id)}
-            >
-              <span className="dot" style={{ background: projectColor(project.id) }} />
-              <span className="menu-item-title">{project.title}</span>
-              <span className="menu-count">{projectCounts.get(project.id) ?? 0}</span>
-            </button>
-          ))}
+          {open.map(projectRow)}
           {archived.length > 0 && (
             <button className="menu-item" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
               <span className="menu-item-title quiet">Archived</span>

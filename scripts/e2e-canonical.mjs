@@ -314,6 +314,51 @@ try {
 
   step('v and the menu switch layouts; a card dragged to a day gets that date, and to No date loses it');
 
+  // Projects made in the app reach the server as a tree, and what is typed inside one is filed there.
+  const projectRow = async label => (await snapshot()).entities.find(e => e.entity === 'project' && e.row?.title === name(label))?.row;
+  const createProject = async label => {
+    await page.getByLabel('Name', { exact: true }).fill(name(label));
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('heading', { level: 1, name: name(label) }).waitFor();
+  };
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  await createProject('house');
+  await page.getByRole('button', { name: 'Add subproject' }).click();
+  await createProject('yard');
+  await page.getByLabel('Add a task').fill(name('fence'));
+  await page.keyboard.press('Enter');
+  await page.locator('.outline .row-title', { hasText: name('fence') }).click();
+  await page.locator('.task-detail').getByLabel('Add a step').fill(name('posts'));
+  await page.keyboard.press('Enter');
+  await waitFor('the subproject, its task and the step to sync', async () => {
+    const [house, yard, tasks] = [await projectRow('house'), await projectRow('yard'), await serverTasks()];
+    const fence = tasks.find(t => t.title === name('fence'));
+    const posts = tasks.find(t => t.title === name('posts'));
+    return house && yard?.parent_id === house.id && fence?.project_id === yard.id && posts?.parent_id === fence.id && posts.project_id === yard.id;
+  });
+  await page.keyboard.press('Escape'); // leave the step box
+  await page.keyboard.press('v');
+  await page.getByRole('button', { name: 'By project' }).click();
+  await page.getByRole('navigation', { name: 'Project path' }).getByRole('button', { name: name('house') }).click();
+  await page.locator('.task-row', { hasText: name('fence') }).dragTo(page.getByRole('region', { name: name('house') }).getByRole('group'));
+  await waitFor('a dropped card to change project with its step', async () => {
+    const house = await projectRow('house');
+    const moved = (await serverTasks()).filter(t => t.title === name('fence') || t.title === name('posts'));
+    return moved.length === 2 && moved.every(t => t.project_id === house.id);
+  });
+  await page.getByRole('button', { name: `Edit project ${name('house')}` }).click();
+  await page.getByRole('button', { name: 'Archive...' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Archive', exact: true }).click();
+  await waitFor('the project to be archived', async () => (await projectRow('house')).status === 'archived');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  assert.equal(await page.locator('.task-row', { hasText: name('fence') }).count(), 0);
+  await page.getByRole('button', { name: 'By project' }).click();
+  await page.keyboard.press('v');
+  await page.keyboard.press('v');
+  await page.locator('.outline').waitFor();
+  step('projects: a tree, tasks and steps filed inside, a card dragged between them, and archiving');
+
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });

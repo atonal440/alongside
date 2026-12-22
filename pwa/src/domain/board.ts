@@ -1,4 +1,4 @@
-import { parseDueDateTime } from '@shared/parse';
+import { parseDueDateTime, type ProjectId } from '@shared/parse';
 import { subtreeIds } from '@shared/hierarchy';
 import { archivedBy, createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
 import type { Project, Task, TaskLink } from '../types';
@@ -14,6 +14,7 @@ import {
   sortTasksIndexed,
 } from '../utils/design';
 import { stepsOf } from '../utils/steps';
+import { flattenTree, projectTree, type ProjectNode } from './projects';
 import type { TaskUpdatePatch } from './taskMutations';
 import type { ComingOccurrence, ReminderMark } from './timeline';
 
@@ -92,7 +93,7 @@ export function matcher({ projectId, query, projects }: BoardFilter): (task: Pic
 }
 
 /** Leaves out what an archived project hides, unless that project is the one being looked at. */
-function shown({ projectId, projects }: BoardFilter): (task: Pick<Task, 'project_id'>) => boolean {
+function shown({ projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): (task: Pick<Task, 'project_id'>) => boolean {
   const archived = archivedBy(projects);
   if (projectId && archived.has(projectId)) return () => true;
   return task => task.project_id === null || !archived.has(task.project_id);
@@ -128,6 +129,79 @@ export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], n
       blocked: isBlocked(task, index),
     };
   });
+}
+
+// ---------- grouping by project ----------
+
+export interface ProjectSection {
+  /** Null for tasks in no project. */
+  projectId: ProjectId | null;
+  title: string;
+  items: BoardItem[];
+}
+
+export interface ProjectColumn extends Omit<ProjectSection, 'items'> {
+  /** The project's own tasks, then one section for each project under it. */
+  sections: ProjectSection[];
+}
+
+export const NO_PROJECT = 'No project';
+
+/**
+ * The items without steps that are drawn under one of the others. By date, a dated step is listed on its own as well;
+ * by project it stays with its parent, unless that is finished or not among the items.
+ */
+function withoutNestedSteps(items: readonly BoardItem[], tasks: readonly Task[]): BoardItem[] {
+  const listed = new Set<string>(items.map(item => item.task.id));
+  const byId = new Map<string, Task>(tasks.map(t => [t.id, t]));
+  return items.filter(({ task }) => {
+    const seen = new Set<string>([task.id]);
+    // Steps are not drawn under a finished one, so the climb ends there.
+    for (let at = byId.get(task.parent_id ?? ''); at?.status === 'pending' && !seen.has(at.id); at = byId.get(at.parent_id ?? '')) {
+      if (listed.has(at.id)) return false;
+      seen.add(at.id);
+    }
+    return true;
+  });
+}
+
+const isPutOff = (item: BoardItem) => item.bucket === 'deferred' || item.bucket === 'someday';
+
+/**
+ * The items as one column for each project directly under the chosen one (or at the top level), with a section for each
+ * project below that. The chosen project's own tasks come first and tasks in no project last. Each item appears exactly
+ * once, deferred ones at the end of their section. Empty projects are included, so that a task can be dropped there.
+ */
+export function projectColumns(items: readonly BoardItem[], tasks: readonly Task[], { projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectColumn[] {
+  const inside = projectId ? subtreeIds(projects, projectId) : null;
+  const shows = shown({ projectId, projects });
+  const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && shows({ project_id: p.id })));
+  const drawn = new Set<string>(flattenTree(roots).map(node => node.project.id));
+  const byProject = new Map<string | null, BoardItem[]>();
+  for (const item of withoutNestedSteps(items, tasks)) {
+    const id = item.task.project_id !== null && drawn.has(item.task.project_id) ? item.task.project_id : null;
+    byProject.set(id, [...(byProject.get(id) ?? []), item]);
+  }
+  const itemsIn = (id: string | null) => (byProject.get(id) ?? []).sort((a, b) => Number(isPutOff(a)) - Number(isPutOff(b)));
+  const section = ({ project }: ProjectNode, title: string): ProjectSection => ({ projectId: project.id, title, items: itemsIn(project.id) });
+  const below = (nodes: readonly ProjectNode[], path: string): ProjectSection[] =>
+    nodes.flatMap(node => [section(node, path + node.project.title), ...below(node.children, `${path}${node.project.title} / `)]);
+  const column = (node: ProjectNode, nested: readonly ProjectNode[]): ProjectColumn =>
+    ({ projectId: node.project.id, title: node.project.title, sections: [section(node, node.project.title), ...below(nested, '')] });
+
+  const chosen = projectId ? roots.find(node => node.project.id === projectId) : undefined;
+  const columns = chosen ? [column(chosen, []), ...chosen.children.map(node => column(node, node.children))] : roots.map(node => column(node, node.children));
+  const loose = itemsIn(null);
+  // Inside a project there are none, short of a broken tree; then they still have to show.
+  if (!chosen || loose.length > 0) columns.push({ projectId: null, title: NO_PROJECT, sections: [{ projectId: null, title: NO_PROJECT, items: loose }] });
+  return columns;
+}
+
+/** The same as one list of sections, without the empty ones, each titled with its path. */
+export function projectSections(items: readonly BoardItem[], tasks: readonly Task[], filter: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectSection[] {
+  return projectColumns(items, tasks, filter)
+    .flatMap(column => column.sections.map((section, i) => (i === 0 ? section : { ...section, title: `${column.title} / ${section.title}` })))
+    .filter(section => section.items.length > 0);
 }
 
 const DONE_LIMIT = 200;
@@ -174,6 +248,13 @@ export function formatMinute(minute: number): string {
   return CLOCK.format(minute * 60_000);
 }
 
+/** A day that isn't past as "Today", "Tomorrow", "Thu" or "Dec 30". */
+export function dayName(day: DayKey, today: DayKey): string {
+  if (day === today) return 'Today';
+  if (day === shiftDay(today, 1)) return 'Tomorrow';
+  return formatDay(day, day <= shiftDay(today, WEEK_DAYS) ? 'weekday' : 'monthDate');
+}
+
 /** "Today 14:00", "Tomorrow", "Thu", "Dec 30", or "3d late". Null when the task has no due date. */
 export function dueChip(task: Pick<Task, 'due_date' | 'due_all_day'>, nowIso: string): DueChip | null {
   if (!task.due_date) return null;
@@ -185,9 +266,7 @@ export function dueChip(task: Pick<Task, 'due_date' | 'due_all_day'>, nowIso: st
     const days = Math.round((dayMs(today) - dayMs(day)) / 86_400_000);
     return { text: `${days}d late`, late: true };
   }
-  if (day === today) return { text: `Today${clock}`, late: timed && task.due_date < nowIso };
-  if (day === shiftDay(today, 1)) return { text: `Tomorrow${clock}`, late: false };
-  return { text: `${formatDay(day, day <= shiftDay(today, WEEK_DAYS) ? 'weekday' : 'monthDate')}${clock}`, late: false };
+  return { text: `${dayName(day, today)}${clock}`, late: day === today && timed && task.due_date < nowIso };
 }
 
 // ---------- moving a task to another day ----------

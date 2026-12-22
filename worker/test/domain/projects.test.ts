@@ -64,5 +64,6 @@ describe('projectFacts', () => {
     expect(projectFacts([task({}), { ...due('2026-10-01T12:00:00Z'), status: 'done', updated_at: '2026-10-05T00:00:00Z' as Task['updated_at'] }], clock))
       .toEqual({ open: 1, done: 1, overdue: 0, undated: 1, next_date: null, last_activity: '2026-10-05T00:00:00Z' });
     expect(projectFacts([], clock).last_activity).toBeNull();
+    expect(projectFacts([task({ id: 't_a' as Task['id'] }), task({ id: 't_b' as Task['id'], parent_id: 't_a' as Task['id'] })], clock)).toMatchObject({ open: 2, undated: 1 });
   });
 });

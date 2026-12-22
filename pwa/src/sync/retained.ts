@@ -74,6 +74,12 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[],
   return tasks.some(t => t.id === intent.id);
 }
 
+/** True for two of the writes that put a step or a project in its place among its siblings (`placeAt`). */
+const isSameMove = (a: RetainedOp, b: RetainedOp): boolean => {
+  const [x, y] = [a.op.intent, b.op.intent];
+  return (x.kind === 'task.parent' || x.kind === 'project.parent') && x.kind === y.kind && x.parentId === y.parentId && a.op.created_at === b.op.created_at;
+};
+
 /** True when `r` belongs with `member` because both came from one save: a routine's schedule change, or an edit of a reminder. */
 const isSameSave = (r: RetainedOp, member: RetainedOp): boolean => {
   if (isScheduleChange(member, r) || isScheduleChange(r, member)) return true;
@@ -92,7 +98,7 @@ const needsCreated = (r: RetainedOp, member: RetainedOp): boolean => {
  * The retained ops to re-queue or discard together for `target`, in the order they were made. A refused create takes
  * the changes that need what it creates, and those that need what they create in turn. Other changes held behind it,
  * such as an edit of a task that was to move into a refused project, stay for the user to decide. Parts of one save go
- * together (`isSameSave`). A retry also leaves out a change that another one, still undecided, `comesFirst` for.
+ * together (`isSameSave`), and so do the writes of one move (`isSameMove`). A retry also leaves out a change that another one, still undecided, `comesFirst` for.
  */
 export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, action: 'retry' | 'discard'): RetainedOp[] {
   const ordered = [...all].sort(byWhenMade);
@@ -100,7 +106,7 @@ export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, ac
   const belongs = (r: RetainedOp): boolean => {
     const members = [...group];
     if (members.some(member => isSameSave(r, member))) return true;
-    if (!members.some(member => needsCreated(r, member))) return false;
+    if (!members.some(member => needsCreated(r, member) || isSameMove(r, member))) return false;
     return action === 'discard' || (!isReplacement(r) && !all.some(other => !group.has(other) && comesFirst(other, r)));
   };
   // Until nothing is added: a member can bring in a change that sorts before it, if the clock was set back in between.

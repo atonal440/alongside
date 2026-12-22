@@ -34,7 +34,7 @@ export interface ProjectFacts {
   done: number;
   /** Open tasks whose due day, due time or deadline has passed. */
   overdue: number;
-  /** Open tasks with neither a due date nor a deadline. */
+  /** Open tasks with neither a due date nor a deadline. A step of an open task doesn't count: it seldom has its own. */
   undated: number;
   /** The earliest day, today or later, that an open task is due or has its deadline. */
   next_date: string | null;
@@ -63,6 +63,7 @@ function datesOf(task: Task, { now, dayOf }: FactsClock): { days: string[]; pass
 /** What a project shows about itself, computed from the tasks in it. Each task counts by its own dates only. */
 export function projectFacts(tasks: readonly Task[], clock: FactsClock): ProjectFacts {
   const today = clock.dayOf(clock.now);
+  const open = new Set<string>(tasks.filter(task => task.status === 'pending').map(task => task.id));
   const facts: ProjectFacts = { open: 0, done: 0, overdue: 0, undated: 0, next_date: null, last_activity: null };
   for (const task of tasks) {
     if (facts.last_activity === null || task.updated_at > facts.last_activity) facts.last_activity = task.updated_at;
@@ -70,7 +71,7 @@ export function projectFacts(tasks: readonly Task[], clock: FactsClock): Project
     facts.open++;
     const { days, passed } = datesOf(task, clock);
     if (passed) facts.overdue++;
-    if (days.length === 0) facts.undated++;
+    if (days.length === 0 && !open.has(task.parent_id ?? '')) facts.undated++;
     for (const day of days) if (day >= today && (facts.next_date === null || day < facts.next_date)) facts.next_date = day;
   }
   return facts;

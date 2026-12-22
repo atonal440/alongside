@@ -1,6 +1,6 @@
 import type { Dispatch } from 'react';
 import { ok, err, type Result } from '@shared/result';
-import { boundedStringSchema, parseDueDateTime, parseSchema, type BoundedString, type IsoDateTime, type NonEmptyString } from '@shared/parse';
+import { boundedStringSchema, parseDueDateTime, parseSchema, type BoundedString, type IsoDateTime, type NonEmptyString, type ProjectId } from '@shared/parse';
 import { api } from '../api/endpoints';
 import type { ApiConfig } from '../api/client';
 import { createTaskAction, refineTaskAction } from '../context/actions';
@@ -125,12 +125,13 @@ export interface CaptureHandle {
  * The quick-add entry point for the add boxes. The task is queued as typed straight away, exactly as before, so capture
  * is instant and survives a reload or going offline mid-read. Then the parser and the model read the text, and the
  * result is applied to that task as an ordinary edit (title, notes, type, due date) unless the task was changed
- * or removed in the meantime.
+ * or removed in the meantime. `projectId` files it in the project on show.
  */
 export function captureTask(
   text: string,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
+  projectId: ProjectId | null = null,
   deps: CaptureDeps = liveDeps(config),
   now: Date = new Date(),
 ): CaptureHandle {
@@ -140,7 +141,7 @@ export function captureTask(
     return { accepted: false, refined: Promise.resolve() };
   }
   const refined = (async () => {
-    const created = createTaskAction(typed.value, config, dispatch);
+    const created = createTaskAction(typed.value, config, dispatch, projectId);
     const plan = await planCapture(typed.value, deps, now);
     const id = await created;
     if (!plan.ok) return;

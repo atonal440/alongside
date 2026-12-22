@@ -181,6 +181,16 @@ describe('flushing routine commands', () => {
       values: { title: 'Water plants', kickoffNote: 'keep', project: { id: 'p_proj01', expectedRevision: 4 }, catchUp: 'all' } }] });
   });
 
+  it('a refused place holds back the one that counts on it', async () => {
+    await queue({ kind: 'project.parent', id: 'p_aaaaa1', parentId: null, position: 1 }, 2, 'c_cmd0001');
+    await queue({ kind: 'project.parent', id: 'p_ccccc1', parentId: null, position: 2, after: 'p_aaaaa1' }, 1, 'c_cmd0002');
+    entity(projectBody('p_aaaaa1', 3));
+    changes(409, error('revision_conflict'));
+    await flushPendingOps(config);
+    expect(await idbGetPendingOps()).toEqual([]);
+    expect((await idbGetRetainedOps())[1]?.reason).toMatchObject({ kind: 'dependency', dependsOn: 'p_aaaaa1' });
+  });
+
   it('a refused end holds back the routine that replaces it', async () => {
     await queue({ kind: 'duty.status', id: 'd_old001', status: 'ended' }, 2, 'c_cmd0001');
     await queue({ kind: 'duty.create', id: 'd_new001', title: 'x', notes: null, kickoffNote: null, taskType: 'action', projectId: null, catchUp: 'next',

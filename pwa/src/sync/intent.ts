@@ -58,8 +58,11 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('task.type'), id: RowTaskIdSchema, taskType: TaskTypeSchema }),
   /** Moves a task, with all its steps, to another project or out of one. */
   v.object({ kind: v.literal('task.project'), id: RowTaskIdSchema, projectId: nprojectId, affected }),
-  /** Makes a task a step of another, reorders it there, or makes it top level again. */
-  v.object({ kind: v.literal('task.parent'), id: RowTaskIdSchema, parentId: v.nullable(RowTaskIdSchema), position: RowPositionSchema }),
+  /**
+   * Makes a task a step of another, reorders it there, or makes it top level again. `after` names the sibling numbered just before
+   * by the same move, so that a refusal there holds this back instead of leaving half a new order.
+   */
+  v.object({ kind: v.literal('task.parent'), id: RowTaskIdSchema, parentId: v.nullable(RowTaskIdSchema), position: RowPositionSchema, after: v.optional(RowTaskIdSchema) }),
   // `recurrence` is retired: only present on ops queued by an older build. buildEnvelope refuses these so they are retained for review instead of silently becoming a due-date edit.
   v.object({ kind: v.literal('task.schedule'), id: RowTaskIdSchema, dueDate: v.optional(ndueDate), dueAllDay: v.optional(v.nullable(v.boolean())), recurrence: v.optional(v.nullable(v.string())) }),
   v.object({ kind: v.literal('task.defer'), id: RowTaskIdSchema, defer: v.variant('kind', [v.object({ kind: v.literal('none') }), v.object({ kind: v.literal('someday') }), v.object({ kind: v.literal('until'), until: MinuteInstantSchema })]) }),
@@ -71,8 +74,8 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('link.remove'), from: RowTaskIdSchema, to: RowTaskIdSchema, linkType: LinkTypeSchema }),
   v.object({ kind: v.literal('project.create'), id: RowProjectIdSchema, title: projectTitleSchema, parentId: v.nullable(RowProjectIdSchema), position: RowPositionSchema }),
   v.object({ kind: v.literal('project.title'), id: RowProjectIdSchema, title: projectTitleSchema }),
-  /** Moves a project, with what is under it, or reorders it among its siblings. */
-  v.object({ kind: v.literal('project.parent'), id: RowProjectIdSchema, parentId: v.nullable(RowProjectIdSchema), position: RowPositionSchema }),
+  /** Moves a project, with what is under it, or reorders it among its siblings. `after` is as for `task.parent`. */
+  v.object({ kind: v.literal('project.parent'), id: RowProjectIdSchema, parentId: v.nullable(RowProjectIdSchema), position: RowPositionSchema, after: v.optional(RowProjectIdSchema) }),
   v.object({ kind: v.literal('project.status'), id: RowProjectIdSchema, status: ProjectStatusSchema }),
   /** Its tasks and routines are kept, with no project. */
   v.object({ kind: v.literal('project.delete'), id: RowProjectIdSchema, affected }),
@@ -145,11 +148,15 @@ export function intentNeeds(intent: Intent): string[] {
 }
 
 /**
- * Identities whose refusal must hold this intent back: what it writes, plus a routine it replaces. Kept apart from
- * `intentWrites` because a replacing create does not advance the old routine's revision.
+ * Identities whose refusal must hold this intent back: what it writes, plus a routine it replaces, or the sibling
+ * whose place it counts on. Kept apart from `intentWrites` because it does not advance that one's revision.
  */
 export function intentHeldBy(intent: Intent): string[] {
-  return intent.kind === 'duty.create' && intent.replaces ? [...intentWrites(intent), `duty:${intent.replaces}`] : intentWrites(intent);
+  const own = intentWrites(intent);
+  if (intent.kind === 'duty.create' && intent.replaces) return [...own, `duty:${intent.replaces}`];
+  if (intent.kind === 'task.parent' && intent.after) return [...own, `task:${intent.after}`];
+  if (intent.kind === 'project.parent' && intent.after) return [...own, `project:${intent.after}`];
+  return own;
 }
 
 export const linkIdentity = (from: string, to: string, type: string): string => `link:${JSON.stringify([from, to, type])}`;

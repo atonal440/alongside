@@ -16,7 +16,8 @@ const noActions: TaskActions = {
   edit: () => undefined,
   toggleFocus: () => undefined,
   defer: () => undefined, remind: () => undefined, dismissReminder: () => undefined, resumeReminder: () => undefined,
-  putInSomeday: () => undefined, moveToDay: () => undefined,
+  putInSomeday: () => undefined, moveToDay: () => undefined, moveToProject: () => undefined,
+  addStep: () => undefined, moveStep: () => undefined, detachStep: () => undefined,
 };
 
 describe('Toast XSS safety', () => {
