@@ -67,6 +67,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.screens.DetailScreen
@@ -75,6 +77,9 @@ import com.atonal440.alongside.ui.screens.EditTaskOverlay
 import com.atonal440.alongside.ui.screens.FiltersSheet
 import com.atonal440.alongside.ui.screens.ListScreen
 import com.atonal440.alongside.ui.screens.NapSheet
+import com.atonal440.alongside.ui.screens.ProjectActions
+import com.atonal440.alongside.ui.screens.ProjectScreen
+import com.atonal440.alongside.ui.screens.ProjectSheet
 import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddSheet
 import com.atonal440.alongside.ui.screens.RoutinesScreen
@@ -84,6 +89,9 @@ import com.atonal440.alongside.ui.screens.TagsScreen
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
 import kotlinx.coroutines.launch
+
+/** [project] as it was when the form opened, so that only what is changed here is sent; null for a new one that starts inside [parentId]. */
+private data class ProjectForm(val project: Project?, val parentId: String?)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -95,6 +103,7 @@ fun AlongsideApp(vm: AppViewModel) {
     val filters = remember(chosenFilters, board) { chosenFilters.knownIn(board.ws) }
     val tab by vm.tab.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
+    val openProjects by vm.project.collectAsStateWithLifecycle()
     val showTags by vm.showTags.collectAsStateWithLifecycle()
     val showSettings by vm.showSettings.collectAsStateWithLifecycle()
     val newTaskRequested by vm.newTaskRequested.collectAsState()
@@ -106,6 +115,7 @@ fun AlongsideApp(vm: AppViewModel) {
     var napFor by remember { mutableStateOf<String?>(null) }
     var seriesFor by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
+    var projectForm by remember { mutableStateOf<ProjectForm?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -125,7 +135,7 @@ fun AlongsideApp(vm: AppViewModel) {
         vm.messages.collect { message -> scope.launch { snackbar.showSnackbar(message) } }
     }
 
-    BackHandler(enabled = detail.isNotEmpty() || showTags || showSettings || tab != Tab.Tasks) { vm.back() }
+    BackHandler(enabled = detail.isNotEmpty() || openProjects.isNotEmpty() || showTags || showSettings || tab != Tab.Tasks) { vm.back() }
 
     if (!settings.isConfigured) {
         val syncedAtMillis by vm.syncedAtMillis.collectAsStateWithLifecycle()
@@ -161,7 +171,10 @@ fun AlongsideApp(vm: AppViewModel) {
                             onOpenSettings = { vm.openSettings(true) }, onOpenTags = { vm.openTags(true) },
                         )
                     }
-                    Tab.Projects -> ProjectsScreen(board, onOpenProject = vm::showProject)
+                    Tab.Projects -> ProjectsScreen(
+                        board, onOpenProject = vm::openProject, onOpenInbox = vm::showInbox,
+                        onReopenProject = { vm.reopenProject(it) }, onNewProject = { projectForm = ProjectForm(null, null) },
+                    )
                     Tab.Routines -> RoutinesScreen(board, onOpenTask = vm::open, onOpenSeries = { seriesFor = it })
                 }
             }
@@ -177,6 +190,39 @@ fun AlongsideApp(vm: AppViewModel) {
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
+
+        AnimatedContent(
+            targetState = openProjects.lastOrNull(),
+            transitionSpec = {
+                (slideInHorizontally(spatialSpec) { it / 3 } + fadeIn(effectsSpec)) togetherWith
+                    (slideOutHorizontally(spatialSpec) { it / 3 } + fadeOut(fastEffectsSpec))
+            },
+            label = "project",
+        ) { projectId ->
+            if (projectId != null) {
+                Box(Modifier.fillMaxSize()) {
+                    ProjectScreen(
+                        board, projectId,
+                        ProjectActions(
+                            onBack = { vm.back() },
+                            onOpenProject = vm::openProject,
+                            onEdit = { projectForm = board.ws.project(projectId)?.let { ProjectForm(it, null) } },
+                            onAddSubproject = { projectForm = ProjectForm(null, projectId) },
+                            onMove = { vm.moveProject(projectId, it) },
+                            onArchive = { vm.archiveProject(projectId) },
+                            onReopen = { vm.reopenProject(it) },
+                            onDelete = { vm.deleteProject(projectId) },
+                            onOpenTask = vm::open,
+                            onComplete = { vm.complete(it) },
+                            onOpenSeries = { seriesFor = it },
+                        ),
+                    )
+                    Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)) {
+                        ExpressiveNewTaskFab(onClick = { newTaskOpen = true })
+                    }
+                }
+            }
+        }
 
         AnimatedContent(
             targetState = detail.lastOrNull(),
@@ -200,6 +246,9 @@ fun AlongsideApp(vm: AppViewModel) {
                     // A new session starts a fresh draft, so one already open is never replaced.
                     onEdit = { section -> if (editing == null) board.ws.task(taskId)?.let { editing = EditSession(it, section) } },
                     onReopen = { vm.reopen(taskId) },
+                    onAddSubtask = { vm.addSubtask(taskId, it) },
+                    onMoveSubtask = { id, by -> vm.moveSubtask(id, by) },
+                    onDetach = { vm.detachSubtask(taskId) },
                 )
             }
         }
@@ -208,6 +257,7 @@ fun AlongsideApp(vm: AppViewModel) {
             session = editing,
             board = board,
             onSave = vm::editTask,
+            onCreateProject = { vm.createProject(it) },
             onDismiss = { editing = null },
         )
 
@@ -244,8 +294,9 @@ fun AlongsideApp(vm: AppViewModel) {
         ) {
             QuickAddSheet(
                 board = board,
-                // Only the Tasks list shows its project filter, so only there does it preset the new task's project.
-                initialProject = if (tab == Tab.Tasks) filters.projects.singleOrNull() else null,
+                // The project on show, or the one the task list is narrowed to. Nothing new goes in an archived or deleted one.
+                initialProject = (openProjects.lastOrNull() ?: filters.projects.singleOrNull().takeIf { tab == Tab.Tasks })
+                    ?.takeIf { it == INBOX || (board.ws.project(it) != null && !board.ws.isHidden(it)) },
                 quickAdd = vm.quickAdd,
                 onCreate = { d, onCreated ->
                     vm.create(
@@ -264,6 +315,7 @@ fun AlongsideApp(vm: AppViewModel) {
                     )
                 },
                 onUndoCreate = { vm.delete(it) },
+                onCreateProject = { vm.createProject(it) },
                 onDismiss = { newTaskOpen = false },
             )
         }
@@ -300,10 +352,25 @@ fun AlongsideApp(vm: AppViewModel) {
     board.ws.duty(seriesFor)?.let { duty ->
         SeriesSheet(
             duty, board.ws,
+            stopped = board.ws.isStopped(duty),
             onSave = { initial, draft -> vm.editSeries(duty.id, initial, draft) },
             onStatus = { vm.setSeriesStatus(duty.id, it) },
             onDismiss = { seriesFor = null },
         )
+    }
+    projectForm?.let { form ->
+        val project = form.project
+        // One deleted elsewhere while its form is up has nothing left to change.
+        if (project == null || board.ws.project(project.id) != null) {
+            ProjectSheet(
+                board.ws, project, form.parentId,
+                onSave = { title, parentId ->
+                    if (project == null) vm.createProject(title, parentId, open = true) else vm.updateProject(project.id, title, parentId, project.title, project.parent_id)
+                    projectForm = null
+                },
+                onDismiss = { projectForm = null },
+            )
+        }
     }
     napFor?.let { id ->
         NapSheet(onPick = { choice -> vm.nap(id, choice); napFor = null; vm.back() }, onDismiss = { napFor = null })

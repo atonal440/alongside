@@ -1,8 +1,14 @@
 import type { ValidationError } from '@shared/parse';
+import type { FoundationErrorDetail } from '@shared/wire/planning';
+
+/** A refused command, in the shape callers receive it. */
+export class CommandError extends Error {
+  constructor(readonly detail: FoundationErrorDetail, readonly status: number = 409) { super(detail.message); }
+}
 
 export type AppError =
   | { kind: 'validation'; errors: ValidationError[] }
-  | { kind: 'not_found'; entity: 'task' | 'project' | 'duty' | 'reminder' | 'tag' | 'link' | 'preference' | 'oauth_code'; id?: string }
+  | { kind: 'not_found'; entity: 'task' | 'project' | 'duty' | 'reminder' | 'filter' | 'tag' | 'link' | 'preference' | 'oauth_code'; id?: string }
   | { kind: 'conflict'; message: string }
   | { kind: 'invalid_transition'; message: string }
   | { kind: 'invariant_violation'; message: string }

@@ -1,9 +1,10 @@
 import { useAppState } from '../../hooks/useAppState';
-import { isSearching, type BoardItem, type Bucket } from '../../domain/board';
-import type { OutlineScope } from '../../domain/layout';
+import { isSearching, projectSections, type BoardFilter, type BoardItem, type Bucket } from '../../domain/board';
+import type { OutlineScope, TaskGrouping } from '../../domain/layout';
 import { EmptyState } from '../common/EmptyState';
 import { TaskRow } from './TaskRow';
 import type { LayoutProps } from './types';
+import type { Task } from '../../types';
 
 const SCOPES: { id: OutlineScope; label: string }[] = [
   { id: 'open', label: 'Open' },
@@ -36,27 +37,44 @@ const EMPTY: Record<OutlineScope, string> = {
 };
 
 interface Group {
+  key: string;
   label: string;
   late?: boolean;
   items: BoardItem[];
 }
 
-/** What is in focus comes first, whatever its date; then the scope's buckets in order. */
-function groupsFor(scope: OutlineScope, items: BoardItem[], done: BoardItem[]): Group[] {
-  if (scope === 'done') return [{ label: 'Done', items: done }];
+export interface OutlineItems {
+  items: BoardItem[];
+  done: BoardItem[];
+  tasks: readonly Task[];
+  filter: BoardFilter;
+  grouping: TaskGrouping;
+}
+
+/**
+ * By date, what is in focus comes first, whatever its date; then the scope's buckets in order. By project, a section for
+ * each one that has something in this scope. Finished tasks are always one list, latest first.
+ */
+function groupsFor(scope: OutlineScope, { items, done, tasks, filter, grouping }: OutlineItems): Group[] {
+  if (scope === 'done') return [{ key: 'done', label: 'Done', items: done }];
   const focusFirst = scope !== 'deferred';
+  if (grouping === 'project') {
+    const inScope = items.filter(item => SCOPE_BUCKETS[scope].includes(item.bucket) || (focusFirst && item.focused));
+    return projectSections(inScope, tasks, filter).map(section => ({ key: section.projectId ?? '', label: section.title, items: section.items }));
+  }
   const groups: Group[] = SCOPE_BUCKETS[scope].map(bucket => ({
+    key: bucket,
     label: GROUP_LABELS[bucket],
     late: bucket === 'overdue',
     items: items.filter(item => item.bucket === bucket && !(focusFirst && item.focused)),
   }));
-  if (focusFirst) groups.unshift({ label: 'In focus', items: items.filter(item => item.focused) });
+  if (focusFirst) groups.unshift({ key: 'focus', label: 'In focus', items: items.filter(item => item.focused) });
   return groups.filter(group => group.items.length > 0);
 }
 
-export function ScopeTabs({ items, done }: { items: BoardItem[]; done: BoardItem[] }) {
+export function ScopeTabs(listed: OutlineItems) {
   const { state, dispatch } = useAppState();
-  const count = (scope: OutlineScope) => groupsFor(scope, items, done).reduce((sum, group) => sum + group.items.length, 0);
+  const count = (scope: OutlineScope) => groupsFor(scope, listed).reduce((sum, group) => sum + group.items.length, 0);
   return (
     <div className="scope-bar" role="group" aria-label="Show">
       {SCOPES.map(({ id, label }) => (
@@ -74,15 +92,16 @@ export function ScopeTabs({ items, done }: { items: BoardItem[]; done: BoardItem
   );
 }
 
-/** The densest layout: one line per task, grouped by when it is due. Details open in the pane beside it. */
-export function OutlineLayout({ items, done, filter, nowIso, cursorId, actions }: LayoutProps) {
-  const { state: { outlineScope } } = useAppState();
-  const groups = groupsFor(outlineScope, items, done);
+/** The densest layout: one line per task, grouped by when it is due or by project. Details open in the pane beside it. */
+export function OutlineLayout({ items, done, filter, grouping, nowIso, cursorId, actions }: LayoutProps) {
+  const { state: { outlineScope, tasks } } = useAppState();
+  const byProject = grouping === 'project' && outlineScope !== 'done';
+  const groups = groupsFor(outlineScope, { items, done, tasks, filter, grouping });
   if (groups.every(group => group.items.length === 0)) return <EmptyState message={isSearching(filter) ? 'Nothing here matches the filter.' : EMPTY[outlineScope]} />;
   return (
-    <div className="outline">
+    <div className={`outline${byProject ? ' by-project' : ''}`}>
       {groups.map(group => (
-        <section key={group.label} aria-label={group.label}>
+        <section key={group.key} aria-label={group.label}>
           <h2 className={`group-label${group.late ? ' late' : ''}`}>{group.label}<span>{group.items.length}</span></h2>
           {group.items.map(item => (
             <TaskRow key={item.task.id} item={item} nowIso={nowIso} actions={actions} cursor={cursorId === item.task.id} />

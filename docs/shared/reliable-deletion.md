@@ -26,30 +26,32 @@ by every deleted edge with its exact identity and before image. This includes
 legacy reversed related edges. Endpoints other than the deleted task survive;
 recurring tasks do not generate a successor on deletion.
 
-Deleting a project preserves its tasks and their links, detaches each member
-by setting `project_id: null`, and updates member display timestamps using the
-command's `serverNow`. The project deletion comes first in the diff, followed
-by every detached task's complete before/after image. Other task fields and
-terminal states are preserved. Projects that still own duties return a durable
-`invalid_transition`; reliable duty reassignment belongs to the duty rollout.
-The command does not erase or silently reassign duty ownership. A project that has
-subprojects is refused the same way.
+Deleting a project keeps its tasks and routines and detaches each by setting
+`project_id: null`. The project deletion comes first in the diff, followed by
+every detached row's complete before/after image. Nothing else on the row
+changes, `updated_at` included: the apps read it as the time a done task was
+finished. (Receipts from before 2026-12 carry the deletion time there; result
+validation accepts both.) A project that has subprojects is refused.
+
+`project.delete` also pauses the project's active routines when the project is hidden
+by archiving (they were stopped, and would restart unasked).
+
+`project.delete` changes rows it does not name, so it carries `affected`: every
+task and routine in the project, finished ones too, as
+`{entity: "task" | "duty", id, expectedRevision}` (`shared/wire/affected.ts`).
+If the list and the project disagree, or the list is missing and the project is
+not empty, the command is refused as `revision_conflict` at
+`commands.<n>.affected`. Clients predict the revisions of queued edits, so a
+deletion must change exactly the rows its sender knew about. Loose intent fills
+the list in.
 
 ## Coherent effects and bounds
 
-One SQL snapshot covers the target, revisions, structural counter, incident
-edges or project members, their ledger versions, and duty ownership. It counts
-all effects and reads at most 94 images. The planner rejects oversized scope
-before expanding operations or issuing a batch. Task deletion requires
-`7 + incidentEdges` generated SQL statements. Project deletion requires
-`7 + 3 * members`; each member has an existence guard, update and feed image.
-Thus 93 incident edges or 31 project members fit the current 100-statement
-budget. The next edge/member exceeds it.
-
-REST returns HTTP 413 with a versioned `capacity_exceeded` error containing
-exact `requiredStatements` and `limit: 100`. MCP exposes the same parsed error
-through `isError` and `structuredContent`. Retain intent and inspect the scope;
-never turn one atomic deletion into silently chunked deletes.
+One transaction reads the target, revisions, structural counter, and incident
+edges or project members with their ledger versions. There is no statement cap;
+a deletion that would produce more than 10,000 changes is refused with
+`capacity_exceeded`, because the receipt could not hold it. Retain intent and
+inspect the scope; never turn one atomic deletion into silently chunked deletes.
 
 Entity and structural guards execute inside the transaction. A concurrent
 member, edge, endpoint or other tracked structural write invalidates the

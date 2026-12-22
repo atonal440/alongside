@@ -678,6 +678,7 @@ fun TaskRow(
     onOpen: () -> Unit,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
+    showProject: Boolean = true,
     index: Int = 0,
     count: Int = 1,
     emphasized: Boolean = false,
@@ -757,7 +758,7 @@ fun TaskRow(
                     }
                 }
                 recurrenceLabel(task)?.let { MetaWithIcon(AppIcons.Repeat, it) }
-                ProjectMeta(task.project_id, projectTitle)
+                if (showProject) ProjectMeta(task.project_id, projectTitle)
             }
         }
     }

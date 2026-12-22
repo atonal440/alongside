@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import {
   changeRoutineScheduleAction, createRoutineAction, setRoutineStatusAction, updateRoutineAction, type RoutineTemplate,
@@ -9,6 +9,7 @@ import { changedPlanning, formatEstimate, planningInput, PRIORITY_LABELS, tagsOn
 import { PlanningFields } from '../common/PlanningFields';
 import { SchedulePicker } from '../routines/SchedulePicker';
 import type { Duty, Project, Tag } from '../../types';
+import { archivedBy } from '@shared/readiness';
 import type { Result } from '@shared/result';
 import { boundedStringSchema, nonEmptyStringSchema, parseProjectId, parseSchema } from '@shared/parse';
 import { TASK_NOTES_MAX, TASK_TITLE_MAX } from '@shared/wire/rows';
@@ -59,16 +60,24 @@ export function RoutinesView() {
   );
 }
 
+/** An active routine whose project, or one above it, is archived makes nothing until that is reopened. */
+function isStopped(duty: Duty, projects: readonly Project[]): boolean {
+  return duty.status === 'active' && duty.project_id !== null && archivedBy(projects).has(duty.project_id);
+}
+const STOPPED = 'Stopped by an archived project';
+
 function RoutineRow({ duty, projects, tags, active, onOpen }: { duty: Duty; projects: Project[]; tags: Tag[]; active: boolean; onOpen: () => void }) {
   const project = duty.project_id ? projects.find(p => p.id === duty.project_id) : undefined;
-  const next = nextLabel(duty);
+  const stopped = isStopped(duty, projects);
+  const next = stopped ? null : nextLabel(duty);
   return (
-    <button className={`routine-row${active ? ' active' : ''}${duty.status !== 'active' ? ' quiet' : ''}`} onClick={onOpen} aria-current={active || undefined}>
+    <button className={`routine-row${active ? ' active' : ''}${duty.status !== 'active' || stopped ? ' quiet' : ''}`} onClick={onOpen} aria-current={active || undefined}>
       <span className="routine-title">{duty.title}</span>
       <span className="routine-meta">
         <span className="routine-chip">{ruleLabel(duty.rrule)}</span>
         {duty.status === 'paused' && <span className="routine-chip paused">Paused</span>}
         {duty.status === 'ended' && <span className="routine-chip ended">Ended</span>}
+        {stopped && <span className="routine-chip ended">{STOPPED}</span>}
         {duty.status === 'active' && next && <span>Next {next}</span>}
         {duty.priority !== 'none' && <span>{PRIORITY_LABELS[duty.priority]}</span>}
         {duty.estimate_minutes !== null && <span>{formatEstimate(duty.estimate_minutes)}</span>}
@@ -82,11 +91,14 @@ function RoutineRow({ duty, projects, tags, active, onOpen }: { duty: Duty; proj
 function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: (id: string | null) => void; onCancel: () => void }) {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
+  const hidden = useMemo(() => archivedBy(state.projects), [state.projects]);
+  const openProjects = state.projects.filter(p => !hidden.has(p.id));
+  const stopped = duty !== null && isStopped(duty, state.projects);
   const [title, setTitle] = useState(duty?.title ?? '');
   const [notes, setNotes] = useState(duty?.notes ?? '');
   const [taskType, setTaskType] = useState<RoutineTemplate['taskType']>(duty?.task_type === 'plan' ? 'plan' : 'action');
   const [catchUp, setCatchUp] = useState<RoutineTemplate['catchUp']>(duty?.catch_up === 'all' ? 'all' : 'next');
-  const [projectId, setProjectId] = useState<string>(duty?.project_id ?? state.selectedProjectId ?? '');
+  const [projectId, setProjectId] = useState<string>(duty?.project_id ?? openProjects.find(p => p.id === state.selectedProjectId)?.id ?? '');
   const [planning, setPlanning] = useState(() => planningInput(duty ?? undefined));
   /** What the three fields were when the editor opened or last saved, so a sync underneath isn't taken for an edit. */
   const [opened, setOpened] = useState(duty ?? undefined);
@@ -174,7 +186,8 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
       {duty && (
         <p className="routine-editor-sub">
           <span className="routine-chip">{ruleLabel(duty.rrule)}</span>{' '}
-          {duty.status === 'active' && nextLabel(duty) && <>Next {nextLabel(duty)}</>}
+          {stopped && STOPPED}
+          {duty.status === 'active' && !stopped && nextLabel(duty) && <>Next {nextLabel(duty)}</>}
           {duty.status === 'paused' && 'Paused'}
         </p>
       )}
@@ -203,12 +216,12 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
 
       <PlanningFields idPrefix="routine" value={planning} errors={planned.ok ? {} : planned.error} disabled={ended || busy} onChange={setPlanning} />
 
-      {duty === null && state.projects.length > 0 && (
+      {duty === null && openProjects.length > 0 && (
         <>
           <label htmlFor="routine-project">Project</label>
           <select id="routine-project" value={projectId} onChange={e => setProjectId(e.target.value)}>
             <option value="">No project</option>
-            {state.projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+            {openProjects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
           </select>
         </>
       )}
@@ -240,7 +253,8 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
                 <button className="btn-cancel" onClick={() => setConfirmEnd(false)}>Keep</button>
               </span>
             )}
-            <button className="btn-cancel" disabled={busy} onClick={() => setChangingSchedule(true)}>Change schedule</button>
+            {/* A new schedule is a new routine, which an archived project can't take, so the old one would end for nothing. */}
+            {!hidden.has(duty.project_id ?? '') && <button className="btn-cancel" disabled={busy} onClick={() => setChangingSchedule(true)}>Change schedule</button>}
             <button className="btn-cancel" disabled={busy} onClick={() => setStatus(duty.status === 'paused' ? 'active' : 'paused')}>
               {duty.status === 'paused' ? 'Resume' : 'Pause'}
             </button>

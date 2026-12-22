@@ -16,6 +16,9 @@ fun nextOccurrenceLabel(duty: Duty, zone: ZoneId = Clock.zone): String? {
     return "${friendlyDay(at.atZone(zone).toLocalDate(), withDayNumber = true)} at ${friendlyTime(at, zone)}"
 }
 
+/** Shown instead of a next date for a series that an archived project hides. */
+const val STOPPED_LABEL = "Stopped by an archived project"
+
 /** The series the Routines tab lists: not ended, soonest first (paused ones last). */
 fun liveSeries(duties: List<Duty>): List<Duty> =
     duties.filter { !it.isEnded }.sortedWith(compareBy<Duty> { it.isPaused }.thenBy { parseInstant(it.next_occurrence_at) ?: java.time.Instant.MAX })

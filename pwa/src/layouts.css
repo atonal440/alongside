@@ -71,8 +71,28 @@
   min-height: 40px;
   min-width: 0;
   padding: 0 14px;
+  position: relative;
   transition: border-color var(--effects);
 }
+.capture-preview {
+  align-items: center;
+  background: var(--card);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-2);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-md);
+  gap: 4px 12px;
+  justify-content: space-between;
+  left: 0;
+  padding: 10px 14px;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+}
+.capture-preview > span { min-width: 0; overflow-wrap: anywhere; }
+.capture-preview button { background: var(--soft); border: 0; border-radius: var(--r-pill); font-weight: 700; padding: 6px 12px; }
 .capture:focus-within { border-color: var(--focus-accent); }
 .capture-icon { color: var(--focus-accent); font-family: var(--display); font-size: var(--text-xl); font-weight: 800; }
 .capture-input { background: transparent; border: 0; flex: 1; min-width: 0; outline: 0; }
@@ -107,7 +127,7 @@
 .menu-head { align-items: center; display: flex; justify-content: space-between; padding: 0 8px 8px; }
 .menu-logo { font-family: var(--display); font-size: var(--text-2xl); font-weight: 800; letter-spacing: -0.5px; }
 .menu-logo span { color: var(--peach); }
-.menu-close, .menu-logout {
+.menu-close, .menu-logout, .menu-reopen {
   background: var(--soft);
   border: 0;
   border-radius: var(--r-pill);
@@ -117,7 +137,7 @@
 }
 .menu-section { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; }
 .menu-projects { flex: 1 0 auto; }
-.menu-label { color: var(--muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.06em; padding: 0 10px 4px; text-transform: uppercase; }
+.menu-label { align-items: center; color: var(--muted); display: flex; justify-content: space-between; font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.06em; padding: 0 10px 4px; text-transform: uppercase; }
 .menu-item {
   align-items: center;
   background: transparent;
@@ -134,6 +154,15 @@
 .menu-item:hover { background: var(--soft); }
 .menu-item.active { background: var(--focus-bg); box-shadow: inset 0 0 0 2px var(--focus-accent); }
 .menu-item-title { flex: 1; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item-title.quiet { color: var(--muted); }
+.menu-project { align-items: center; display: flex; }
+.menu-project .menu-item { flex: 1; min-width: 0; padding-left: 6px; }
+.menu-project .row-caret { height: 32px; width: 24px; }
+.menu-project button.row-caret::before { left: 8px; top: 11px; }
+.menu-project button.row-caret.open::before { top: 10px; }
+.menu-new { letter-spacing: normal; text-transform: none; }
+.menu-archived { align-items: center; display: flex; gap: 4px; }
+.menu-archived .menu-item { flex: 1; min-width: 0; }
 .menu-item-hint { color: var(--muted); flex-basis: 100%; font-size: var(--text-xs); font-weight: 500; }
 .menu-count { color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; font-weight: 700; }
 .menu-empty { color: var(--muted); font-size: var(--text-sm); padding: 4px 10px; }
@@ -181,19 +210,34 @@
 .filter-panel .menu-label { padding: 0 4px; }
 .filter-choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .filter-clear { align-self: flex-end; }
-.project-filter {
-  background: var(--focus-bg);
+
+/* ---------- The chosen project ---------- */
+
+.project-header { border-bottom: 1px solid var(--divider); display: flex; flex-direction: column; flex-shrink: 0; gap: 4px; padding: 8px 14px; }
+.project-heading { align-items: baseline; display: flex; flex-wrap: wrap; gap: 0 8px; }
+.project-path { color: var(--muted); display: flex; flex-wrap: wrap; font-size: var(--text-sm); }
+.project-path button { background: transparent; border: 0; font-weight: 600; padding: 4px 0; }
+.project-path button:hover { color: var(--ink); text-decoration: underline; }
+/* The second part is what is read out: nothing. */
+.project-path button::after { content: '/' / ''; display: inline-block; padding: 0 6px; }
+.project-title { align-items: baseline; display: flex; flex: 1; font-family: var(--display); font-size: var(--text-xl); font-weight: 800; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.project-buttons { display: flex; gap: 6px; }
+.project-buttons button, .project-archived button, .menu-new {
+  background: var(--soft);
   border: 0;
   border-radius: var(--r-pill);
-  display: flex;
   font-size: var(--text-sm);
   font-weight: 700;
-  gap: 6px;
-  max-width: 22ch;
-  overflow: hidden;
   padding: 5px 12px;
-  white-space: nowrap;
 }
+.project-buttons button:hover, .project-archived button:hover, .menu-new:hover { background: var(--surface-high); }
+.project-facts { color: var(--muted); display: flex; flex-wrap: wrap; font-size: var(--text-sm); font-variant-numeric: tabular-nums; gap: 0 14px; }
+.project-facts .late { color: var(--danger); font-weight: 700; }
+.project-archived { align-items: center; display: flex; flex-wrap: wrap; font-size: var(--text-sm); gap: 8px; }
+.project-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 84px; overflow-y: auto; padding-top: 2px; }
+.project-chips .chip { border: 0; padding: 6px 10px; }
+.project-chips .chip:not(.chip-routine) { color: var(--ink); }
+.project-chips .chip > span:last-child:not(.dot) { color: var(--muted); }
 
 .dot { border-radius: 50%; display: inline-block; flex-shrink: 0; height: 8px; width: 8px; }
 
@@ -278,7 +322,9 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
 .steps-bar > span { background: var(--focus-accent); display: block; height: 100%; }
 
 .row-steps { flex-basis: 100%; list-style: none; padding: 0 0 4px 38px; }
-.row-steps li { align-items: center; display: flex; gap: 8px; min-height: 28px; }
+.row-steps li { align-items: center; display: flex; flex-wrap: wrap; gap: 0 8px; min-height: 28px; }
+.row-steps .row-steps { padding: 0 0 0 24px; }
+.by-project .chip-project { display: none; }
 .row-steps li.finished .row-title { color: var(--muted); text-decoration: line-through; }
 .row-steps .row-title { font-weight: 500; }
 .row-steps .check { height: 16px; width: 16px; }
@@ -379,14 +425,31 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
   }
 }
 
+/* ---------- Steps in the details ---------- */
+
+.step-move { display: flex; flex-shrink: 0; gap: 2px; margin-right: -8px; }
+.step-move button { background: transparent; border: 0; border-radius: 50%; color: var(--muted); height: 32px; width: 28px; }
+.step-move button:hover:not(:disabled) { background: var(--soft); color: var(--ink); }
+.step-move button:disabled { opacity: 0.3; }
+.step-add { display: flex; gap: 8px; }
+.step-add input { background: transparent; border: 1px dashed var(--line); border-radius: var(--r-pill); flex: 1; min-height: 40px; min-width: 0; padding: 0 16px; }
+.step-add input:focus { border: 1px solid var(--focus-accent); outline: 0; }
+.step-add .btn-skip, .detach-step { font-size: var(--text-md); min-height: 36px; padding: 0 16px; }
+.detach-step { align-self: flex-start; }
+.detail-project { background: transparent; border: 0; color: inherit; font: inherit; padding: 0; text-align: left; }
+.detail-project:hover { text-decoration: underline; }
+
 /* ---------- Reminders ---------- */
 
-.reminder-dialog { gap: 14px; margin: 12px; max-height: calc(100dvh - 24px); overflow-y: auto; width: min(480px, calc(100% - 24px)); }
+.reminder-dialog, .form-dialog { gap: 14px; margin: 12px; max-height: calc(100dvh - 24px); overflow-y: auto; width: min(480px, calc(100% - 24px)); }
 .reminder-form { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
 .reminder-form > * { grid-column: 1 / -1; }
 .reminder-form > .half { grid-column: auto; }
-.reminder-form label { color: var(--muted); display: flex; flex-direction: column; font-size: var(--text-sm); font-weight: 700; gap: 4px; }
-.reminder-form input, .reminder-form select {
+.dialog-form { display: flex; flex-direction: column; gap: 12px; }
+.dialog-more { display: flex; flex-wrap: wrap; gap: 8px; }
+.dialog-lines { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; }
+.reminder-form label, .dialog-form label { color: var(--muted); display: flex; flex-direction: column; font-size: var(--text-sm); font-weight: 700; gap: 4px; }
+.reminder-form input, .reminder-form select, .dialog-form input, .dialog-form select {
   background: var(--soft);
   border: 2px solid transparent;
   border-radius: var(--r-sm);
@@ -398,7 +461,7 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
   padding: 0 12px;
   width: 100%;
 }
-.reminder-form input:focus, .reminder-form select:focus { border-color: var(--focus-accent); outline: 0; }
+.reminder-form input:focus, .reminder-form select:focus, .dialog-form input:focus, .dialog-form select:focus { border-color: var(--focus-accent); outline: 0; }
 .reminder-preview { font-weight: 700; }
 .reminder-zone { align-items: flex-start; display: flex; flex-direction: column; font-size: var(--text-md); gap: 8px; }
 .reminder-row { align-items: center; background: var(--card); border-radius: var(--r-sm); display: flex; gap: 8px; padding: 4px 8px 4px 0; }
@@ -418,6 +481,8 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
   min-height: 0;
   padding: 10px 12px;
 }
+/* There can be any number of projects, so these scroll sideways once they would get too narrow. */
+.columns.by-project { grid-auto-columns: minmax(260px, 1fr); grid-auto-flow: column; grid-template-columns: none; overflow-x: auto; }
 .column { background: var(--surface); border: 1px solid var(--divider); border-radius: var(--r-md); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .column-title { align-items: baseline; display: flex; font-family: var(--display); font-size: var(--text-lg); font-weight: 800; gap: 8px; padding: 10px 12px 6px; }
 .column-title span { color: var(--muted); font-family: var(--sans); font-size: var(--text-xs); font-weight: 700; }
@@ -511,6 +576,8 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
   .filter-menu { position: static; }
   .filter-panel { left: 12px; right: 12px; width: auto; }
   .filter-button { max-width: 15ch; }
+  .tasks-toolbar { flex-wrap: wrap; }
+  .scope-bar { flex: 1 0 100%; }
   .task-row { padding-right: 10px; }
   .outline .task-row, .anytime .task-row { padding-left: 10px; }
   .menu-drawer { width: 88vw; }

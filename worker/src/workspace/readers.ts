@@ -14,7 +14,7 @@ import {
 import { parsePlanningSettings, type PlanningSettings } from '@shared/wire/planning';
 import { StoredReceiptSchema, type ChangesResult } from '@shared/wire/commands';
 import { parseStoredResult, type StoredResult } from '@shared/wire/receipts';
-import { RowTaskIdSchema } from '@shared/wire/rows';
+import { RowProjectIdSchema, RowTaskIdSchema } from '@shared/wire/rows';
 import {
   entityStorageKey,
   parseEntitySnapshot,
@@ -28,7 +28,7 @@ import {
   type LinkKey,
   type LinkSnapshot,
 } from '@shared/wire/versions';
-import { CommandError, type ChildState, type PreferenceState } from '../domain/commands';
+import { CommandError, type ChildState, type PreferenceState, type SubprojectState } from '../domain/commands';
 import type { TagMembers } from '../domain/tagCommands';
 import { compareTags } from '@shared/tags';
 import type { Tag, Task } from '@shared/types';
@@ -42,16 +42,16 @@ import {
   queryRows,
 } from './db';
 import { chunkedIn, type SqlDriver } from './sqlDriver';
-import { ENTITY_TABLES, TAGS_TABLE, TASKS_TABLE, TASK_LINKS_TABLE } from './tables';
+import { DUTIES_TABLE, ENTITY_TABLES, TAGS_TABLE, TASKS_TABLE, TASK_LINKS_TABLE } from './tables';
+
+/** A task or routine that belongs to a project. */
+export type ProjectMember = Extract<EntitySnapshot, { entity: 'task' | 'duty' }>;
 
 export interface DeleteContext {
   current: EntitySnapshot;
   affectedCount: number;
-  members: EntitySnapshot[];
+  members: ProjectMember[];
   links: LinkSnapshot[];
-  hasDutyReferences: boolean;
-  /** Projects that name this one as their parent. */
-  subprojectIds: readonly string[];
 }
 
 export interface LinkPlanningContext {
@@ -109,6 +109,8 @@ const ChildRowSchema = v.strictObject({
   status: TaskStatusSchema,
   parent_id: RowTaskIdSchema,
 });
+
+const SubprojectRowSchema = v.strictObject({ id: RowProjectIdSchema, parent_id: RowProjectIdSchema });
 
 const PreferenceStateRowSchema = v.strictObject({
   value: v.nullable(v.string()),
@@ -258,43 +260,38 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
       if (!parsed.ok) throw new Error('Invalid cascaded link snapshot.');
       return parsed.value;
     });
-    return { current, affectedCount: rows.length, members: [], links, hasDutyReferences: false, subprojectIds: [] };
+    return { current, affectedCount: rows.length, members: [], links };
   }
 
-  const memberTasks = TASKS_TABLE.selectAll(driver, 'WHERE project_id=? ORDER BY id', key.id);
-  const versionRows = chunkedIn(
-    memberTasks.map(task => task.id),
-    (chunk, placeholders) =>
-      queryRows(
-        driver,
-        MemberVersionRowSchema,
-        'entity_versions:delete_members',
-        `SELECT entity_key, revision, deleted_at FROM entity_versions WHERE entity='task' AND entity_key IN (${placeholders})`,
-        ...chunk,
-      ),
-  );
-  const versionsById = new Map(versionRows.map(row => [row.entity_key, { revision: row.revision, deletedAt: row.deleted_at }]));
-  const members: EntitySnapshot[] = memberTasks.map(taskRow => {
-    const parsed = parseEntitySnapshot({
-      contractVersion: 2,
-      entity: 'task',
-      id: taskRow.id,
-      row: taskRow,
-      structuralRevision: current.structuralRevision,
-      version: versionsById.get(taskRow.id) ?? null,
+  const members = readProjectMembersSync(driver, key.id, current.structuralRevision);
+  return { current, affectedCount: members.length, members, links: [] };
+}
+
+/** A project's own tasks and routines, whatever their status, with their revisions. */
+export function readProjectMembersSync(driver: SqlDriver, projectId: string, structuralRevision: Revision): ProjectMember[] {
+  const snapshots = (entity: ProjectMember['entity'], rows: readonly { id: string }[]) => {
+    const versions = new Map(chunkedIn(
+      rows.map(row => row.id),
+      (chunk, placeholders) =>
+        queryRows(
+          driver,
+          MemberVersionRowSchema,
+          'entity_versions:project_members',
+          `SELECT entity_key, revision, deleted_at FROM entity_versions WHERE entity=? AND entity_key IN (${placeholders})`,
+          entity,
+          ...chunk,
+        ),
+    ).map(row => [row.entity_key, { revision: row.revision, deletedAt: row.deleted_at }]));
+    return rows.map((row): ProjectMember => {
+      const parsed = parseEntitySnapshot({ contractVersion: 2, entity, id: row.id, row, structuralRevision, version: versions.get(row.id) ?? null });
+      if (!parsed.ok || (parsed.value.entity !== 'task' && parsed.value.entity !== 'duty')) throw new Error('Invalid stored project member.');
+      return parsed.value;
     });
-    if (!parsed.ok) throw new Error('Invalid stored deletion image.');
-    return parsed.value;
-  });
-  const dutyRow = queryOne(
-    driver,
-    ExistsFlagRowSchema,
-    'duties:project_ref',
-    'SELECT EXISTS(SELECT 1 FROM duties WHERE project_id=?) AS n',
-    key.id,
-  );
-  const subprojectIds = queryRows(driver, IdRowSchema, 'projects:children', 'SELECT id FROM projects WHERE parent_id=? ORDER BY id', key.id).map(row => row.id);
-  return { current, affectedCount: memberTasks.length, members, links: [], hasDutyReferences: dutyRow.n === 1, subprojectIds };
+  };
+  return [
+    ...snapshots('task', TASKS_TABLE.selectAll(driver, 'WHERE project_id=? ORDER BY id', projectId)),
+    ...snapshots('duty', DUTIES_TABLE.selectAll(driver, 'WHERE project_id=? ORDER BY id', projectId)),
+  ];
 }
 
 export function readChildrenSync(driver: SqlDriver, ids: readonly string[]): ChildState[] {
@@ -324,6 +321,12 @@ export function readTagMembersSync(driver: SqlDriver, id: TagId): TagMembers {
     return readEntitySnapshotSync(driver, key.value);
   });
   return { tasks: members('task', 'tasks'), duties: members('duty', 'duties') };
+}
+
+export function readSubprojectsSync(driver: SqlDriver, ids: readonly string[]): SubprojectState[] {
+  return chunkedIn(ids, (chunk, placeholders) =>
+    queryRows(driver, SubprojectRowSchema, 'projects:children', `SELECT id, parent_id FROM projects WHERE parent_id IN (${placeholders}) ORDER BY id`, ...chunk),
+  );
 }
 
 export function readPreferenceStateSync(driver: SqlDriver, key: string): PreferenceState {

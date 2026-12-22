@@ -104,15 +104,16 @@ it.each(['timed', 'ambiguous'] as const)('stores explicit %s target date classif
   }
 });
 
-it('preserves done tasks and permits archived project membership', async () => {
+it('keeps a done task done, refuses it an archived project and lets one already there change', async () => {
   const { ws, task, project } = await setup();
   try {
     ws.sql.prepare("UPDATE tasks SET status='done' WHERE id=?").run(task.id);
     ws.sql.prepare("UPDATE projects SET status='archived' WHERE id=?").run(project.id);
-    const current = await ws.engine.getEntitySnapshot(key('task', task.id));
-    await ws.engine.applyChanges(
-      input('task.project.set', task.id, 2, { expectedStructuralRevision: current.structuralRevision, project: { id: project.id, expectedRevision: 2 } }),
-    );
+    const move = async (revision: number) => input('task.project.set', task.id, revision, {
+      expectedStructuralRevision: (await ws.engine.getEntitySnapshot(key('task', task.id))).structuralRevision, project: { id: project.id, expectedRevision: 2 },
+    });
+    await expect(ws.engine.applyChanges(await move(2))).rejects.toMatchObject({ detail: { code: 'invalid_transition', path: ['commands', '0', 'project'], currentEntity: { id: project.id } } });
+    ws.sql.prepare('UPDATE tasks SET project_id=? WHERE id=?').run(project.id, task.id);
     await ws.engine.applyChanges(input('task.type.set', task.id, 3, { taskType: 'plan' }, 'c_type002'));
     await ws.engine.applyChanges(input('task.due.set', task.id, 4, dueTarget, 'c_dates02'));
     expect(await ws.engine.getTask(task.id)).toMatchObject({ status: 'done', project_id: project.id, task_type: 'plan' });

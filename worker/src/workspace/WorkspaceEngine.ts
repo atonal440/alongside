@@ -1,6 +1,6 @@
 import { parseSchema, type IsoDateTime } from '@shared/parse';
 import { resolveReminder } from '@shared/reminders';
-import type { ActionLog, Duty, Project, Reminder, Tag, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, SavedFilter, Tag, Task, TaskLink } from '@shared/types';
 import { CommandEnvelopeSchema, PlanningSettingsExportSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import { CapabilitiesInputSchema, ResolveTimeInputSchema, type Capabilities, type PlanningSettings, type TimeResolution } from '@shared/wire/planning';
 import { parseWorkspaceDeltaInput, type WorkspaceDelta, type WorkspaceDeltaInput, type WorkspaceSnapshot } from '@shared/wire/sync';
@@ -17,7 +17,6 @@ import { computeNextAlarmMs, materializeDueDutiesSync, type MaterializeSummary }
 import { exportWorkspaceSync, restoreWorkspaceSync } from './exportRestore';
 import { pruneRetentionSync, runOAuthOpSync, takeQuickAddQuotaSync, type OAuthRpcRequest, type PruneSummary } from './oauthStore';
 import {
-  countProjectTasksSync,
   getActionLogSync,
   getAllPreferencesSync,
   getProjectSync,
@@ -28,10 +27,12 @@ import {
   listCommandAuditSync,
   listDutiesSync,
   listDutyInstancesSync,
+  listFiltersSync,
   listProjectsSync,
   listReadyTasksSync,
   listRemindersSync,
   listSubtasksSync,
+  listTagsSync,
   listTasksSync,
   listTasksWithAncestorsSync,
 } from './queryService';
@@ -41,7 +42,6 @@ import {
   readLinkContextSync,
   readPlanningSettingsSync,
   readReminderContextSync,
-  readTagsSync,
 } from './readers';
 import {
   dispatchDueRemindersSync,
@@ -190,8 +190,8 @@ export class WorkspaceEngine {
     return listSubtasksSync(this.driver, parentId);
   }
 
-  async listReadyTasks(projectId?: string): Promise<Task[]> {
-    return listReadyTasksSync(this.driver, projectId);
+  async listReadyTasks(projectIds?: ReadonlySet<string>): Promise<Task[]> {
+    return listReadyTasksSync(this.driver, projectIds);
   }
 
   async getProject(id: string): Promise<Project | null> {
@@ -202,12 +202,12 @@ export class WorkspaceEngine {
     return listProjectsSync(this.driver, status);
   }
 
-  async countProjectTasks(projectId: string): Promise<{ pending: number; done: number }> {
-    return countProjectTasksSync(this.driver, projectId);
+  async listTags(): Promise<Tag[]> {
+    return listTagsSync(this.driver);
   }
 
-  async listTags(): Promise<Tag[]> {
-    return readTagsSync(this.driver);
+  async listFilters(): Promise<SavedFilter[]> {
+    return listFiltersSync(this.driver);
   }
 
   async listDuties(): Promise<Duty[]> {

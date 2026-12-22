@@ -31,9 +31,10 @@ Nothing a screen does touches the network. `SyncEngine.sync()` runs one cycle, s
 
 `send` is the PWA's `sendCommand`: for non-structural commands whose local canonical cache matches
 `op.base`, `localBuildContext` builds the envelope directly without a network read. Structural
-commands (`task.create`, `duty.create`, `task.project`, `task.complete`, `task.delete`, `link.*`) and
+commands (`task.create`, `duty.create`, `task.project`, `task.parent`, `project.create`, `project.parent`, `project.delete`, `task.complete`, `task.delete`, `link.*`) and
 cache misses read the target (`POST /api/v2/entity`) for its row and the workspace structural
-revision. The engine builds the envelope (`Envelope.kt`, a port of `envelope.ts`), **saves it on
+revision, then any project or parent the command names for its current revision. Renaming, archiving and reopening a
+project name every field they set, so they read nothing. The engine builds the envelope (`Envelope.kt`, a port of `envelope.ts`), **saves it on
 the op before the first send**, and resends that exact payload under the same command id on any
 retry. A lost response is therefore replayed from the server's receipt, never applied twice. Only
 a `structural_conflict` (nothing was applied) discards the saved envelope and rebuilds once from
@@ -43,8 +44,9 @@ Outcomes follow `docs/pwa/api/sync.md`:
 
 - 2xx: the command leaves the queue.
 - Durable 4xx (not 401/403/408/426/429): retained as `Rejected`, or `Conflict` for
-  `revision_conflict` (with the server's current revision). A refused create also retains the
-  commands queued on its task as `Dependency`.
+  `revision_conflict` (with the server's current revision). Later commands that cannot be sent without it
+  are retained as `Dependency` (`heldBehind`, the same rule as the PWA's). Putting something in order can take
+  several writes; each names the one before it (`after`), so a refused one holds back those that counted on it.
 - Network error, 5xx, auth, rate limit, upgrade-required, unreadable reply: the command stays
   queued, its attempt count goes up and the flush stops, so order is preserved. Nothing is dropped
   or set aside on the number of failures; at 25 attempts the person is told once that changes are
@@ -85,7 +87,7 @@ any in-flight work from the old source give up.
 
 ## Differences from the PWA
 
-- Intents (`Intent.kt`) cover task and duty edits: `Create` (including kickoff note, `availableFrom`, and `waitingOn` blockers), `SetContent`, `SetType`, `SetProject`, `SetDue` (`task.schedule`), `SetDates` (`task.dates`), `AddLink` / `RemoveLink` (`link.add` / `link.remove`), `Defer`, `Focus`, `Reopen`, `Complete`, `Delete`, and for series `CreateDuty` (`duty.create`), `SetDutyContent` (`duty.content.set`), and `SetDutyStatus` (`duty.status.set`). Repeating work lives only on duties (tasks never hold recurrence). A series intent stores a duty ID in its `taskId` field and sets `entity = "duty"`.
+- Intents (`Intent.kt`) cover task and duty edits: `Create` (including kickoff note, `availableFrom`, and `waitingOn` blockers), `SetContent`, `SetType`, `SetProject`, `SetParent`, `SetDue` (`task.schedule`), `SetDates` (`task.dates`), `AddLink` / `RemoveLink` (`link.add` / `link.remove`), `Defer`, `Focus`, `Reopen`, `Complete`, `Delete`, for projects `CreateProject`, `RenameProject`, `SetProjectParent`, `SetProjectStatus` and `DeleteProject`, and for series `CreateDuty` (`duty.create`), `SetDutyContent` (`duty.content.set`), and `SetDutyStatus` (`duty.status.set`). Repeating work lives only on duties (tasks never hold recurrence). A series or project intent stores its duty or project ID in `taskId` and sets `entity`.
 - Retained commands are reviewed as a group (Try again / Discard), not field by field, so there is no separate rebase preview; retrying already rebases onto the current revision.
 - One process owns the files, so there is no cross-tab stale-commit handling.
 - Hierarchy invariants (loops, depth) are the worker's to enforce; only references are checked.

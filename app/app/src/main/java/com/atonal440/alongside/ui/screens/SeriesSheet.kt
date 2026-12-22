@@ -24,6 +24,7 @@ import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.TaskLimits
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.domain.STOPPED_LABEL
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.nextOccurrenceLabel
 import com.atonal440.alongside.domain.recurrenceLabel
@@ -44,6 +45,7 @@ import com.atonal440.alongside.ui.theme.Type
 fun SeriesSheet(
     duty: Duty,
     ws: Workspace,
+    stopped: Boolean,
     onSave: (initial: SeriesDraft, draft: SeriesDraft) -> Unit,
     onStatus: (DutyStatus) -> Unit,
     onDismiss: () -> Unit,
@@ -80,6 +82,7 @@ fun SeriesSheet(
                 when {
                     duty.isEnded -> Tag("Ended", c.soft, c.muted)
                     duty.isPaused -> Tag("Paused", c.urgentBg, c.urgentFg)
+                    stopped -> Tag(STOPPED_LABEL, c.soft, c.muted)
                     else -> nextOccurrenceLabel(duty)?.let { Text("Next $it", style = Type.meta, color = c.muted) }
                 }
             }

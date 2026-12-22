@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,12 +60,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.Settings
 import com.atonal440.alongside.data.Tag as TagRow
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.INBOX
+import com.atonal440.alongside.domain.STOPPED_LABEL
 import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.liveSeries
@@ -88,7 +91,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-private fun ScreenTitle(title: String, subtitle: String, badge: String? = null) {
+internal fun ScreenTitle(title: String, subtitle: String, badge: String? = null) {
     val c = LocalColors.current
     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -98,190 +101,6 @@ private fun ScreenTitle(title: String, subtitle: String, badge: String? = null) 
             }
         }
         Text(subtitle, style = Type.body, color = c.muted, modifier = Modifier.padding(top = 6.dp))
-    }
-}
-
-/** Projects with their live counts in an expressive 2-column bento grid; tapping one narrows the task list to it. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun ProjectsScreen(board: Board, onOpenProject: (String) -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalColors.current
-    val active = remember(board) { board.ws.projects.filter { it.isActive }.sortedBy { it.title.lowercase() } }
-    val pending = remember(board) { board.facts.filterNot { it.isDone } }
-    val rows = remember(active) { active.chunked(2) }
-    val inbox = remember(board, pending) {
-        pending.filter { it.task.project_id == null || board.ws.project(it.task.project_id) == null }
-    }
-    val archived = board.ws.projects.count { !it.isActive }
-
-    LazyColumn(
-        modifier.fillMaxSize().navigationBarsPadding(),
-        contentPadding = PaddingValues(bottom = 128.dp),
-    ) {
-        item(key = "title") {
-            ScreenTitle(
-                title = "Projects",
-                subtitle = "Tap any project to jump straight into its tasks.",
-                badge = "${active.size} active",
-            )
-        }
-        itemsIndexed(rows, key = { _, pair -> pair.joinToString(":") { it.id } }) { _, pair ->
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                pair.forEach { p ->
-                    val mine = pending.filter { it.task.project_id == p.id }
-                    ProjectGridCard(
-                        id = p.id,
-                        title = p.title,
-                        ready = mine.count { it.isReady },
-                        open = mine.size,
-                        onClick = { onOpenProject(p.id) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-        item(key = "inbox") {
-            Spacer(Modifier.height(6.dp))
-            InboxCard(
-                ready = inbox.count { it.isReady },
-                open = inbox.size,
-                onClick = { onOpenProject(INBOX) },
-            )
-        }
-        if (archived > 0) {
-            item(key = "archived") {
-                Text(
-                    "$archived archived",
-                    style = Type.meta,
-                    color = c.muted,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ProjectGridCard(
-    id: String,
-    title: String,
-    ready: Int,
-    open: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = LocalColors.current
-    val accent = Color(projectColor(id))
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val corner by animateDpAsState(
-        targetValue = if (pressed) 16.dp else 26.dp,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "projectCardCorner",
-    )
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 146.dp),
-        shape = RoundedCornerShape(corner),
-        color = c.card,
-        interactionSource = interaction,
-    ) {
-        Column(
-            Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                ExpressiveBadge(
-                    polygon = projectPolygon(id),
-                    containerColor = accent.copy(alpha = if (c.isDark) 0.28f else 0.18f),
-                    size = 44.dp,
-                ) {
-                    Box(
-                        Modifier
-                            .size(16.dp)
-                            .clip(projectPolygon(id).toShape())
-                            .background(accent),
-                    )
-                }
-                Box(
-                    Modifier.size(30.dp).clip(CircleShape).background(c.soft),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = c.muted)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Column {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("$ready", style = Type.heroNumeral, color = c.ink)
-                    Text(
-                        "ready",
-                        style = Type.meta,
-                        color = c.muted,
-                        modifier = Modifier.padding(bottom = 5.dp),
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    title,
-                    style = Type.rowTitle,
-                    color = c.ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text("$open open", style = Type.meta, color = c.muted)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun InboxCard(ready: Int, open: Int, onClick: () -> Unit) {
-    val c = LocalColors.current
-    SegmentedListItem(
-        onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
-        modifier = Modifier.padding(horizontal = 16.dp),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = c.soft,
-            contentColor = c.ink,
-        ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        leadingContent = {
-            ExpressiveBadge(MaterialShapes.Clover4Leaf, c.lavender, size = 42.dp) {
-                Icon(AppIcons.Tasks, null, Modifier.size(18.dp), tint = c.ink)
-            }
-        },
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "$ready ready",
-                    style = Type.tag,
-                    color = c.ink,
-                    modifier = Modifier.clip(CircleShape).background(c.card).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = c.muted)
-            }
-        },
-    ) {
-        Column {
-            Text("Inbox", style = Type.rowTitle, color = c.ink)
-            Text("$open open without a project", style = Type.meta, color = c.muted)
-        }
     }
 }
 
@@ -317,6 +136,7 @@ fun RoutinesScreen(board: Board, onOpenTask: (String) -> Unit, onOpenSeries: (St
             Column {
                 SeriesRow(
                     duty = d,
+                    stopped = board.ws.isStopped(d),
                     tags = board.ws.tagsOf(d.tagIds),
                     projectTitle = board.ws.project(d.project_id)?.title,
                     index = index,
@@ -344,21 +164,21 @@ fun RoutinesScreen(board: Board, onOpenTask: (String) -> Unit, onOpenSeries: (St
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SeriesRow(duty: Duty, tags: List<TagRow>, projectTitle: String?, index: Int, total: Int, onClick: () -> Unit) {
+private fun SeriesRow(duty: Duty, stopped: Boolean, tags: List<TagRow>, projectTitle: String?, index: Int, total: Int, onClick: () -> Unit) {
     val c = LocalColors.current
     SegmentedListItem(
         onClick = onClick,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = total),
         modifier = Modifier.padding(horizontal = 16.dp),
         colors = ListItemDefaults.segmentedColors(
-            containerColor = if (duty.isPaused) c.soft else c.card,
+            containerColor = if (duty.isPaused || stopped) c.soft else c.card,
             contentColor = c.ink,
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         leadingContent = {
             ExpressiveBadge(
                 polygon = MaterialShapes.Cookie6Sided,
-                containerColor = if (duty.isPaused) c.surfaceHigh else c.lavender,
+                containerColor = if (duty.isPaused || stopped) c.surfaceHigh else c.lavender,
                 size = 40.dp,
             ) {
                 Icon(AppIcons.Repeat, null, Modifier.size(18.dp), tint = c.ink)
@@ -369,7 +189,7 @@ private fun SeriesRow(duty: Duty, tags: List<TagRow>, projectTitle: String?, ind
         },
     ) {
         Column {
-            Text(duty.title, style = Type.rowTitle, color = if (duty.isPaused) c.muted else c.ink)
+            Text(duty.title, style = Type.rowTitle, color = if (duty.isPaused || stopped) c.muted else c.ink)
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -379,6 +199,8 @@ private fun SeriesRow(duty: Duty, tags: List<TagRow>, projectTitle: String?, ind
                 Tag(recurrenceLabel(duty.rrule) ?: "Repeats", c.soft, c.ink)
                 if (duty.isPaused) {
                     Tag("Paused", c.urgentBg, c.urgentFg)
+                } else if (stopped) {
+                    Tag(STOPPED_LABEL, c.soft, c.muted)
                 } else {
                     nextOccurrenceLabel(duty)?.let { Text("Next $it", style = Type.meta, color = c.muted) }
                 }

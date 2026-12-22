@@ -140,6 +140,94 @@
       "ready": false,
       "reasons": ["blocked_by"],
       "score": 5
+    },
+    {
+      "name": "task in an open project is ready",
+      "projects": [
+        { "id": "p_1", "parent_id": null, "status": "active" }
+      ],
+      "tasks": [
+        { "id": "t_1", "project_id": "p_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 10
+    },
+    {
+      "name": "task in an archived project is not ready and scores 5",
+      "projects": [
+        { "id": "p_1", "parent_id": null, "status": "archived" }
+      ],
+      "tasks": [
+        { "id": "t_1", "project_id": "p_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": false,
+      "reasons": ["project_archived"],
+      "score": 5
+    },
+    {
+      "name": "task in an open project under an archived one is not ready",
+      "projects": [
+        { "id": "p_top", "parent_id": null, "status": "archived" },
+        { "id": "p_mid", "parent_id": "p_top", "status": "active" },
+        { "id": "p_low", "parent_id": "p_mid", "status": "active" }
+      ],
+      "tasks": [
+        { "id": "t_1", "project_id": "p_low", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": false,
+      "reasons": ["project_archived"],
+      "score": 5
+    },
+    {
+      "name": "an archived subproject does not hide its parent project's tasks",
+      "projects": [
+        { "id": "p_top", "parent_id": null, "status": "active" },
+        { "id": "p_low", "parent_id": "p_top", "status": "archived" }
+      ],
+      "tasks": [
+        { "id": "t_1", "project_id": "p_top", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 10
+    },
+    {
+      "name": "stored loop of open projects hides nothing",
+      "projects": [
+        { "id": "p_1", "parent_id": "p_2", "status": "active" },
+        { "id": "p_2", "parent_id": "p_1", "status": "active" }
+      ],
+      "tasks": [
+        { "id": "t_1", "project_id": "p_1", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 10
+    },
+    {
+      "name": "task whose project is missing is ready",
+      "projects": [
+        { "id": "p_other", "parent_id": null, "status": "archived" }
+      ],
+      "tasks": [
+        { "id": "t_1", "project_id": "p_gone", "status": "pending", "updated_at": "2025-01-01T00:00:00.000Z" }
+      ],
+      "links": [],
+      "target": "t_1",
+      "ready": true,
+      "reasons": [],
+      "score": 10
     }
   ]
 }

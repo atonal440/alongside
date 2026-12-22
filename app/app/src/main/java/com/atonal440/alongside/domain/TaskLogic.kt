@@ -148,7 +148,10 @@ class TaskFacts(
     val isFocused = !isDone && !isDeferred && !hasDoneAncestor && parseInstant(task.focused_until)?.let { it > now } == true
     val notYetOpen = opensAt != null && opensAt > now
     val isWaiting = !isDone && !isDeferred && (isBlocked || notYetOpen)
-    val isReady = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
+    /** Unfinished, and in a project that is archived or under an archived one. */
+    val isHidden = !isDone && ws.isHidden(task.project_id)
+    private val isReadyButForArchiving = !isDone && !isDeferred && !isWaiting && !hasDoneAncestor
+    val isReady = isReadyButForArchiving && !isHidden
     val isRepeating = task.recurrence != null || task.duty_id != null
 
     /** The sooner of the hard deadline and the softer target; what "Soonest" sorts on. */
@@ -165,7 +168,8 @@ class TaskFacts(
         ChronoUnit.DAYS.between(today, soonestDay) <= 3
 
     fun shows(show: Show) = when (show) {
-        Show.Ready -> isReady
+        // Lists only hold a hidden task when its project was asked for, and there it is sorted as if that were open.
+        Show.Ready -> isReadyButForArchiving
         Show.Focus -> isFocused
         Show.DueSoon -> isDueSoon
         // An open step of finished work is not ready and shows nowhere else.
@@ -269,10 +273,10 @@ data class Counts(
     }
 }
 
-/** Precomputed facts for every top-level task; subtasks live inside their parent's detail. */
+/** Precomputed facts for every top-level task; subtasks live inside their parent's detail. [facts] leaves out what archiving hides. */
 @Immutable
-class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone: ZoneId = Clock.zone) {
-    private val today: LocalDate = now.atZone(zone).toLocalDate()
+class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId = Clock.zone) {
+    val today: LocalDate = now.atZone(zone).toLocalDate()
     private val directlyBlockedIds: Set<String> = buildSet {
         for (link in ws.links) {
             if (link.link_type == com.atonal440.alongside.data.LinkType.BLOCKS && ws.task(link.from_task_id)?.isDone == false) {
@@ -280,11 +284,12 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
             }
         }
     }
-    val facts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
+    private val allFacts: List<TaskFacts> = ws.tasks.filter { it.parent_id == null || ws.task(it.parent_id) == null }
         .map { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
+    val facts: List<TaskFacts> = allFacts.filterNot { it.isHidden }
     /** Subtasks too: a short errand is often a step of something bigger, so searching and narrowing by tag, priority or estimate look at these. */
     private val everyTask: List<TaskFacts> by lazy { ws.tasks.mapNotNull { facts(it.id) } }
-    private val byId = facts.associateBy { it.task.id }
+    private val byId = allFacts.associateBy { it.task.id }
 
     fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
 
@@ -302,10 +307,15 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), private val zone:
 
     fun filtered(filters: Filters): List<TaskFacts> {
         val q = filters.query.trim()
-        return (if (filters.narrowsPlanning || q.isNotEmpty()) everyTask else facts).asSequence()
+        // A project means its subprojects too. Archived ones stay out unless one of them is what was picked.
+        // One deleted since it was picked no longer narrows the list: the sheet has nothing left to unpick.
+        val picked = filters.projects.filter { it == INBOX || ws.project(it) != null }.flatMapTo(mutableSetOf(), ws::projectTree)
+        val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf(), ws::projectTree)
+        return (if (filters.narrowsPlanning || q.isNotEmpty()) everyTask else allFacts).asSequence()
+            .filter { f -> !f.isHidden || f.task.project_id in opened }
             .filter { f -> filters.show.any { f.shows(it) } }
             .filter { f -> filters.whens.isEmpty() || filters.whens.any { f.matches(it, now) } }
-            .filter { f -> filters.projects.isEmpty() || (f.task.project_id ?: INBOX) in filters.projects }
+            .filter { f -> picked.isEmpty() || (f.task.project_id ?: INBOX) in picked }
             .filter { f -> filters.kinds.isEmpty() || filters.kinds.any { f.matches(it) } }
             .filter { f -> filters.tags.isEmpty() || f.tags.any { it.id in filters.tags } }
             .filter { f -> filters.priorities.isEmpty() || f.task.priority in filters.priorities }

@@ -1,6 +1,6 @@
 import { MAX_TASK_DEPTH } from './hierarchy';
 import type { Priority } from './parse';
-import type { Task, TaskLink } from './schema';
+import type { Project, Task, TaskLink } from './schema';
 import { parseTemporalPointText, resolveDateBoundary } from './temporal';
 
 export function isDeferred(task: Pick<Task, 'defer_kind' | 'defer_until'>, nowIso: string): boolean {
@@ -9,6 +9,27 @@ export function isDeferred(task: Pick<Task, 'defer_kind' | 'defer_until'>, nowIs
     return !!task.defer_until && task.defer_until > nowIso;
   }
   return false;
+}
+
+type ProjectNode = Pick<Project, 'id' | 'parent_id' | 'status'>;
+
+/**
+ * Projects hidden by archiving, each with the nearest archived project that hides it: itself or one above it.
+ * Computed on every read, never stored, so reopening brings back exactly what was there. Loop-safe.
+ */
+export function archivedBy(projects: readonly ProjectNode[]): ReadonlyMap<string, string> {
+  const byId = new Map<string, ProjectNode>(projects.map(project => [project.id, project]));
+  const found = new Map<string, string>();
+  for (const project of projects) {
+    const seen = new Set<string>();
+    for (let at: ProjectNode | undefined = project; at !== undefined && !seen.has(at.id); at = byId.get(at.parent_id ?? '')) {
+      seen.add(at.id);
+      if (at.status !== 'archived') continue;
+      found.set(project.id, at.id);
+      break;
+    }
+  }
+  return found;
 }
 
 const minuteIso = (ms: number) => `${new Date(ms).toISOString().slice(0, 16)}:00Z`;
@@ -72,9 +93,11 @@ export interface ReadinessIndex {
   readonly blocksTo: ReadonlyMap<string, readonly string[]>;
   readonly openSubtasks: ReadonlyMap<string, number>;
   readonly effectiveCache: Map<string, EffectiveInternal>;
+  readonly archivedBy: ReadonlyMap<string, string>;
 }
 
-export function createReadinessIndex(tasks: readonly Task[], links: readonly TaskLink[] = []): ReadinessIndex {
+/** Without `projects`, tasks in archived projects are judged as if theirs were open. */
+export function createReadinessIndex(tasks: readonly Task[], links: readonly TaskLink[] = [], projects: readonly Project[] = []): ReadinessIndex {
   const byId = new Map<string, Task>();
   const openSubtasks = new Map<string, number>();
   for (const task of tasks) {
@@ -93,7 +116,7 @@ export function createReadinessIndex(tasks: readonly Task[], links: readonly Tas
     }
     list.push(link.from_task_id);
   }
-  return { byId, blocksTo, openSubtasks, effectiveCache: new Map() };
+  return { byId, blocksTo, openSubtasks, effectiveCache: new Map(), archivedBy: archivedBy(projects) };
 }
 
 function effectiveInternal(task: Task, byId: ReadonlyMap<string, Task>, cache?: Map<string, EffectiveInternal>): EffectiveInternal {
@@ -204,7 +227,8 @@ export type ReadinessReason =
   | { code: 'deferred'; until: string | null }
   | { code: 'not_yet_available'; opensAt: string; sourceId: string }
   | { code: 'blocked_by'; taskId: string; via?: string }
-  | { code: 'ancestor_done'; taskId: string };
+  | { code: 'ancestor_done'; taskId: string }
+  | { code: 'project_archived'; projectId: string };
 export type ReadinessWarning =
   | { code: 'empty_window'; availableFrom: EffectiveBoundary; deadline: EffectiveBoundary }
   | { code: 'deadline_passed'; at: string; sourceId: string }
@@ -233,6 +257,8 @@ export function readinessIndexed(task: Task, index: ReadinessIndex, nowIso: stri
     const ancestor = chain[i]!;
     if (ancestor.status === 'done') reasons.push({ code: 'ancestor_done', taskId: ancestor.id });
   }
+  const archived = task.project_id === null ? undefined : index.archivedBy.get(task.project_id);
+  if (archived !== undefined) reasons.push({ code: 'project_archived', projectId: archived });
   const warnings: ReadinessWarning[] = [];
   if (effective.windowEmpty && effective.availableFrom && effective.deadline) {
     warnings.push({ code: 'empty_window', availableFrom: effective.availableFrom, deadline: effective.deadline });
@@ -247,15 +273,15 @@ export function readinessIndexed(task: Task, index: ReadinessIndex, nowIso: stri
 
 /**
  * Whether a task can be started now, with a reason for every gate that is closed: status,
- * deferral, inherited availability, unfinished prerequisites (its own and its ancestors') and a
- * finished ancestor. Focus and priority never gate it.
+ * deferral, inherited availability, unfinished prerequisites (its own and its ancestors'), a
+ * finished ancestor and an archived project. Focus and priority never gate it.
  */
-export function readiness(task: Task, links: readonly TaskLink[], tasks: readonly Task[], nowIso: string): Readiness {
-  return readinessIndexed(task, createReadinessIndex(tasks, links), nowIso);
+export function readiness(task: Task, links: readonly TaskLink[], tasks: readonly Task[], nowIso: string, projects: readonly Project[] = []): Readiness {
+  return readinessIndexed(task, createReadinessIndex(tasks, links, projects), nowIso);
 }
 
-export function isReady(task: Task, links: readonly TaskLink[], tasks: readonly Task[], nowIso: string): boolean {
-  return readiness(task, links, tasks, nowIso).ready;
+export function isReady(task: Task, links: readonly TaskLink[], tasks: readonly Task[], nowIso: string, projects: readonly Project[] = []): boolean {
+  return readiness(task, links, tasks, nowIso, projects).ready;
 }
 
 export function isReadyIndexed(task: Task, index: ReadinessIndex, nowIso: string): boolean {
@@ -271,6 +297,7 @@ const PRIORITY_POINTS: Record<Priority, number> = { none: 0, low: -3, normal: 2,
 
 export function readinessScoreIndexed(task: Task, nowIso: string, index: ReadinessIndex): number {
   if (task.status === 'done') return 0;
+  if (task.project_id !== null && index.archivedBy.has(task.project_id)) return 5;
   const nowMs = Date.parse(nowIso);
   const chain = task.parent_id ? chainOf(task, index.byId) : [task];
   for (let i = 1; i < chain.length; i += 1) {
@@ -308,6 +335,7 @@ export function readinessScore(
   nowIso: string,
   links: readonly TaskLink[] = [],
   tasks: readonly Task[] = [],
+  projects: readonly Project[] = [],
 ): number {
-  return readinessScoreIndexed(task, nowIso, createReadinessIndex(tasks, links));
+  return readinessScoreIndexed(task, nowIso, createReadinessIndex(tasks, links, projects));
 }

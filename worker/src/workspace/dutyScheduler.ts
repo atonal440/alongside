@@ -22,6 +22,17 @@ const DutyPageCursorSchema = v.object({
   next_occurrence_at: v.nullable(v.string()),
 });
 
+/**
+ * Active routines that archiving has not stopped: `archivedBy` in shared/readiness.ts, as SQL so that paging and the
+ * alarm see only what can run. UNION drops repeats, which ends a stored loop.
+ */
+const HIDDEN_PROJECTS = `WITH RECURSIVE hidden(id) AS (
+  SELECT id FROM projects WHERE status = 'archived'
+  UNION SELECT projects.id FROM projects JOIN hidden ON projects.parent_id = hidden.id
+)`;
+const RUNNING = `status = 'active' AND next_occurrence_at IS NOT NULL
+  AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM hidden))`;
+
 export interface MaterializeSummary {
   duties: number;
   instances: number;
@@ -88,7 +99,7 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
     const now = at ?? minuteNow();
     const hasDue = queryExists(
       driver,
-      "SELECT 1 AS due FROM duties WHERE status='active' AND next_occurrence_at IS NOT NULL AND next_occurrence_at <= ? LIMIT 1",
+      `${HIDDEN_PROJECTS} SELECT 1 AS due FROM duties WHERE ${RUNNING} AND next_occurrence_at <= ? LIMIT 1`,
       now,
     );
     if (!hasDue) return summary;
@@ -97,7 +108,7 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
     for (let page = 0; page < MAX_PAGES; page += 1) {
       // Decode each duty row individually so one corrupt row never aborts the page.
       const due = driver.exec(
-        `SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE status='active' AND next_occurrence_at IS NOT NULL AND next_occurrence_at <= ?
+        `${HIDDEN_PROJECTS} SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE ${RUNNING} AND next_occurrence_at <= ?
          ${after ? 'AND (next_occurrence_at > ? OR (next_occurrence_at = ? AND id > ?))' : ''} ORDER BY next_occurrence_at ASC, id ASC LIMIT ?`,
         ...(after ? [now, after.next, after.next, after.id] : [now]),
         DUTIES_PER_RUN,
@@ -116,14 +127,13 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
   return summary;
 }
 
-/** Earliest scheduled duty occurrence across all active duties, or null if none. */
+/** Earliest scheduled duty occurrence across all running duties, or null if none. */
 export function computeNextAlarmMs(driver: SqlDriver): number | null {
   const row = queryFirst(
     driver,
     MinNextOccurrenceRowSchema,
     'duties:next_alarm',
-    `SELECT MIN(next_occurrence_at) AS at FROM duties
-     WHERE status = 'active' AND next_occurrence_at IS NOT NULL`,
+    `${HIDDEN_PROJECTS} SELECT MIN(next_occurrence_at) AS at FROM duties WHERE ${RUNNING}`,
   );
   if (!row?.at) return null;
   const ms = Date.parse(row.at);

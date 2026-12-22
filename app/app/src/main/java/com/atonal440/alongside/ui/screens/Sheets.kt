@@ -67,8 +67,11 @@ import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.Order
 import com.atonal440.alongside.domain.Show
 import com.atonal440.alongside.domain.When
+import com.atonal440.alongside.domain.flatten
 import com.atonal440.alongside.domain.formatEstimate
 import com.atonal440.alongside.domain.label
+import com.atonal440.alongside.domain.pathTitle
+import com.atonal440.alongside.domain.projectTreeOf
 import com.atonal440.alongside.domain.tagOrder
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.ExpressiveBadge
@@ -183,9 +186,11 @@ fun FiltersSheet(board: Board, current: Filters, onApply: (Filters) -> Unit, onD
                 Column {
                     SheetLabel("Project")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        board.ws.projects.filter { it.isActive }.forEach { p ->
+                        // An archived project is only here while it is picked, so that it can be let go.
+                        val archived = board.ws.projects.filter { it.id in current.projects && board.ws.isHidden(it.id) }
+                        (projectTreeOf(board.ws.openProjects).flatten().map { it.project } + archived).forEach { p ->
                             FilterChip(
-                                p.title,
+                                if (p in archived) "${board.ws.pathTitle(p.id)} (Archived)" else board.ws.pathTitle(p.id),
                                 selected = p.id in draft.projects,
                                 height = 40.dp,
                                 sheetStyle = true,

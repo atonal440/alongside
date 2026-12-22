@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import { AppProvider } from './context/AppContext';
 import { SettingsBanner } from './components/common/SettingsBanner';
+import { ProjectDialog } from './components/projects/ProjectDialog';
 import { Toast } from './components/common/Toast';
 import { TopBar } from './components/layout/TopBar';
 import { MenuDrawer } from './components/layout/MenuDrawer';
@@ -28,6 +29,8 @@ function AppShell() {
   const { currentView, editingTaskId, taskLayout } = state;
   const [helpOpen, setHelpOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [addingProject, setAddingProject] = useState(false);
+  const closeNewProject = useCallback(() => setAddingProject(false), []);
 
   function focusCapture() {
     document.querySelector<HTMLInputElement>('.capture-input')?.focus();
@@ -62,7 +65,8 @@ function AppShell() {
         {renderMain()}
       </main>
       <Toast />
-      {menuOpen && <MenuDrawer onClose={() => setMenuOpen(false)} onShowHelp={() => setHelpOpen(true)} />}
+      {menuOpen && <MenuDrawer onClose={() => setMenuOpen(false)} onShowHelp={() => setHelpOpen(true)} onNewProject={() => { setMenuOpen(false); setAddingProject(true); }} />}
+      {addingProject && <ProjectDialog project={null} onClose={closeNewProject} />}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );

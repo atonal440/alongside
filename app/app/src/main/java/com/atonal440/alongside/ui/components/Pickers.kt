@@ -1,9 +1,6 @@
 package com.atonal440.alongside.ui.components
 
 import android.text.format.DateFormat
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -16,8 +13,6 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.domain.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -86,27 +81,4 @@ fun TimePickerModal(
             }
         },
     )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ProjectPickerChips(
-    projects: List<Project>,
-    selectedProjectId: String?,
-    onSelect: (String?) -> Unit,
-) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterChip("Inbox", selectedProjectId == null, onClick = { onSelect(null) })
-        projects.filter { it.isActive }.forEach { project ->
-            FilterChip(
-                text = project.title,
-                selected = selectedProjectId == project.id,
-                onClick = { onSelect(project.id) },
-                leading = { ProjectDot(project.id, size = 9.dp) },
-            )
-        }
-    }
 }

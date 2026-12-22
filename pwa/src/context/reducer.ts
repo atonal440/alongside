@@ -1,7 +1,7 @@
 import type { Timezone } from '@shared/parse';
 import type { Task, Project, TaskLink, Duty, Reminder, Tag } from '../types';
 import { NO_PLANNING_FILTER, type PlanningFilter } from '../domain/planning';
-import { loadLayout, type OutlineScope, type TaskLayout } from '../domain/layout';
+import { loadGrouping, loadLayout, type OutlineScope, type TaskGrouping, type TaskLayout } from '../domain/layout';
 
 export interface AppState {
   tasks: Task[];
@@ -15,6 +15,8 @@ export interface AppState {
   currentView: 'tasks' | 'routines' | 'tags' | 'settings';
   /** How the tasks view is arranged (outline, columns, timeline). */
   taskLayout: TaskLayout;
+  /** What the outline and columns are grouped by. */
+  taskGrouping: TaskGrouping;
   outlineScope: OutlineScope;
   /** The day (YYYY-MM-DD) open in the timeline; null follows today. */
   timelineDay: string | null;
@@ -43,6 +45,7 @@ export type AppAction =
   | { type: 'SET_DETAIL'; id: string | null }
   | { type: 'SET_ROUTINE'; id: string | null }
   | { type: 'SET_LAYOUT'; layout: TaskLayout }
+  | { type: 'SET_GROUPING'; grouping: TaskGrouping }
   | { type: 'SET_OUTLINE_SCOPE'; scope: OutlineScope }
   | { type: 'SET_TIMELINE_DAY'; day: string | null }
   | { type: 'SET_TASK_QUERY'; query: string }
@@ -76,6 +79,7 @@ export function getInitialState(): AppState {
     planningZone: null,
     currentView: 'tasks',
     taskLayout: loadLayout(),
+    taskGrouping: loadGrouping(),
     outlineScope: 'open',
     timelineDay: null,
     taskQuery: '',
@@ -115,6 +119,9 @@ export function reducer(state: AppState, action: AppAction): AppState {
 
     case 'SET_LAYOUT':
       return { ...state, taskLayout: action.layout };
+
+    case 'SET_GROUPING':
+      return { ...state, taskGrouping: action.grouping };
 
     case 'SET_OUTLINE_SCOPE':
       return { ...state, outlineScope: action.scope };

@@ -33,6 +33,16 @@ describe('buildEnvelope', () => {
     expect(command({ kind: 'task.schedule', id: 't_abc001', dueDate: null, dueAllDay: null }, 3, c)).toMatchObject({ kind: 'task.due.set', values: { dueDate: null, dueAllDay: null } });
   });
 
+  it('changing one hard date sends the other as the server has it, and refuses when that one is unreadable', () => {
+    const start = '{"kind":"date","date":"2026-10-01","timezone":"UTC"}';
+    const c = ctx({ row: parsedRow({ available_from: start }) });
+    expect(command({ kind: 'task.dates', id: 't_abc001', deadline: '{"kind":"date","date":"2026-10-05","timezone":"UTC"}' }, 3, c))
+      .toMatchObject({ kind: 'task.dates.set', values: { availableFrom: { kind: 'date', date: '2026-10-01', timezone: 'UTC' }, deadline: { kind: 'date', date: '2026-10-05', timezone: 'UTC' } } });
+    expect(command({ kind: 'task.dates', id: 't_abc001', availableFrom: null }, 3, c)).toMatchObject({ values: { availableFrom: null, deadline: null } });
+    const broken = build({ kind: 'task.dates', id: 't_abc001', deadline: null }, 3, ctx({ row: { ...parsedRow({}), available_from: 'soon' as never } }));
+    expect(broken.ok).toBe(false);
+  });
+
   it('refuses a queued schedule edit that still carries a retired recurrence instead of sending a different edit', () => {
     const result = build({ kind: 'task.schedule', id: 't_abc001', recurrence: 'FREQ=WEEKLY' });
     expect(result.ok).toBe(false);

@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderWithState } from '../helpers/renderWithState';
-import { makeProject, makeTask } from '../helpers/fixtures';
+import { makeLink, makeProject, makeTask } from '../helpers/fixtures';
 import { TasksView } from '../../src/components/tasks/TasksView';
 import { MenuDrawer } from '../../src/components/layout/MenuDrawer';
 import type { TagId } from '@shared/parse';
 import type { Duty, Reminder, Tag } from '../../src/types';
 import { dutyRow, reminderRow, tagRow } from '../helpers/syncFixtures';
-import { completeTaskAction, deferTaskAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
+import { addStepAction, completeTaskAction, deferTaskAction, moveStepAction, reopenProjectAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
 import { shiftDay, todayKey } from '../../src/domain/board';
 import { LAYOUT_STORAGE_KEY } from '../../src/domain/layout';
 
@@ -16,7 +16,10 @@ vi.mock('../../src/context/actions', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/context/actions')>();
   return {
     ...original,
+    addStepAction: vi.fn(async () => undefined),
     completeTaskAction: vi.fn(async () => null),
+    moveStepAction: vi.fn(async () => undefined),
+    reopenProjectAction: vi.fn(async () => undefined),
     reopenTaskAction: vi.fn(async () => undefined),
     deferTaskAction: vi.fn(async () => undefined),
     focusTaskAction: vi.fn(async () => undefined),
@@ -254,7 +257,7 @@ describe('timeline', () => {
 
 describe('menu', () => {
   test('switches the layout and remembers it on this device', () => {
-    renderWithState(<><MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} /><TasksView /></>, {
+    renderWithState(<><MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} onNewProject={() => undefined} /><TasksView /></>, {
       tasks: [makeTask({ id: 't_a', title: 'Alpha', ...dueOn(0) })],
       projects: [makeProject({ id: 'p_home', title: 'Home' })],
     });
@@ -262,7 +265,147 @@ describe('menu', () => {
     expect(localStorage.getItem(LAYOUT_STORAGE_KEY)).toBe('columns');
     expect(document.querySelector('.columns')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^Home/ }));
-    expect(screen.getByRole('button', { name: 'Stop filtering by Home' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeTruthy();
     expect(rowIds()).toEqual([]);
+  });
+  test('counts what choosing a project will list, subprojects included', () => {
+    renderWithState(<MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} onNewProject={() => undefined} />, {
+      tasks: [makeTask({ id: 't_a', project_id: 'p_attic' }), makeTask({ id: 't_b', project_id: 'p_shelf' })],
+      projects: [
+        makeProject({ id: 'p_home', title: 'Home' }),
+        makeProject({ id: 'p_attic', title: 'Attic', parent_id: 'p_home' }),
+        makeProject({ id: 'p_shelf', title: 'Shelf', parent_id: 'p_home', status: 'archived' }),
+      ],
+    });
+    expect(screen.getByRole('button', { name: /^Home/ }).textContent).toBe('Home1');
+  });
+
+  test('keeps archived projects behind a toggle, to open or reopen', () => {
+    renderWithState(<><MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} onNewProject={() => undefined} /><TasksView /></>, {
+      tasks: [makeTask({ id: 't_a', project_id: 'p_attic' })],
+      projects: [
+        makeProject({ id: 'p_home', title: 'Home', status: 'archived' }),
+        makeProject({ id: 'p_attic', title: 'Attic', parent_id: 'p_home' }),
+        makeProject({ id: 'p_shelf', title: 'Shelf', parent_id: 'p_home', status: 'archived' }),
+      ],
+    });
+    expect(rowIds()).toEqual([]);
+    expect(screen.queryByRole('button', { name: /Attic|Home/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Archived/ }));
+    // Reopening this one alone would bring nothing back.
+    expect(screen.queryByRole('button', { name: 'Reopen Shelf' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen Home' }));
+    expect(reopenProjectAction).toHaveBeenCalledWith('p_home', expect.anything(), expect.anything());
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    expect(rowIds()).toEqual(['t_a']);
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Reopen Home' }));
+    expect(reopenProjectAction).toHaveBeenCalledTimes(2);
+  });
+
+  test('shows projects as a tree that folds, and remembers what is folded', () => {
+    const menu = <MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} onNewProject={() => undefined} />;
+    const projects = [
+      makeProject({ id: 'p_home', title: 'Home', position: 2 }),
+      makeProject({ id: 'p_attic', title: 'Attic', parent_id: 'p_home' }),
+      makeProject({ id: 'p_work', title: 'Work', position: 1 }),
+    ];
+    const titles = () => [...document.querySelectorAll('.menu-project .menu-item-title')].map(t => t.textContent);
+    const { unmount } = renderWithState(menu, { projects });
+    expect(titles()).toEqual(['Work', 'Home', 'Attic']);
+    fireEvent.click(screen.getByRole('button', { name: 'Subprojects of Home' }));
+    expect(titles()).toEqual(['Work', 'Home']);
+    unmount();
+    renderWithState(menu, { projects });
+    expect(titles()).toEqual(['Work', 'Home']);
+  });
+});
+
+describe('projects', () => {
+  const projects = [
+    makeProject({ id: 'p_home', title: 'Home' }),
+    makeProject({ id: 'p_garden', title: 'Garden', parent_id: 'p_home' }),
+    makeProject({ id: 'p_work', title: 'Work' }),
+  ];
+  const tasks = [
+    makeTask({ id: 't_seeds', title: 'Seeds', project_id: 'p_garden', ...dueOn(0) }),
+    makeTask({ id: 't_sow', title: 'Sow', project_id: 'p_garden', parent_id: 't_seeds', ...dueOn(1) }),
+    makeTask({ id: 't_rent', title: 'Rent', project_id: 'p_home', ...dueOn(-1) }),
+    makeTask({ id: 't_stray', title: 'Stray' }),
+  ];
+
+  test('p groups the outline by project, with a dated step only under its parent', () => {
+    renderWithState(<TasksView />, { projects, tasks });
+    expect(rowIds()).toEqual(['t_rent', 't_seeds', 't_sow', 't_stray']);
+    press('p');
+    expect(screen.getAllByRole('region').map(r => r.getAttribute('aria-label')).filter(l => l !== null)).toEqual(['Home', 'Home / Garden', 'No project']);
+    expect(rowIds()).toEqual(['t_rent', 't_seeds', 't_stray']);
+    expect(screen.getByRole('button', { name: 'By project' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Show steps of Seeds' }));
+    expect(screen.getByRole('button', { name: 'Sow' })).toBeTruthy();
+  });
+
+  test('columns by project take a dropped card into that project, and hold steps in place', () => {
+    renderWithState(<TasksView />, { projects, tasks: [...tasks, makeTask({ id: 't_done', status: 'done' }), makeTask({ id: 't_left', title: 'Left', parent_id: 't_done' })], taskLayout: 'columns', taskGrouping: 'project' });
+    expect([...document.querySelectorAll('.column-title')].map(t => t.firstChild?.textContent)).toEqual(['Home', 'Work', 'No project']);
+    expect(document.querySelector('[data-task-id="t_left"]')?.getAttribute('draggable')).toBe('false');
+    const dataTransfer = { types: ['application/x-alongside-task'], getData: () => 't_stray' };
+    fireEvent.drop(screen.getByRole('group', { name: 'Garden' }), { dataTransfer });
+    expect(updateTaskAction).toHaveBeenCalledWith('t_stray', { project_id: 'p_garden' }, expect.anything(), expect.anything());
+  });
+
+  test('the header says where a project is and what is in it, and leads to its subprojects', () => {
+    renderWithState(<TasksView />, { projects, tasks, duties: [dutyRow('d_mow', { title: 'Mow', project_id: 'p_garden' }) as unknown as Duty], selectedProjectId: 'p_home' });
+    const header = screen.getByRole('banner');
+    expect(header.querySelector('.project-facts')?.textContent).toContain('2 open1 overdueNext: Today');
+    expect(within(header).getByRole('button', { name: 'Routine: Mow' })).toBeTruthy();
+    fireEvent.click(within(header).getByRole('button', { name: 'Garden, 1 open task' }));
+    expect(rowIds()).toEqual(['t_seeds', 't_sow']);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Project path' })).getByRole('button', { name: 'Home' }));
+    expect(rowIds()).toHaveLength(3);
+  });
+
+  test('x finishes the innermost current step', () => {
+    renderWithState(<TasksView />, { tasks: [
+      makeTask({ id: 't_top', title: 'Top' }), makeTask({ id: 't_mid', title: 'Mid', parent_id: 't_top' }), makeTask({ id: 't_leaf', title: 'Leaf', parent_id: 't_mid' }),
+    ] });
+    press('j');
+    press('x');
+    expect(completeTaskAction).toHaveBeenCalledWith('t_leaf', expect.anything(), expect.anything());
+  });
+
+  test('steps of a step that waits its turn wait too, and a half-typed step stays with its task', () => {
+    renderWithState(<TasksView />, { tasks: [
+      makeTask({ id: 't_top', title: 'Top', ...dueOn(0) }), makeTask({ id: 't_one', title: 'One', parent_id: 't_top', position: 1 }),
+      makeTask({ id: 't_two', title: 'Two', parent_id: 't_top', position: 2 }), makeTask({ id: 't_under', title: 'Under', parent_id: 't_two' }),
+      makeTask({ id: 't_other', title: 'Other', ...dueOn(1) }),
+    ] });
+    fireEvent.click(screen.getByRole('button', { name: 'Show steps of Top' }));
+    expect(screen.getAllByRole<HTMLButtonElement>('button', { name: /^(Mark step|Step)/ }).map(check => check.disabled)).toEqual([false, true, true]);
+    press('j');
+    press('o');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Add a step' }), { target: { value: 'Half' } });
+    press('j');
+    expect(screen.getByRole('heading', { name: 'Other' })).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Add a step' }).value).toBe('');
+  });
+
+  test('details add and reorder steps, and name the archived project hiding a blocker', () => {
+    renderWithState(<TasksView />, {
+      projects: [makeProject({ id: 'p_old', title: 'Old', status: 'archived' })],
+      tasks: [
+        makeTask({ id: 't_top', title: 'Top' }),
+        makeTask({ id: 't_one', title: 'One', parent_id: 't_top', position: 1 }), makeTask({ id: 't_two', title: 'Two', parent_id: 't_top', position: 2 }),
+        makeTask({ id: 't_wait', title: 'Hidden one', project_id: 'p_old' }),
+      ],
+      links: [makeLink({ from_task_id: 't_wait', to_task_id: 't_top' })],
+      detailTaskId: 't_top',
+    });
+    const details = within(screen.getByRole('dialog', { name: 'Task details' }));
+    expect(details.getByText('(in archived Old)')).toBeTruthy();
+    fireEvent.click(details.getByRole('button', { name: 'Move Two up' }));
+    expect(moveStepAction).toHaveBeenCalledWith('t_two', -1, expect.anything(), expect.anything());
+    fireEvent.change(details.getByRole('textbox', { name: 'Add a step' }), { target: { value: ' Three ' } });
+    fireEvent.click(details.getByRole('button', { name: 'Add' }));
+    expect(addStepAction).toHaveBeenCalledWith('t_top', 'Three', expect.anything(), expect.anything());
   });
 });

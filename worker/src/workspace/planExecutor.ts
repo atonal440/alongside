@@ -1,5 +1,5 @@
 import { err, ok, type Result } from '@shared/result';
-import type { Tag } from '@shared/types';
+import type { SavedFilter, Tag } from '@shared/types';
 import { CommandError } from '../domain/commands';
 import type { AppError } from '../domain/errors';
 import type { DutyRow, Op, Plan, PreCheck, ProjectRow, ReminderRow, TaskRow } from '../domain/Op';
@@ -39,6 +39,7 @@ const TASK_UPDATE_COLUMNS = [
 ] as const satisfies readonly (keyof Omit<TaskRow, 'id' | 'created_at'>)[];
 const PROJECT_UPDATE_COLUMNS = ['title', 'notes', 'kickoff_note', 'status', 'updated_at', 'parent_id', 'position'] as const satisfies readonly (keyof Omit<ProjectRow, 'id' | 'created_at'>)[];
 const TAG_UPDATE_COLUMNS = ['title', 'position', 'updated_at'] as const satisfies readonly (keyof Omit<Tag, 'id' | 'created_at'>)[];
+const FILTER_UPDATE_COLUMNS = ['title', 'position', 'query_json', 'updated_at'] as const satisfies readonly (keyof Omit<SavedFilter, 'id' | 'created_at'>)[];
 
 /** What a restore replaces, in an order the foreign keys allow. */
 const WIPED_TABLES = ['task_links', 'action_log', 'reminders', 'tasks', 'duties', 'projects', 'tags', 'saved_filters', 'user_preferences', 'planning_settings'] as const;
@@ -368,6 +369,17 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
     case 'tag.restore':
       TAGS_TABLE.insert(driver, op.row);
       return;
+    case 'filter.replace': {
+      const res = SAVED_FILTERS_TABLE.replaceById(driver, 'id', op.row, FILTER_UPDATE_COLUMNS);
+      if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'filter', id: op.row.id });
+      return;
+    }
+    case 'filter.delete': {
+      const res = driver.run('DELETE FROM saved_filters WHERE id = ?', op.id);
+      if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'filter', id: op.id });
+      return;
+    }
+    case 'filter.insert':
     case 'filter.restore':
       SAVED_FILTERS_TABLE.insert(driver, op.row);
       return;

@@ -21,7 +21,7 @@ export function Details({ task, docked, actions, onClose }: Props) {
   if (docked) {
     return (
       <aside className="details docked" aria-label="Task details">
-        {task ? <TaskDetail task={task} actions={actions} /> : <p className="details-empty">Select a task to see its details.</p>}
+        {task ? <TaskDetail key={task.id} task={task} actions={actions} /> : <p className="details-empty">Select a task to see its details.</p>}
       </aside>
     );
   }
@@ -31,7 +31,7 @@ export function Details({ task, docked, actions, onClose }: Props) {
     <>
       <div className="sheet-scrim" onClick={onClose} aria-hidden="true" />
       <aside className="details sheet" role="dialog" aria-label="Task details" tabIndex={-1} ref={sheetRef}>
-        <TaskDetail task={task} actions={actions} onClose={onClose} />
+        <TaskDetail key={task.id} task={task} actions={actions} onClose={onClose} />
       </aside>
     </>
   );

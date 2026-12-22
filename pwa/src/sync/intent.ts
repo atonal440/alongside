@@ -1,3 +1,4 @@
+import { TemporalPointTextSchema } from '@shared/temporal';
 import * as v from 'valibot';
 import {
   DutyIdSchema,
@@ -6,6 +7,7 @@ import {
   MinuteInstantSchema,
   parseMinuteInstant,
   PrioritySchema,
+  ProjectStatusSchema,
   ReminderIdSchema,
   SeriesRruleSchema,
   TagIdSchema,
@@ -25,7 +27,9 @@ import {
   DUTY_CATCH_UP,
   DUTY_STATUSES,
   ESTIMATE_MINUTES_MAX,
+  PROJECT_TITLE_MAX,
   REMINDER_TITLE_MAX,
+  RowPositionSchema,
   RowProjectIdSchema,
   RowTaskIdSchema,
   RowTextSchema,
@@ -47,6 +51,9 @@ const titleSchema = rowTitleSchema(TASK_TITLE_MAX);
 const nprojectId = v.nullable(RowProjectIdSchema);
 const ndueDate = v.nullable(IsoDateTimeSchema);
 const nminute = v.nullable(MinuteInstantSchema);
+const projectTitleSchema = rowTitleSchema(PROJECT_TITLE_MAX);
+/** Rows this change moves besides the one it names, as they were when it was made. Filled in when it is queued (`affected.ts`). */
+const affected = v.optional(AffectedRowsSchema);
 const catchUpSchema = v.picklist(DUTY_CATCH_UP);
 const dutyStatusSchema = v.picklist(DUTY_STATUSES);
 const estimateSchema = v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(ESTIMATE_MINUTES_MAX)));
@@ -57,16 +64,25 @@ const dutyPlanning = { priority: v.optional(PrioritySchema), estimateMinutes: v.
 const reminderTitleSchema = v.nullable(rowTitleSchema(REMINDER_TITLE_MAX));
 
 export const IntentSchema = v.variant('kind', [
-  v.object({ kind: v.literal('task.create'), id: RowTaskIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema }),
+  v.object({ kind: v.literal('task.create'), id: RowTaskIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema,
+    projectId: v.optional(nprojectId), /** Makes it a step, in its parent's project; `projectId` is then ignored. */ parentId: v.optional(v.nullable(RowTaskIdSchema)), position: v.optional(RowPositionSchema) }),
   v.object({ kind: v.literal('task.content'), id: RowTaskIdSchema, title: v.optional(titleSchema), notes: v.optional(ntext), kickoffNote: v.optional(ntext), sessionLog: v.optional(ntext) }),
   v.object({ kind: v.literal('task.type'), id: RowTaskIdSchema, taskType: TaskTypeSchema }),
   v.object({ kind: v.literal('task.priority'), id: RowTaskIdSchema, priority: PrioritySchema }),
   v.object({ kind: v.literal('task.estimate'), id: RowTaskIdSchema, estimateMinutes: estimateSchema }),
   /** Tags put on and taken off. The command replaces the whole list, which is built from the row at send time. */
   v.object({ kind: v.literal('task.tags'), id: RowTaskIdSchema, add: tagIdsSchema, remove: tagIdsSchema }),
-  v.object({ kind: v.literal('task.project'), id: RowTaskIdSchema, projectId: nprojectId }),
+  /** Moves a task, with all its steps, to another project or out of one. */
+  v.object({ kind: v.literal('task.project'), id: RowTaskIdSchema, projectId: nprojectId, affected }),
+  /**
+   * Makes a task a step of another, reorders it there, or makes it top level again. `after` names the sibling numbered just before
+   * by the same move, so that a refusal there holds this back instead of leaving half a new order.
+   */
+  v.object({ kind: v.literal('task.parent'), id: RowTaskIdSchema, parentId: v.nullable(RowTaskIdSchema), position: RowPositionSchema, after: v.optional(RowTaskIdSchema) }),
   // `recurrence` is retired: only present on ops queued by an older build. buildEnvelope refuses these so they are retained for review instead of silently becoming a due-date edit.
   v.object({ kind: v.literal('task.schedule'), id: RowTaskIdSchema, dueDate: v.optional(ndueDate), dueAllDay: v.optional(v.nullable(v.boolean())), recurrence: v.optional(v.nullable(v.string())) }),
+  /** Sets the hard dates (start and deadline); one left out keeps what the server has. */
+  v.object({ kind: v.literal('task.dates'), id: RowTaskIdSchema, availableFrom: v.optional(v.nullable(TemporalPointTextSchema)), deadline: v.optional(v.nullable(TemporalPointTextSchema)) }),
   v.object({ kind: v.literal('task.defer'), id: RowTaskIdSchema, defer: v.variant('kind', [v.object({ kind: v.literal('none') }), v.object({ kind: v.literal('someday') }), v.object({ kind: v.literal('until'), until: MinuteInstantSchema })]) }),
   v.object({ kind: v.literal('task.focus'), id: RowTaskIdSchema, focusedUntil: nminute }),
   v.object({ kind: v.literal('task.reopen'), id: RowTaskIdSchema }),
@@ -74,6 +90,13 @@ export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('task.delete'), id: RowTaskIdSchema }),
   v.object({ kind: v.literal('link.add'), from: RowTaskIdSchema, to: RowTaskIdSchema, linkType: LinkTypeSchema }),
   v.object({ kind: v.literal('link.remove'), from: RowTaskIdSchema, to: RowTaskIdSchema, linkType: LinkTypeSchema }),
+  v.object({ kind: v.literal('project.create'), id: RowProjectIdSchema, title: projectTitleSchema, parentId: v.nullable(RowProjectIdSchema), position: RowPositionSchema }),
+  v.object({ kind: v.literal('project.title'), id: RowProjectIdSchema, title: projectTitleSchema }),
+  /** Moves a project, with what is under it, or reorders it among its siblings. `after` is as for `task.parent`. */
+  v.object({ kind: v.literal('project.parent'), id: RowProjectIdSchema, parentId: v.nullable(RowProjectIdSchema), position: RowPositionSchema, after: v.optional(RowProjectIdSchema) }),
+  v.object({ kind: v.literal('project.status'), id: RowProjectIdSchema, status: ProjectStatusSchema }),
+  /** Its tasks and routines are kept, with no project. */
+  v.object({ kind: v.literal('project.delete'), id: RowProjectIdSchema, affected }),
   /** Start a routine (`duty.create`). `replaces` names the routine a "Change schedule" ended just before, so a refused end holds this create back instead of leaving two running. */
   v.object({ kind: v.literal('duty.create'), id: DutyIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema, projectId: nprojectId,
     catchUp: catchUpSchema, rrule: SeriesRruleSchema, dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema), replaces: v.optional(DutyIdSchema), ...dutyPlanning }),
@@ -107,11 +130,16 @@ export type ReminderIntent = Extract<Intent, { kind: `reminder.${string}` }>;
 export const isReminderIntent = (intent: Intent): intent is ReminderIntent => intent.kind.startsWith('reminder.');
 export type TagIntent = Extract<Intent, { kind: `tag.${string}` }>;
 export const isTagIntent = (intent: Intent): intent is TagIntent => intent.kind.startsWith('tag.');
+export type ProjectIntent = Extract<Intent, { kind: `project.${string}` }>;
+export const isProjectIntent = (intent: Intent): intent is ProjectIntent => intent.kind.startsWith('project.');
+export type CreateIntent = Extract<Intent, { kind: 'task.create' | 'project.create' | 'duty.create' | 'reminder.create' | 'tag.create' }>;
+export const createsEntity = (intent: Intent): intent is CreateIntent =>
+  intent.kind === 'task.create' || intent.kind === 'project.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create'
+  || intent.kind === 'tag.create';
 /** A create has no revision to guard against: its identity has never existed. */
-export const isCreateIntent = (intent: Intent): boolean =>
-  intent.kind === 'task.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'tag.create' || intent.kind === 'planning.zone';
+export const isCreateIntent = (intent: Intent): boolean => createsEntity(intent) || intent.kind === 'planning.zone';
 
-/** The task, routine, reminder or tag an entity-scoped intent writes, or null for link and planning intents. */
+/** The task, project, routine, reminder or tag an entity-scoped intent writes, or null for link and planning intents. */
 export function intentEntityId(intent: Intent): string | null {
   return 'id' in intent ? intent.id : null;
 }
@@ -130,14 +158,10 @@ export function intentWrites(intent: Intent): string[] {
   if (intent.kind === 'planning.zone') return ['planning_settings:workspace'];
   if (isDutyIntent(intent)) return [`duty:${intent.id}`];
   if (isReminderIntent(intent)) return [`reminder:${intent.id}`];
-  if (intent.kind === 'tag.delete') return [`tag:${intent.id}`, ...intent.affected.map(row => `${row.entity}:${row.id}`)];
-  if (isTagIntent(intent)) return [`tag:${intent.id}`];
-  return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : [])];
-}
-
-/** What cannot land if this intent is refused. A new tag counts apart: only its making holds back its use, not a refused rename. */
-export function intentBlocks(intent: Intent): string[] {
-  return intent.kind === 'tag.create' ? [...intentWrites(intent), `new tag:${intent.id}`] : intentWrites(intent);
+  const moved = 'affected' in intent ? (intent.affected ?? []).map(row => `${row.entity}:${row.id}`) : [];
+  if (isTagIntent(intent)) return [`tag:${intent.id}`, ...moved];
+  if (isProjectIntent(intent)) return [`project:${intent.id}`, ...moved];
+  return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : []), ...moved];
 }
 
 /** The tags an intent puts on something. */
@@ -145,11 +169,29 @@ export const intentTags = (intent: Intent): readonly TagId[] =>
   intent.kind === 'task.tags' ? intent.add : isDutyIntent(intent) && intent.kind !== 'duty.status' ? intent.tagIds ?? [] : [];
 
 /**
- * What must not have been refused (`intentBlocks`) for this intent to be sent: what it writes, plus a routine it
- * replaces and new tags it puts on. Kept apart from `intentWrites` because it does not advance their revisions.
+ * Identities that must exist for this intent to make sense: what it is about, plus the project, parent or task it names and the tags it puts on.
+ * Rows it moves along (`affected`) are not needed: a retry lists whichever there are.
+ */
+export function intentNeeds(intent: Intent): string[] {
+  const needs = intentWrites('affected' in intent ? { ...intent, affected: [] } : intent);
+  if (intent.kind === 'link.add' || intent.kind === 'link.remove') needs.push(`task:${intent.from}`, `task:${intent.to}`);
+  if (intent.kind === 'reminder.create') needs.push(`task:${intent.taskId}`);
+  if ('projectId' in intent && intent.projectId) needs.push(`project:${intent.projectId}`);
+  if ('parentId' in intent && intent.parentId) needs.push(`${isProjectIntent(intent) ? 'project' : 'task'}:${intent.parentId}`);
+  needs.push(...intentTags(intent).map(id => `tag:${id}`));
+  return needs;
+}
+
+/**
+ * Identities whose refusal must hold this intent back: what it writes, plus a routine it replaces, or the sibling
+ * whose place it counts on. Kept apart from `intentWrites` because it does not advance that one's revision.
  */
 export function intentHeldBy(intent: Intent): string[] {
-  return [...intentWrites(intent), ...intentTags(intent).map(id => `new tag:${id}`), ...(intent.kind === 'duty.create' && intent.replaces ? [`duty:${intent.replaces}`] : [])];
+  const own = intentWrites(intent);
+  if (intent.kind === 'duty.create' && intent.replaces) return [...own, `duty:${intent.replaces}`];
+  if (intent.kind === 'task.parent' && intent.after) return [...own, `task:${intent.after}`];
+  if (intent.kind === 'project.parent' && intent.after) return [...own, `project:${intent.after}`];
+  return own;
 }
 
 /**
@@ -206,6 +248,11 @@ export function intentsFromPatch(task: Task, patch: TaskUpdatePatch & { status?:
     out.push(schedule);
   }
 
+  const dates: Extract<Intent, { kind: 'task.dates' }> = { kind: 'task.dates', id: task.id };
+  if (differs('available_from')) dates.availableFrom = patch.available_from ?? null;
+  if (differs('deadline')) dates.deadline = patch.deadline ?? null;
+  if (Object.keys(dates).length > 2) out.push(dates);
+
   if (patch.status === 'pending' && task.status === 'done') out.push({ kind: 'task.reopen', id: task.id });
 
   // Focusing also clears a defer on the server and deferring clears focus, so each is one command.
@@ -238,10 +285,15 @@ export function applyIntentToTask(task: Task, intent: Intent, at: IsoDateTime): 
     case 'task.estimate': return { ...annotated, estimate_minutes: intent.estimateMinutes };
     case 'task.tags': return { ...annotated, tag_ids: withTags(task, intent.add, intent.remove) };
     case 'task.project': return { ...touched, project_id: intent.projectId };
+    case 'task.parent': return { ...touched, parent_id: intent.parentId, position: intent.parentId === null ? null : intent.position };
     case 'task.schedule':
       return { ...touched,
         ...(intent.dueDate !== undefined ? { due_date: intent.dueDate } : {}),
         ...(intent.dueAllDay !== undefined ? { due_all_day: intent.dueAllDay } : {}) };
+    case 'task.dates':
+      return { ...touched,
+        ...(intent.availableFrom !== undefined ? { available_from: intent.availableFrom } : {}),
+        ...(intent.deadline !== undefined ? { deadline: intent.deadline } : {}) };
     case 'task.defer':
       return { ...touched, defer_kind: intent.defer.kind, defer_until: intent.defer.kind === 'until' ? intent.defer.until : null,
         ...(intent.defer.kind === 'none' ? {} : { focused_until: null }) };
@@ -262,13 +314,20 @@ export function describeIntent(intent: Intent): string {
     case 'task.priority': return 'Change a task’s priority';
     case 'task.estimate': return 'Change a task’s estimate';
     case 'task.tags': return 'Change a task’s tags';
-    case 'task.project': return 'Move task to a project';
+    case 'task.project': return intent.projectId === null ? 'Take a task out of its project' : 'Move task to a project';
+    case 'task.parent': return intent.parentId === null ? 'Make a step its own task' : 'Move a step';
     case 'task.schedule': return 'Change due date';
+    case 'task.dates': return intent.availableFrom === undefined ? 'Change deadline' : intent.deadline === undefined ? 'Change start date' : 'Change start date and deadline';
     case 'task.defer': return 'Defer a task';
     case 'task.focus': return 'Focus a task';
     case 'task.reopen': return 'Reopen a task';
     case 'task.complete': return 'Complete a task';
     case 'task.delete': return 'Delete a task';
+    case 'project.create': return `Create project “${intent.title}”`;
+    case 'project.title': return `Rename a project to “${intent.title}”`;
+    case 'project.parent': return 'Move a project';
+    case 'project.status': return intent.status === 'archived' ? 'Archive a project' : 'Reopen a project';
+    case 'project.delete': return 'Delete a project';
     case 'link.add': return `Link tasks (${intent.linkType})`;
     case 'link.remove': return `Unlink tasks (${intent.linkType})`;
     case 'duty.create': return intent.replaces ? `Restart routine “${intent.title}” on a new schedule` : `Start routine “${intent.title}”`;

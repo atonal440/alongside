@@ -32,7 +32,7 @@ rejected. Additional input and behavior:
 | `task.focus.set` | Required `focusedUntil`: explicit instant or null | Non-null focus clears deferral; null clears only focus. Pending tasks only. |
 | `task.defer.set` | Required `defer`: `{kind:"none"}`, `{kind:"someday"}` or `{kind:"until",until:<instant>}` | Active deferral clears focus. `none` clears deferral and preserves focus. Pending tasks only. |
 | `task.reopen` | None | Done or deferred pending tasks become pending with no deferral/focus. |
-| `project.archive` | None | Active project becomes archived; its tasks and links stay intact. |
+| `project.archive` | None | Active project becomes archived, which hides it and everything under it ([readiness.md](readiness.md)); no other row changes. |
 | `project.reopen` | None | Archived project becomes active; its tasks and links stay intact. |
 
 Focus and timed deferral accept offset-bearing ISO instants, normalized to

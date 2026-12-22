@@ -5,11 +5,12 @@ import { api } from './endpoints';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../sync/envelope';
 import { parseCommandEnvelope, type CommandEnvelope, type ChangesResult } from '@shared/wire/commands';
 import { parseProjectId, parseTaskId, type TagId } from '@shared/parse';
+import { parseEntityReadKey } from '@shared/wire/versions';
 import type { RetainedReason } from './retainedOps';
 import type { StoredPendingOp } from './pendingOps';
 import { isDurableFailure } from './result';
-import { messageFromResult, referencesTaskId, ATTEMPTS_CAP } from './syncPolicy';
-import { intentBlocks, intentEntityId, intentHeldBy, intentWrites, isDutyIntent, isReminderIntent, isTagIntent, withTagReplaced } from '../sync/intent';
+import { messageFromResult, heldBehind, ATTEMPTS_CAP } from './syncPolicy';
+import { intentEntityId, intentWrites, isCreateIntent, isDutyIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced, type Intent } from '../sync/intent';
 import { currentWorkspace } from '../sync/pull';
 import { idbGetRetainedOps, idbPutRetainedOp, idbRetainOp } from '../idb/retainedOps';
 import { idbLandOp } from '../idb/landedOps';
@@ -38,38 +39,18 @@ export function _resetStuckNotice(): void {
   _stuckNoticeFired = false;
 }
 
-// Retain (then remove from the queue) all queued ops that reference taskId, and later ones that write what those
-// would have created (a reminder on the task). Returns the IDB ids that were deleted so the flush loop can skip
-// them without re-fetching.
-async function dropDependentOps(taskId: string, dependsOn: string): Promise<Set<number>> {
-  const skipped = new Set<number>();
-  const heldIdentities = new Set<string>();
-  const pending = await idbGetPendingOps();
-  for (const op of pending) {
-    if (referencesTaskId(op, taskId) || intentHeldBy(op.intent).some(identity => heldIdentities.has(identity))) {
-      for (const identity of intentWrites(op.intent)) heldIdentities.add(identity);
-      await idbRetainOp(op, { kind: 'dependency', dependsOn, message: 'Not sent because the task it depends on was rejected.' });
-      await idbDeletePendingOp(op.id);
-      skipped.add(op.id);
-    }
-  }
-  return skipped;
-}
-
-// Retain (then remove from the queue) every later command that writes or needs an identity the refused command wrote,
-// and so on for what those would have written: each was guarded by a revision that will now not exist.
-async function holdSameIdentityOps(refused: StoredPendingOp, skipped: Set<number>): Promise<void> {
-  const written = new Set(intentBlocks(refused.intent));
-  const dependsOn = intentEntityId(refused.intent) ?? [...written][0]!;
-  const pending = await idbGetPendingOps();
-  for (const op of pending) {
-    if (op.id === refused.id || skipped.has(op.id)) continue;
-    if (op.id < refused.id || !intentHeldBy(op.intent).some(identity => written.has(identity))) continue;
-    for (const identity of intentBlocks(op.intent)) written.add(identity);
-    await idbRetainOp(op, { kind: 'dependency', dependsOn, message: 'Not sent because an earlier change it builds on was refused.' });
+// Retain (then remove from the queue) every later command that cannot be sent now that this one was refused.
+// Returns their IDB ids so the flush loop can skip them without re-fetching.
+async function holdDependents(refused: StoredPendingOp): Promise<number[]> {
+  const later = (await idbGetPendingOps()).filter(op => op.id > refused.id);
+  const held = heldBehind(refused, later);
+  const dependsOn = intentEntityId(refused.intent) ?? intentWrites(refused.intent)[0]!;
+  const message = isCreateIntent(refused.intent) ? 'Not sent because what it depends on was rejected.' : 'Not sent because an earlier change to the same thing was refused.';
+  for (const op of held) {
+    await idbRetainOp(op, { kind: 'dependency', dependsOn, message });
     await idbDeletePendingOp(op.id);
-    skipped.add(op.id);
   }
+  return held.map(op => op.id);
 }
 
 // The tag that already has the name a refused `tag.create` asked for: another device made it first.
@@ -119,6 +100,12 @@ async function settleAccepted(op: StoredPendingOp, accepted: ChangesResult | nul
   return false;
 }
 
+/** The parent task or project an intent names, whose current revision its command must carry. */
+function parentKey(intent: Intent): { entity: 'task' | 'project'; id: string } | null {
+  if (!('parentId' in intent) || !intent.parentId) return null;
+  return { entity: isProjectIntent(intent) ? 'project' : 'task', id: intent.parentId };
+}
+
 // The task whose row and aggregate revision to ask the server about if local canonical cannot supply them.
 function lookupTaskId(op: CommandOp): string {
   const i = op.intent;
@@ -147,12 +134,13 @@ async function localBuildContext(op: CommandOp, apiBase: string): Promise<BuildC
   // Structural commands need the server's aggregate structuralRevision; only non-structural edits
   // can build directly from the locally cached canonical row without a pre-flight /api/v2/entity.
   if (intent.kind === 'task.create' || intent.kind === 'task.delete' || intent.kind === 'task.complete'
-    || intent.kind === 'task.project' || intent.kind === 'link.add' || intent.kind === 'link.remove'
+    || intent.kind === 'task.project' || intent.kind === 'task.parent' || intent.kind === 'project.create'
+    || intent.kind === 'project.parent' || intent.kind === 'project.delete' || intent.kind === 'link.add' || intent.kind === 'link.remove'
     || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'tag.create' || intent.kind === 'tag.delete') {
     return null;
   }
-  // The first planning settings replace nothing, so there is nothing to read.
-  if (intent.kind === 'planning.zone') return { row: null, structuralRevision: 0, projectRevision: null };
+  // The first planning settings replace nothing, and these project commands name every field they set, so there is nothing to read.
+  if (intent.kind === 'planning.zone' || isProjectIntent(intent)) return { row: null, structuralRevision: 0, projectRevision: null };
   const ws = await currentWorkspace(apiBase);
   if (!ws) return null;
   let row: Task | null = null;
@@ -209,6 +197,12 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           if (target.kind !== 'ok') return { result: failedRead(target), op };
           duty = target.value.entity === 'duty' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
+        } else if (isProjectIntent(op.intent)) {
+          const projectId = parseProjectId(op.intent.id);
+          if (!projectId.ok) return { result: synthetic(422, 'The change refers to an invalid project ID.'), op };
+          const target = await api.entity({ entity: 'project', id: projectId.value }, config);
+          if (target.kind !== 'ok') return { result: failedRead(target), op };
+          structuralRevision = target.value.structuralRevision;
         } else if (isReminderIntent(op.intent)) {
           const target = await api.entity({ entity: 'reminder', id: op.intent.id }, config);
           if (target.kind !== 'ok') return { result: failedRead(target), op };
@@ -227,7 +221,8 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           row = target.value.entity === 'task' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         }
-        const projectRef = op.intent.kind === 'task.project' || op.intent.kind === 'duty.create' ? op.intent.projectId
+        const parentRef = parentKey(op.intent);
+        const projectRef = 'projectId' in op.intent ? (parentRef === null ? op.intent.projectId : null)
           : op.intent.kind === 'duty.content' ? duty?.project_id ?? null : null;
         let projectRevision: number | null = null;
         if (projectRef) {
@@ -237,7 +232,15 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           if (project.kind !== 'ok') return { result: failedRead(project), op };
           projectRevision = project.value.version?.revision ?? null;
         }
-        ctx = { row, duty, reminder, tag, structuralRevision, projectRevision };
+        let parentRevision: number | null = null;
+        if (parentRef) {
+          const key = parseEntityReadKey(parentRef);
+          if (!key.ok) return { result: synthetic(422, 'The change refers to an invalid parent ID.'), op };
+          const parent = await api.entity(key.value, config);
+          if (parent.kind !== 'ok') return { result: failedRead(parent), op };
+          parentRevision = parent.value.version?.revision ?? null;
+        }
+        ctx = { row, duty, reminder, tag, structuralRevision, projectRevision, parentRevision };
       }
       const built = buildEnvelope(op, ctx);
       if (!built.ok) return { result: synthetic(422, built.error[0]?.message ?? 'The change could not be expressed as a command.'), op };
@@ -328,12 +331,7 @@ async function flushQueue(config: ApiConfig): Promise<FlushSummary> {
       rejected.push(message);
       await idbRetainOp(op, retainedReason(result));
       await idbDeletePendingOp(op.id);
-
-      if (op.intent.kind === 'task.create') {
-        const newSkipped = await dropDependentOps(op.intent.id, op.intent.id);
-        for (const id of newSkipped) skippedIds.add(id);
-      }
-      await holdSameIdentityOps(op, skippedIds);
+      for (const id of await holdDependents(op)) skippedIds.add(id);
       continue;
     }
 

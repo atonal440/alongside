@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, moveRefusal, planDay, shiftDay, todayKey, type TimelineEvent } from '../../src/domain/board';
+import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, moveRefusal, planDay, projectColumns, projectSections, shiftDay, todayKey, type BoardItem, type TimelineEvent } from '../../src/domain/board';
 import { tagRow } from '../helpers/syncFixtures';
 import type { Tag } from '../../src/types';
 import { NO_PLANNING_FILTER } from '../../src/domain/planning';
@@ -19,6 +19,82 @@ describe('shiftDay', () => {
   test('moves by calendar days across month and year ends', () => {
     expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
     expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
+  });
+});
+
+describe('archived projects', () => {
+  const projects = [
+    makeProject({ id: 'p_home', title: 'Home', status: 'archived', parent_id: null }),
+    makeProject({ id: 'p_garden', title: 'Garden', parent_id: 'p_home' }),
+    makeProject({ id: 'p_work', title: 'Work', parent_id: null }),
+  ];
+  const tasks = [
+    makeTask({ id: 't_weeds', project_id: 'p_garden', ...allDay(0) }),
+    makeTask({ id: 't_dug', project_id: 'p_garden', status: 'done' }),
+    makeTask({ id: 't_mail', project_id: 'p_work' }),
+  ];
+  const listed = (projectId: string | null, query = '') => buildBoard(tasks, [], NOW, { projectId, query, projects, tags: [], planning: NO_PLANNING_FILTER }).map(i => i.task.id);
+
+  test('hide the open tasks of their whole tree, even from a search, and keep finished ones', () => {
+    expect(listed(null)).toEqual(['t_mail']);
+    expect(listed(null, 'garden')).toEqual([]);
+    expect(buildDone(tasks, { projectId: null, query: '', projects, tags: [], planning: NO_PLANNING_FILTER }).map(i => i.task.id)).toEqual(['t_dug']);
+  });
+
+  test('show their tasks, by date as usual, when one of them is opened', () => {
+    expect(listed('p_home')).toEqual(['t_weeds']);
+    expect(listed('p_garden')).toEqual(['t_weeds']);
+    expect(buildBoard(tasks, [], NOW, { projectId: 'p_home', query: '', projects, tags: [], planning: NO_PLANNING_FILTER })[0]?.bucket).toBe('today');
+  });
+});
+
+describe('grouping by project', () => {
+  const projects = [
+    makeProject({ id: 'p_home', title: 'Home', position: 2 }),
+    makeProject({ id: 'p_garden', title: 'Garden', parent_id: 'p_home' }),
+    makeProject({ id: 'p_beds', title: 'Beds', parent_id: 'p_garden' }),
+    makeProject({ id: 'p_work', title: 'Work', position: 1 }),
+    makeProject({ id: 'p_old', title: 'Old', status: 'archived' }),
+  ];
+  const tasks = [
+    makeTask({ id: 't_loose' }),
+    makeTask({ id: 't_later', project_id: 'p_home', defer_kind: 'someday' }),
+    makeTask({ id: 't_home', project_id: 'p_home' }),
+    makeTask({ id: 't_step', project_id: 'p_home', parent_id: 't_home', ...allDay(0) }),
+    makeTask({ id: 't_deep', title: 'Deep', project_id: 'p_home', parent_id: 't_step', ...allDay(1) }),
+    makeTask({ id: 't_beds', project_id: 'p_beds', ...allDay(0) }),
+    makeTask({ id: 't_over', project_id: 'p_work', status: 'done' }),
+    makeTask({ id: 't_left', project_id: 'p_work', parent_id: 't_over' }),
+    makeTask({ id: 't_gone', project_id: 'p_old' }),
+  ];
+  const by = (projectId: string | null, query = '') => {
+    const filter = { projectId, query, projects, tags: [], planning: NO_PLANNING_FILTER };
+    return { filter, items: buildBoard(tasks, [], NOW, filter) };
+  };
+  const sections = (projectId: string | null, query = '', keep: (item: BoardItem) => boolean = () => true) => {
+    const { filter, items } = by(projectId, query);
+    return projectSections(items.filter(keep), tasks, filter).map(s => [s.title, ...s.items.map(i => i.task.id)]);
+  };
+
+  test('lists every task once in tree order: steps under their parent, put-off tasks last, no project at the end', () => {
+    expect(sections(null)).toEqual([['Work', 't_left'], ['Home', 't_home', 't_later'], ['Home / Garden / Beds', 't_beds'], ['No project', 't_loose']]);
+  });
+
+  test('inside a project, its own tasks come first and paths start below it', () => {
+    expect(sections('p_home')).toEqual([['Home', 't_home', 't_later'], ['Garden / Beds', 't_beds']]);
+    expect(sections('p_old')).toEqual([['Old', 't_gone']]);
+  });
+
+  test('a step gets its own row when what it is under is filtered out', () => {
+    expect(sections(null, 'deep')).toEqual([['Home', 't_deep']]);
+    expect(sections(null, '', item => item.bucket === 'today')).toEqual([['Home', 't_step'], ['Home / Garden / Beds', 't_beds']]);
+  });
+
+  test('columns are the projects one level down, empty ones included', () => {
+    const { filter, items } = by(null);
+    const shape = (columns: ReturnType<typeof projectColumns>) => columns.map(c => [c.title, ...c.sections.map(s => s.title)]);
+    expect(shape(projectColumns(items, tasks, filter))).toEqual([['Work', 'Work'], ['Home', 'Home', 'Garden', 'Garden / Beds'], ['No project', 'No project']]);
+    expect(shape(projectColumns([], tasks, { projectId: 'p_home', projects }))).toEqual([['Home', 'Home'], ['Garden', 'Garden', 'Beds']]);
   });
 });
 

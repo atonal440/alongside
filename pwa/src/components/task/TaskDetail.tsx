@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
+import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useNavigate } from '../../hooks/useNavigate';
@@ -6,6 +7,7 @@ import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, isFocused, localDateOf, projectColor } from '../../utils/design';
 import { ruleLabel } from '../../domain/routines';
 import { formatEstimate, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
+import { pathTitle } from '../../domain/projects';
 import { remindersOf } from '../../domain/reminders';
 import { ReminderList } from './ReminderList';
 import { StepList } from './StepList';
@@ -25,6 +27,13 @@ export function TaskDetail({ task, actions, onClose }: Props) {
   const { state, dispatch } = useAppState();
   const { goTo } = useNavigate();
   const nowIso = useNow();
+
+  const hiddenBy = useMemo(() => archivedBy(state.projects), [state.projects]);
+  /** Which archived project hides a task, for one that others still wait on. */
+  const hiddenNote = (t: Task) => {
+    const archived = t.status === 'pending' ? state.projects.find(p => p.id === hiddenBy.get(t.project_id ?? '')) : undefined;
+    return archived ? `in archived ${archived.title}` : null;
+  };
 
   const { blockedBy, blocking, related, steps, parent } = useMemo(() => {
     const byId = new Map(state.tasks.map(t => [t.id, t]));
@@ -60,6 +69,8 @@ export function TaskDetail({ task, actions, onClose }: Props) {
   const project = task.project_id ? state.projects.find(p => p.id === task.project_id) : undefined;
   const focused = isFocused(task, nowIso);
   const open = task.status === 'pending';
+  // Nothing new goes into an archived project.
+  const canEditSteps = open && !hiddenBy.has(task.project_id ?? '');
 
   function openRoutine() {
     dispatch({ type: 'SET_ROUTINE', id: task.duty_id });
@@ -83,7 +94,7 @@ export function TaskDetail({ task, actions, onClose }: Props) {
         <div className="detail-heading">
           <div className="detail-meta">
             <span className="dot" style={{ background: projectColor(task.project_id) }} />
-            {project?.title ?? 'No project'}
+            {project ? <button className="detail-project" onClick={() => goTo('tasks', project.id)}>{pathTitle(state.projects, project.id)}</button> : 'No project'}
             {statusLabel && <span>- {statusLabel}</span>}
             {task.due_date && !statusLabel.startsWith('Overdue') && <span>- Due {dueDateLabel(task)}</span>}
             {task.priority !== 'none' && <span>- {PRIORITY_LABELS[task.priority]} priority</span>}
@@ -99,8 +110,12 @@ export function TaskDetail({ task, actions, onClose }: Props) {
           <h1 className="detail-title">{task.title}</h1>
         </div>
 
-        {parent && <TaskLinks label="Part of" tasks={[parent]} onOpen={actions.open} />}
-        {blockedBy.length > 0 && <TaskLinks label="Waiting on" tasks={blockedBy} onOpen={actions.open} />}
+        {parent && (
+          <TaskLinks label="Part of" tasks={[parent]} onOpen={actions.open}>
+            {canEditSteps && <button className="btn-skip detach-step" onClick={() => actions.detachStep(task.id)}>Make it its own task</button>}
+          </TaskLinks>
+        )}
+        {blockedBy.length > 0 && <TaskLinks label="Waiting on" tasks={blockedBy} note={hiddenNote} onOpen={actions.open} />}
 
         <div className="notes-card">
           {task.kickoff_note ? (
@@ -119,7 +134,8 @@ export function TaskDetail({ task, actions, onClose }: Props) {
           )}
         </div>
 
-        <StepList steps={steps} onComplete={actions.completeStep} onOpen={actions.open} />
+        <StepList steps={steps} onComplete={actions.completeStep} onOpen={actions.open}
+          edit={canEditSteps ? { add: title => actions.addStep(task.id, title), move: actions.moveStep } : undefined} />
 
         <ReminderList items={reminders} nowIso={nowIso} onAdd={open ? () => actions.remind(task.id) : undefined} onEdit={id => actions.remind(task.id, id)} onDismiss={actions.dismissReminder} onResume={actions.resumeReminder} />
 
@@ -139,16 +155,26 @@ export function TaskDetail({ task, actions, onClose }: Props) {
   );
 }
 
-function TaskLinks({ label, tasks, onOpen }: { label: string; tasks: Task[]; onOpen: (id: string) => void }) {
+interface TaskLinksProps {
+  label: string;
+  tasks: Task[];
+  onOpen: (id: string) => void;
+  /** Something to know about a task, beside its title. */
+  note?: (task: Task) => string | null;
+  children?: ReactNode;
+}
+
+function TaskLinks({ label, tasks, onOpen, note, children }: TaskLinksProps) {
   return (
     <div className="dependency-section">
       <div className="dep-section-label">{label}</div>
       {tasks.map(t => (
         <button key={t.id} className="dependency-card" onClick={() => onOpen(t.id)}>
-          <span>{t.title}</span>
+          <span>{t.title}{note?.(t) && <small> ({note(t)})</small>}</span>
           <span>-&gt;</span>
         </button>
       ))}
+      {children}
     </div>
   );
 }

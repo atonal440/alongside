@@ -135,7 +135,7 @@ describe('task.parent.set', () => {
     }
   });
 
-  it('guards completion, deletion and project moves around subtasks', async () => {
+  it('guards completion and deletion around subtasks, and moves them with their parent', async () => {
     const ws = createTestWorkspace();
     try {
       const project = await createProject(ws, 'P');
@@ -149,7 +149,8 @@ describe('task.parent.set', () => {
       const moved = await tool(ws, 'update_task', { task_id: child.id, project_id: project.id, commandId: cid() });
       expect(JSON.stringify(moved)).toContain('parent');
       const movedParent = await tool(ws, 'update_task', { task_id: parent.id, project_id: project.id, commandId: cid() });
-      expect(JSON.stringify(movedParent)).toContain('subtasks');
+      expect(movedParent.error).toBeUndefined();
+      expect((await ws.engine.getTask(child.id))!.project_id).toBe(project.id);
       const snapshot = await ws.engine.getEntitySnapshot({ entity: 'task', id: parent.id } as never);
       const remove = parseCommandEnvelope({
         contractVersion: 2,

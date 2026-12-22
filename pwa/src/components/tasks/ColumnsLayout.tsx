@@ -1,11 +1,14 @@
 import { useState, type DragEvent } from 'react';
-import { formatDay, shiftDay, todayKey, WEEK_DAYS, type BoardItem, type Bucket, type DayKey } from '../../domain/board';
+import { archivedBy } from '@shared/readiness';
+import { useAppState } from '../../hooks/useAppState';
+import { formatDay, projectColumns, shiftDay, todayKey, WEEK_DAYS, type BoardFilter, type BoardItem, type Bucket, type DayKey } from '../../domain/board';
 import { DRAG_TYPE, TaskRow } from './TaskRow';
 import type { LayoutProps, TaskActions } from './types';
 import type { Task } from '../../types';
 
 /** Part of a column. Every section takes drops, and `place` makes a dropped task belong there. */
 interface Section {
+  key: string;
   label: string;
   place: (task: Task) => void;
   late?: boolean;
@@ -13,11 +16,12 @@ interface Section {
 }
 
 interface Column {
+  key: string;
   title: string;
   sections: Section[];
 }
 
-function buildColumns(items: BoardItem[], nowIso: string, actions: TaskActions): Column[] {
+function dateColumns(items: BoardItem[], nowIso: string, actions: TaskActions): Column[] {
   const today = todayKey(nowIso);
   const inBucket = (bucket: Bucket) => items.filter(item => item.bucket === bucket);
   const filled = (section: Section) => section.items.length > 0;
@@ -25,36 +29,59 @@ function buildColumns(items: BoardItem[], nowIso: string, actions: TaskActions):
   const week = inBucket('week');
   return [
     {
+      key: 'today',
       title: 'Today',
       sections: [
-        ...[{ label: 'Overdue', place: onDay(today), late: true, items: inBucket('overdue') }].filter(filled),
-        { label: 'Due today', place: onDay(today), items: inBucket('today') },
+        ...[{ key: 'overdue', label: 'Overdue', place: onDay(today), late: true, items: inBucket('overdue') }].filter(filled),
+        { key: 'due', label: 'Due today', place: onDay(today), items: inBucket('today') },
       ],
     },
     {
+      key: 'week',
       title: 'This week',
       // Every day shows, even an empty one, so a card can be dropped on it.
       sections: Array.from({ length: WEEK_DAYS }, (_, i) => {
         const day = shiftDay(today, i + 1);
-        return { label: i === 0 ? 'Tomorrow' : formatDay(day, 'weekdayDate'), place: onDay(day), items: week.filter(item => item.day === day) };
+        return { key: day, label: i === 0 ? 'Tomorrow' : formatDay(day, 'weekdayDate'), place: onDay(day), items: week.filter(item => item.day === day) };
       }),
     },
-    { title: 'Later', sections: [{ label: 'After this week', place: onDay(shiftDay(today, WEEK_DAYS + 1)), items: inBucket('later') }] },
+    { key: 'later', title: 'Later', sections: [{ key: 'later', label: 'After this week', place: onDay(shiftDay(today, WEEK_DAYS + 1)), items: inBucket('later') }] },
     {
+      key: 'undated',
       title: 'No date',
       sections: [
-        { label: 'Open', place: onDay(null), items: inBucket('undated') },
+        { key: 'open', label: 'Open', place: onDay(null), items: inBucket('undated') },
         ...[
-          { label: 'Deferred', place: (task: Task) => actions.defer(task.id), items: inBucket('deferred') },
-          { label: 'Someday', place: (task: Task) => actions.putInSomeday(task.id), items: inBucket('someday') },
+          { key: 'deferred', label: 'Deferred', place: (task: Task) => actions.defer(task.id), items: inBucket('deferred') },
+          { key: 'someday', label: 'Someday', place: (task: Task) => actions.putInSomeday(task.id), items: inBucket('someday') },
         ].filter(filled),
       ],
     },
   ];
 }
 
-/** Four columns by time. Cards drag between them to change when they are due; on a phone the columns swipe sideways. */
-export function ColumnsLayout({ items, nowIso, cursorId, actions }: LayoutProps) {
+function columnsByProject(items: BoardItem[], tasks: readonly Task[], filter: BoardFilter, actions: TaskActions): Column[] {
+  return projectColumns(items, tasks, filter).map(column => ({
+    key: column.projectId ?? '',
+    title: column.title,
+    sections: column.sections.map((section, i) => ({
+      key: section.projectId ?? '',
+      label: i === 0 ? 'No subproject' : section.title,
+      place: task => actions.moveToProject(task, section.projectId),
+      items: section.items,
+    })),
+  }));
+}
+
+/**
+ * Columns by time or by project. Cards drag between them to change when they are due, or which project they are in;
+ * when the columns don't fit, as on a phone, they swipe sideways.
+ */
+export function ColumnsLayout({ items, filter, grouping, nowIso, cursorId, actions }: LayoutProps) {
+  const { state: { tasks } } = useAppState();
+  const byProject = grouping === 'project';
+  // Tasks can't be moved between archived projects.
+  const frozen = byProject && filter.projectId !== null && archivedBy(filter.projects).has(filter.projectId);
   const [over, setOver] = useState<string | null>(null);
 
   function onDragOver(event: DragEvent, key: string) {
@@ -73,17 +100,18 @@ export function ColumnsLayout({ items, nowIso, cursorId, actions }: LayoutProps)
     if (task) section.place(task);
   }
 
+  const columns = byProject ? columnsByProject(items, tasks, filter, actions) : dateColumns(items, nowIso, actions);
   return (
-    <div className="columns">
-      {buildColumns(items, nowIso, actions).map(column => (
-        <section key={column.title} className="column" aria-label={column.title}>
+    <div className={`columns${byProject ? ' by-project' : ''}`}>
+      {columns.map(column => (
+        <section key={column.key} className="column" aria-label={column.title}>
           <h2 className="column-title">
             {column.title}
             <span>{column.sections.reduce((sum, section) => sum + section.items.length, 0)}</span>
           </h2>
           <div className="column-scroll">
             {column.sections.map(section => {
-              const key = `${column.title}/${section.label}`;
+              const key = `${column.key}/${section.key}`;
               return (
                 <div
                   key={key}
@@ -96,7 +124,9 @@ export function ColumnsLayout({ items, nowIso, cursorId, actions }: LayoutProps)
                 >
                   {column.sections.length > 1 && <h3 className={`section-label${section.late ? ' late' : ''}`}>{section.label}</h3>}
                   {section.items.map(item => (
-                    <TaskRow key={item.task.id} item={item} nowIso={nowIso} actions={actions} cursor={cursorId === item.task.id} variant="card" draggable />
+                    <TaskRow key={item.task.id} item={item} nowIso={nowIso} actions={actions} cursor={cursorId === item.task.id} variant="card" showDeferral={byProject}
+                      // A step stays in its parent's project.
+                      draggable={byProject ? !frozen && !item.task.parent_id : true} />
                   ))}
                 </div>
               );

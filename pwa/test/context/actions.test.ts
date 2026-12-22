@@ -1,9 +1,16 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString, ReminderId, TagId, TaskId } from '@shared/parse';
+import type { BoundedString, NonEmptyString, ProjectId, ReminderId, TagId, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import {
+  addStepAction,
+  archiveProjectAction,
+  createProjectAction,
+  deleteProjectAction,
+  detachStepAction,
+  moveStepAction,
+  updateProjectAction,
   registerSyncCallback,
   createTaskAction,
   createLinkAction,
@@ -27,10 +34,12 @@ import type { TagChange, TagTitle } from '../../src/domain/planning';
 import type { Schedule } from '../../src/domain/routines';
 import type { AppAction } from '../../src/context/reducer';
 import type { ApiConfig } from '../../src/api/client';
+import { subprojectsOf } from '../../src/domain/projects';
+import { stepsOf } from '../../src/utils/steps';
 import { idbGetPendingOps } from '../../src/idb/pendingOps';
 import { closeDb } from '../../src/idb/db';
 import { resetPullCache, pullWorkspace } from '../../src/sync/pull';
-import { config as syncConfig, dutyImage, dutyRow, reminderImage, snapshot, tagImage, taskImage } from '../helpers/syncFixtures';
+import { config as syncConfig, dutyImage, dutyRow, projectImage, reminderImage, snapshot, tagImage, taskImage } from '../helpers/syncFixtures';
 
 const config: ApiConfig = syncConfig;
 const tid = (id: string) => id as TaskId;
@@ -90,13 +99,13 @@ describe('actions queue commands and show canonical + queue', () => {
     expect(await idbGetPendingOps()).toHaveLength(0);
   });
 
-  test('unknown task ids are ignored', async () => {
+  test('an unknown task changes nothing, and an edit to one says so', async () => {
     const stub = await seed([]);
     const { actions, dispatch } = makeDispatch();
     await updateTaskAction(tid('t_missing'), { title: 'x' as NonEmptyString<200> }, config, dispatch);
     expect(await completeTaskAction(tid('t_missing'), config, dispatch)).toBeNull();
     stub.restore();
-    expect(actions).toEqual([]);
+    expect(actions).toEqual([{ type: 'SET_TOAST', message: 'That task no longer exists.' }]);
     expect(await idbGetPendingOps()).toHaveLength(0);
   });
 
@@ -319,5 +328,71 @@ describe('reminder actions', () => {
     await resumeReminderAction(id, config, dispatch);
     stub.restore();
     expect((await idbGetPendingOps()).map(op => op.intent.kind)).toEqual(['reminder.acknowledge']);
+  });
+});
+
+describe('steps', () => {
+  const steps = [
+    taskImage('t_parent', 1), taskImage('t_one001', 1, { parent_id: 't_parent', position: 1 }),
+    taskImage('t_two001', 1, { parent_id: 't_parent', position: 2 }), taskImage('t_tre001', 1, { parent_id: 't_parent', position: 3 }),
+  ];
+  const order = (actions: AppAction[]) => stepsOf({ id: tid('t_parent') }, lastData(actions)?.tasks ?? []).map(t => t.title);
+
+  test('a new step goes last, whether or not the others have positions', async () => {
+    await seed(steps);
+    const { actions, dispatch } = makeDispatch();
+    await addStepAction(tid('t_parent'), 'Four' as NonEmptyString<200>, config, dispatch);
+    await addStepAction(tid('t_parent'), 'Five' as NonEmptyString<200>, config, dispatch);
+    expect(order(actions).slice(0, 3)).toEqual(['t_one001', 't_two001', 't_tre001']);
+    expect(order(actions).slice(3).sort()).toEqual(['Five', 'Four']);
+    expect(await idbGetPendingOps()).toMatchObject([{ intent: { kind: 'task.create', parentId: 't_parent' } }, { intent: { kind: 'task.create', parentId: 't_parent' } }]);
+  });
+
+  test('a step moves one place at a time, stops at the end, and can leave', async () => {
+    await seed(steps);
+    const { actions, dispatch } = makeDispatch();
+    await moveStepAction(tid('t_tre001'), -1, config, dispatch);
+    expect(order(actions)).toEqual(['t_one001', 't_tre001', 't_two001']);
+    await moveStepAction(tid('t_two001'), 1, config, dispatch);
+    expect(await idbGetPendingOps()).toHaveLength(1);
+    await detachStepAction(tid('t_tre001'), config, dispatch);
+    expect(order(actions)).toEqual(['t_one001', 't_two001']);
+  });
+});
+
+describe('projects', () => {
+  const pid = (id: string) => id as ProjectId;
+  const titled = (title: string) => title as NonEmptyString<200>;
+  const top = (actions: AppAction[]) => subprojectsOf(lastData(actions)?.projects ?? [], null).map(p => p.id);
+
+  test('are created last, and placed before another, numbering those that had no position', async () => {
+    await seed([projectImage('p_aaaaa', 1), projectImage('p_bbbbb', 1), projectImage('p_ccccc', 1)]);
+    const { actions, dispatch } = makeDispatch();
+    const id = await createProjectAction(titled('New'), null, config, dispatch);
+    expect(top(actions)).toEqual(['p_aaaaa', 'p_bbbbb', 'p_ccccc', id]);
+    await updateProjectAction(pid('p_ccccc'), { title: titled('Sea'), place: { parentId: null, beforeId: pid('p_bbbbb') } }, config, dispatch);
+    expect(top(actions)).toEqual(['p_aaaaa', 'p_ccccc', 'p_bbbbb', id]);
+    expect(lastData(actions)?.projects.find(p => p.id === 'p_ccccc')?.title).toBe('Sea');
+  });
+
+  test('go under another project first, whatever becomes of numbering the ones there', async () => {
+    await seed([projectImage('p_aaaaa', 1), projectImage('p_bbbbb', 1, { parent_id: 'p_aaaaa' }), projectImage('p_ccccc', 1)]);
+    const { actions, dispatch } = makeDispatch();
+    await updateProjectAction(pid('p_ccccc'), { place: { parentId: pid('p_aaaaa'), beforeId: null } }, config, dispatch);
+    expect((await idbGetPendingOps()).map(op => op.intent)).toMatchObject([
+      { id: 'p_ccccc', parentId: 'p_aaaaa', position: null }, { id: 'p_bbbbb', position: 1 }, { id: 'p_ccccc', position: 2, after: 'p_bbbbb' },
+    ]);
+    expect(subprojectsOf(lastData(actions)?.projects ?? [], 'p_aaaaa').map(p => p.id)).toEqual(['p_bbbbb', 'p_ccccc']);
+  });
+
+  test('archive once, and refuse deletion while they have subprojects', async () => {
+    await seed([projectImage('p_aaaaa', 1), projectImage('p_bbbbb', 1, { parent_id: 'p_aaaaa' }), taskImage('t_task01', 1, { project_id: 'p_bbbbb' })]);
+    const { actions, dispatch } = makeDispatch();
+    expect(await deleteProjectAction(pid('p_aaaaa'), config, dispatch)).toBe(false);
+    expect(await idbGetPendingOps()).toHaveLength(0);
+    await Promise.all([archiveProjectAction(pid('p_aaaaa'), config, dispatch), archiveProjectAction(pid('p_aaaaa'), config, dispatch)]);
+    expect(await idbGetPendingOps()).toHaveLength(1);
+    expect(await deleteProjectAction(pid('p_bbbbb'), config, dispatch)).toBe(true);
+    expect(lastData(actions)?.tasks[0]?.project_id).toBeNull();
   });
 });

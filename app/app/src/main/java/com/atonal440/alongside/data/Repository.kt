@@ -13,9 +13,12 @@ import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.TaskEditDraft
 import com.atonal440.alongside.domain.buildEditIntents
+import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.placeAt
+import com.atonal440.alongside.domain.projectSiblings
 import com.atonal440.alongside.domain.planningChanges
 import com.atonal440.alongside.domain.tagTitleProblem
 import com.atonal440.alongside.domain.temporalPointFor
@@ -39,6 +42,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -277,6 +282,67 @@ class Repository private constructor(private val context: Context) {
 
     /** Pauses, resumes or ends a series. Ending is final. */
     suspend fun setSeriesStatus(id: String, status: DutyStatus) = write(Intent.SetDutyStatus(id, status))
+
+    /** Brings back an archived project with everything in it. A second tap finds it open already and does nothing. */
+    suspend fun reopenProject(id: String) {
+        if (workspace.value.project(id)?.isActive == false) write(Intent.SetProjectStatus(id, ProjectStatus.ACTIVE))
+    }
+
+    // ---------- Projects and subtasks ----------
+
+    /** Creates a project last among its siblings. The caller mints [id], so it can file a task there at once. */
+    suspend fun createProject(id: String, title: String, parentId: String?) = write(Intent.CreateProject(id, title, parentId))
+
+    /** Renames and moves a project; what is unchanged is not sent. A moved one goes last in its new place. */
+    suspend fun updateProject(id: String, title: String, parentId: String?, wasTitle: String, wasParentId: String?) {
+        val intents = listOfNotNull(
+            Intent.RenameProject(id, title).takeIf { title != wasTitle },
+            Intent.SetProjectParent(id, parentId, null).takeIf { parentId != wasParentId },
+        )
+        if (intents.isNotEmpty()) write(*intents.toTypedArray())
+    }
+
+    suspend fun archiveProject(id: String) {
+        if (workspace.value.project(id)?.isActive == true) write(Intent.SetProjectStatus(id, ProjectStatus.ARCHIVED))
+    }
+
+    /** Deletes a project without subprojects; its tasks and routines stay, with no project. */
+    suspend fun deleteProject(id: String) {
+        if (workspace.value.projects.none { it.parent_id == id }) write(Intent.DeleteProject(id))
+    }
+
+    /** Each move is worked out from the order the one before left, so two quick taps move two places. */
+    private val moves = Mutex()
+
+    /** Moves a project one place up (-1) or down (1) among the siblings listed beside it. */
+    suspend fun moveProject(id: String, by: Int) = moves.withLock {
+        val ws = workspace.value
+        val project = ws.project(id) ?: return@withLock
+        place(ws.projectSiblings(project).map { it.id to it.position }, id, by) { Intent.SetProjectParent(it.id, project.parent_id, it.position, it.after) }
+    }
+
+    /** Moves a subtask one place up (-1) or down (1). */
+    suspend fun moveSubtask(id: String, by: Int) = moves.withLock {
+        val ws = workspace.value
+        val parentId = ws.task(id)?.parent_id ?: return@withLock
+        place(ws.children(parentId).map { it.id to it.position }, id, by) { Intent.SetParent(it.id, parentId, it.position, it.after) }
+    }
+
+    private suspend fun place(ordered: List<Pair<String, Double?>>, id: String, by: Int, intent: (PositionWrite) -> Intent) {
+        val to = ordered.indexOfFirst { it.first == id } + by
+        if (to !in ordered.indices) return
+        write(*placeAt(ordered.filterNot { it.first == id }, id, to).map(intent).toTypedArray())
+    }
+
+    /** Adds a subtask at the end, in its parent's project. One without a position sorts last, oldest first. */
+    suspend fun addSubtask(parentId: String, title: String) {
+        write(Intent.Create(mintId("t"), title, null, TaskType.ACTION, parentId = parentId))
+    }
+
+    /** Makes a subtask a task of its own, in the same project. */
+    suspend fun detachSubtask(id: String) {
+        if (workspace.value.task(id)?.parent_id != null) write(Intent.SetParent(id, null, null))
+    }
 
     /** Put every refused change back at the end of the queue as a new command, and send it. */
     suspend fun retryNeedsAttention() {

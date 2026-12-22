@@ -159,7 +159,7 @@ describe('get_context', () => {
     const { ws, db, a, project } = await seeded();
     try {
       const ctx = (await callReadTool('get_context', { entity: 'project', id: project.id }, db)) as any;
-      expect(ctx.context.ready_tasks.map((t: any) => t.id)).toEqual((await db.listReadyTasks(project.id)).map(t => t.id));
+      expect(ctx.context.ready_tasks.map((t: any) => t.id)).toEqual((await db.listReadyTasks(new Set([project.id]))).map(t => t.id));
       expect(ctx.context.ready_tasks.map((t: any) => t.id)).toEqual([a.id]);
       expect(ctx.context.task_counts).toEqual({ pending: 2, done: 0 });
       expect(await callReadTool('get_context', { entity: 'task', id: 't_missing' }, db)).toMatchObject({ row: null, version: null });
@@ -195,7 +195,7 @@ function parseCommand(input: unknown) {
 }
 
 describe('describe_commands', () => {
-  it.each(['task', 'project', 'link', 'planning'])('returns only %s variants and a valid example', async family => {
+  it.each(['task', 'project', 'filter', 'link', 'planning'])('returns only %s variants and a valid example', async family => {
     const { ws, db } = await seeded();
     try {
       const described = (await callReadTool('describe_commands', { family }, db)) as any;
@@ -210,7 +210,7 @@ describe('describe_commands', () => {
     const { ws, db } = await seeded();
     try {
       const kinds = new Set<string>();
-      for (const family of ['task', 'project', 'duty', 'reminder', 'tag', 'link', 'planning', 'preference']) {
+      for (const family of ['task', 'project', 'duty', 'reminder', 'tag', 'filter', 'link', 'planning', 'preference']) {
         for (const variant of ((await callReadTool('describe_commands', { family }, db)) as any).commands) {
           kinds.add(variant.properties.kind.const);
         }

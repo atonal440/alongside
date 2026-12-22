@@ -1,11 +1,14 @@
 package com.atonal440.alongside.data.sync
 
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.Priority
+import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.data.archivedBy
 import com.atonal440.alongside.data.writeTagIds
 import com.atonal440.alongside.domain.tagTitleKey
 import kotlinx.serialization.SerialName
@@ -86,13 +89,44 @@ fun predictBase(canonical: CanonicalWorkspace?, ahead: List<QueuedOp>, identity:
     return revision
 }
 
-/** [intent] as it is queued: a tag's deletion lists every task and duty that carries it, at the revision each will have. */
-fun readyToQueue(intent: Intent, canonical: CanonicalWorkspace?, ahead: List<QueuedOp>): Intent {
-    if (intent !is Intent.DeleteTag) return intent
-    val ws = overlay(canonical?.view, ahead, null).workspace
-    fun row(entity: String, id: String) = AffectedRow(entity, id, predictBase(canonical, ahead, identity(entity, id)) ?: 0)
-    return intent.copy(affected = ws.tasks.filter { intent.taskId in it.tagIds }.map { row("task", it.id) } +
-        ws.duties.filter { intent.taskId in it.tagIds }.map { row("duty", it.id) })
+/** The task or project [id] and everything under it, given each row's parent. Loop-safe. */
+fun subtreeIds(parents: Map<String, String?>, id: String): Set<String> {
+    val childrenOf = HashMap<String, MutableList<String>>()
+    parents.forEach { (child, parent) -> if (parent != null) childrenOf.getOrPut(parent, ::ArrayList) += child }
+    val found = linkedSetOf(id)
+    val waiting = ArrayDeque(listOf(id))
+    while (waiting.isNotEmpty()) childrenOf[waiting.removeFirst()]?.forEach { if (found.add(it)) waiting += it }
+    return found
+}
+
+/**
+ * Lists the rows [intent] moves besides the one it names, with the revision each will have when it is sent. The worker
+ * refuses the change if they are not the ones it finds, so edits queued behind it can rely on them. Called whenever a
+ * change is queued, a retry included, so the list always describes the workspace the person is looking at.
+ */
+fun withAffected(intent: Intent, view: () -> Workspace, revisionOf: (String) -> Long?): Intent {
+    fun rows(entity: String, ids: List<String>) = ids.sorted().map { AffectedRow(entity, it, revisionOf(identity(entity, it)) ?: 0) }
+    return when (intent) {
+        is Intent.SetProject -> {
+            val steps = subtreeIds(view().tasks.associate { it.id to it.parent_id }, intent.taskId) - intent.taskId
+            intent.copy(affected = rows("task", steps.toList()))
+        }
+        is Intent.DeleteProject -> {
+            val ws = view()
+            intent.copy(
+                affected = rows("task", ws.tasks.filter { it.project_id == intent.taskId }.map { it.id }) +
+                    rows("duty", ws.duties.filter { it.project_id == intent.taskId }.map { it.id }),
+            )
+        }
+        is Intent.DeleteTag -> {
+            val ws = view()
+            intent.copy(
+                affected = rows("task", ws.tasks.filter { intent.taskId in it.tagIds }.map { it.id }) +
+                    rows("duty", ws.duties.filter { intent.taskId in it.tagIds }.map { it.id }),
+            )
+        }
+        else -> intent
+    }
 }
 
 enum class SkipReason { TaskMissing, TaskExists, Invalid }
@@ -118,6 +152,8 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
     val links = LinkedHashMap<String, TaskLink>()
     base?.links?.forEach { links[linkKey(it.from_task_id, it.to_task_id, it.link_type)] = it }
 
+    val projects = LinkedHashMap<String, Project>()
+    base?.projects?.forEach { projects[it.id] = it }
     val duties = LinkedHashMap<String, Duty>()
     base?.duties?.forEach { duties[it.id] = it }
     val tags = LinkedHashMap<String, Tag>()
@@ -132,13 +168,17 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
         when (intent) {
             is Intent.Create -> {
                 if (intent.taskId in tasks) return@map SkipReason.TaskExists
+                // Shown even when its project or parent is gone here: the server decides, and a refusal says so.
+                val parent = intent.parentId?.let(tasks::get)
                 tasks[intent.taskId] = Task(
                     id = intent.taskId,
                     title = intent.title,
                     notes = intent.notes,
                     task_type = intent.taskType,
                     kickoff_note = intent.kickoffNote,
-                    project_id = intent.projectId,
+                    project_id = if (parent != null) parent.project_id else intent.projectId?.takeIf { it in projects },
+                    parent_id = parent?.id,
+                    position = if (parent != null) intent.position else null,
                     due_date = intent.dueDate,
                     due_all_day = intent.dueAllDay,
                     available_from = intent.availableFrom,
@@ -151,6 +191,67 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                             TaskLink(blockerId, intent.taskId, com.atonal440.alongside.data.LinkType.BLOCKS)
                     }
                 }
+                null
+            }
+            is Intent.CreateProject -> {
+                if (intent.taskId in projects) return@map SkipReason.TaskExists
+                projects[intent.taskId] = Project(
+                    id = intent.taskId, title = intent.title, parent_id = intent.parentId?.takeIf { it in projects }, position = intent.position, created_at = at, updated_at = at,
+                )
+                null
+            }
+            is Intent.RenameProject -> {
+                val project = projects[intent.taskId] ?: return@map SkipReason.TaskMissing
+                projects[intent.taskId] = project.copy(title = intent.title, updated_at = at)
+                null
+            }
+            is Intent.SetProjectStatus -> {
+                val project = projects[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (project.status == intent.status) return@map SkipReason.Invalid
+                projects[intent.taskId] = project.copy(status = intent.status, updated_at = at)
+                null
+            }
+            is Intent.SetProjectParent -> {
+                val project = projects[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (intent.parentId != null) {
+                    if (intent.parentId !in projects) return@map SkipReason.TaskMissing
+                    if (intent.parentId in subtreeIds(projects.mapValues { it.value.parent_id }, intent.taskId)) return@map SkipReason.Invalid
+                }
+                projects[intent.taskId] = project.copy(parent_id = intent.parentId, position = intent.position, updated_at = at)
+                null
+            }
+            is Intent.DeleteProject -> {
+                if (intent.taskId !in projects) return@map SkipReason.TaskMissing
+                if (projects.values.any { it.parent_id == intent.taskId }) return@map SkipReason.Invalid
+                // What was in it is kept, and does not count as changed.
+                tasks.entries.forEach { if (it.value.project_id == intent.taskId) it.setValue(it.value.copy(project_id = null)) }
+                // Routines that archiving had stopped are paused, or they would restart unasked.
+                val hidden = intent.taskId in archivedBy(projects.values)
+                duties.entries.forEach { (id, duty) ->
+                    if (duty.project_id == intent.taskId) {
+                        duties[id] = duty.copy(project_id = null, status = if (hidden && duty.status == DutyStatus.ACTIVE) DutyStatus.PAUSED else duty.status)
+                    }
+                }
+                projects.remove(intent.taskId)
+                null
+            }
+            is Intent.SetProject -> {
+                val task = tasks[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (task.parent_id != null) return@map SkipReason.Invalid
+                if (intent.projectId != null && intent.projectId !in projects) return@map SkipReason.TaskMissing
+                // The steps come along; only the task itself counts as changed.
+                for (id in subtreeIds(tasks.mapValues { it.value.parent_id }, intent.taskId)) tasks[id] = tasks.getValue(id).copy(project_id = intent.projectId)
+                tasks[intent.taskId] = intent.apply(task, at)
+                null
+            }
+            is Intent.SetParent -> {
+                val task = tasks[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (intent.parentId != null) {
+                    val parent = tasks[intent.parentId] ?: return@map SkipReason.TaskMissing
+                    if (parent.project_id != task.project_id) return@map SkipReason.Invalid
+                    if (parent.id in subtreeIds(tasks.mapValues { it.value.parent_id }, intent.taskId)) return@map SkipReason.Invalid
+                }
+                tasks[intent.taskId] = intent.apply(task, at)
                 null
             }
             is Intent.CreateDuty -> {
@@ -236,5 +337,5 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
             }
         }
     }
-    return OverlayView(Workspace(tasks.values.toList(), base?.projects.orEmpty(), links.values.toList(), syncedAtMillis, duties.values.toList(), tags.values.toList()), outcomes)
+    return OverlayView(Workspace(tasks.values.toList(), projects.values.toList(), links.values.toList(), syncedAtMillis, duties.values.toList(), tags.values.toList()), outcomes)
 }

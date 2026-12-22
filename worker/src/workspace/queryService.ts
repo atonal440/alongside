@@ -1,8 +1,9 @@
 import * as v from 'valibot';
-import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, SavedFilter, Tag, Task, TaskLink } from '@shared/types';
 import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
-import { parseIsoDateTime, TaskStatusSchema, type IsoDateTime, type TaskId } from '@shared/parse';
+import { parseIsoDateTime, type IsoDateTime, type TaskId } from '@shared/parse';
 import type { SyncAuditRow } from '@shared/wire/sync';
+import { compareTags } from '@shared/tags';
 import { queryRows } from './db';
 import { chunkedIn, type SqlDriver } from './sqlDriver';
 import {
@@ -12,6 +13,8 @@ import {
   PREFERENCES_TABLE,
   PROJECTS_TABLE,
   REMINDERS_TABLE_DEF,
+  SAVED_FILTERS_TABLE,
+  TAGS_TABLE,
   TASKS_TABLE,
   TASK_LINKS_TABLE,
 } from './tables';
@@ -24,11 +27,6 @@ const DEFAULT_PREFERENCES: Record<string, string> = {
   interruption_style: 'proactive',
   urgency_visibility: 'hide',
 };
-
-const ProjectStatusCountSchema = v.strictObject({
-  status: TaskStatusSchema,
-  n: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
-});
 
 function nowIso(): IsoDateTime {
   const parsed = parseIsoDateTime(new Date().toISOString());
@@ -108,13 +106,13 @@ export function getTaskLinksSync(driver: SqlDriver, taskId: string): TaskLink[] 
   return TASK_LINKS_TABLE.selectAll(driver, 'WHERE from_task_id = ? OR to_task_id = ?', taskId, taskId);
 }
 
-export function listReadyTasksSync(driver: SqlDriver, projectId?: string): Task[] {
+export function listReadyTasksSync(driver: SqlDriver, projectIds?: ReadonlySet<string>): Task[] {
   const ts = nowIso();
   const tasks = listAllTasksSync(driver);
   const links = listAllLinksSync(driver);
-  const index = createReadinessIndex(tasks, links);
+  const index = createReadinessIndex(tasks, links, listProjectsSync(driver));
   const scored = tasks
-    .filter(task => (!projectId || task.project_id === projectId) && isReadyIndexed(task, index, ts))
+    .filter(task => (!projectIds || (task.project_id !== null && projectIds.has(task.project_id))) && isReadyIndexed(task, index, ts))
     .map(task => ({ task, score: readinessScoreIndexed(task, ts, index) }));
   return scored
     .sort((a, b) => b.score - a.score || a.task.created_at.localeCompare(b.task.created_at) || a.task.id.localeCompare(b.task.id))
@@ -132,21 +130,12 @@ export function listProjectsSync(driver: SqlDriver, status?: Project['status']):
   return PROJECTS_TABLE.selectAllLenient(driver, 'ORDER BY created_at ASC');
 }
 
-export function countProjectTasksSync(driver: SqlDriver, projectId: string): { pending: number; done: number } {
-  const rows = queryRows(
-    driver,
-    ProjectStatusCountSchema,
-    'tasks:count_by_status',
-    'SELECT status, COUNT(*) AS n FROM tasks WHERE project_id = ? GROUP BY status',
-    projectId,
-  );
-  let pending = 0;
-  let done = 0;
-  for (const row of rows) {
-    if (row.status === 'pending') pending = row.n;
-    else done = row.n;
-  }
-  return { pending, done };
+export function listTagsSync(driver: SqlDriver): Tag[] {
+  return TAGS_TABLE.selectAllLenient(driver).sort(compareTags);
+}
+
+export function listFiltersSync(driver: SqlDriver): SavedFilter[] {
+  return SAVED_FILTERS_TABLE.selectAllLenient(driver);
 }
 
 export function listDutiesSync(driver: SqlDriver): Duty[] {

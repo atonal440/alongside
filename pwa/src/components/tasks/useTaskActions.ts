@@ -1,11 +1,15 @@
 import type { TaskId } from '@shared/parse';
+import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { pushNav } from '../../hooks/useHistory';
 import {
+  addStepAction,
   completeTaskAction,
   deferTaskAction,
+  detachStepAction,
   dismissReminderAction,
   focusTaskAction,
+  moveStepAction,
   reopenTaskAction,
   resumeReminderAction,
   unfocusTaskAction,
@@ -37,6 +41,16 @@ export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer' | 'rem
     dismissReminder: id => void dismissReminderAction(id, config, dispatch),
     resumeReminder: id => void resumeReminderAction(id, config, dispatch),
     putInSomeday: id => void deferTaskAction(id, { kind: 'someday' }, config, dispatch),
+    addStep: (parentId, title) => void addStepAction(parentId, title, config, dispatch),
+    moveStep: (id, by) => void moveStepAction(id, by, config, dispatch),
+    detachStep: id => void detachStepAction(id, config, dispatch),
+    moveToProject(task, projectId) {
+      if (projectId && archivedBy(state.projects).has(projectId)) {
+        dispatch({ type: 'SET_TOAST', message: 'That project is archived. Reopen it first.' });
+        return;
+      }
+      void updateTaskAction(task.id, { project_id: projectId }, config, dispatch);
+    },
     moveToDay(task, day) {
       const refusal = moveRefusal(task, day, state.tasks, new Date().toISOString());
       if (refusal) {
