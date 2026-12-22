@@ -14,6 +14,7 @@ import {
 } from '../utils/design';
 import { stepsOf } from '../utils/steps';
 import type { TaskUpdatePatch } from './taskMutations';
+import type { ComingOccurrence, ReminderMark } from './timeline';
 
 /**
  * The shared model behind the three task layouts (outline, columns, timeline). Each layout is a
@@ -81,7 +82,7 @@ function bucketOf(task: Task, day: DayKey | null, today: DayKey, index: Readines
 
 const FAR = '9999-99-99';
 
-function matcher({ projectId, query, projects }: BoardFilter): (task: Task) => boolean {
+export function matcher({ projectId, query, projects }: BoardFilter): (task: Pick<Task, 'title' | 'project_id'>) => boolean {
   const needle = query.trim().toLowerCase();
   return task => (!projectId || task.project_id === projectId)
     && (!needle || `${task.title} ${projectTitle(task, projects)}`.toLowerCase().includes(needle));
@@ -212,21 +213,31 @@ export function moveRefusal(task: Task, day: DayKey | null, tasks: readonly Task
 export const DEFAULT_EVENT_MINUTES = 30;
 const DAY_MINUTES = 24 * 60;
 
-export interface TimelineEvent {
-  item: BoardItem;
+/** What the timeline can hold: a task, a reminder about one, or a routine's coming occurrence. */
+export type TimelineEntry =
+  | { kind: 'task'; item: BoardItem }
+  | { kind: 'reminder'; mark: ReminderMark }
+  | { kind: 'occurrence'; occurrence: ComingOccurrence };
+
+interface Span {
   startMin: number;
   endMin: number;
+}
+
+export type TimelineEvent = TimelineEntry & Span & {
   /** Side-by-side column among events that overlap, and how many columns that cluster has. */
   lane: number;
   lanes: number;
-}
+};
 
 export interface DayPlan {
   day: DayKey;
-  /** Tasks with a time of day, laid out on the timeline. */
+  /** Everything with a time of day, laid out on the timeline. */
   timeline: TimelineEvent[];
   /** Tasks due that day with no time. Today's list also carries everything overdue. */
   anytime: BoardItem[];
+  /** Routines that will make an all-day task that day. */
+  coming: ComingOccurrence[];
   /** Tasks with no date at all. */
   undated: BoardItem[];
 }
@@ -237,7 +248,7 @@ export function minuteOfDay(iso: string): number {
 }
 
 /** Assign overlapping events to side-by-side lanes. `events` must be sorted by start. */
-function assignLanes(events: Omit<TimelineEvent, 'lane' | 'lanes'>[]): TimelineEvent[] {
+function assignLanes(events: (TimelineEntry & Span)[]): TimelineEvent[] {
   const placed: TimelineEvent[] = [];
   let cluster: TimelineEvent[] = [];
   let laneEnds: number[] = [];
@@ -262,8 +273,20 @@ function assignLanes(events: Omit<TimelineEvent, 'lane' | 'lanes'>[]): TimelineE
   return placed;
 }
 
-/** One day of the agenda. Deferred and someday tasks stay out: they aren't on the calendar yet. */
-export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string): DayPlan {
+/** What a day shows besides tasks. */
+export interface TimelineExtras {
+  reminders: readonly ReminderMark[];
+  occurrences: readonly ComingOccurrence[];
+}
+const NO_EXTRAS: TimelineExtras = { reminders: [], occurrences: [] };
+
+const spanFrom = (startMin: number): Span => ({ startMin, endMin: Math.min(DAY_MINUTES, startMin + DEFAULT_EVENT_MINUTES) });
+
+/**
+ * One day of the agenda. Deferred and someday tasks stay out: they aren't on the calendar yet. Their
+ * reminders still show, because they still ring.
+ */
+export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string, extras: TimelineExtras = NO_EXTRAS): DayPlan {
   const isToday = day === todayKey(nowIso);
   const onDay: BoardItem[] = [];
   const anytime: BoardItem[] = [];
@@ -273,16 +296,18 @@ export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string
     if (item.day === day && task.due_date && task.due_all_day === false) onDay.push(item);
     else if (item.day === day || (isToday && bucket === 'overdue')) anytime.push(item);
   }
-  const events = onDay
-    .map(item => {
-      const startMin = minuteOfDay(item.task.due_date!);
-      return { item, startMin, endMin: Math.min(DAY_MINUTES, startMin + DEFAULT_EVENT_MINUTES) };
-    })
-    .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  const coming = extras.occurrences.filter(o => o.day === day);
+  const events: (TimelineEntry & Span)[] = [
+    ...onDay.map(item => ({ kind: 'task' as const, item, ...spanFrom(minuteOfDay(item.task.due_date!)) })),
+    ...coming.filter(o => !o.allDay).map(occurrence => ({ kind: 'occurrence' as const, occurrence, ...spanFrom(minuteOfDay(occurrence.at)) })),
+    ...extras.reminders.filter(mark => localDateOf(mark.at) === day).map(mark => ({ kind: 'reminder' as const, mark, ...spanFrom(minuteOfDay(mark.at)) })),
+  ];
+  events.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
   return {
     day,
     timeline: assignLanes(events),
     anytime,
+    coming: coming.filter(o => o.allDay),
     undated: items.filter(item => item.bucket === 'undated'),
   };
 }
@@ -298,12 +323,12 @@ export function hourRange(events: readonly TimelineEvent[]): { from: number; to:
   return { from, to };
 }
 
-/** The seven days the agenda picks from, with how many open tasks fall on each. */
-export function agendaDays(items: readonly BoardItem[], nowIso: string): { day: DayKey; count: number }[] {
+/** The seven days the agenda picks from, with how many tasks fall on each, counting those routines will make. */
+export function agendaDays(items: readonly BoardItem[], nowIso: string, occurrences: readonly ComingOccurrence[] = []): { day: DayKey; count: number }[] {
   const today = todayKey(nowIso);
   return Array.from({ length: WEEK_DAYS + 1 }, (_, offset) => {
     const day = shiftDay(today, offset);
-    const plan = planDay(items, day, nowIso);
-    return { day, count: plan.timeline.length + plan.anytime.length };
+    const plan = planDay(items, day, nowIso, { reminders: [], occurrences });
+    return { day, count: plan.timeline.length + plan.anytime.length + plan.coming.length };
   });
 }

@@ -1,5 +1,5 @@
 import type { ReminderId, TaskId } from '@shared/parse';
-import type { BoardItem } from '../../domain/board';
+import type { BoardFilter, BoardItem } from '../../domain/board';
 import type { Task } from '../../types';
 
 /** What a layout can do to a task. TasksView supplies one set, so every layout behaves the same. */
@@ -26,6 +26,8 @@ export interface LayoutProps {
   /** Open tasks. */
   items: BoardItem[];
   done: BoardItem[];
+  /** What `items` was narrowed by, for layouts that show more than tasks. */
+  filter: BoardFilter;
   nowIso: string;
   /** The task the keyboard cursor is on. */
   cursorId: string | null;

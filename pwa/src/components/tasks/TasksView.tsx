@@ -171,7 +171,7 @@ export function TasksView() {
           />
         </div>
         <div className="tasks-list" ref={listRef}>
-          <Layout items={items} done={done} nowIso={nowIso} cursorId={cursorId} actions={actions} />
+          <Layout items={items} done={done} filter={filter} nowIso={nowIso} cursorId={cursorId} actions={actions} />
         </div>
       </div>
       <Details task={taskById(detailTaskId)} docked={docked} actions={actions} onClose={closeDetail} />

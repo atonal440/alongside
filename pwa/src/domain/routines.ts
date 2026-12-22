@@ -180,7 +180,7 @@ export function upcoming(schedule: Schedule, count: number): IsoDateTime[] {
 }
 
 /** An all-day series has no zone and is anchored at 12:00Z; its occurrences name UTC dates. */
-export const isAllDay = (duty: Pick<Duty, 'timezone' | 'dtstart'>): boolean => duty.timezone === null && duty.dtstart.slice(11, 16) === '12:00';
+export const isAllDay = (duty: { timezone: string | null; dtstart: string }): boolean => duty.timezone === null && duty.dtstart.slice(11, 16) === '12:00';
 
 /** "Today", "Tomorrow", "Thu 5 Dec", optionally "at 9:00 AM", for an occurrence instant. */
 export function occurrenceLabel(at: string, allDay: boolean, now: Date = new Date()): string {

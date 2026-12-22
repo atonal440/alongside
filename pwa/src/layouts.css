@@ -456,6 +456,14 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
 .event.late { background: var(--urgent-bg); border-color: var(--danger); color: var(--urgent-fg); }
 .event.late .event-time { color: inherit; }
 .event.cursor { outline: 2px solid var(--focus-accent); }
+.event.coming, .event.reminder { align-items: center; border: 0; color: var(--ink); text-align: left; }
+.event.coming { background: transparent; border: 1px dashed var(--muted); }
+.event.reminder { background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.event.reminder.past { opacity: 0.6; }
+.event-bell { fill: var(--focus-accent); flex-shrink: 0; height: 14px; width: 14px; }
+.coming-row { align-items: center; background: transparent; border: 1px dashed var(--line); border-radius: var(--r-xs); display: flex; gap: 8px; margin: 2px 10px; min-height: 34px; padding: 3px 10px; text-align: left; width: calc(100% - 20px); }
+.coming-row:hover { background: var(--soft); }
+.coming-title { color: var(--muted); flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .anytime .task-row { padding-left: 14px; }
 .anytime .chip-project { display: none; }
 .anytime .row-meta { margin-left: 48px; }

@@ -41,7 +41,7 @@ export function isSomeday(task: Pick<Task, 'defer_kind'>): boolean {
   return task.defer_kind === 'someday';
 }
 
-export function projectTitle(task: Task, projects: readonly Project[]): string {
+export function projectTitle(task: Pick<Task, 'project_id'>, projects: readonly Project[]): string {
   if (!task.project_id) return 'No project';
   return projects.find(p => p.id === task.project_id)?.title ?? 'No project';
 }

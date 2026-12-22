@@ -8,7 +8,7 @@ The tasks screen shows the same open tasks in one of three layouts. It replaced 
 
 - **Outline** (`OutlineLayout.tsx`): one line per task, grouped by when it is due. From 1000px wide, details stay in a pane beside it.
 - **Columns** (`ColumnsLayout.tsx`): Today, This week, Later and No date. Dragging a card changes when it is due.
-- **Timeline** (`TimelineLayout.tsx`): one day by the hour, with untimed and undated tasks in a list beside it.
+- **Timeline** (`TimelineLayout.tsx`): one day by the hour, with untimed and undated tasks in a list beside it. It also shows when reminders ring and, dashed, the tasks routines will make.
 
 The top bar (`layout/TopBar.tsx`) is always there and holds task capture and the menu button. The menu (`layout/MenuDrawer.tsx`) switches layouts, goes to Routines and Settings, narrows to a project and logs out. The chosen layout is remembered per device in `localStorage` (`domain/layout.ts`).
 
@@ -32,7 +32,10 @@ state.tasks + links ── buildBoard() ──> BoardItem[] ──> OutlineLayou
 - **The keyboard cursor** walks the rows as drawn (`data-task-id` in page order), so `j` and `k` need no per-layout code. While details are open, they move with the cursor.
 - **Back** undoes one visible step. Switching layout is not a step, and moving between open details reuses one history entry (`hooks/useHistory.ts`).
 
+- **The timeline shows more than tasks** (`domain/timeline.ts`). Reminders and coming routine occurrences are worked out on the device with the worker's own code (`resolveReminder`, the series engine), not stored. Occurrences are listed from the routine's `next_occurrence_at` on, so none doubles a task already made. A routine that repeats hourly, by the minute, or more than about five times a day shows only its next one, or it would bury the day.
+- **The keyboard cursor skips** reminders and coming occurrences: the task keys have nothing to act on there.
+
 ## Not covered
 
 - Dragging needs a mouse. On touch, change dates from Defer or Edit.
-- The timeline shows tasks only. Reminders are listed in a task's details instead, and coming routine occurrences are not previewed.
+- A reminder shows as the time it rings next, not every time it rang.
