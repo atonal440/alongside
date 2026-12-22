@@ -10,6 +10,7 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.writeTagIds
+import com.atonal440.alongside.domain.TaskQuery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.security.SecureRandom
@@ -246,6 +247,34 @@ sealed interface Intent {
         override val isStructural get() = true
         override val writes get() = listOf(identity("tag", taskId)) + affected.map { identity(it.entity, it.id) }
         override fun describe() = "Delete a tag"
+    }
+
+    /** Saves a filter (`filter.set`). */
+    @Serializable @SerialName("filter.create")
+    data class CreateFilter(override val taskId: String, val title: String, val position: Double?, val query: TaskQuery) : Intent {
+        override val entity get() = "filter"
+        override val creates get() = true
+        override fun describe() = "Save filter “$title”"
+    }
+
+    /** Renames, moves or rewrites a saved filter. What is null is kept as the server has it. [after] is as for [SetParent]. */
+    @Serializable @SerialName("filter.edit")
+    data class EditFilter(
+        override val taskId: String, val title: String? = null, val position: Double? = null, val query: TaskQuery? = null, val after: String? = null,
+    ) : Intent {
+        override val entity get() = "filter"
+        override val follows get() = listOfNotNull(after?.let { identity("filter", it) })
+        override fun describe() = when {
+            title != null -> "Rename a saved filter to “$title”"
+            query != null -> "Change a saved filter"
+            else -> "Move a saved filter"
+        }
+    }
+
+    @Serializable @SerialName("filter.delete")
+    data class DeleteFilter(override val taskId: String) : Intent {
+        override val entity get() = "filter"
+        override fun describe() = "Delete a saved filter"
     }
 
     /** Moves a task, with all its steps, to another project or out of one. [affected] is filled in when it is queued ([withAffected]). */

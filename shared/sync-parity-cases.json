@@ -577,13 +577,13 @@
         { "call": "changes", "command": 2, "commands": [{ "kind": "filter.set", "id": "f_calls1", "expectedRevision": 4, "values": { "title": "Phone calls", "position": 1.5, "query": { "version": 1, "text": "call" } } }], "reply": "applied" },
         { "call": "entity", "entity": "filter", "id": "f_new001", "reply": { "found": { "$like": "filter", "key": "f_new001", "row": { "id": "f_new001", "title": "Soon", "position": 2.5 } }, "structural": 7 } },
         { "call": "changes", "command": 3, "commands": [{ "kind": "filter.set", "id": "f_new001", "expectedRevision": 1, "values": { "title": "Soon", "position": 2.5, "query": { "version": 1, "tags": { "any": ["g_quick1"], "none": ["g_phone1"] }, "text": "tea" } } }], "reply": "applied" },
-        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "filter", "key": "f_new001", "revision": 2, "row": { "id": "f_new001", "title": "Soon" } }], [12, { "$like": "filter", "revision": 5, "row": { "title": "Phone calls" } }]], "to": 12, "watermark": 12 } }
       ], "ends": "idle" },
       { "commit": [{ "kind": "filter.delete", "id": "f_calls1" }] },
       { "expect": { "queue": [{ "command": 4, "base": 5 }], "filters": { "f_new001": {} } } },
       { "sync": [
         { "call": "changes", "command": 4, "commands": [{ "kind": "filter.delete", "id": "f_calls1", "expectedRevision": 5 }], "reply": "applied" },
-        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "filter", "revision": 6, "deletedAt": "2026-10-02T11:00:00.123Z", "row": null }], [12, { "$like": "filter", "key": "f_new001", "revision": 2, "row": { "id": "f_new001", "title": "Soon" } }]], "to": 12, "watermark": 12 } }
+        { "call": "delta", "from": 12, "reply": { "delta": [[13, { "$like": "filter", "revision": 6, "deletedAt": "2026-10-02T11:00:00.123Z", "row": null }]], "to": 13, "watermark": 13 } }
       ], "ends": "idle" },
       { "expect": { "queue": [], "retained": [], "filters": { "f_new001": { "title": "Soon" } } } }
     ] },

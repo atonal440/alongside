@@ -296,6 +296,7 @@ class TaskLogicTest {
         assertFalse(ws1.sameContentAs(ws1.copy(projects = emptyList())))
         assertFalse(ws1.sameContentAs(ws1.copy(links = emptyList())))
         assertFalse(ws1.sameContentAs(ws1.copy(duties = emptyList())))
+        assertFalse(ws1.sameContentAs(ws1.copy(filters = listOf(com.atonal440.alongside.data.SavedFilter("f_1", "One", query_json = "{}")))))
 
         assertEquals("parent", ws1.task("parent")?.id)
         assertNull(ws1.task("missing"))

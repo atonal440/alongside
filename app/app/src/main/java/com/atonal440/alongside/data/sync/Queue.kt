@@ -4,12 +4,14 @@ import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.data.SavedFilter
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.archivedBy
 import com.atonal440.alongside.data.writeTagIds
+import com.atonal440.alongside.domain.storedText
 import com.atonal440.alongside.domain.tagTitleKey
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -143,7 +145,7 @@ class OverlayView(val workspace: Workspace, val outcomes: List<SkipReason?>)
 fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): OverlayView {
     if (ops.isEmpty()) {
         return OverlayView(
-            Workspace(base?.tasks.orEmpty(), base?.projects.orEmpty(), base?.links.orEmpty(), syncedAtMillis, base?.duties.orEmpty(), base?.tags.orEmpty()),
+            Workspace(base?.tasks.orEmpty(), base?.projects.orEmpty(), base?.links.orEmpty(), syncedAtMillis, base?.duties.orEmpty(), base?.tags.orEmpty(), base?.filters.orEmpty()),
             emptyList(),
         )
     }
@@ -158,6 +160,8 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
     base?.duties?.forEach { duties[it.id] = it }
     val tags = LinkedHashMap<String, Tag>()
     base?.tags?.forEach { tags[it.id] = it }
+    val filters = LinkedHashMap<String, SavedFilter>()
+    base?.filters?.forEach { filters[it.id] = it }
 
     fun hasSubtasks(id: String) = tasks.values.any { it.parent_id == id }
     fun hasOpenSubtasks(id: String) = tasks.values.any { it.parent_id == id && it.status == com.atonal440.alongside.data.TaskStatus.PENDING }
@@ -305,6 +309,23 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 duties.replaceAll { _, duty -> if (id in duty.tagIds) duty.copy(tag_ids = writeTagIds(duty.tagIds - id)) else duty }
                 null
             }
+            is Intent.CreateFilter -> {
+                if (intent.taskId in filters) return@map SkipReason.TaskExists
+                filters[intent.taskId] = SavedFilter(intent.taskId, intent.title, intent.position, intent.query.storedText(), created_at = at, updated_at = at)
+                null
+            }
+            is Intent.EditFilter -> {
+                val filter = filters[intent.taskId] ?: return@map SkipReason.TaskMissing
+                filters[filter.id] = filter.copy(
+                    title = intent.title ?: filter.title, position = intent.position ?: filter.position,
+                    query_json = intent.query?.storedText() ?: filter.query_json, updated_at = at,
+                )
+                null
+            }
+            is Intent.DeleteFilter -> {
+                filters.remove(intent.taskId) ?: return@map SkipReason.TaskMissing
+                null
+            }
             is Intent.Delete -> {
                 if (intent.taskId !in tasks) return@map SkipReason.TaskMissing
                 if (hasSubtasks(intent.taskId)) return@map SkipReason.Invalid
@@ -337,5 +358,5 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
             }
         }
     }
-    return OverlayView(Workspace(tasks.values.toList(), projects.values.toList(), links.values.toList(), syncedAtMillis, duties.values.toList(), tags.values.toList()), outcomes)
+    return OverlayView(Workspace(tasks.values.toList(), projects.values.toList(), links.values.toList(), syncedAtMillis, duties.values.toList(), tags.values.toList(), filters.values.toList()), outcomes)
 }

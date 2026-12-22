@@ -9,6 +9,7 @@ import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.ProjectStatus
+import com.atonal440.alongside.data.SavedFilter
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskType
@@ -19,6 +20,8 @@ import com.atonal440.alongside.data.sync.SyncApi
 import com.atonal440.alongside.data.sync.SyncCursor
 import com.atonal440.alongside.data.sync.SyncEngine
 import com.atonal440.alongside.data.sync.SyncStatus
+import com.atonal440.alongside.domain.StoredQuery
+import com.atonal440.alongside.domain.readStoredQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -115,7 +118,7 @@ class SyncParityTest {
         }
 
         private fun expect(want: JsonObject, at: String) {
-            assertEquals("$at: unknown expectations", emptySet<String>(), want.keys - setOf("queue", "retained", "tasks", "projects", "duties", "tags", "links"))
+            assertEquals("$at: unknown expectations", emptySet<String>(), want.keys - setOf("queue", "retained", "tasks", "projects", "duties", "tags", "filters", "links"))
             val state = checkNotNull(store.state)
             want["queue"]?.let { expected ->
                 matches("$at: queue", expected, JsonArray(state.queue.map { op ->
@@ -132,6 +135,7 @@ class SyncParityTest {
             want["projects"]?.let { rows("$at: projects", it.jsonObject, ws.projects.associate { p -> p.id to json.encodeToJsonElement<Project>(p) }) }
             want["duties"]?.let { rows("$at: duties", it.jsonObject, ws.duties.associate { d -> d.id to json.encodeToJsonElement<Duty>(d) }) }
             want["tags"]?.let { rows("$at: tags", it.jsonObject, ws.tags.associate { t -> t.id to json.encodeToJsonElement<Tag>(t) }) }
+            want["filters"]?.let { rows("$at: filters", it.jsonObject, ws.filters.associate { f -> f.id to json.encodeToJsonElement<SavedFilter>(f) }) }
             want["links"]?.let { expected ->
                 assertEquals("$at: links", expected.jsonArray.map { it.toString() }.sorted(),
                     ws.links.map { JsonArray(listOf(JsonPrimitive(it.from_task_id), JsonPrimitive(it.to_task_id), JsonPrimitive(it.link_type.wireValue))).toString() }.sorted())
@@ -228,6 +232,7 @@ class SyncParityTest {
         fun estimate() = raw["estimateMinutes"]?.jsonPrimitive?.intOrNull
         fun ids(key: String) = raw[key]?.jsonArray?.map { it.jsonPrimitive.content }
         fun position() = raw["position"]?.jsonPrimitive?.doubleOrNull
+        fun query() = raw["query"]?.let { (readStoredQuery(it.toString()) as StoredQuery.Read).query }
         fun linkType() = json.decodeFromJsonElement<LinkType>(raw.getValue("linkType"))
         return when (val kind = text("kind")) {
             "task.create" -> Intent.Create(id, text("title")!!, text("notes"), type(), text("kickoffNote"), text("projectId"), parentId = text("parentId"), position = position())
@@ -239,6 +244,9 @@ class SyncParityTest {
             "tag.create" -> Intent.CreateTag(id, text("title")!!)
             "tag.title" -> Intent.RenameTag(id, text("title")!!)
             "tag.delete" -> Intent.DeleteTag(id)
+            "filter.create" -> Intent.CreateFilter(id, text("title")!!, position(), query()!!)
+            "filter.edit" -> Intent.EditFilter(id, text("title"), position(), query(), text("after"))
+            "filter.delete" -> Intent.DeleteFilter(id)
             "task.project" -> Intent.SetProject(id, text("projectId"))
             "task.parent" -> Intent.SetParent(id, text("parentId"), position())
             "project.create" -> Intent.CreateProject(id, text("title")!!, text("parentId"), position())

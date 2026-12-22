@@ -8,6 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -30,7 +31,7 @@ data class TaskQuery(
     val priority: List<Priority>? = null,
     /** Tasks with no estimate do not match. */
     val maxEstimateMinutes: Int? = null,
-    /** Looked for in the title, the notes and the project's path. */
+    /** Looked for in the title, the notes, the project's path, and `@` with each tag's name. */
     val text: String? = null,
     val sort: QuerySort? = null,
     val group: QueryGroup? = null,
@@ -124,6 +125,12 @@ fun readStoredQuery(text: String): StoredQuery = try {
     StoredQuery.Unreadable
 }
 
+/** The query as commands carry it: what is null is left out. */
+fun TaskQuery.toJson(): JsonElement = queryJson.encodeToJsonElement(TaskQuery.serializer(), this)
+
+/** `taskQueryText` in shared/taskQuery.ts: the one spelling a query is stored in. */
+fun TaskQuery.storedText(): String = toJson().toString()
+
 private val TaskQuery.isValid: Boolean
     get() {
         val tagLists = tags?.let { listOf(it.any, it.all, it.none) }
@@ -147,13 +154,13 @@ data class QueryResult(
     val needsEdit: Boolean,
 )
 
-/** Runs [query] over the whole workspace. [tags] are the ids of the tags that exist. */
-fun Board.find(query: TaskQuery, tags: Set<String>): QueryResult {
+/** Runs [query] over the whole workspace. */
+fun Board.find(query: TaskQuery): QueryResult {
     val named = query.projects?.ids.orEmpty()
     val missingProjects = named.filterNotNull().filter { ws.project(it) == null }
-    val missingTags = query.tags?.let { it.any.orEmpty() + it.all.orEmpty() + it.none.orEmpty() }.orEmpty().distinct().filter { it !in tags }
+    val missingTags = query.tags?.let { it.any.orEmpty() + it.all.orEmpty() + it.none.orEmpty() }.orEmpty().distinct().filter { ws.tag(it) == null }
     val excluding = query.projects?.exclude == true
-    val needsEdit = (excluding && missingProjects.isNotEmpty()) || query.tags?.none.orEmpty().any { it !in tags }
+    val needsEdit = (excluding && missingProjects.isNotEmpty()) || query.tags?.none.orEmpty().any { ws.tag(it) == null }
     if (needsEdit) return QueryResult(emptyList(), missingProjects, missingTags, needsEdit = true)
 
     fun covered(ids: List<String?>): Set<String> = ids.filterNotNull().filter { ws.project(it) != null }
@@ -171,13 +178,13 @@ fun Board.find(query: TaskQuery, tags: Set<String>): QueryResult {
         if (query.priority != null && task.priority !in query.priority) return false
         if (query.maxEstimateMinutes != null && (task.estimate_minutes == null || task.estimate_minutes > query.maxEstimateMinutes)) return false
         if (query.tags != null) {
-            val on = tagIdsOf(task).filterTo(HashSet()) { it in tags }
+            val on = ws.tagsOf(task).mapTo(HashSet()) { it.id }
             val (any, all, none) = query.tags
             if (any?.none { it in on } == true || all?.all { it in on } == false || none?.any { it in on } == true) return false
         }
         if (text != null) {
             val path = project?.let { paths.getOrPut(it) { ws.pathTitle(it) } }
-            if (listOfNotNull(task.title, task.notes, path).none { text in it.lowercase() }) return false
+            if ((listOfNotNull(task.title, task.notes, path) + ws.tagsOf(task).map { "@${it.title}" }).none { text in it.lowercase() }) return false
         }
         return query.kinds == null || query.kinds.any { kind ->
             when (kind) {
@@ -243,7 +250,3 @@ private fun inOrder(sort: QuerySort): Comparator<Found> {
         QuerySort.Title -> compareBy<Found> { it.task.title.lowercase() }.then(oldest)
     }
 }
-
-/** The tag ids stored on a task. A list that can't be read counts as none. */
-fun tagIdsOf(task: Task): List<String> =
-    if (task.tag_ids == "[]") emptyList() else runCatching { queryJson.decodeFromString<List<String>>(task.tag_ids) }.getOrDefault(emptyList())
