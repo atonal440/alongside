@@ -71,8 +71,7 @@ came from D1's statement cap; the Durable Object has no such cap, and `project.d
 derived task changes.
 
 The queued intent records the step ids it expects to move, as `task.complete` records its successor, so
-both sync engines can show the move offline and predict revisions for later edits. Retrying a refused move
-rebuilds that list from the current workspace, with a shared case for it. Android can already queue
+both sync engines can show the move offline and predict revisions for later edits. Android can already queue
 a project move for a task with steps, so both engines and their shared case change in the same PR as the
 worker.
 
@@ -81,7 +80,9 @@ routines) and deleting a tag (tasks and routines). For each, `validDiffIdentity`
 `batchCommands.ts` must accept the extra changes, or the client reads a successful reply as broken, and the
 queued intent must record the extra ids. The command sends those ids with the revisions the client expects,
 and the worker refuses it as a conflict if they differ, so an edit queued behind it cannot match a changed
-row by accident. For assistants the worker fills them in, as it does other revisions. These extra changes keep each task's `updated_at`, which project
+row by accident. For assistants the worker fills them in, as it does other revisions. A command from an app without the list is
+refused when there are extra rows, so an older Android build keeps today's refusal. Retrying any of the three
+rebuilds the list from the current workspace. Each of these gets a shared case. These extra changes keep each task's `updated_at`, which project
 deletion does not do today: both apps read it as the time a task was finished, so a bulk change would
 otherwise make old finished tasks look like today's. The check must still accept project deletions in the old
 form, because stored receipts are validated again when a command is replayed.
@@ -183,7 +184,9 @@ interface TaskQuery {              // stored as versioned JSON, parsed strictly
    - **overdue:** the due day, the due time or the deadline has passed.
    - **due soon:** the earlier of due date and deadline is within 3 calendar days, overdue included. Deferred and
      someday tasks are left out.
-   - **this week:** that same date is within the next 6 calendar days, today included.
+   - **today:** that same date is today, even when its time has passed; such a task is overdue as well.
+   - **this week:** that same date is today or one of the 6 days after it.
+   - **later:** that same date is after this week.
    - **waiting:** an unfinished task blocks it.
    - **deferred:** put off until later, or its start date has not come.
 
@@ -227,7 +230,8 @@ Tags, priority and estimates are the other half of this round and need the same 
   recreated with row JSON that includes the new columns, and tags and filters need their own. The existing
   row JSON strings are frozen for old migrations, so the new ones are separate; reusing them would sync the
   new columns as empty. It copies existing rows, so **Vee merges it**. All new
-  columns are nullable or have a default, and nothing is dropped.
+  columns are nullable or have a default, and nothing is dropped. The row schemas read a missing new field as
+  empty, because old rows stay in the feed, receipts, audit entries, exports and each app's stored copy.
 - `tag_ids` is a JSON list on the task, a change from the `task_tags` table in §8. Tagging is then an
   ordinary guarded task edit. The queue holds "add tag" and "remove tag", and the full list is built from the
   current row when it is sent, so retrying a refused edit cannot erase a tag added on another device.
@@ -242,8 +246,9 @@ Tags, priority and estimates are the other half of this round and need the same 
   as it did for reminders. One bump is enough only if PR 1 also teaches the parsers everything later PRs will
   send: the `tag` and `filter` rows, their change diffs (the feed's audit rows carry them) and the new command
   names.
-- Old Android builds skip entity kinds they do not know but still move their sync position past them. The first
-  build that keeps tags and filters must fetch a full snapshot once. It keeps showing and editing the stored copy
+- Old Android builds skip entity kinds they do not know but still move their sync position past them. Any build
+  that starts keeping a new kind must fetch a full snapshot, so the app stores which kinds its copy holds and
+  compares on start; tags and filters can then arrive in different builds. It keeps showing and editing the stored copy
   until that snapshot arrives, so updating while offline loses nothing.
 
 ## Build order
@@ -252,7 +257,7 @@ Tags, priority and estimates are the other half of this round and need the same 
 | --- | --- | --- |
 | 1. Foundation | Migration, row and change-diff schemas, command names, export/import/restore, protocol bump. No visible change | Vee |
 | 2. Projects in the worker | `project.parent.set`, `project.create` with a parent, title-only edits, detaching routines on delete, steps in `task.create`, `find` and `get_context` | automatic |
-| 3. Both sync engines | Queue support in the PWA and Android for creating, renaming, moving, archiving and deleting projects, and for adding, ordering and detaching steps; moving a task with its steps, in the worker too; shared cases for all of it | automatic |
+| 3. Both sync engines | Queue support in the PWA and Android for creating, renaming, moving, archiving and deleting projects, and for adding, ordering and detaching steps; creating a task inside a project from the PWA in one command; holding back work that depends on a refused project; moving a task with its steps, in the worker too; shared cases for all of it | automatic |
 | 4. Archive rule | Hidden tasks and stopped routines, in the worker and both apps at once, with a simple archived list in each app to open and reopen projects | automatic |
 | 5. PWA projects | Tree, project header, group by project, create and edit, add and order steps | automatic |
 | 6. PWA task fields | Project, deadline, start date, time, kind; routines from capture | automatic |
