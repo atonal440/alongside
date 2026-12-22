@@ -211,6 +211,21 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `trying all again keeps an undo while what it undoes may still be refused`() = runBlocking {
+        server.put("t_aaaaa")
+        val e = loaded()
+        e.sync()
+        e.commit(listOf(Intent.Complete("t_aaaaa"), Intent.Reopen("t_aaaaa")))
+        server.edit("t_aaaaa") { JsonObject(it + ("title" to JsonPrimitive("Theirs"))) }
+        server.put("t_step1")
+        server.edit("t_step1") { JsonObject(it + ("parent_id" to JsonPrimitive("t_aaaaa"))) }
+        e.sync()
+        // With an open step the completion does not show here, so the task looks reopened already.
+        e.retryRetained(e.retained.value.map { it.id })
+        assertEquals(listOf<Intent>(Intent.Complete("t_aaaaa"), Intent.Reopen("t_aaaaa")), store.state!!.queue.map { it.intent })
+    }
+
+    @Test
     fun `non-structural edits skip entity pre-fetch when canonical cache matches base`() = runBlocking {
         server.put("t_aaaaa", "Before")
         val e = loaded()

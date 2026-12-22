@@ -76,6 +76,11 @@ class ReviewTest {
         assertEquals(setOf(EditPart.NOTES, EditPart.KICKOFF), edit.choices)
     }
 
+    @Test fun `notes that say None are not the same as no notes`() {
+        val none = ws.copy(tasks = listOf(Task("t_fern", "Fern", notes = "None")))
+        assertTrue(refusals(ops(Intent.SetContent("t_fern", setNotes = true) to conflict), none).single().canRetry)
+    }
+
     @Test fun `one difference is not a choice`() =
         assertEquals(emptySet<EditPart>(), only(Intent.SetContent("t_fern", title = "Water the ferns", setNotes = true, notes = "Mine")).choices)
 
@@ -100,7 +105,7 @@ class ReviewTest {
         val (_, tagged) = refusals(
             ops(Intent.CreateTag("g_new", "garden") to refused, Intent.SetTags("t_fern", listOf("g_new", "g_gone"), listOf("g_home")) to behind("g_new")), ws,
         )
-        assertEquals("home" to "a deleted tag, garden", tagged.fields.single().let { it.now to it.yours })
+        assertEquals("home" to "an unknown tag, garden", tagged.fields.single().let { it.now to it.yours })
         assertTrue(tagged.waiting)
     }
 

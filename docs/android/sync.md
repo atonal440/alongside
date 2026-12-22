@@ -67,7 +67,7 @@ Refused commands are decided one at a time in Settings → Review (`ReviewScreen
 - The rules for what goes along and what has to wait are the PWA's (`data/sync/Retained.kt`): a refused create takes what
   needs it, the writes of one move go together, a change held behind a refused one waits until that is decided, and
   discarding a tag only takes the tag off other changes.
-- **Try all again** sends the whole list in order, except what no longer exists or is already so when its turn comes. **Discard all** forgets it.
+- **Try all again** sends the whole list in order, except what no longer exists or is already so with nothing about the same thing sent before it. **Discard all** forgets it.
 
 ## The `landed` list
 

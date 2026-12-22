@@ -134,7 +134,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
 
     fun task(id: String?) = id?.let { ws.task(it)?.title ?: planned[it] }
     fun project(id: String?) = if (id == null) "No project" else if (ws.project(id) != null) ws.pathTitle(id) else planned[id] ?: "A deleted project"
-    fun tags(ids: Collection<String>) = ids.map { ws.tag(it)?.title ?: planned[it] ?: "a deleted tag" }.sorted()
+    fun tags(ids: Collection<String>) = ids.map { ws.tag(it)?.title ?: planned[it] ?: "an unknown tag" }.sorted()
 
     /** A create that is refused too would make what this changes. */
     fun willExist(intent: Intent) = when (intent) {
@@ -165,6 +165,9 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
 
     fun fields(intent: Intent): List<RefusedField> {
         fun field(label: String, now: String, yours: String, part: EditPart? = null, differs: Boolean = now != yours) = RefusedField(label, now, yours, differs, part)
+        // Compared as stored: "None" is also something a person can write.
+        fun text(label: String, now: String?, yours: String?, part: EditPart) =
+            field(label, shown(now), shown(yours), part, differs = now?.takeIf { it.isNotBlank() } != yours?.takeIf { it.isNotBlank() })
         fun made(label: String, value: String?) = value?.takeIf { it.isNotBlank() }?.let { RefusedField(label, null, it) }
 
         when (intent) {
@@ -180,7 +183,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                 val duty = ws.duty(intent.taskId) ?: return emptyList()
                 return listOfNotNull(
                     field("Title", duty.title, intent.title, EditPart.TITLE),
-                    field("Notes", shown(duty.notes), shown(intent.notes), EditPart.NOTES),
+                    text("Notes", duty.notes, intent.notes, EditPart.NOTES),
                     field("Kind", shown(duty.task_type), shown(intent.taskType), EditPart.KIND),
                     field("If some get missed", shown(duty.catch_up), shown(intent.catchUp), EditPart.CATCH_UP),
                     intent.priority?.let { field("Priority", duty.priority.label, it.label, EditPart.PRIORITY) },
@@ -219,9 +222,9 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
         return when (intent) {
             is Intent.SetContent -> listOfNotNull(
                 intent.title?.let { field("Title", task.title, it, EditPart.TITLE) },
-                if (intent.setNotes) field("Notes", shown(task.notes), shown(intent.notes), EditPart.NOTES) else null,
-                if (intent.setKickoffNote) field("Kickoff note", shown(task.kickoff_note), shown(intent.kickoffNote), EditPart.KICKOFF) else null,
-                if (intent.setSessionLog) field("Carry-forward note", shown(task.session_log), shown(intent.sessionLog), EditPart.SESSION_LOG) else null,
+                if (intent.setNotes) text("Notes", task.notes, intent.notes, EditPart.NOTES) else null,
+                if (intent.setKickoffNote) text("Kickoff note", task.kickoff_note, intent.kickoffNote, EditPart.KICKOFF) else null,
+                if (intent.setSessionLog) text("Carry-forward note", task.session_log, intent.sessionLog, EditPart.SESSION_LOG) else null,
             )
             is Intent.SetDates -> listOfNotNull(
                 if (intent.setAvailableFrom) dateField("Opens", task.available_from, intent.availableFrom, EditPart.AVAILABLE_FROM) else null,

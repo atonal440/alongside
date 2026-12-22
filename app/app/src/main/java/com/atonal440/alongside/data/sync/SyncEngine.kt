@@ -192,7 +192,7 @@ class SyncEngine(
     /**
      * Put refused commands back at the end of the queue as new commands, rebased on the workspace as it is now. [parts],
      * by id, are the parts of an edit to send when that is not all of it; the rest is given up. One that changes nothing
-     * once its turn comes is let go: the server refuses to do some things twice, which would hold back what follows.
+     * is let go, unless one sent before it is about the same thing and may yet be refused: the server refuses to do some things twice, which would hold back what follows.
      */
     suspend fun retryRetained(ids: Collection<Long>, parts: Map<Long, Set<EditPart>> = emptyMap()) = withContext(io) {
         synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids }), parts, skipDone = true) }
@@ -219,7 +219,8 @@ class SyncEngine(
             // As the ones before it leave things, not as they are now.
             val ws = overlay(canonical?.view, s.landed + s.queue, null).workspace
             val intent = parts[r.id]?.let { r.op.intent.narrowedTo(it, ws) } ?: r.op.intent
-            if (skipDone && isAlreadySo(intent, s.retained, ws)) s else s.enqueueAt(listOf(intent to r.op.createdAt))
+            val settled = s.queue.none { queued -> queued.intent.writes.any { it in intent.writes } }
+            if (skipDone && settled && isAlreadySo(intent.strippedOfDeletedTags(canonical), s.retained, ws)) s else s.enqueueAt(listOf(intent to r.op.createdAt))
         }
         state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
         persistState()
@@ -545,7 +546,7 @@ class SyncEngine(
     private fun publish() {
         val view = canonical?.let { runCatching { it.view }.getOrNull() }
         _workspace.value = overlay(view, state.landed + state.queue, state.syncedAtMillis).workspace
-        _retained.value = state.retained
+        _retained.value = state.retained.map { r -> r.copy(op = r.op.copy(intent = r.op.intent.strippedOfDeletedTags(canonical))) }
         _syncedAtMillis.value = state.syncedAtMillis
     }
 
