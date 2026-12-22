@@ -12,7 +12,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const API = process.env.E2E_API ?? 'http://127.0.0.1:8787';
 const APP = process.env.E2E_APP ?? 'http://127.0.0.1:5173';
 const TOKEN = 'dev-token-change-me';
-const run = Math.random().toString(36).slice(2, 7);
+// Goes into task titles, so only letters that quick-add cannot read as a time or a day ("7pm91" became 7 PM).
+const run = Array.from({ length: 5 }, () => 'bcfgkqvwxz'[Math.floor(Math.random() * 10)]).join('');
 const name = label => `e2e-${run} ${label}`;
 const uid = prefix => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
