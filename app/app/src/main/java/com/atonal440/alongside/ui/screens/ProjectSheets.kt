@@ -170,11 +170,14 @@ fun ProjectSheet(ws: Workspace, project: Project?, parentId: String?, onSave: (t
                 val kept = inside?.let(ws::project)?.takeIf { p -> choices.none { it.project.id == p.id } }
                 ProjectChoices(listOfNotNull(kept?.let { ProjectNode(it, 0, emptyList()) }) + choices, "Nothing (top level)", inside) { inside = it }
             }
+            // A sync can delete or archive the chosen one while the sheet is up.
+            val placeable = inside == null || choices.any { it.project.id == inside } || (project != null && inside == project.parent_id && ws.project(inside) != null)
+            if (!placeable) LimitNote("The project chosen above was archived or deleted. Choose another.")
             Spacer(Modifier.size(16.dp))
             PrimaryButton(
                 if (project == null) "Create" else "Save",
                 onClick = { onSave(title, inside) },
-                enabled = title.isNotBlank() && title.length <= TaskLimits.TITLE_MAX,
+                enabled = placeable && title.isNotBlank() && title.length <= TaskLimits.TITLE_MAX,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

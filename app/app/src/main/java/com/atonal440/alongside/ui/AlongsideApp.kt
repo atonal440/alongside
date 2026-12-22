@@ -67,6 +67,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.screens.DetailScreen
@@ -87,8 +89,8 @@ import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
 import kotlinx.coroutines.launch
 
-/** The project being changed, or null for a new one that starts inside [parentId]. */
-private data class ProjectForm(val projectId: String?, val parentId: String?)
+/** [project] as it was when the form opened, so that only what is changed here is sent; null for a new one that starts inside [parentId]. */
+private data class ProjectForm(val project: Project?, val parentId: String?)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -201,7 +203,7 @@ fun AlongsideApp(vm: AppViewModel) {
                         ProjectActions(
                             onBack = { vm.back() },
                             onOpenProject = vm::openProject,
-                            onEdit = { projectForm = ProjectForm(projectId, null) },
+                            onEdit = { projectForm = board.ws.project(projectId)?.let { ProjectForm(it, null) } },
                             onAddSubproject = { projectForm = ProjectForm(null, projectId) },
                             onMove = { vm.moveProject(projectId, it) },
                             onArchive = { vm.archiveProject(projectId) },
@@ -281,8 +283,9 @@ fun AlongsideApp(vm: AppViewModel) {
         ) {
             QuickAddSheet(
                 board = board,
-                // The project on show, or the one the task list is narrowed to. Nothing new goes in an archived one.
-                initialProject = (openProjects.lastOrNull() ?: filters.projects.singleOrNull().takeIf { tab == Tab.Tasks })?.takeUnless(board.ws::isHidden),
+                // The project on show, or the one the task list is narrowed to. Nothing new goes in an archived or deleted one.
+                initialProject = (openProjects.lastOrNull() ?: filters.projects.singleOrNull().takeIf { tab == Tab.Tasks })
+                    ?.takeIf { it == INBOX || (board.ws.project(it) != null && !board.ws.isHidden(it)) },
                 quickAdd = vm.quickAdd,
                 onCreate = { d, onCreated ->
                     vm.create(
@@ -344,9 +347,9 @@ fun AlongsideApp(vm: AppViewModel) {
         )
     }
     projectForm?.let { form ->
-        val project = board.ws.project(form.projectId)
+        val project = form.project
         // One deleted elsewhere while its form is up has nothing left to change.
-        if (form.projectId == null || project != null) {
+        if (project == null || board.ws.project(project.id) != null) {
             ProjectSheet(
                 board.ws, project, form.parentId,
                 onSave = { title, parentId ->

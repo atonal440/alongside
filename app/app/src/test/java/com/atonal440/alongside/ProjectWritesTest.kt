@@ -62,13 +62,14 @@ class ProjectWritesTest {
     fun `subtasks are added at the end, moved and made their own task`() = runBlocking {
         fun steps() = ws.children("t_duties").map { it.title }
         repo.addSubtask("t_duties", "Ship it")
-        assertEquals("Ship it", steps().last())
-        val added = ws.children("t_duties").last()
+        repo.addSubtask("t_duties", "Celebrate")
+        assertEquals(listOf("Ship it", "Celebrate"), steps().takeLast(2))
+        val added = ws.children("t_duties").first { it.title == "Ship it" }
         assertEquals("p_alongside", added.project_id)
         repo.moveSubtask(added.id, -1)
         assertEquals("Ship it", steps()[3])
         repo.detachSubtask(added.id)
-        assertEquals(4, steps().size)
+        assertEquals(5, steps().size)
         assertEquals("p_alongside" to null, ws.task(added.id)!!.let { it.project_id to it.parent_id })
     }
 }

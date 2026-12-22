@@ -140,6 +140,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun archiveProject(id: String) = viewModelScope.launch { repo.archiveProject(id) }
     fun deleteProject(id: String) = viewModelScope.launch {
         _project.update { stack -> stack.filterNot { it == id } }
+        _filters.update { it.copy(projects = it.projects - id) }
         repo.deleteProject(id)
     }
 

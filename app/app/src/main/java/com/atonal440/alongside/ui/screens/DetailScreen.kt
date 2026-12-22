@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,7 +114,7 @@ fun DetailScreen(
     val c = LocalColors.current
     val facts = board.facts(taskId)
     if (facts == null) {
-        Column(Modifier.fillMaxSize().background(c.ground).statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().background(c.ground).pointerInput(Unit) {}.statusBarsPadding()) {
             IconBtn(AppIcons.Back, "Back", onBack, Modifier.padding(12.dp), tonal = true)
             EmptyNote("This task isn't here any more.")
         }
@@ -127,6 +128,8 @@ fun DetailScreen(
     val blocking = remember(board, taskId) { board.ws.blockingFrom(taskId) }
     val related = remember(board, taskId) { board.ws.relatedTo(taskId) }
     var menu by remember { mutableStateOf(false) }
+    // The worker refuses changes to the steps of a task in an archived project.
+    val canEditSteps = !facts.isDone && !board.ws.isHidden(task.project_id)
     var reordering by remember(taskId) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(c.ground).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -165,7 +168,7 @@ fun DetailScreen(
                             onClick = { menu = false; onSomeday() },
                         )
                     }
-                    if (parent != null) {
+                    if (parent != null && canEditSteps) {
                         DropdownMenuItem(
                             text = { Text("Make it its own task", style = Type.label) },
                             leadingIcon = { Icon(AppIcons.ExternalLink, null, Modifier.size(18.dp)) },
@@ -332,7 +335,7 @@ fun DetailScreen(
                 SectionHeaderWithAction(
                     title = "Subtasks",
                     count = facts.subtasks.size,
-                    actionLabel = if (facts.subtasks.size < 2) null else if (reordering) "Done" else "Reorder",
+                    actionLabel = if (facts.subtasks.size < 2 || !canEditSteps) null else if (reordering) "Done" else "Reorder",
                     onAction = { reordering = !reordering },
                 )
                 val subtaskProgress by animateFloatAsState(
@@ -376,7 +379,7 @@ fun DetailScreen(
                         leadingContent = {
                             PebbleCheck(sub.title, done = sub.isDone, onComplete = { onComplete(sub.id) })
                         },
-                        trailingContent = if (reordering && facts.subtasks.size > 1) {
+                        trailingContent = if (reordering && canEditSteps && facts.subtasks.size > 1) {
                             {
                                 Row {
                                     if (index > 0) IconBtn(AppIcons.ArrowUp, "Move ${sub.title} up", { onMoveSubtask(sub.id, -1) }, size = 18.dp)
@@ -399,7 +402,7 @@ fun DetailScreen(
                     if (index < facts.subtasks.lastIndex) Spacer(Modifier.height(3.dp))
                 }
             }
-            if (!facts.isDone) {
+            if (canEditSteps) {
                 if (facts.subtasks.isEmpty()) SectionLabel("Subtasks")
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (facts.subtasks.isEmpty()) 0.dp else 8.dp)) {
                     NameField("Add a subtask", "Add", onAddSubtask)

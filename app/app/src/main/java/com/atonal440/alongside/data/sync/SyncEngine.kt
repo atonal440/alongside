@@ -6,7 +6,6 @@ import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
-import com.atonal440.alongside.domain.toWire
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,6 +18,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -48,6 +49,9 @@ private const val PAGE_LIMIT = 500
 private const val MAX_PAGES = 1_000
 private const val STRUCTURAL_CONFLICT = "structural_conflict"
 private const val REVISION_CONFLICT = "revision_conflict"
+
+/** To the millisecond, as the worker writes `created_at`: what is made here sorts after what synced a moment ago. */
+private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
 /**
  * The phone's port of the PWA's sync engine (docs/pwa/sync/canonical-workspace.md): local-first,
@@ -165,7 +169,7 @@ class SyncEngine(
     }
 
     private fun SyncState.enqueue(intents: List<Intent>): SyncState {
-        val at = now().toWire()
+        val at = STAMP.format(now())
         return intents.fold(this) { s, made ->
             val ahead = s.landed + s.queue
             val intent = withAffected(made, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }

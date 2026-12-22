@@ -288,7 +288,8 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId 
     fun filtered(filters: Filters): List<TaskFacts> {
         val q = filters.query.trim()
         // A project means its subprojects too. Archived ones stay out unless one of them is what was picked.
-        val picked = filters.projects.flatMapTo(mutableSetOf(), ws::projectTree)
+        // One deleted since it was picked no longer narrows the list: the sheet has nothing left to unpick.
+        val picked = filters.projects.filter { it == INBOX || ws.project(it) != null }.flatMapTo(mutableSetOf(), ws::projectTree)
         val opened = filters.projects.filter(ws::isHidden).flatMapTo(mutableSetOf(), ws::projectTree)
         return allFacts.asSequence()
             .filter { f -> !f.isHidden || f.task.project_id in opened }

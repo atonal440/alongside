@@ -13,6 +13,8 @@ import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.sync.QueuedOp
 import com.atonal440.alongside.data.sync.heldBehind
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.Filters
+import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.ProjectFacts
 import com.atonal440.alongside.domain.archiveEffects
@@ -126,6 +128,14 @@ class ProjectsTest {
         // The nearest of two archived ones, as in the web app: reopening it then offers the next one up.
         val both = ws.copy(projects = ws.projects.map { it.copy(status = ProjectStatus.ARCHIVED) })
         assertEquals("p_in", board(both).projectView("p_in")!!.hiddenBy?.id)
+    }
+
+    @Test
+    fun `a filter on a deleted project no longer narrows the list`() {
+        val board = board(Workspace(tasks = listOf(task("a", "p_1"), task("b")), projects = chain))
+        assertEquals(listOf("a"), board.filtered(Filters(projects = setOf("p_1"))).map { it.task.id })
+        assertEquals(2, board.filtered(Filters(projects = setOf("p_gone"))).size)
+        assertEquals(listOf("b"), board.filtered(Filters(projects = setOf(INBOX))).map { it.task.id })
     }
 
     @Test

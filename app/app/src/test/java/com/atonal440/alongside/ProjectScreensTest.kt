@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.atonal440.alongside.data.ProjectStatus
 import com.atonal440.alongside.data.SampleData
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.ui.screens.DetailScreen
@@ -111,6 +112,31 @@ class ProjectScreensTest {
         rule.onNodeWithText("Garden").performScrollTo().performClick()
         rule.onNodeWithText("Create").assertIsEnabled().performClick()
         assertEquals(listOf("Cellar in p_garden"), calls)
+    }
+
+    @Test
+    fun `a parent deleted while the sheet is up cannot be saved into`() {
+        var ws by mutableStateOf(workspace)
+        show { ProjectSheet(ws, null, "p_music", onSave = { _, _ -> calls += "saved" }, onDismiss = {}) }
+        rule.onNode(hasSetTextAction()).performTextInput("Cellar")
+        ws = workspace.copy(projects = workspace.projects.filterNot { it.id == "p_music" })
+        rule.waitForIdle()
+        rule.onNodeWithText("Create").assertIsNotEnabled()
+        rule.onNodeWithText("Nothing (top level)").performScrollTo().performClick()
+        rule.onNodeWithText("Create").assertIsEnabled()
+    }
+
+    @Test
+    fun `steps of a task in an archived project cannot be changed`() {
+        val archived = workspace.copy(projects = workspace.projects.map { if (it.id == "p_alongside") it.copy(status = ProjectStatus.ARCHIVED) else it })
+        show {
+            DetailScreen(
+                board = Board(archived), taskId = "t_duties", onBack = {}, onOpenTask = {}, onComplete = {}, onToggleFocus = {},
+                onNap = {}, onWake = {}, onSomeday = {}, onDelete = {},
+            )
+        }
+        rule.onAllNodesWithText("Reorder").assertCountEquals(0)
+        rule.onAllNodesWithText("Add").assertCountEquals(0)
     }
 
     @Test

@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -264,7 +265,7 @@ fun ProjectScreen(board: Board, projectId: String, actions: ProjectActions) {
     var showDone by remember(projectId) { mutableStateOf(false) }
     var question by remember(projectId) { mutableStateOf<ProjectQuestion?>(null) }
 
-    Column(Modifier.fillMaxSize().background(c.ground).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(c.ground).pointerInput(Unit) {}.statusBarsPadding()) { // Taps on empty parts must not reach the list underneath.
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
