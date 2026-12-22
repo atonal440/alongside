@@ -21,7 +21,7 @@ shared/
   palettes.json    Canonical source for the 7 weekday palettes (`npm run themes:generate` -> `shared/theme.ts` & Android)
   domain/          Validated domain models (TaskDomain, DutyDomain, ProjectDomain, ReminderDomain) and `taskFromRow`, shared by Worker and PWA
   quickadd/        Pure-TypeScript natural-language parser and cross-platform parity fixture
-  parse/, wire/, temporal/, readiness.ts, reminders.ts, hierarchy.ts, result.ts
+  parse/, wire/, temporal/, readiness.ts, reminders.ts, hierarchy.ts, projects.ts, result.ts
 
 worker/
   src/index.ts     Worker entrypoint, routing, CORS, auth dispatch

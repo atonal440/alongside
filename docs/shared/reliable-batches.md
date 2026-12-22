@@ -112,7 +112,7 @@ retained offline overlays and capability negotiation follow.
 
 Completion and task/project deletion now also compose in mixed batches.
 Settings remain standalone. Existing transition rules, stable recurrence
-successor IDs, deletion identity and duty-ownership rejection still apply.
+successor IDs, deletion identity and `affected` lists still apply.
 Identities written by a delete's lifecycle effect stay write-once: editing a
 project member and then detaching it through project deletion is rejected
 before writing. Completing a task and then editing it composes like any other

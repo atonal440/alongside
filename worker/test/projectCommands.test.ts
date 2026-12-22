@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { callReadTool } from '../src/reads';
+import { createTestWorkspace } from './helpers/testWorkspace';
+
+type Json = Record<string, any>;
+let ws: ReturnType<typeof createTestWorkspace>;
+beforeEach(() => { ws = createTestWorkspace(); });
+afterEach(() => ws.close());
+
+/** Loose intent, previewed and applied, as an assistant sends it. */
+async function run(...commands: Json[]): Promise<Json> {
+  const { pinnedEnvelope } = await ws.engine.callCommandTool('preview_changes', { intent: true, contractVersion: 2, commands }) as Json;
+  return ws.engine.callCommandTool('apply_changes', pinnedEnvelope) as Promise<Json>;
+}
+const createProject = async (title: string, parent: string | null = null, position: number | null = null): Promise<string> =>
+  (await run({ kind: 'project.create', values: { title, parent, position } })).changes[0].id;
+const createTask = async (title: string, values: Json = {}): Promise<string> =>
+  (await run({ kind: 'task.create', values: { title, ...values } })).changes[0].id;
+const project = async (id: string) => (await ws.engine.getProject(id))!;
+const read = (args: Json) => callReadTool('find', args, ws.engine) as Promise<Json>;
+const found = async (entity: string, filter: Json, extra: Json = {}) => ((await read({ entity, filter, ...extra })).items as Json[]).map(item => item.title).sort();
+
+describe('subprojects', () => {
+  it('creates, moves and reorders a project without touching what is under it', async () => {
+    const home = await createProject('Home');
+    const garden = await createProject('Garden', home, 2);
+    const beds = await createProject('Beds', garden);
+    expect(await project(garden)).toMatchObject({ parent_id: home, position: 2 });
+    const moved = await run({ kind: 'project.parent.set', id: garden, parent: null, position: 1 });
+    expect(moved.changes).toHaveLength(1);
+    expect(await project(garden)).toMatchObject({ parent_id: null, position: 1 });
+    expect(await project(beds)).toMatchObject({ parent_id: garden });
+  });
+
+  it('refuses loops, missing parents and a sixth level', async () => {
+    const chain = [await createProject('1')];
+    for (const title of ['2', '3', '4', '5']) chain.push(await createProject(title, chain.at(-1)!));
+    await expect(createProject('6', chain[4])).rejects.toThrow('Projects nest at most 5 levels deep.');
+    await expect(run({ kind: 'project.parent.set', id: chain[0], parent: chain[0] })).rejects.toThrow('A project cannot be its own parent.');
+    await expect(run({ kind: 'project.parent.set', id: chain[0], parent: chain[3] })).rejects.toThrow('its own ancestor');
+    await expect(createProject('Lost', 'p_missing')).rejects.toThrow('does not exist');
+    // A tree is as deep as its deepest branch.
+    const top = await createProject('Top');
+    await expect(run({ kind: 'project.parent.set', id: chain[0], parent: top })).rejects.toThrow('5 levels');
+    await run({ kind: 'project.parent.set', id: chain[1], parent: top });
+  });
+
+  it('refuses a parent that changed since it was read', async () => {
+    const parent = await createProject('Parent');
+    const { structuralRevision } = await ws.engine.getEntitySnapshot({ entity: 'project', id: parent as never });
+    await expect(ws.engine.callCommandTool('apply_changes', { contractVersion: 2, commandId: 'c_stale01', actor: 'user', commands: [{ kind: 'project.create', id: 'p_stale01',
+      expectedRevision: null, expectedStructuralRevision: structuralRevision, values: { title: 'Child', parent: { id: parent, expectedRevision: 7 } } }] }))
+      .rejects.toMatchObject({ detail: { code: 'revision_conflict', path: ['commands', '0', 'values', 'parent'] } });
+  });
+
+  it('builds a tree with steps in one batch', async () => {
+    const { refs } = await run(
+      { kind: 'project.create', clientRef: 'top', values: { title: 'Top' } },
+      { kind: 'project.create', clientRef: 'sub', values: { title: 'Sub', parent: '@top' } },
+      { kind: 'task.create', clientRef: 'task', values: { title: 'Task', project: '@sub' } },
+      { kind: 'task.create', clientRef: 'step', values: { title: 'Step', parent: '@task', position: 1 } },
+    );
+    expect(await project(refs.sub)).toMatchObject({ parent_id: refs.top });
+    expect(await ws.engine.getTask(refs.step)).toMatchObject({ parent_id: refs.task, project_id: refs.sub, position: 1 });
+  });
+
+  it('counts subprojects as the batch leaves them when it deletes a project', async () => {
+    const top = await createProject('Top');
+    const sub = await createProject('Sub', top);
+    await expect(run({ kind: 'project.delete', id: top })).rejects.toThrow('This project has 1 subproject.');
+    await expect(run({ kind: 'project.delete', id: sub }, { kind: 'project.create', values: { title: 'New', parent: top } }, { kind: 'project.delete', id: top })).rejects.toThrow('1 subproject');
+    await run({ kind: 'project.parent.set', id: sub, parent: null }, { kind: 'project.delete', id: top });
+    expect(await ws.engine.getProject(top)).toBeNull();
+    expect(await project(sub)).toMatchObject({ parent_id: null });
+  });
+
+  it('fills in what a deletion detaches, leaving out tasks the batch moved away', async () => {
+    const [from, to] = [await createProject('From'), await createProject('To')];
+    const [stays, moves, goes] = [await createTask('Stays', { project: from }), await createTask('Moves', { project: from }), await createTask('Goes', { project: from })];
+    await run({ kind: 'task.project.set', id: moves, project: to }, { kind: 'task.delete', id: goes }, { kind: 'project.delete', id: from });
+    expect(await ws.engine.getTask(stays)).toMatchObject({ project_id: null });
+    expect(await ws.engine.getTask(moves)).toMatchObject({ project_id: to });
+    expect(await ws.engine.getTask(goes)).toBeNull();
+  });
+});
+
+describe('project text', () => {
+  it('renames without touching stored notes, and still accepts them from older callers', async () => {
+    const id = await createProject('Old');
+    expect(await project(id)).toMatchObject({ notes: null, kickoff_note: null });
+    await run({ kind: 'project.content.set', id, values: { notes: 'Kept', kickoffNote: 'Also kept' } });
+    await run({ kind: 'project.content.set', id, values: { title: 'New' } });
+    expect(await project(id)).toMatchObject({ title: 'New', notes: 'Kept', kickoff_note: 'Also kept' });
+  });
+});
+
+describe('steps in task.create', () => {
+  it('puts a step in its parent\'s project and refuses a project of its own', async () => {
+    const home = await createProject('Home');
+    const task = await createTask('Task', { project: home });
+    const step = await createTask('Step', { parent: task, position: 3 });
+    expect(await ws.engine.getTask(step)).toMatchObject({ parent_id: task, project_id: home, position: 3 });
+    await expect(createTask('Step', { parent: task, project: home })).rejects.toThrow('takes its project from its parent');
+    await expect(createTask('Loose', { position: 3 })).rejects.toThrow('position orders the steps');
+  });
+});
+
+describe('reading a project tree', () => {
+  async function seed() {
+    const home = await createProject('Home');
+    const garden = await createProject('Garden', home);
+    await createTask('Roof', { project: home });
+    await createTask('Weeds', { project: garden });
+    await createTask('Elsewhere');
+    await run({ kind: 'duty.create', values: { title: 'Water', project: garden, schedule: { rrule: 'FREQ=DAILY', dtstart: '2036-01-01T09:00:00Z', timezone: 'UTC' } } });
+    return { home, garden };
+  }
+
+  it('finds tasks and routines in subprojects unless asked not to', async () => {
+    const { home, garden } = await seed();
+    expect(await found('task', { project_id: home })).toEqual(['Roof', 'Weeds']);
+    expect(await found('task', { project_id: home }, { preset: 'ready' })).toEqual(['Roof', 'Weeds']);
+    expect(await found('task', { project_id: home, include_subprojects: false })).toEqual(['Roof']);
+    expect(await found('task', { project_id: garden })).toEqual(['Weeds']);
+    expect(await found('duty', { project_id: home })).toEqual(['Water']);
+    expect(await found('duty', { project_id: home, include_subprojects: false })).toEqual([]);
+    await expect(read({ entity: 'task', filter: { include_subprojects: true } })).rejects.toThrow('goes with project_id');
+  });
+
+  it('filters projects by parent', async () => {
+    const { home } = await seed();
+    expect(await found('project', { parent_id: home })).toEqual(['Garden']);
+    expect(await found('project', { parent_id: null })).toEqual(['Home']);
+    expect(await found('project', {})).toEqual(['Garden', 'Home']);
+    await expect(read({ entity: 'project', filter: { parent_id: 3 } })).rejects.toThrow('parent_id must be a project id');
+  });
+
+  it('gives a project its path, subprojects, facts and routines', async () => {
+    const { home, garden } = await seed();
+    const { context } = await callReadTool('get_context', { entity: 'project', id: home }, ws.engine) as Json;
+    expect(context).toMatchObject({
+      path: [{ id: home, title: 'Home' }],
+      subprojects: [{ id: garden }],
+      task_counts: { pending: 2, done: 0 },
+      facts: { overdue: 0, undated: 2, next_date: null, last_activity: expect.any(String) },
+      duties: [{ title: 'Water' }],
+    });
+    expect(context.ready_tasks).toHaveLength(2);
+    const nested = await callReadTool('get_context', { entity: 'project', id: garden }, ws.engine) as Json;
+    expect(nested.context.path).toEqual([{ id: home, title: 'Home' }, { id: garden, title: 'Garden' }]);
+  });
+});

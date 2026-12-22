@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import { PREFERENCE_KEYS, DutyIdSchema, FilterIdSchema, ReminderIdSchema, TagIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
 import { TemporalPointSchema } from '../temporal';
+import { AffectedRowsSchema } from './affected';
 import { PlanningSettingsSchema } from './planning';
 import {
   DUTY_CATCH_UP, DUTY_STATUSES, DutyRowSchema, FilterRowSchema, ProjectRowSchema,
@@ -22,18 +23,31 @@ export const PlanningValuesSchema = v.pipe(v.strictObject({
 export type PlanningValues = v.InferOutput<typeof PlanningValuesSchema>;
 export const ClientRefSchema = v.pipe(v.string(), v.regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
   v.check(value => !['constructor', 'prototype', '__proto__'].includes(value), 'Client reference uses a reserved object key.'));
-export const ProjectCreateValuesSchema = v.strictObject({
+const textEntries = {
   title: nonEmptyStringSchema(TASK_TITLE_MAX), notes: v.nullable(boundedStringSchema(TASK_NOTES_MAX)), kickoffNote: v.nullable(boundedStringSchema(TASK_KICKOFF_MAX)),
+};
+const ProjectPinSchema = v.strictObject({ id: ProjectIdSchema, expectedRevision: RevisionSchema });
+const TaskPinSchema = v.strictObject({ id: TaskIdSchema, expectedRevision: RevisionSchema });
+/** Sort key among siblings, ascending; null sorts last. */
+const PositionSchema = v.nullable(v.pipe(v.number(), v.finite()));
+/** Projects keep notes only for older callers. Left out, they are empty on creation and unchanged on edit. */
+const projectTextEntries = { title: textEntries.title, notes: v.optional(textEntries.notes), kickoffNote: v.optional(textEntries.kickoffNote) };
+export const ProjectContentValuesSchema = v.strictObject(projectTextEntries);
+export const ProjectCreateValuesSchema = v.strictObject({
+  ...projectTextEntries, parent: v.optional(v.nullable(ProjectPinSchema)), position: v.optional(PositionSchema),
 });
-export const TaskCreateValuesSchema = v.strictObject({
-  ...ProjectCreateValuesSchema.entries, taskType: TaskTypeSchema,
-  project: v.nullable(v.strictObject({ id: ProjectIdSchema, expectedRevision: RevisionSchema })),
-});
+/** What a task and a routine's template share. */
+const taskTemplateEntries = { ...textEntries, taskType: TaskTypeSchema, project: v.nullable(ProjectPinSchema) };
+export const TaskCreateValuesSchema = v.pipe(v.strictObject({
+  ...taskTemplateEntries, parent: v.optional(v.nullable(TaskPinSchema)), position: v.optional(PositionSchema),
+}),
+v.check(value => !value.parent || value.project === null, 'A step takes its project from its parent: leave project null.'),
+v.check(value => !!value.parent || (value.position ?? null) === null, 'position orders the steps of a parent: leave it null without one.'));
 /** A duty's calendar. Immutable once created: rescheduling or re-zoning is end plus create. */
 export const DutyScheduleSchema = v.strictObject({ rrule: SeriesRruleSchema, dtstart: MinuteInstantSchema, timezone: v.nullable(TimezoneSchema) });
 /** The template every occurrence copies, plus how a long absence is caught up. */
 export const DutyContentValuesSchema = v.strictObject({
-  ...TaskCreateValuesSchema.entries, catchUp: v.picklist(DUTY_CATCH_UP),
+  ...taskTemplateEntries, catchUp: v.picklist(DUTY_CATCH_UP),
 });
 export const PlanningCommandSchema = v.strictObject({
   kind: v.literal('planning.set'), expectedRevision: v.nullable(RevisionSchema), values: PlanningValuesSchema,
@@ -93,11 +107,16 @@ export const ReminderAcknowledgeCommandSchema = v.strictObject({
   kind: v.literal('reminder.acknowledge'), id: ReminderIdSchema, expectedRevision: RevisionSchema,
 });
 export const ProjectContentCommandSchema = v.strictObject({
-  kind: v.literal('project.content.set'), id: ProjectIdSchema, expectedRevision: RevisionSchema, values: ProjectCreateValuesSchema,
+  kind: v.literal('project.content.set'), id: ProjectIdSchema, expectedRevision: RevisionSchema, values: ProjectContentValuesSchema,
+});
+/** Moves a project, with everything under it, or reorders it among its siblings. */
+export const ProjectParentCommandSchema = v.strictObject({
+  kind: v.literal('project.parent.set'), id: ProjectIdSchema, expectedRevision: RevisionSchema,
+  expectedStructuralRevision: RevisionSchema, parent: v.nullable(ProjectPinSchema), position: PositionSchema,
 });
 export const TaskContentCommandSchema = v.strictObject({
   kind: v.literal('task.content.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
-  values: v.strictObject({ ...ProjectCreateValuesSchema.entries, sessionLog: v.nullable(boundedStringSchema(TASK_SESSION_LOG_MAX)) }),
+  values: v.strictObject({ ...textEntries, sessionLog: v.nullable(boundedStringSchema(TASK_SESSION_LOG_MAX)) }),
 });
 export const TaskSchedulingInstantSchema = v.pipe(MinuteInstantSchema,
   v.check(value => Number(value.slice(0, 4)) >= 100, 'Task scheduling instants require normalized UTC years 0100–9999.'));
@@ -124,13 +143,13 @@ export const TaskCompleteCommandSchema = v.strictObject({
 export const TaskProjectCommandSchema = v.strictObject({
   kind: v.literal('task.project.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
   expectedStructuralRevision: RevisionSchema,
-  project: v.nullable(v.strictObject({ id: ProjectIdSchema, expectedRevision: RevisionSchema })),
+  project: v.nullable(ProjectPinSchema),
 });
 export const TaskParentCommandSchema = v.strictObject({
   kind: v.literal('task.parent.set'), id: TaskIdSchema, expectedRevision: RevisionSchema,
   expectedStructuralRevision: RevisionSchema,
-  parent: v.nullable(v.strictObject({ id: TaskIdSchema, expectedRevision: RevisionSchema })),
-  position: v.nullable(v.pipe(v.number(), v.finite())),
+  parent: v.nullable(TaskPinSchema),
+  position: PositionSchema,
 });
 export const TaskTypeCommandSchema = v.strictObject({
   kind: v.literal('task.type.set'), id: TaskIdSchema, expectedRevision: RevisionSchema, taskType: TaskTypeSchema,
@@ -150,7 +169,11 @@ export const TaskDatesCommandSchema = v.strictObject({
   kind: v.literal('task.dates.set'), id: TaskIdSchema, expectedRevision: RevisionSchema, values: TaskDatesValuesSchema,
 });
 export const TaskDeleteCommandSchema = v.strictObject({ kind: v.literal('task.delete'), id: TaskIdSchema, expectedRevision: RevisionSchema, expectedStructuralRevision: RevisionSchema });
-export const ProjectDeleteCommandSchema = v.strictObject({ kind: v.literal('project.delete'), id: ProjectIdSchema, expectedRevision: RevisionSchema, expectedStructuralRevision: RevisionSchema });
+/** The project's tasks and routines are kept, with no project; `affected` lists them. */
+export const ProjectDeleteCommandSchema = v.strictObject({
+  kind: v.literal('project.delete'), id: ProjectIdSchema, expectedRevision: RevisionSchema, expectedStructuralRevision: RevisionSchema,
+  affected: v.optional(AffectedRowsSchema),
+});
 const linkCommandEntries = { from: TaskIdSchema, to: TaskIdSchema, linkType: LinkTypeSchema, expectedStructuralRevision: RevisionSchema };
 export const LinkAddCommandSchema = v.pipe(v.strictObject({ ...linkCommandEntries,
   kind: v.literal('link.add'), expectedRevision: v.nullable(RevisionSchema),
@@ -162,7 +185,7 @@ export const CommandEnvelopeSchema = v.pipe(v.strictObject({
   actor: v.picklist(['user', 'llm', 'import']),
   reason: v.optional(v.pipe(v.string(), v.maxLength(1_000))),
   expectedStructuralRevision: v.optional(RevisionSchema),
-  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
+  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, ProjectParentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
 }), v.check(value => value.commands.length === 1 ? value.expectedStructuralRevision === undefined
   : value.expectedStructuralRevision !== undefined && value.commands.every(command => command.kind !== 'planning.set' && command.kind !== 'preference.set' && !command.kind.startsWith('duty.') && !command.kind.startsWith('reminder.')),
 'Mixed batches require an envelope structural revision; settings, duties and reminders remain standalone.'),
@@ -296,10 +319,12 @@ function validDiffIdentity(value: { serverNow: string; batch?: true | undefined;
         && effect.before !== null && (effect.before.row.from_task_id === root.id || effect.before.row.to_task_id === root.id))) return false;
     } else if (root?.entity === 'project' && 'deleted' in root.after) {
       if (!effects.every(effect => {
-        if (effect.entity !== 'task' || !('row' in effect.after) || effect.before?.row.project_id !== root.id) return false;
-        const expected = { ...effect.before.row, project_id: null, updated_at: value.serverNow };
-        const after = effect.after.row;
-        return Object.entries(expected).every(([field, stored]) => after[field as keyof typeof after] === stored);
+        if ((effect.entity !== 'task' && effect.entity !== 'duty') || !('row' in effect.after) || effect.before?.row.project_id !== root.id) return false;
+        const { updated_at: updatedAt, ...after }: Record<string, unknown> = effect.after.row;
+        const expected: Record<string, unknown> = { ...effect.before.row, project_id: null };
+        // Receipts from before detaching kept each task's updated_at carry the time of the deletion.
+        return (updatedAt === expected.updated_at || (effect.entity === 'task' && updatedAt === value.serverNow))
+          && Object.entries(after).every(([field, stored]) => expected[field] === stored);
       })) return false;
     } else {
       return false;

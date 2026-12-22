@@ -28,19 +28,25 @@ const envelope = {
   }, required: ['contractVersion', 'commandId', 'actor', 'commands'],
 };
 const nullableText = (maxLength: number) => ({ type: ['string', 'null'], maxLength });
-const creationProperties = { title: { type: 'string', minLength: 1, maxLength: 200 }, notes: nullableText(10000), kickoffNote: nullableText(2000) };
+const projectText = { title: { type: 'string', minLength: 1, maxLength: 200 } };
+const creationProperties = { ...projectText, notes: nullableText(10000), kickoffNote: nullableText(2000) };
+const pinSchema = (entity: 'task' | 'project') => ({ oneOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: {
+  id: { type: 'string', pattern: entity === 'task' ? '^t_[0-9A-Za-z_-]{5,64}$' : '^p_[0-9A-Za-z_-]{5,64}$' }, expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+}, required: ['id', 'expectedRevision'] }] });
+const positionSchema = { type: ['number', 'null'], description: 'Sort key among siblings, ascending; null sorts after positioned siblings, oldest first.' };
+const projectParentSchema = { ...pinSchema('project'), description: 'The project this one sits under; null makes it top level. Projects nest at most 5 levels deep and cannot loop.' };
 const creationCommandSchema = (entity: 'task' | 'project') => ({
   type: 'object', additionalProperties: false, properties: {
     kind: { const: `${entity}.create` }, id: { type: 'string', pattern: entity === 'task' ? '^t_[0-9A-Za-z_-]{5,64}$' : '^p_[0-9A-Za-z_-]{5,64}$' },
     clientRef: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$' },
     expectedRevision: { type: 'null' }, expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     values: { type: 'object', additionalProperties: false,
-      properties: entity === 'project' ? creationProperties : { ...creationProperties,
+      properties: entity === 'project' ? { ...projectText, parent: projectParentSchema, position: positionSchema } : { ...creationProperties,
         taskType: { enum: ['action', 'plan'] },
-        project: { oneOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: {
-          id: { type: 'string', pattern: '^p_[0-9A-Za-z_-]{5,64}$' }, expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
-        }, required: ['id', 'expectedRevision'] }] },
-      }, required: entity === 'project' ? ['title', 'notes', 'kickoffNote'] : ['title', 'notes', 'kickoffNote', 'taskType', 'project'],
+        project: pinSchema('project'),
+        parent: { ...pinSchema('task'), description: 'Makes this a step of that task, in the same project: leave project null. Omit or null for a top-level task.' },
+        position: positionSchema,
+      }, required: entity === 'project' ? ['title'] : ['title', 'notes', 'kickoffNote', 'taskType', 'project'],
     },
   }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'values'],
 });
@@ -49,8 +55,8 @@ const contentCommandSchema = (entity: 'task' | 'project') => ({
     kind: { const: `${entity}.content.set` }, id: { type: 'string', pattern: entity === 'task' ? '^t_[0-9A-Za-z_-]{5,64}$' : '^p_[0-9A-Za-z_-]{5,64}$' },
     expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     values: { type: 'object', additionalProperties: false,
-      properties: entity === 'project' ? creationProperties : { ...creationProperties, sessionLog: nullableText(10000) },
-      required: entity === 'project' ? ['title', 'notes', 'kickoffNote'] : ['title', 'notes', 'kickoffNote', 'sessionLog'],
+      properties: entity === 'project' ? projectText : { ...creationProperties, sessionLog: nullableText(10000) },
+      required: entity === 'project' ? ['title'] : ['title', 'notes', 'kickoffNote', 'sessionLog'],
     },
   }, required: ['kind', 'id', 'expectedRevision', 'values'],
 });
@@ -87,12 +93,15 @@ const taskDatesSchema = stateCommandSchema('task.dates.set', 'values', { type: '
 const taskFieldSchemas = [
   { ...stateCommandSchema('task.project.set'), properties: { ...stateCommandSchema('task.project.set').properties,
     expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
-    project: { oneOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: { id: { type: 'string', pattern: '^p_[0-9A-Za-z_-]{5,64}$' }, expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 } }, required: ['id', 'expectedRevision'] }] },
+    project: pinSchema('project'),
   }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'project'] },
   { ...stateCommandSchema('task.parent.set'), properties: { ...stateCommandSchema('task.parent.set').properties,
     expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
-    parent: { oneOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: { id: { type: 'string', pattern: '^t_[0-9A-Za-z_-]{5,64}$' }, expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 } }, required: ['id', 'expectedRevision'] }], description: 'The parent task, in the same project as this task; null makes it top level. Chains are at most 32 deep and cannot loop.' },
-    position: { type: ['number', 'null'], description: 'Sort key among siblings, ascending; null sorts after positioned siblings, oldest first.' },
+    parent: { ...pinSchema('task'), description: 'The parent task, in the same project as this task; null makes it top level. Chains are at most 32 deep and cannot loop.' },
+    position: positionSchema,
+  }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'parent', 'position'] },
+  { ...stateCommandSchema('project.parent.set'), description: 'Moves a project, with its subprojects, or reorders it among its siblings.', properties: { ...stateCommandSchema('project.parent.set').properties,
+    expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 }, parent: projectParentSchema, position: positionSchema,
   }, required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision', 'parent', 'position'] },
   stateCommandSchema('task.type.set', 'taskType', { enum: ['action', 'plan'] }),
   stateCommandSchema('task.due.set', 'values', { type: 'object', additionalProperties: false, properties: {
@@ -105,7 +114,7 @@ const dutyId = { type: 'string', pattern: '^d_[0-9A-Za-z_-]{5,64}$' };
 const revisionSchema = { type: 'integer', minimum: 0, maximum: 9007199254740991 };
 const dutyContentProperties = { ...creationProperties,
   taskType: { enum: ['action', 'plan'] },
-  project: { oneOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, properties: { id: { type: 'string', pattern: '^p_[0-9A-Za-z_-]{5,64}$' }, expectedRevision: revisionSchema }, required: ['id', 'expectedRevision'] }] },
+  project: pinSchema('project'),
   catchUp: { enum: ['next', 'all'], description: 'After a long gap: "next" creates only the newest missed occurrence (older open ones stay), "all" creates the backlog oldest first, 50 per run.' },
 };
 const dutyContentRequired = ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp'];
@@ -177,11 +186,15 @@ const linkSchemas = ['link.add', 'link.remove'].map(kind => ({
 }));
 const deleteSchemas = ['task', 'project'].map(entity => ({
   type: 'object', additionalProperties: false,
+  description: entity === 'task' ? 'Deletes a task and its links. Refused while it has steps.' : 'Deletes a project. Its tasks and routines are kept, with no project. Refused while it has subprojects.',
   properties: {
     kind: { const: `${entity}.delete` },
     id: { type: 'string', pattern: entity === 'task' ? '^t_[0-9A-Za-z_-]{5,64}$' : '^p_[0-9A-Za-z_-]{5,64}$' },
     expectedRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     expectedStructuralRevision: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+    ...(entity === 'task' ? {} : { affected: { type: 'array', description: 'Every task and routine in the project, finished ones too, with its current revision. Loose intent fills this in.', items: { type: 'object', additionalProperties: false, properties: {
+      entity: { enum: ['task', 'duty'] }, id: { type: 'string' }, expectedRevision: revisionSchema,
+    }, required: ['entity', 'id', 'expectedRevision'] } } }),
   },
   required: ['kind', 'id', 'expectedRevision', 'expectedStructuralRevision'],
 }));
@@ -201,7 +214,7 @@ const looseIntentSchema = {
     commandId: { type: 'string', pattern: '^c_[0-9A-Za-z_-]{5,64}$', description: 'Optional; minted when omitted.' },
     actor: { enum: ['user', 'llm', 'import'], description: 'Defaults to "llm".' }, reason: { type: 'string', maxLength: 1000 },
     commands: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: { kind: { type: 'string' }, clientRef: { type: 'string' } }, required: ['kind'], additionalProperties: true,
-      description: 'A strict command minus expectedRevision, expectedStructuralRevision and creation IDs. Reference entities created earlier in the array as "@clientRef".' } },
+      description: 'A strict command minus expectedRevision, expectedStructuralRevision, affected and creation IDs; a project or parent is a bare ID. Reference entities created earlier in the array as "@clientRef".' } },
   }, required: ['intent', 'contractVersion', 'commands'],
 };
 /** Every command variant `apply_changes` accepts, for `describe_commands`. */

@@ -51,17 +51,17 @@ Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `next
 - `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox'`
 - For `entity: "task"`:
   - `preset: "ready"` restricts to unblocked, non-deferred pending tasks (mutually exclusive with `filter.statuses`).
-  - `filter`: `statuses` (`['pending']` default, or `['pending', 'done']`), `text` (case-insensitive substring in title/notes), `project_id`, `parent_id` (task ID or `null` for top-level only), `focused` (`boolean`).
+  - `filter`: `statuses` (`['pending']` default, or `['pending', 'done']`), `text` (case-insensitive substring in title/notes), `project_id` (with its subprojects unless `include_subprojects` is `false`), `parent_id` (task ID or `null` for top-level only), `focused` (`boolean`).
   - `sort`: `'created' | 'updated' | 'due' | 'deadline' | 'readiness'` (default `'created'`); `order`: `'asc' | 'desc'`.
-- For `entity: "project"`: `filter.status` (`'active'` default or `'archived'`).
-- For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused) and `filter.project_id`. Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
+- For `entity: "project"`: `filter.status` (`'active'` default or `'archived'`) and `filter.parent_id` (project ID, or `null` for top-level only).
+- For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused) and `filter.project_id` (with `include_subprojects`, as for tasks). Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
 - For `entity: "reminder"`: `filter.status` (`'active' | 'paused' | 'acknowledged' | 'cancelled'`; default active + paused) and `filter.task_id`. Returns each reminder with its resolved firing state.
 - For `entity: "inbox"`: lists `reminder_firings`, newest `due_at` first, filterable by `filter.outcome` (`'notify' | 'inbox_only' | 'skipped' | 'missed'`) and `filter.reminder_id`.
 
 ### `get_context`
 Reads a single entity at `depth: 0` (row + entity/structural revisions) or `depth: 1` (default, adds full neighborhood):
 - **`task`:** project, parent, ordered subtasks, readiness explanation, prerequisites (`blocks` incoming), dependents (`blocks` outgoing), `related` tasks, and non-cancelled reminders with resolved schedules.
-- **`project`:** ready tasks and status counts.
+- **`project`:** `path` from the top level and direct `subprojects`; then, over the project and everything under it, ready tasks, status counts, `facts` (overdue, undated, next date, last activity; days in the planning time zone, or UTC without one) and unended duties.
 - **`duty`:** project plus the 20 most recent materialized task instances.
 - **`reminder`:** parent task, current schedule resolution, and 5 most recent inbox firings.
 - **`link`:** `{ entity: 'link', from, to, linkType }`.
@@ -87,7 +87,7 @@ Accepts either a strict `CommandEnvelope` or a **loose intent** (`intent: true`)
   "contractVersion": 2,
   "actor": "llm",
   "commands": [
-    { "kind": "project.create", "clientRef": "proj", "values": { "title": "Tax Prep", "notes": null, "kickoffNote": null } },
+    { "kind": "project.create", "clientRef": "proj", "values": { "title": "Tax Prep" } },
     { "kind": "task.create", "values": { "title": "Gather W-2s", "notes": null, "kickoffNote": null, "taskType": "action", "project": "@proj" } }
   ]
 }
@@ -101,7 +101,7 @@ Executes a strict `CommandEnvelope` (standalone command, or 2–100 commands sha
 - **Idempotency:** Retrying the exact same `commandId` and normalized payload replays the stored `ChangesResult` receipt without re-applying. Using the same `commandId` with a different payload fails with `command_id_conflict`.
 - **Command Families:**
   - `task.*`: `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set` (target date/all-day), `task.dates.set` (`availableFrom`/`deadline` `TemporalPoint`), `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete`.
-  - `project.*`: `project.create`, `project.content.set`, `project.archive`, `project.reopen`, `project.delete`.
+  - `project.*`: `project.create`, `project.content.set`, `project.parent.set`, `project.archive`, `project.reopen`, `project.delete`.
   - `duty.*`: `duty.create` (`SeriesRrule` + minute-UTC `dtstart` + optional `timezone` + `catchUp: 'next' | 'all'`), `duty.content.set`, `duty.status.set`.
   - `reminder.*`: `reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge`.
   - `link.*`: `link.add`, `link.remove` (`blocks` or `related`).

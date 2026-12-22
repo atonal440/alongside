@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid';
 import { parseCommandId, parseEventInstant, parseSchema, type CommandId, type EventInstant } from '@shared/parse';
+import { MAX_PROJECT_DEPTH, MAX_TASK_DEPTH } from '@shared/hierarchy';
 import { parseTemporalPoint, temporalPointText } from '@shared/temporal';
 import { CommandEnvelopeSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import type { ReceiptTool } from '@shared/wire/receipts';
@@ -9,19 +10,19 @@ import {
   CommandError,
   commandEntityKey,
   commandHash,
-  MAX_TASK_DEPTH,
   payloadConflict,
   planCompleteCommand,
   planContentCommand,
   planCreateCommand,
+  planParentCommand,
   planPreferenceCommand,
   planSettingsCommand,
   planStateCommand,
-  planTaskParentCommand,
   planTaskProjectCommand,
   toolRequestHash,
 } from '../domain/commands';
 import { planDeleteCommand } from '../domain/deleteCommands';
+import type { ParentPin, Placement, TreeSnapshot } from '../domain/placement';
 import { isDutyCommand, planDutyCommand } from '../domain/dutyCommands';
 import { isReminderCommand, planReminderCommand } from '../domain/reminderCommands';
 import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
@@ -38,7 +39,9 @@ import {
   readPlanningSettingsSync,
   readPreferenceStateSync,
   readReceiptSync,
+  readProjectMembersSync,
   readReminderContextSync,
+  readSubprojectsSync,
   validateBatchGraphSync,
 } from './readers';
 import type { SqlDriver } from './sqlDriver';
@@ -86,7 +89,33 @@ function defaultSyncReader(driver: SqlDriver): SyncCommandReader {
     link: key => readLinkContextSync(driver, key),
     deletion: key => readDeleteContextSync(driver, key),
     children: ids => readChildrenSync(driver, ids),
+    subprojects: ids => readSubprojectsSync(driver, ids),
   };
+}
+
+/** Reads the parent, its ancestors and the depth of what moves; bounded even if stored data loops. */
+function readPlacement(reader: SyncCommandReader, entity: TreeSnapshot['entity'], movedId: string, pin: ParentPin | null): Placement | null {
+  if (pin === null) return null;
+  const maxDepth = entity === 'task' ? MAX_TASK_DEPTH : MAX_PROJECT_DEPTH;
+  const read = (id: string): TreeSnapshot => {
+    const key = parseEntityReadKey({ entity, id });
+    if (!key.ok) throw new Error('Invalid parent identity.');
+    const snapshot = reader.entity(key.value);
+    if (snapshot.entity !== 'task' && snapshot.entity !== 'project') throw new Error('Expected a task or project.');
+    return snapshot;
+  };
+  const parent = read(pin.id);
+  const ancestors: TreeSnapshot[] = [];
+  for (let next = parent.row?.parent_id ?? null; next !== null && ancestors.length < maxDepth;) {
+    const above = read(next);
+    ancestors.push(above);
+    if (above.id === movedId) break;
+    next = above.row?.parent_id ?? null;
+  }
+  const childrenOf = (ids: string[]) => (entity === 'task' ? reader.children(ids) : reader.subprojects(ids)).map(child => child.id as string);
+  let height = 0;
+  for (let level = childrenOf([movedId]); level.length > 0 && height <= maxDepth; level = childrenOf(level)) height++;
+  return { parent, ancestors, height };
 }
 
 export function planCommandSync(
@@ -123,7 +152,7 @@ export function planCommandSync(
     return planDeleteCommand(
       input,
       reader.deletion(commandEntityKey(command)),
-      command.kind === 'task.delete' ? reader.children([command.id]) : [],
+      command.kind === 'task.delete' ? reader.children([command.id]) : reader.subprojects([command.id]),
       hash,
       clock,
       { maxStatements: null },
@@ -143,28 +172,9 @@ export function planCommandSync(
     const project = command.project === null ? null : reader.entity({ entity: 'project', id: command.project.id });
     return planTaskProjectCommand(input, current, project, reader.children([command.id]), hash, clock);
   }
-  if (command.kind === 'task.parent.set') {
-    const current = reader.entity({ entity: 'task', id: command.id });
-    const parent = command.parent === null ? null : reader.entity({ entity: 'task', id: command.parent.id });
-    const ancestors: EntitySnapshot[] = [];
-    const parentOf = (snapshot: EntitySnapshot | null) => (snapshot?.entity === 'task' ? snapshot.row?.parent_id ?? null : null);
-    let next = parentOf(parent);
-    while (next !== null && ancestors.length < MAX_TASK_DEPTH) {
-      const above = reader.entity({ entity: 'task', id: next });
-      ancestors.push(above);
-      if (above.id === command.id) break;
-      next = parentOf(above);
-    }
-    let height = 0;
-    if (parent !== null) {
-      let level = [command.id as string];
-      while (level.length > 0 && height <= MAX_TASK_DEPTH) {
-        const below = reader.children(level).map(child => child.id);
-        if (below.length > 0) height++;
-        level = below;
-      }
-    }
-    return planTaskParentCommand(input, current, parent, ancestors, height, hash, clock);
+  if (command.kind === 'task.parent.set' || command.kind === 'project.parent.set') {
+    const current = reader.entity(commandEntityKey(command));
+    return planParentCommand(input, current, readPlacement(reader, command.kind === 'task.parent.set' ? 'task' : 'project', command.id, command.parent), hash, clock);
   }
   if (command.kind === 'task.complete') {
     const current = reader.entity({ entity: 'task', id: command.id });
@@ -194,7 +204,8 @@ export function planCommandSync(
       recoveryHint: 'Retain the proposed creation and preview again with a fresh command ID after rebasing.',
     });
   }
-  return planCreateCommand(input, current, project, hash, clock);
+  const placement = readPlacement(reader, command.kind === 'task.create' ? 'task' : 'project', command.id, command.values.parent ?? null);
+  return planCreateCommand(input, current, project, placement, hash, clock);
 }
 
 export async function previewChangesExec(
@@ -308,11 +319,14 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
     };
     const remember = (entity: 'task' | 'project' | 'duty' | 'reminder', id: string, fields: Json) =>
       overlay.set(`${entity}:${id}`, { ...(overlay.get(`${entity}:${id}`) ?? {}), ...fields });
-    const project = (value: unknown, path: string[]) => {
+    const pin = (entity: 'task' | 'project', value: unknown, path: string[]) => {
       if (value === null) return null;
-      const { id } = resolve(value, 'project', path);
-      return { id, expectedRevision: revisionOf('project', id, path) };
+      const { id } = resolve(value, entity, path);
+      return { id, expectedRevision: revisionOf(entity, id, path) };
     };
+    const project = (value: unknown, path: string[]) => pin('project', value, path);
+    /** Tasks this batch deletes or moves to another project, so deleting their old one leaves them alone. */
+    const movedTasks = new Set<string>();
 
     const commands: Json[] = [];
     for (const [index, raw] of (args.commands as unknown[]).entries()) {
@@ -361,7 +375,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
         case 'task.create': {
           keys('clientRef', 'values');
           const input = values();
-          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project'], [...at, 'values']);
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'parent', 'position'], [...at, 'values']);
           const id = `t_${nanoid(5)}`;
           commands.push({
             kind: 'task.create',
@@ -375,6 +389,8 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
               kickoffNote: input.kickoffNote ?? null,
               taskType: input.taskType ?? 'action',
               project: project(input.project ?? null, [...at, 'values', 'project']),
+              parent: pin('task', input.parent ?? null, [...at, 'values', 'parent']),
+              position: input.position ?? null,
             },
           });
           register('task', id);
@@ -392,7 +408,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
         case 'project.create': {
           keys('clientRef', 'values');
           const input = values();
-          only(input, ['title', 'notes', 'kickoffNote'], [...at, 'values']);
+          only(input, ['title', 'notes', 'kickoffNote', 'parent', 'position'], [...at, 'values']);
           const id = `p_${nanoid(5)}`;
           commands.push({
             kind: 'project.create',
@@ -400,35 +416,31 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             ...clientRef(),
             expectedRevision: null,
             expectedStructuralRevision: structural,
-            values: { title: input.title, notes: input.notes ?? null, kickoffNote: input.kickoffNote ?? null },
+            values: { ...input, parent: pin('project', input.parent ?? null, [...at, 'values', 'parent']), position: input.position ?? null },
           });
           register('project', id);
-          remember('project', id, { title: input.title, notes: input.notes ?? null, kickoff_note: input.kickoffNote ?? null });
+          remember('project', id, { title: input.title });
           break;
         }
-        case 'task.content.set':
+        case 'task.content.set': {
+          keys('id', 'values');
+          const id = idOf('task');
+          const input = values();
+          only(input, ['title', 'notes', 'kickoffNote', 'sessionLog'], [...at, 'values']);
+          const row = liveRow('task', id, [...at, 'id']);
+          const merged: Json = { title: row.title, notes: row.notes, kickoffNote: row.kickoff_note, sessionLog: row.session_log, ...input };
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), values: merged });
+          remember('task', id, { title: merged.title, notes: merged.notes, kickoff_note: merged.kickoffNote, session_log: merged.sessionLog });
+          break;
+        }
         case 'project.content.set': {
           keys('id', 'values');
-          const entity = command.kind === 'task.content.set' ? 'task' : 'project';
-          const id = idOf(entity);
+          const id = idOf('project');
           const input = values();
-          const names = entity === 'task' ? ['title', 'notes', 'kickoffNote', 'sessionLog'] : ['title', 'notes', 'kickoffNote'];
-          only(input, names, [...at, 'values']);
-          const row = liveRow(entity, id, [...at, 'id']);
-          const current: Json = {
-            title: row.title,
-            notes: row.notes,
-            kickoffNote: row.kickoff_note,
-            ...(entity === 'task' ? { sessionLog: row.session_log } : {}),
-          };
-          const merged = { ...current, ...input };
-          commands.push({ kind: command.kind, id, expectedRevision: edit(entity, id), values: merged });
-          remember(entity, id, {
-            title: merged.title,
-            notes: merged.notes,
-            kickoff_note: merged.kickoffNote,
-            ...(entity === 'task' ? { session_log: merged.sessionLog } : {}),
-          });
+          only(input, ['title', 'notes', 'kickoffNote'], [...at, 'values']);
+          const merged: Json = { title: liveRow('project', id, [...at, 'id']).title, ...input };
+          commands.push({ kind: command.kind, id, expectedRevision: edit('project', id), values: merged });
+          remember('project', id, { title: merged.title });
           break;
         }
         case 'duty.create': {
@@ -579,6 +591,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             expectedStructuralRevision: structural,
             project: project(command.project, [...at, 'project']),
           });
+          movedTasks.add(id);
           break;
         }
         case 'task.parent.set': {
@@ -601,12 +614,27 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           remember('task', id, { parent_id: parent?.id ?? null, position });
           break;
         }
-        case 'task.delete':
+        case 'project.parent.set': {
+          keys('id', 'parent', 'position');
+          const id = idOf('project');
+          const parent = pin('project', command.parent, [...at, 'parent']);
+          commands.push({ kind: command.kind, id, expectedRevision: edit('project', id), expectedStructuralRevision: structural, parent, position: command.position ?? null });
+          break;
+        }
+        case 'task.delete': {
+          keys('id');
+          const id = idOf('task');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('task', id), expectedStructuralRevision: structural });
+          movedTasks.add(id);
+          break;
+        }
         case 'project.delete': {
           keys('id');
-          const entity = command.kind === 'task.delete' ? 'task' : 'project';
-          const id = idOf(entity);
-          commands.push({ kind: command.kind, id, expectedRevision: edit(entity, id), expectedStructuralRevision: structural });
+          const id = idOf('project');
+          const affected = readProjectMembersSync(driver, id, structural)
+            .filter(member => !movedTasks.has(member.id))
+            .map(member => ({ entity: member.entity, id: member.id, expectedRevision: predicted.get(`${member.entity}:${member.id}`)?.revision ?? member.version?.revision ?? 0 }));
+          commands.push({ kind: command.kind, id, expectedRevision: edit('project', id), expectedStructuralRevision: structural, affected });
           break;
         }
         case 'link.add':

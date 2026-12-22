@@ -185,7 +185,7 @@ it('captures command transitions and v2 restores without adding preflight events
   await engine.callCommandTool('apply_changes',{contractVersion:2,commandId:'c_focus1',actor:'user',commands:[{kind:'task.focus.set',id:'t_first1',expectedRevision:taskRev,focusedUntil:'2026-10-01T11:00:00Z'}]});
   expect(feed(sql).filter(row=>row.entity==='task').at(-1)!.row).toMatchObject({focused_until:'2026-10-01T11:00:00Z'});
   const projSnap=await engine.getEntitySnapshot({entity:'project',id:'p_first1'} as never);
-  await engine.callCommandTool('apply_changes',{contractVersion:2,commandId:'c_delp01',actor:'user',commands:[{kind:'project.delete',id:'p_first1',expectedRevision:projSnap.version!.revision,expectedStructuralRevision:projSnap.structuralRevision}]});
+  await engine.callCommandTool('apply_changes',{contractVersion:2,commandId:'c_delp01',actor:'user',commands:[{kind:'project.delete',id:'p_first1',expectedRevision:projSnap.version!.revision,expectedStructuralRevision:projSnap.structuralRevision,affected:[{entity:'task',id:'t_first1',expectedRevision:taskRev+1}]}]});
   expect((await engine.getWorkspaceSnapshot()).entities.find(row=>row.entity==='task')).toMatchObject({row:{project_id:null}});
   const exported=await engine.exportWorkspace();const snapshotBefore=await engine.getWorkspaceSnapshot();const before=feed(sql);
   await engine.restoreWorkspace({contractVersion:2,mode:'preflight',expectedCursor:snapshotBefore.cursor,document:exported} as never);

@@ -2,14 +2,16 @@ import { parseRevision, type Revision, type EventInstant } from '@shared/parse';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import { entityStorageKey, parseEntitySnapshot, parseLinkKey, type EntityReadKey, type EntitySnapshot, type LinkSnapshot, type LinkKey } from '@shared/wire/versions';
 import type { Op, Plan } from './Op';
-import type { DeleteContext, EntityLookupKey, LinkPlanningContext } from '../workspace/readers';
-import { CommandError, type ChildState } from './commands';
+import type { DeleteContext, ProjectMember, EntityLookupKey, LinkPlanningContext } from '../workspace/readers';
+import { CommandError, type ChildState, type SubprojectState } from './commands';
 export interface SyncCommandReader {
   entity(key: EntityLookupKey): EntitySnapshot;
   link(key: LinkKey): LinkPlanningContext;
   deletion(key: EntityReadKey): DeleteContext;
   /** Direct subtasks of a task, identity and status only. */
   children(ids: string[]): ChildState[];
+  /** Direct subprojects of a project. */
+  subprojects(ids: string[]): SubprojectState[];
 }
 type Planned = {
   plan: Plan;
@@ -64,6 +66,16 @@ export function planBatchCommandSync(input: CommandEnvelope, reader: SyncCommand
       }
       return [...found.values()];
     },
+    subprojects(ids) {
+      const wanted = new Set(ids);
+      const found = new Map(reader.subprojects(ids).map(child => [child.id, child]));
+      for (const project of entities.values()) {
+        if (project.entity !== 'project') continue;
+        if (project.row?.parent_id && wanted.has(project.row.parent_id)) found.set(project.id, { id: project.id, parent_id: project.row.parent_id });
+        else found.delete(project.id);
+      }
+      return [...found.values()];
+    },
     deletion(key) {
       const initial = reader.deletion(key);
       if (initial.current.structuralRevision !== expected) conflict('Workspace changed during lifecycle planning.');
@@ -77,16 +89,9 @@ export function planBatchCommandSync(input: CommandEnvelope, reader: SyncCommand
         const id = identity('link', entityStorageKey(link.key));
         if (!links.has(id)) { links.set(id, { current: link, reverse: null, fromExists: true, toExists: true, wouldCycle: false }); storedLinks.set(id, link); base.set(id, link.version?.revision ?? null); }
       }
-      const members = key.entity === 'project' ? [...entities.values()].filter(member => member.entity === 'task' && member.row?.project_id === key.id).map(member => ({ ...member, structuralRevision: structural })) : [];
+      const members = key.entity === 'project' ? [...entities.values()].filter((member): member is ProjectMember => (member.entity === 'task' || member.entity === 'duty') && member.row?.project_id === key.id).map(member => ({ ...member, structuralRevision: structural })) : [];
       const incident = key.entity === 'task' ? [...links.values()].map(context => context.current).filter(link => link.row !== null && (link.key.from === key.id || link.key.to === key.id)).map(link => ({ ...link, structuralRevision: structural })) : [];
-      // Subprojects as this batch leaves them: earlier commands may have deleted, moved or added some.
-      const subprojects = new Set(initial.subprojectIds);
-      for (const project of entities.values()) {
-        if (project.entity !== 'project') continue;
-        if (key.entity === 'project' && project.row !== null && project.row.parent_id === key.id) subprojects.add(project.id);
-        else subprojects.delete(project.id);
-      }
-      return { ...initial, current, members, subprojectIds: [...subprojects], links: incident, affectedCount: members.length + incident.length };
+      return { ...initial, current, members, links: incident, affectedCount: members.length + incident.length };
     },
     link(key) {
       const id = identity('link', entityStorageKey(key));
