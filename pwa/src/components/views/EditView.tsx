@@ -4,8 +4,10 @@ import { parseHistoryState } from '../../hooks/useHistory';
 import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction } from '../../context/actions';
 import { changedTaskFields, dueFields, foreignZone, parseTaskForm, pointFields, type DayTime, type FieldErrors, type TaskFormOrigin } from '../../domain/taskForm';
 import { localDateOf } from '../../utils/design';
+import type { TaskEdit } from '../../domain/taskMutations';
+import { changedPlanning, planningInput, type PlanningErrors, type PlanningFields as PlanningValues } from '../../domain/planning';
+import { PlanningFields } from '../common/PlanningFields';
 import { flattenTree, openProjects, pathTitle, projectTree } from '../../domain/projects';
-import type { TaskUpdatePatch } from '../../domain/taskMutations';
 import { parseTaskId, type TaskId } from '@shared/parse';
 import type { Project, Task, TaskLink } from '../../types';
 
@@ -67,6 +69,9 @@ export function EditView() {
         session_log: task.session_log,
         defer_kind: task.defer_kind,
         defer_until: task.defer_until,
+        priority: task.priority,
+        estimate_minutes: task.estimate_minutes,
+        tag_ids: task.tag_ids,
       }}
       projects={state.projects}
       taskLinks={taskLinks}
@@ -92,12 +97,12 @@ export function EditView() {
 interface EditFormProps {
   /** The task is gone, so nothing can be saved; the form stays up so its text can be copied. */
   taskGone: boolean;
-  task: TaskFormOrigin & Pick<Task, 'id' | 'parent_id'>;
+  task: TaskFormOrigin & Pick<Task, 'id' | 'parent_id'> & PlanningValues;
   projects: readonly Project[];
   taskLinks: TaskLink[];
   otherTasks: { id: TaskId; title: string }[];
   taskMap: Record<string, { id: TaskId; title: string }>;
-  onSave: (updates: TaskUpdatePatch) => Promise<void>;
+  onSave: (updates: TaskEdit) => Promise<void>;
   onCancel: () => void;
   onDelete: () => Promise<void>;
   onAddLink: (toId: TaskId, linkType: TaskLink['link_type']) => Promise<void>;
@@ -123,7 +128,7 @@ function unfinishedDates(form: HTMLElement | null): FieldErrors {
 type DeferKind = EditFormProps['task']['defer_kind'];
 
 function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
-  const { dispatch } = useAppState();
+  const { state: { tags }, dispatch } = useAppState();
   // Saving compares with what the form was opened on, not with `task`, which a sync can change underneath it.
   const [opened] = useState(task);
   const [title, setTitle] = useState<string>(task.title);
@@ -137,6 +142,8 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
   const [sessionLog, setSessionLog] = useState(task.session_log ?? '');
   const [deferKind, setDeferKind] = useState(task.defer_kind);
   const [deferUntil, setDeferUntil] = useState(task.defer_until ? localDateOf(task.defer_until) : '');
+  const [planning, setPlanning] = useState(() => planningInput(task));
+  const [planningErrors, setPlanningErrors] = useState<PlanningErrors>({});
   const [linkToId, setLinkToId] = useState('');
   const [linkType, setLinkType] = useState<TaskLink['link_type']>('blocks');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -166,12 +173,11 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
       ...(opened.due_date !== null ? { existingDueDate: opened.due_date } : {}),
       ...(opened.due_all_day !== null ? { existingDueAllDay: opened.due_all_day } : {}),
     });
-    if (!result.ok || Object.keys(unfinished).length > 0) {
-      setFieldErrors({ ...(result.ok ? {} : result.error), ...unfinished });
-      return;
-    }
-    setFieldErrors({});
-    onSave(changedTaskFields(result.value, opened));
+    const planned = changedPlanning(planning, tags, opened);
+    setFieldErrors({ ...(result.ok ? {} : result.error), ...unfinished });
+    setPlanningErrors(planned.ok ? {} : planned.error);
+    if (!result.ok || !planned.ok || Object.keys(unfinished).length > 0) return;
+    void onSave({ ...changedTaskFields(result.value, opened), ...planned.value });
   }
 
   return (
@@ -261,6 +267,8 @@ function EditForm({ taskGone, task, projects, taskLinks, otherTasks, taskMap, on
           )}
         </>
       )}
+
+      <PlanningFields idPrefix="edit" value={planning} errors={planningErrors} onChange={setPlanning} />
 
       <label htmlFor="edit-session-log">Session note</label>
       <textarea

@@ -10,9 +10,9 @@ The tasks screen shows the same open tasks in one of three layouts. It replaced 
 - **Columns** (`ColumnsLayout.tsx`): Today, This week, Later and No date, where dragging a card changes when it is due; or one column for each project, where dragging changes its project.
 - **Timeline** (`TimelineLayout.tsx`): one day by the hour, with untimed and undated tasks in a list beside it. It also shows when reminders ring and, dashed, the tasks routines will make.
 
-The top bar (`layout/TopBar.tsx`) is always there and holds task capture and the menu button. What is typed while a project is chosen is filed in it, unless it is archived. The menu (`layout/MenuDrawer.tsx`) switches layouts, goes to Routines and Settings, shows projects as a tree with open counts to narrow the tasks to one and what is under it, creates projects, lists archived ones behind a toggle to open or reopen, and logs out. An archived project's unfinished tasks appear only when it is the one chosen. The chosen layout, the grouping and the projects folded shut in the menu are remembered per device in `localStorage` (`domain/layout.ts`).
+The top bar (`layout/TopBar.tsx`) is always there and holds task capture and the menu button. What is typed while a project is chosen is filed in it, unless it is archived. The menu (`layout/MenuDrawer.tsx`) switches layouts, goes to Routines, Tags and Settings, shows projects as a tree with open counts to narrow the tasks to one and what is under it, creates projects, lists archived ones behind a toggle to open or reopen, and logs out. An archived project's unfinished tasks appear only when it is the one chosen. The chosen layout, the grouping and the projects folded shut in the menu are remembered per device in `localStorage` (`domain/layout.ts`).
 
-Text that repeats ("water plants every sunday") creates a routine. While it is typed, a line under the box says which routine and when it first happens, with a button to keep the text as a plain task instead (`readRepeat` in `quickadd/capture.ts`). The routine's title is what the parser leaves, not the model's rewording, so that what is made is what was previewed. Text that limits the repeat in words the parser doesn't read ("until November 1", "except weekends") is added as a task, because the routine would ignore the limit.
+Text that repeats ("water plants every sunday") creates a routine. While it is typed, a line under the box says which routine and when it first happens, with a button to keep the text as a plain task instead (`readRepeat` in `quickadd/capture.ts`). The routine's title is what the parser leaves, not the model's rewording, so that what is made is what was previewed. Marks (`#project`, `@tag`, `!high`, `~30m`) count for routines too. Text that limits the repeat in words the parser doesn't read ("until November 1", "except weekends") is added as a task, because the routine would ignore the limit.
 
 ## How it fits together
 
@@ -51,6 +51,8 @@ Counts of open tasks, in the menu and the header, count a task with its steps as
 
 - **The timeline shows more than tasks** (`domain/timeline.ts`). Reminders and coming routine occurrences are worked out on the device with the worker's own code (`resolveReminder`, the series engine), not stored. Occurrences are listed from the routine's `next_occurrence_at` on, so none doubles a task already made. A routine that repeats hourly, by the minute, or more than about five times a day shows only its next one, or it would bury the day.
 - **The keyboard cursor skips** reminders and coming occurrences: the task keys have nothing to act on there.
+- **Filters** (`FilterMenu.tsx`, `domain/planning.ts`) narrow every layout by priority, estimate and tags, on top of the project and the text. Different conditions must all hold; any value in one will do. A task without an estimate never counts as short. While a filter or search is on, matching steps are listed by themselves. The text box also finds `@tag`.
+- **A timed task is as tall as its estimate**, and at least half an hour.
 
 ## Not covered
 

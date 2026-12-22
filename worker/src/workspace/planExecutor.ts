@@ -1,5 +1,5 @@
 import { err, ok, type Result } from '@shared/result';
-import type { SavedFilter } from '@shared/types';
+import type { SavedFilter, Tag } from '@shared/types';
 import { CommandError } from '../domain/commands';
 import type { AppError } from '../domain/errors';
 import type { DutyRow, Op, Plan, PreCheck, ProjectRow, ReminderRow, TaskRow } from '../domain/Op';
@@ -38,6 +38,7 @@ const TASK_UPDATE_COLUMNS = [
   'deadline', 'parent_id', 'position', 'priority', 'estimate_minutes', 'tag_ids',
 ] as const satisfies readonly (keyof Omit<TaskRow, 'id' | 'created_at'>)[];
 const PROJECT_UPDATE_COLUMNS = ['title', 'notes', 'kickoff_note', 'status', 'updated_at', 'parent_id', 'position'] as const satisfies readonly (keyof Omit<ProjectRow, 'id' | 'created_at'>)[];
+const TAG_UPDATE_COLUMNS = ['title', 'position', 'updated_at'] as const satisfies readonly (keyof Omit<Tag, 'id' | 'created_at'>)[];
 const FILTER_UPDATE_COLUMNS = ['title', 'position', 'query_json', 'updated_at'] as const satisfies readonly (keyof Omit<SavedFilter, 'id' | 'created_at'>)[];
 
 /** What a restore replaces, in an order the foreign keys allow. */
@@ -66,10 +67,10 @@ function assertTaskDutyIdentity(row: TaskRow): void {
 
 function runExistingRowCheckSync(
   driver: SqlDriver,
-  entity: 'task' | 'project' | 'duty' | 'reminder',
+  entity: 'task' | 'project' | 'duty' | 'reminder' | 'tag',
   id: string,
 ): Result<void, AppError> {
-  const table = entity === 'task' ? 'tasks' : entity === 'duty' ? 'duties' : entity === 'reminder' ? 'reminders' : 'projects';
+  const table = entity === 'task' ? 'tasks' : entity === 'duty' ? 'duties' : entity === 'reminder' ? 'reminders' : entity === 'tag' ? 'tags' : 'projects';
   const exists = queryExists(driver, `SELECT 1 AS found FROM ${table} WHERE id = ? LIMIT 1`, id);
   return exists ? ok(undefined) : err({ kind: 'not_found', entity, id });
 }
@@ -116,6 +117,8 @@ function runPreCheckSync(driver: SqlDriver, check: PreCheck): Result<void, AppEr
       return runExistingRowCheckSync(driver, 'project', check.id);
     case 'duty.exists':
       return runExistingRowCheckSync(driver, 'duty', check.id);
+    case 'tag.exists':
+      return runExistingRowCheckSync(driver, 'tag', check.id);
     case 'task.no_open_children':
     case 'task.unattached': {
       const binds = check.kind === 'task.unattached' ? [check.id, check.id] : [check.id];
@@ -313,6 +316,19 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       if (!exists.ok) throw new AbortPlan(exists.error);
       driver.run('UPDATE tasks SET project_id = NULL WHERE project_id = ?', op.id);
       driver.run('DELETE FROM projects WHERE id = ?', op.id);
+      return;
+    }
+    case 'tag.insert':
+      TAGS_TABLE.insert(driver, op.row);
+      return;
+    case 'tag.replace': {
+      const res = TAGS_TABLE.replaceById(driver, 'id', op.row, TAG_UPDATE_COLUMNS);
+      if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'tag', id: op.row.id });
+      return;
+    }
+    case 'tag.delete': {
+      const res = driver.run('DELETE FROM tags WHERE id = ?', op.id);
+      if (res.rowsWritten === 0) throw new AbortPlan({ kind: 'not_found', entity: 'tag', id: op.id });
       return;
     }
     case 'graph.assert_acyclic': {

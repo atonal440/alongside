@@ -210,7 +210,7 @@ describe('describe_commands', () => {
     const { ws, db } = await seeded();
     try {
       const kinds = new Set<string>();
-      for (const family of ['task', 'project', 'duty', 'reminder', 'filter', 'link', 'planning', 'preference']) {
+      for (const family of ['task', 'project', 'duty', 'reminder', 'tag', 'filter', 'link', 'planning', 'preference']) {
         for (const variant of ((await callReadTool('describe_commands', { family }, db)) as any).commands) {
           kinds.add(variant.properties.kind.const);
         }

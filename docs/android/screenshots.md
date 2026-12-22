@@ -1,7 +1,7 @@
 # Android screenshots on the JVM
 
 `app/app/src/test/java/com/atonal440/alongside/screenshots/` renders the main screens (Tasks, Task detail,
-Projects, Routines, Quick add) from `SampleData` to PNGs with [Roborazzi](https://github.com/takahirom/roborazzi)
+Task editor, Tags, Projects, Routines, Quick add) from `SampleData` to PNGs with [Roborazzi](https://github.com/takahirom/roborazzi)
 on Robolectric native graphics. No emulator or device is needed; a cloud session with the Android SDK is enough.
 The real fonts, shapes and Material 3 Expressive components render, not an approximation.
 

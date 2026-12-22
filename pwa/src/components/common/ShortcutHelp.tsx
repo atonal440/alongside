@@ -26,6 +26,15 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
     ],
   },
   {
+    title: 'While adding a task',
+    rows: [
+      { keys: ['#project'], label: 'Put it in a project' },
+      { keys: ['@tag'], label: 'Tag it (makes the tag if it is new)' },
+      { keys: ['!high'], label: 'Priority: !low, !normal, !high, !urgent' },
+      { keys: ['~30m'], label: 'Estimate, also ~2h or ~1h30m' },
+    ],
+  },
+  {
     title: 'Anywhere',
     rows: [
       { keys: ['c'], label: 'Add a task' },

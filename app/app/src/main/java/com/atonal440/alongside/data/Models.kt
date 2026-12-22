@@ -2,6 +2,7 @@ package com.atonal440.alongside.data
 
 import androidx.compose.runtime.Immutable
 import com.atonal440.alongside.data.sync.subtreeIds
+import com.atonal440.alongside.domain.tagOrder
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -11,11 +12,15 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 enum class TaskStatus(val wireValue: String) {
@@ -108,7 +113,15 @@ data class Task(
 ) {
     val isDone get() = status == TaskStatus.DONE
     val isPlan get() = task_type == TaskType.PLAN
+    val tagIds: List<String> get() = readTagIds(tag_ids)
 }
+
+/** `tagIdsOf` in shared/tags.ts. */
+fun readTagIds(text: String): List<String> =
+    if (text == "[]") emptyList() else runCatching { Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.content } }.getOrDefault(emptyList())
+
+/** `tagIdsText` in shared/wire/rows.ts: the one spelling a set of tags is stored in. */
+fun writeTagIds(ids: Iterable<String>): String = JsonArray(ids.toSortedSet().map(::JsonPrimitive)).toString()
 
 @Immutable
 @Serializable
@@ -176,7 +189,20 @@ data class Duty(
     val isAllDay get() = timezone == null && (next_occurrence_at ?: dtstart).endsWith("T12:00:00Z")
     val isEnded get() = status == DutyStatus.ENDED
     val isPaused get() = status == DutyStatus.PAUSED
+    val tagIds: List<String> get() = readTagIds(tag_ids)
 }
+
+/** A flat label for tasks and routines (`TagRowSchema` in shared/wire/rows.ts). */
+@Immutable
+@Serializable
+data class Tag(
+    val id: String,
+    val title: String,
+    @Serializable(with = FiniteDoubleSerializer::class)
+    val position: Double? = null,
+    val created_at: String = "",
+    val updated_at: String = "",
+)
 
 @Immutable
 @Serializable
@@ -206,6 +232,7 @@ data class Workspace(
     val links: List<TaskLink> = emptyList(),
     val syncedAtMillis: Long? = null,
     val duties: List<Duty> = emptyList(),
+    val tags: List<Tag> = emptyList(),
 ) {
     // Indices keep the first row for a repeated id, as the old firstOrNull lookups did. They stay out of the primary constructor so serialization, equals, hashCode and copy stay unchanged.
     private val tasksById: Map<String, Task> by lazy { tasks.asReversed().associateBy { it.id } }
@@ -216,6 +243,7 @@ data class Workspace(
     /** Archived projects that can be reopened on their own. One under another archived project comes back only with that. */
     val archivedProjects: List<Project> by lazy { projects.filter { !it.isActive && !isHidden(it.parent_id) } }
     private val dutiesById: Map<String, Duty> by lazy { duties.asReversed().associateBy { it.id } }
+    private val tagsById: Map<String, Tag> by lazy { tags.associateBy { it.id } }
     private val childrenByParent: Map<String, List<Task>> by lazy {
         tasks.asSequence()
             .filter { it.parent_id != null }
@@ -249,6 +277,10 @@ data class Workspace(
     fun task(id: String): Task? = tasksById[id]
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
+    fun tag(id: String): Tag? = tagsById[id]
+    /** In list order. An id whose tag is gone is left out. */
+    fun tagsOf(ids: List<String>): List<Tag> = if (ids.isEmpty()) emptyList() else ids.mapNotNull(::tag).sortedWith(tagOrder)
+    fun tagsOf(task: Task): List<Tag> = tagsOf(task.tagIds)
     /** The project and everything under it. */
     fun projectTree(id: String): Set<String> = subtreeIds(projects.associate { it.id to it.parent_id }, id)
     fun isHidden(projectId: String?): Boolean = projectId != null && projectId in hiddenProjects
@@ -261,7 +293,7 @@ data class Workspace(
 
     /** True when all workspace entities match, ignoring metadata such as [syncedAtMillis]. */
     fun sameContentAs(other: Workspace): Boolean =
-        tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties
+        tasks == other.tasks && projects == other.projects && links == other.links && duties == other.duties && tags == other.tags
 }
 
 /**

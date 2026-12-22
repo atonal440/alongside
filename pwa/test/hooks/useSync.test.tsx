@@ -40,7 +40,7 @@ describe('useSync', () => {
     await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'SET_SYNC_STATUS', status: 'offline' }));
     expect(refreshFromCanonical).not.toHaveBeenCalled();
     expect(loadView).toHaveBeenCalledWith('http://localhost:8787');
-    expect(dispatch).toHaveBeenCalledWith({ type: 'SET_DATA', tasks: [], projects: [], links: [], duties: [], reminders: [], filters: [], planningZone: null });
+    expect(dispatch).toHaveBeenCalledWith({ type: 'SET_DATA', tasks: [], projects: [], links: [], duties: [], reminders: [], tags: [], filters: [], planningZone: null });
   });
 
   it('still pulls when a halted flush accepted an op that left no ledger entry', async () => {

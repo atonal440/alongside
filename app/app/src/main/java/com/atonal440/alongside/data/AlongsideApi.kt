@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 /**
  * A reply the server refused. [code] is the v2 contract error code (`structural_conflict`, …),
  * [currentRevision] the revision the server holds now when it sent one with a `revision_conflict`,
+ * [existingTag] the tag that already has the name a `title_taken` refused,
  * and [syncReset] is true when the cursor was rejected and the client must start from a snapshot.
  */
 class ApiException(
@@ -31,6 +32,7 @@ class ApiException(
     val code: String? = null,
     val currentRevision: Long? = null,
     val syncReset: Boolean = false,
+    val existingTag: String? = null,
 ) : IOException(message)
 
 /**
@@ -125,7 +127,11 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
                 else -> message ?: "The server answered $status."
             }
             val code = runCatching { detail?.get("code")?.jsonPrimitive?.content }.getOrNull()
-            return ApiException(status, friendly, code, current, syncReset = detail?.get("syncReset") != null)
+            val existingTag = runCatching {
+                (detail?.get("currentEntity") as? JsonObject)?.takeIf { code == "title_taken" && it["entity"]?.jsonPrimitive?.content == "tag" }
+                    ?.get("row")?.jsonObject?.get("id")?.jsonPrimitive?.content
+            }.getOrNull()
+            return ApiException(status, friendly, code, current, syncReset = detail?.get("syncReset") != null, existingTag = existingTag)
         }
     }
 }

@@ -13,6 +13,7 @@ import { currentStep, stepsOf } from '../../utils/steps';
 import { ProjectHeader } from '../projects/ProjectHeader';
 import { DeferMenu } from '../task/DeferMenu';
 import { ReminderDialog } from '../task/ReminderDialog';
+import { FilterMenu } from './FilterMenu';
 import { ColumnsLayout } from './ColumnsLayout';
 import { Details } from './Details';
 import { OutlineLayout, ScopeTabs } from './OutlineLayout';
@@ -33,7 +34,7 @@ const LAYOUTS: Record<TaskLayout, (props: LayoutProps) => JSX.Element> = {
 /** The tasks screen. It owns what the three layouts share: the filtered tasks, the keyboard cursor, and the details. */
 export function TasksView() {
   const { state, dispatch } = useAppState();
-  const { tasks, links, projects, taskLayout, taskGrouping: grouping, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
+  const { tasks, links, projects, tags, planningFilter, taskLayout, taskGrouping: grouping, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
   const nowIso = useNow();
   const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
   const [deferId, setDeferId] = useState<TaskId | null>(null);
@@ -43,10 +44,13 @@ export function TasksView() {
   /** Where the cursor last was in the list, so j and k carry on from there after its task leaves the list. */
   const cursorIndex = useRef(0);
 
-  // A sync can delete the project the list is narrowed to; the filter ends with it.
+  // A sync can delete the project or a tag the list is narrowed to; that part of the filter ends with it.
   const project = projects.find(p => p.id === selectedProjectId);
   const projectId = project?.id ?? null;
-  const filter: BoardFilter = useMemo(() => ({ projectId, query, projects }), [projectId, query, projects]);
+  const filter: BoardFilter = useMemo(
+    () => ({ projectId, query, projects, tags, planning: { ...planningFilter, tagIds: planningFilter.tagIds.filter(id => tags.some(tag => tag.id === id)) } }),
+    [projectId, query, projects, tags, planningFilter],
+  );
   const items = useMemo(() => buildBoard(tasks, links, nowIso, filter), [tasks, links, nowIso, filter]);
   const done = useMemo(() => buildDone(tasks, filter), [tasks, filter]);
 
@@ -171,6 +175,7 @@ export function TasksView() {
           {taskLayout !== 'timeline' && (
             <button className={`scope-chip${grouping === 'project' ? ' active' : ''}`} aria-pressed={grouping === 'project'} onClick={toggleGrouping}>By project</button>
           )}
+          <FilterMenu filter={filter.planning} />
           <input
             ref={filterRef}
             className="filter-input"

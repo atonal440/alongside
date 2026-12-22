@@ -3,6 +3,7 @@ import type { ActionLog, Duty, Project, Reminder, SavedFilter, Tag, Task, TaskLi
 import { createReadinessIndex, isReadyIndexed, readinessScoreIndexed } from '@shared/readiness';
 import { parseIsoDateTime, type IsoDateTime, type TaskId } from '@shared/parse';
 import type { SyncAuditRow } from '@shared/wire/sync';
+import { compareTags } from '@shared/tags';
 import { queryRows } from './db';
 import { chunkedIn, type SqlDriver } from './sqlDriver';
 import {
@@ -130,7 +131,7 @@ export function listProjectsSync(driver: SqlDriver, status?: Project['status']):
 }
 
 export function listTagsSync(driver: SqlDriver): Tag[] {
-  return TAGS_TABLE.selectAllLenient(driver);
+  return TAGS_TABLE.selectAllLenient(driver).sort(compareTags);
 }
 
 export function listFiltersSync(driver: SqlDriver): SavedFilter[] {

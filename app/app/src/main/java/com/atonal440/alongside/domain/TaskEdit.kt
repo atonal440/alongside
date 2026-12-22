@@ -11,7 +11,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
-enum class EditSection { Title, Project, Kickoff, Notes, SessionLog, Dates, Links }
+enum class EditSection { Title, Project, Planning, Kickoff, Notes, SessionLog, Dates, Links }
 
 data class TaskEditDraft(
     val title: String = "",
@@ -29,6 +29,7 @@ data class TaskEditDraft(
     val waitingOn: List<String> = emptyList(),
     val blocking: List<String> = emptyList(),
     val related: List<String> = emptyList(),
+    val planning: PlanningDraft = PlanningDraft(),
 ) {
     val titleTooLong get() = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong get() = notes.trim().length > TaskLimits.NOTES_MAX
@@ -57,7 +58,8 @@ data class TaskEditDraft(
             availableFromTime != initial.availableFromTime ||
             waitingOn.toSet() != initial.waitingOn.toSet() ||
             blocking.toSet() != initial.blocking.toSet() ||
-            related.toSet() != initial.related.toSet()
+            related.toSet() != initial.related.toSet() ||
+            !planning.isSameAs(initial.planning)
 
     fun canSave(initial: TaskEditDraft, zone: ZoneId = Clock.zone, now: Instant = Clock.now()): Boolean =
         title.isNotBlank() &&
@@ -65,6 +67,7 @@ data class TaskEditDraft(
             !notesTooLong &&
             !kickoffTooLong &&
             !sessionLogTooLong &&
+            planning.isValid &&
             dateWindowError(zone, now) == null &&
             hasChanges(initial)
 
@@ -101,6 +104,7 @@ data class TaskEditDraft(
                 waitingOn = ws.blockersOf(task.id).map { it.id },
                 blocking = ws.blockingFrom(task.id).map { it.id },
                 related = ws.relatedTo(task.id).map { it.id },
+                planning = PlanningDraft.from(task, ws),
             )
         }
     }
@@ -129,6 +133,8 @@ fun buildEditIntents(
     now: Instant = Clock.now(),
     /** The workspace's links, to remove a `related` one in the direction it is stored. */
     links: List<com.atonal440.alongside.data.TaskLink> = emptyList(),
+    /** The workspace's tags as they are now, to match names typed in the form. */
+    tags: List<com.atonal440.alongside.data.Tag> = emptyList(),
 ): List<Intent> = buildList {
     val nextTitle = draft.title.trim()
     val titleChanged = nextTitle.isNotEmpty() && nextTitle != initial.title.trim()
@@ -161,6 +167,8 @@ fun buildEditIntents(
     if (draft.projectId != initial.projectId) {
         add(Intent.SetProject(task.id, draft.projectId))
     }
+
+    addAll(planningChanges(initial.planning, draft.planning, tags).taskIntents(task.id))
 
     if (draft.dueDate != initial.dueDate || draft.dueTime != initial.dueTime) {
         val due = draft.dueDate

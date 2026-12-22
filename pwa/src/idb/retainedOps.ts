@@ -69,6 +69,11 @@ export async function idbGetRetainedOps(): Promise<RetainedOp[]> {
   });
 }
 
+/** Replace a retained op already in the store. */
+export async function idbPutRetainedOp(retained: RetainedOp): Promise<void> {
+  await idbTx('retained_ops', 'readwrite', store => store.put(retained));
+}
+
 export async function idbDeleteRetainedOp(id: number): Promise<void> {
   await idbTx('retained_ops', 'readwrite', store => store.delete(id));
 }

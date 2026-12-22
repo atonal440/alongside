@@ -1,8 +1,9 @@
+import type { TagId } from '@shared/parse';
 import type { Task } from '../types';
-import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent } from './intent';
+import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
-import { idbDeleteRetainedOp, idbGetRetainedOps } from '../idb/retainedOps';
+import { idbDeleteRetainedOp, idbGetRetainedOps, idbPutRetainedOp } from '../idb/retainedOps';
 import { queueIntents } from './commit';
 
 /** One-line description of the intent a retained op preserves. */
@@ -70,9 +71,15 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[],
   const { intent } = retained.op;
   if (intent.kind === 'task.create' || intent.kind === 'link.add' || intent.kind === 'link.remove' || isDutyIntent(intent) || isProjectIntent(intent) || isFilterIntent(intent)) return true;
   if (intent.kind === 'reminder.create') return tasks.some(t => t.id === intent.taskId);
-  if (isReminderIntent(intent) || intent.kind === 'planning.zone') return true;
+  if (isReminderIntent(intent) || isTagIntent(intent) || intent.kind === 'planning.zone') return true;
   return tasks.some(t => t.id === intent.id);
 }
+
+/** True for a change that has nothing left to say without this tag. Other changes lose just the tag (`discardRetainedOp`). */
+const isOnlyFor = ({ intent }: PendingOp, tag: TagId): boolean => {
+  if (isTagIntent(intent)) return intent.kind !== 'tag.create' && intent.id === tag;
+  return intent.kind === 'task.tags' && intent.add.includes(tag) && intent.remove.length === 0 && intent.add.length === 1;
+};
 
 /** Which list a write puts something in its place in (`placeAt`), or null for any other write. */
 const placedIn = ({ op: { intent } }: RetainedOp): string | null => {
@@ -112,7 +119,9 @@ export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, ac
   const belongs = (r: RetainedOp): boolean => {
     const members = [...group];
     if (members.some(member => isSameSave(r, member))) return true;
-    if (!members.some(member => needsCreated(r, member) || isSameMove(r, member))) return false;
+    // Without a tag that is given up, most changes still say something; they stay, and lose just the tag.
+    const needs = (member: RetainedOp) => (action === 'discard' && member.op.intent.kind === 'tag.create' ? isOnlyFor(r.op, member.op.intent.id) : needsCreated(r, member));
+    if (!members.some(member => needs(member) || isSameMove(r, member))) return false;
     return action === 'discard' || (!isReplacement(r) && !all.some(other => !group.has(other) && comesFirst(other, r)));
   };
   // Until nothing is added: a member can bring in a change that sorts before it, if the clock was set back in between.
@@ -150,6 +159,13 @@ export async function discardRetainedOp(id: number): Promise<number> {
   const target = all.find(r => r.id === id);
   if (!target) return 0;
   const group = retainedGroup(all, target, 'discard');
+  const { intent: discarded } = target.op;
+  if (discarded.kind === 'tag.create') {
+    for (const r of all) {
+      const intent = withTagReplaced(r.op.intent, discarded.id, null);
+      if (!group.includes(r) && intent !== r.op.intent) await idbPutRetainedOp({ ...r, op: { ...r.op, intent } });
+    }
+  }
   for (const r of group) await idbDeleteRetainedOp(r.id!);
   return group.length;
 }

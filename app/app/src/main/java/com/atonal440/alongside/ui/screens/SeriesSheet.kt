@@ -21,11 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Duty
-import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
 import com.atonal440.alongside.data.TaskLimits
-import com.atonal440.alongside.data.TaskType
+import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.domain.STOPPED_LABEL
+import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.nextOccurrenceLabel
 import com.atonal440.alongside.domain.recurrenceLabel
 import com.atonal440.alongside.ui.components.AppIcons
@@ -44,21 +44,25 @@ import com.atonal440.alongside.ui.theme.Type
 @Composable
 fun SeriesSheet(
     duty: Duty,
+    ws: Workspace,
     stopped: Boolean,
-    onSave: (title: String, notes: String?, plan: Boolean, catchUpAll: Boolean) -> Unit,
+    onSave: (initial: SeriesDraft, draft: SeriesDraft) -> Unit,
     onStatus: (DutyStatus) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalColors.current
-    var title by remember(duty.id) { mutableStateOf(duty.title) }
-    var notes by remember(duty.id) { mutableStateOf(duty.notes.orEmpty()) }
-    var plan by remember(duty.id) { mutableStateOf(duty.task_type == TaskType.PLAN) }
-    var catchUpAll by remember(duty.id) { mutableStateOf(duty.catch_up == DutyCatchUp.ALL) }
+    val initial = remember(duty.id) { SeriesDraft.from(duty, ws) }
+    var title by remember(duty.id) { mutableStateOf(initial.title) }
+    var notes by remember(duty.id) { mutableStateOf(initial.notes) }
+    var plan by remember(duty.id) { mutableStateOf(initial.plan) }
+    var catchUpAll by remember(duty.id) { mutableStateOf(initial.catchUpAll) }
+    var planning by remember(duty.id) { mutableStateOf(initial.planning) }
     var confirmEnd by remember(duty.id) { mutableStateOf(false) }
     val titleTooLong = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong = notes.trim().length > TaskLimits.NOTES_MAX
-    val changed = title.trim() != duty.title || notes.trim() != duty.notes.orEmpty() || plan != (duty.task_type == TaskType.PLAN) || catchUpAll != (duty.catch_up == DutyCatchUp.ALL)
-    val canSave = title.isNotBlank() && !titleTooLong && !notesTooLong && changed
+    val changed = title.trim() != initial.title.trim() || notes.trim() != initial.notes.trim() || plan != initial.plan || catchUpAll != initial.catchUpAll ||
+        !planning.isSameAs(initial.planning)
+    val canSave = title.isNotBlank() && !titleTooLong && !notesTooLong && planning.isValid && changed
 
     AlongsideSheet(onDismiss) {
         Column(
@@ -96,12 +100,13 @@ fun SeriesSheet(
                     SheetLabel("If some get missed")
                     Segmented(listOf("Only the latest", "Every one"), if (catchUpAll) 1 else 0) { catchUpAll = it == 1 }
                 }
+                PlanningFields(planning, ws) { planning = it }
             }
             Text("Changes apply to the ones still to come.", style = Type.meta, color = c.muted, modifier = Modifier.padding(top = 10.dp))
             PrimaryButton(
                 text = "Save changes",
                 icon = AppIcons.Check,
-                onClick = { onSave(title.trim(), notes.trim().takeIf { it.isNotEmpty() }, plan, catchUpAll); onDismiss() },
+                onClick = { onSave(initial, SeriesDraft(title, notes, plan, catchUpAll, planning)); onDismiss() },
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
             )

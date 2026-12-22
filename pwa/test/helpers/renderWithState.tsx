@@ -1,6 +1,7 @@
 import { useReducer, type ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { AppContext } from '../../src/context/AppContext';
+import { NO_PLANNING_FILTER } from '../../src/domain/planning';
 import { reducer, type AppState, type AppAction } from '../../src/context/reducer';
 
 const DEFAULT_STATE: AppState = {
@@ -8,7 +9,8 @@ const DEFAULT_STATE: AppState = {
   projects: [],
   links: [],
   duties: [],
-  reminders: [], filters: [],
+  reminders: [],
+  tags: [], filters: [],
   planningZone: null,
   currentView: 'tasks',
   taskLayout: 'outline',
@@ -16,6 +18,7 @@ const DEFAULT_STATE: AppState = {
   outlineScope: 'open',
   timelineDay: null,
   taskQuery: '',
+  planningFilter: NO_PLANNING_FILTER,
   cursorTaskId: null,
   selectedProjectId: null,
   editingTaskId: null,

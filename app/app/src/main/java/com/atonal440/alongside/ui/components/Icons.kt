@@ -58,5 +58,6 @@ object AppIcons {
     )
     val ExternalLink = icon("external_link", "M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6", "M15 3h6v6", "M10 14L21 3")
     val Reopen = icon("reopen", "M3 7v6h6", "M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13")
+    val Tag = icon("tag", "M4 4h7.5l8.5 8.5-7.5 7.5L4 11.5z", circle(8.2f, 8.2f, 0.9f))
     val Clock = icon("clock", circle(12f, 12f, 9f), "M12 7v5l3 2")
 }

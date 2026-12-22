@@ -15,6 +15,7 @@
     "blocks": { "entity": "link", "key": "[\"t_aaaaa1\",\"t_bbbbb1\",\"blocks\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_aaaaa1", "to_task_id": "t_bbbbb1", "link_type": "blocks" } },
     "related": { "entity": "link", "key": "[\"t_aaaaa1\",\"t_bbbbb1\",\"related\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_aaaaa1", "to_task_id": "t_bbbbb1", "link_type": "related" } },
     "relatedReversed": { "entity": "link", "key": "[\"t_bbbbb1\",\"t_aaaaa1\",\"related\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_bbbbb1", "to_task_id": "t_aaaaa1", "link_type": "related" } },
+    "tag": { "entity": "tag", "key": "g_home01", "revision": 1, "deletedAt": null, "row": { "id": "g_home01", "title": "home", "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
     "gone": { "entity": "task", "key": "t_aaaaa1", "revision": 2, "deletedAt": "2026-10-01T11:00:00.123Z", "row": null },
     "focus": { "kind": "task.focus", "id": "t_aaaaa1", "focusedUntil": "2026-10-05T12:00:00Z" },
     "sentFocus": { "kind": "task.focus.set", "id": "t_aaaaa1", "expectedRevision": 1, "focusedUntil": "2026-10-05T12:00:00Z" },
@@ -613,6 +614,135 @@
         { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "gone" }]], "to": 11, "watermark": 11 } }
       ], "ends": "idle" },
       { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 422 }, { "command": 2, "kind": "rejected", "status": 422 }], "tasks": {} } }
+    ] },
+    { "name": "priority, estimate and tags are sent from the stored copy, tags as the whole list", "start": [{ "$like": "tag" }, { "$like": "tag", "key": "g_phone1", "row": { "id": "g_phone1", "title": "phone" } }, { "$like": "task", "row": { "tag_ids": "[\"g_home01\"]" } }], "steps": [
+      { "commit": [{ "kind": "task.priority", "id": "t_aaaaa1", "priority": "high" }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "priority": "high", "estimate_minutes": null, "tag_ids": "[\"g_home01\"]" } }, "tags": { "g_home01": { "title": "home" }, "g_phone1": { "title": "phone" } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.priority.set", "id": "t_aaaaa1", "expectedRevision": 1, "priority": "high" }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "priority": "high", "tag_ids": "[\"g_home01\"]" } }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "commit": [{ "kind": "task.estimate", "id": "t_aaaaa1", "estimateMinutes": 45 }] },
+      { "sync": [
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.estimate.set", "id": "t_aaaaa1", "expectedRevision": 2, "estimateMinutes": 45 }], "reply": "applied" },
+        { "call": "delta", "from": 11, "reply": { "delta": [[12, { "$like": "task", "revision": 3, "row": { "priority": "high", "estimate_minutes": 45, "tag_ids": "[\"g_home01\"]" } }]], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" },
+      { "commit": [{ "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_phone1"], "remove": [] }] },
+      { "sync": [
+        { "call": "changes", "command": 3, "commands": [{ "kind": "task.tags.set", "id": "t_aaaaa1", "expectedRevision": 3, "tagIds": ["g_home01", "g_phone1"] }], "reply": "lost" }
+      ], "ends": "failed" },
+      { "expect": { "tasks": { "t_aaaaa1": { "priority": "high", "estimate_minutes": 45, "tag_ids": "[\"g_home01\",\"g_phone1\"]" } } } }
+    ] },
+    { "name": "annotating a finished task keeps the time it was finished", "start": [{ "$like": "tag" }, { "$like": "task", "row": { "status": "done" } }], "steps": [
+      { "commit": [{ "kind": "task.priority", "id": "t_aaaaa1", "priority": "low" }, { "kind": "task.estimate", "id": "t_aaaaa1", "estimateMinutes": 5 }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_home01"], "remove": [] }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "priority": "low", "estimate_minutes": 5, "tag_ids": "[\"g_home01\"]", "updated_at": "2026-10-01T10:00:00Z" } } } }
+    ] },
+    { "name": "a routine carries priority, estimate and tags, and an edit without them leaves them out", "start": [{ "$like": "tag" }, { "$like": "duty", "row": { "priority": "low", "estimate_minutes": 10, "tag_ids": "[\"g_home01\"]" } }], "steps": [
+      { "commit": [
+        { "kind": "duty.create", "id": "d_new001", "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "projectId": null, "catchUp": "next", "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null, "priority": "high", "estimateMinutes": 15, "tagIds": ["g_home01"] },
+        { "kind": "duty.content", "id": "d_water1", "title": "Water all", "notes": null, "taskType": "action", "catchUp": "next" }
+      ] },
+      { "expect": { "duties": { "d_new001": { "priority": "high", "estimate_minutes": 15, "tag_ids": "[\"g_home01\"]" }, "d_water1": { "title": "Water all", "priority": "low", "estimate_minutes": 10, "tag_ids": "[\"g_home01\"]" } } } },
+      { "sync": [
+        { "call": "entity", "entity": "duty", "id": "d_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "duty.create", "id": "d_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "project": null, "catchUp": "next", "schedule": { "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null }, "priority": "high", "estimateMinutes": 15, "tagIds": ["g_home01"] } }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "duty.content.set", "id": "d_water1", "expectedRevision": 1, "values": { "title": "Water all", "notes": null, "kickoffNote": "Fill the can", "taskType": "action", "project": null, "catchUp": "next" } }], "reply": "lost" }
+      ], "ends": "failed" },
+      { "commit": [{ "kind": "duty.content", "id": "d_water1", "title": "Water", "notes": null, "taskType": "action", "catchUp": "next", "priority": "none", "estimateMinutes": null, "tagIds": [] }] },
+      { "expect": { "duties": { "d_new001": {}, "d_water1": { "title": "Water", "priority": "none", "estimate_minutes": null, "tag_ids": "[]" } } } }
+    ] },
+    { "name": "a tag is made offline, put on a task and renamed, and all of it is sent in order", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "tag.create", "id": "g_home01", "title": "home" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_home01"], "remove": [] }, { "kind": "tag.title", "id": "g_home01", "title": "house" }] },
+      { "expect": { "queue": [{ "command": 1, "base": null }, { "command": 2, "base": 1 }, { "command": 3, "base": 1 }], "tags": { "g_home01": { "title": "house" } }, "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_home01\"]" } } } },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_home01", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.create", "id": "g_home01", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "home", "position": null } }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.tags.set", "id": "t_aaaaa1", "expectedRevision": 1, "tagIds": ["g_home01"] }], "reply": "applied" },
+        { "call": "entity", "entity": "tag", "id": "g_home01", "reply": { "found": { "$like": "tag", "row": { "position": 2.5 } }, "structural": 9 } },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "tag.content.set", "id": "g_home01", "expectedRevision": 1, "values": { "title": "house", "position": 2.5 } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[12, { "$like": "task", "revision": 2, "row": { "tag_ids": "[\"g_home01\"]" } }], [13, { "$like": "tag", "revision": 2, "row": { "title": "house", "position": 2.5 } }]], "to": 13, "watermark": 13 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "tags": { "g_home01": { "title": "house", "position": 2.5 } }, "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_home01\"]" } } } }
+    ] },
+    { "name": "a tag another device made first is used instead of a second one", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "tag.create", "id": "g_mine01", "title": "Home" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_mine01"], "remove": [] },
+        { "kind": "duty.create", "id": "d_new001", "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "projectId": null, "catchUp": "next", "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null, "tagIds": ["g_mine01"] }] },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_mine01", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.create", "id": "g_mine01", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Home", "position": null } }],
+          "reply": { "status": 409, "error": { "code": "title_taken", "currentEntity": { "contractVersion": 2, "entity": "tag", "id": "g_home01", "structuralRevision": 7, "version": { "revision": 1, "deletedAt": null }, "row": { "id": "g_home01", "title": "home", "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } } } } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.tags.set", "id": "t_aaaaa1", "expectedRevision": 1, "tagIds": ["g_home01"] }], "reply": "applied" },
+        { "call": "entity", "entity": "duty", "id": "d_new001", "reply": { "found": null, "structural": 8 } },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "duty.create", "id": "d_new001", "expectedRevision": null, "expectedStructuralRevision": 8, "values": { "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "project": null, "catchUp": "next", "schedule": { "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null }, "tagIds": ["g_home01"] } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "tag" }], [12, { "$like": "task", "revision": 2, "row": { "tag_ids": "[\"g_home01\"]" } }], [13, { "$like": "duty", "key": "d_new001", "row": { "id": "d_new001", "tag_ids": "[\"g_home01\"]" } }]], "to": 13, "watermark": 13 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "tags": { "g_home01": { "title": "home" } }, "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_home01\"]" } }, "duties": { "d_new001": { "tag_ids": "[\"g_home01\"]" } } } }
+    ] },
+    { "name": "a refused tag holds back what puts it on something, and what was queued after that", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "steps": [
+      { "commit": [{ "kind": "tag.create", "id": "g_home01", "title": "home" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_home01"], "remove": [] }, { "$like": "focus" }, { "$like": "focus", "id": "t_bbbbb1" }] },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_home01", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.create", "id": "g_home01", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "home", "position": null } }], "reply": { "status": 400, "error": { "code": "invalid_input" } } },
+        { "call": "changes", "command": 4, "commands": [{ "$like": "sentFocus", "id": "t_bbbbb1" }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 400 }, { "command": 2, "kind": "dependency", "dependsOn": "g_home01" }, { "command": 3, "kind": "dependency", "dependsOn": "g_home01" }], "tags": {} } }
+    ] },
+    { "name": "deleting a tag names everything that carries it, and later writes to those count it", "start": [
+      { "$like": "tag", "revision": 2 }, { "$like": "tag", "key": "g_phone1", "row": { "id": "g_phone1", "title": "phone" } },
+      { "$like": "task", "revision": 3, "row": { "tag_ids": "[\"g_home01\",\"g_phone1\"]" } }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "duty", "revision": 4, "row": { "tag_ids": "[\"g_home01\"]" } }
+    ], "steps": [
+      { "commit": [{ "kind": "task.tags", "id": "t_bbbbb1", "add": ["g_home01"], "remove": [] }, { "kind": "tag.delete", "id": "g_home01" }, { "$like": "focus" }, { "kind": "duty.status", "id": "d_water1", "status": "paused" }] },
+      { "expect": { "queue": [{ "command": 1, "base": 1 }, { "command": 2, "base": 2 }, { "command": 3, "base": 4 }, { "command": 4, "base": 5 }], "tags": { "g_phone1": {} },
+        "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_phone1\"]" }, "t_bbbbb1": { "tag_ids": "[]" } }, "duties": { "d_water1": { "tag_ids": "[]" } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.tags.set", "id": "t_bbbbb1", "expectedRevision": 1, "tagIds": ["g_home01"] }], "reply": "applied" },
+        { "call": "entity", "entity": "tag", "id": "g_home01", "reply": { "found": { "$like": "tag", "revision": 2 }, "structural": 7 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "tag.delete", "id": "g_home01", "expectedRevision": 2, "expectedStructuralRevision": 7,
+          "affected": [{ "entity": "task", "id": "t_aaaaa1", "expectedRevision": 3 }, { "entity": "task", "id": "t_bbbbb1", "expectedRevision": 2 }, { "entity": "duty", "id": "d_water1", "expectedRevision": 4 }] }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task", "revision": 4, "row": { "tag_ids": "[\"g_phone1\"]" } }, "structural": 11 } },
+        { "call": "changes", "command": 3, "commands": [{ "$like": "sentFocus", "expectedRevision": 4 }], "reply": "applied" },
+        { "call": "entity", "entity": "duty", "id": "d_water1", "reply": { "found": { "$like": "duty", "revision": 5 }, "structural": 12 } },
+        { "call": "changes", "command": 4, "commands": [{ "kind": "duty.status.set", "id": "d_water1", "expectedRevision": 5, "status": "paused" }], "reply": "lost" }
+      ], "ends": "failed" },
+      { "expect": { "tags": { "g_phone1": {} }, "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_phone1\"]", "focused_until": "2026-10-05T12:00:00Z" }, "t_bbbbb1": { "tag_ids": "[]" } }, "duties": { "d_water1": { "status": "paused", "tag_ids": "[]" } } } }
+    ] },
+    { "name": "a refused deletion of a tag holds back what it was counted in, and a retry lists its carriers afresh", "start": [{ "$like": "tag" }, { "$like": "task", "row": { "tag_ids": "[\"g_home01\"]" } }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "steps": [
+      { "commit": [{ "kind": "tag.delete", "id": "g_home01" }, { "$like": "focus" }] },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_home01", "reply": { "found": { "$like": "tag" }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.delete", "id": "g_home01", "expectedRevision": 1, "expectedStructuralRevision": 7, "affected": [{ "entity": "task", "id": "t_aaaaa1", "expectedRevision": 1 }] }],
+          "reply": { "status": 409, "error": { "code": "revision_conflict" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "key": "t_bbbbb1", "revision": 2, "row": { "id": "t_bbbbb1", "tag_ids": "[\"g_home01\"]" } }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "conflict", "status": 409 }, { "command": 2, "kind": "dependency", "dependsOn": "g_home01" }], "tags": { "g_home01": {} }, "tasks": { "t_aaaaa1": { "focused_until": null }, "t_bbbbb1": {} } } },
+      { "retry": 1 },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_home01", "reply": { "found": { "$like": "tag" }, "structural": 8 } },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "tag.delete", "id": "g_home01", "expectedRevision": 1, "expectedStructuralRevision": 8, "affected": [{ "entity": "task", "id": "t_aaaaa1", "expectedRevision": 1 }, { "entity": "task", "id": "t_bbbbb1", "expectedRevision": 2 }] }], "reply": "lost" }
+      ], "ends": "failed" }
+    ] },
+    { "name": "a refused rename of a tag does not hold back what uses it", "start": [{ "$like": "tag" }, { "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "tag.title", "id": "g_home01", "title": "phone" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_home01"], "remove": [] }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.content.set", "id": "g_home01", "expectedRevision": 1, "values": { "title": "phone", "position": null } }], "reply": { "status": 409, "error": { "code": "title_taken" } } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.tags.set", "id": "t_aaaaa1", "expectedRevision": 1, "tagIds": ["g_home01"] }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 409 }] } }
+    ] },
+    { "name": "a change waiting for review follows a tag that turns out to exist", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "$like": "focus" }, { "kind": "tag.create", "id": "g_mine01", "title": "Home" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_mine01"], "remove": [] }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 400, "error": { "code": "invalid_input" } } },
+        { "call": "entity", "entity": "tag", "id": "g_mine01", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "tag.create", "id": "g_mine01", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Home", "position": null } }],
+          "reply": { "status": 409, "error": { "code": "title_taken", "currentEntity": { "contractVersion": 2, "entity": "tag", "id": "g_home01", "structuralRevision": 7, "version": { "revision": 1, "deletedAt": null }, "row": { "id": "g_home01", "title": "home", "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } } } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "tag" }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected" }, { "command": 3, "kind": "dependency", "dependsOn": "t_aaaaa1" }] } },
+      { "retry": 1 }, { "retry": 3 },
+      { "expect": { "retained": [], "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_home01\"]" } } } }
     ] }
   ]
 }

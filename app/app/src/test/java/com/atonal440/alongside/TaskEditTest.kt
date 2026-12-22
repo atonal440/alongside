@@ -270,6 +270,6 @@ class TaskEditTest {
 
     @Test
     fun `edit sections enum covers all editor targets`() {
-        assertEquals(7, EditSection.entries.size)
+        assertEquals(8, EditSection.entries.size)
     }
 }

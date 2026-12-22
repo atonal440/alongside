@@ -3,13 +3,20 @@ import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import { entityStorageKey, parseEntitySnapshot, parseLinkKey, type EntityReadKey, type EntitySnapshot, type LinkSnapshot, type LinkKey } from '@shared/wire/versions';
 import type { Op, Plan } from './Op';
 import type { DeleteContext, ProjectMember, EntityLookupKey, LinkPlanningContext } from '../workspace/readers';
+import type { TagId } from '@shared/parse';
+import type { Tag } from '@shared/types';
 import { CommandError, type ChildState, type SubprojectState } from './commands';
+import type { TagMembers } from './tagCommands';
 export interface SyncCommandReader {
   entity(key: EntityLookupKey): EntitySnapshot;
   link(key: LinkKey): LinkPlanningContext;
   deletion(key: EntityReadKey): DeleteContext;
   /** Direct subtasks of a task, identity and status only. */
   children(ids: string[]): ChildState[];
+  /** Every live tag. */
+  tags(): Tag[];
+  /** The tasks and routines that carry a tag. */
+  tagMembers(id: TagId): TagMembers;
   /** Direct subprojects of a project. */
   subprojects(ids: string[]): SubprojectState[];
 }
@@ -66,6 +73,15 @@ export function planBatchCommandSync(input: CommandEnvelope, reader: SyncCommand
       }
       return [...found.values()];
     },
+    tags() {
+      const found = new Map(reader.tags().map(tag => [tag.id, tag]));
+      for (const tag of entities.values()) {
+        if (tag.entity !== 'tag') continue;
+        if (tag.row !== null) found.set(tag.row.id, tag.row);
+      }
+      return [...found.values()];
+    },
+    tagMembers() { throw new Error('Deleting a tag is a standalone command.'); },
     subprojects(ids) {
       const wanted = new Set(ids);
       const found = new Map(reader.subprojects(ids).map(child => [child.id, child]));
@@ -215,8 +231,8 @@ function finalizeBatchPlan(
         throw new Error('Missing batch base revision.');
       guarded.set(`revision:${id}`, { ...assertion, expected: initial });
     }
-    else if (assertion.kind === 'task.exists' || assertion.kind === 'project.exists') {
-      const entity = assertion.kind === 'task.exists' ? 'task' : 'project';
+    else if (assertion.kind === 'task.exists' || assertion.kind === 'project.exists' || assertion.kind === 'tag.exists') {
+      const entity = assertion.kind === 'task.exists' ? 'task' : assertion.kind === 'tag.exists' ? 'tag' : 'project';
       const id = identity(entity, assertion.id);
       if (base.get(id) === null && touched.has(id))
         continue;
@@ -270,6 +286,8 @@ function opIdentity(op: Op): string | null {
     case 'task.replace': return `task:${op.row.id}`;
     case 'project.insert':
     case 'project.replace': return `project:${op.row.id}`;
+    case 'tag.insert':
+    case 'tag.replace': return `tag:${op.row.id}`;
     case 'task.complete':
     case 'task.delete': return `task:${op.id}`;
     case 'project.delete':
@@ -303,6 +321,10 @@ function composeOps(ops: Op[]): Op[] {
     } else if (op.kind === 'project.replace') {
       if (prev.kind === 'project.insert') out[i] = { kind: 'project.insert', row: op.row };
       else if (prev.kind === 'project.replace') out[i] = op;
+      else throw new Error('Unsupported same-identity operation pair.');
+    } else if (op.kind === 'tag.replace') {
+      if (prev.kind === 'tag.insert') out[i] = { kind: 'tag.insert', row: op.row };
+      else if (prev.kind === 'tag.replace') out[i] = op;
       else throw new Error('Unsupported same-identity operation pair.');
     } else if (op.kind === 'task.delete' || op.kind === 'project.delete' || op.kind === 'project.delete_empty') {
       out[i] = null;

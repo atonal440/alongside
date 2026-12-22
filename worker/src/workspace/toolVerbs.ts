@@ -1,5 +1,8 @@
 import { parseDueDateParts, parseRevision, parseTaskId } from '@shared/parse';
+import { TASK_TAGS_MAX } from '@shared/wire/rows';
+import { tagTitleKey } from '@shared/tags';
 import { parseTemporalPoint, parseTemporalPointText } from '@shared/temporal';
+import type { Tag } from '@shared/types';
 import type { ChangesResult } from '@shared/wire/commands';
 import type { PlanningSettings } from '@shared/wire/planning';
 import type { ReceiptTool } from '@shared/wire/receipts';
@@ -20,6 +23,9 @@ export interface SyncVerbCtx {
   structural: number;
   expectedRevision: number | null | undefined;
   derivedTaskId: string;
+  /** IDs for tags the call may create, one per entry of its `tags`. */
+  derivedTagIds: readonly string[];
+  tags(): Tag[];
   read(entity: 'task' | 'project', id: string): EntitySnapshot;
   /** Every subtask of the task, at every level, as `task.project.set` lists them. */
   steps(id: string): Json[];
@@ -143,6 +149,33 @@ function taskRowOf(result: ChangesResult, id: string) {
   return change.after.row;
 }
 
+/**
+ * A `tags` argument as tag IDs, plus the commands that create the names not in use yet. Each entry is a tag's name, with
+ * or without its `@`, or its ID.
+ */
+function tagRefs(ctx: SyncVerbCtx, input: unknown): { ids: string[]; create: Json[] } {
+  if (!Array.isArray(input) || input.some(item => typeof item !== 'string')) throw refuseVerb('tags must be a list of tag names or IDs.', ['tags']);
+  if (input.length > TASK_TAGS_MAX) throw refuseVerb(`A task has at most ${TASK_TAGS_MAX} tags.`, ['tags']);
+  const live = ctx.tags();
+  const byId = new Map(live.map(tag => [tag.id as string, tag.id as string]));
+  const byName = new Map(live.map(tag => [tagTitleKey(tag.title), tag.id as string]));
+  const ids: string[] = [];
+  const create: Json[] = [];
+  for (const [index, raw] of (input as string[]).entries()) {
+    const title = raw.trim().replace(/^@/, '').trim();
+    if (title === '') throw refuseVerb('A tag name cannot be empty.', ['tags', String(index)]);
+    let id = byId.get(raw) ?? byName.get(tagTitleKey(title));
+    if (id === undefined) {
+      if (/^g_[0-9A-Za-z_-]{5,64}$/.test(raw)) throw refuseVerb(`Tag ${raw} does not exist.`, ['tags', String(index)]);
+      id = ctx.derivedTagIds[index]!;
+      byName.set(tagTitleKey(title), id);
+      create.push({ kind: 'tag.create', id, expectedRevision: null, expectedStructuralRevision: ctx.structural, values: { title, position: null } });
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return { ids, create };
+}
+
 export const addTaskSync: SyncCompiler = (ctx, args) => {
   refuseRecurrence(args);
   const id = ctx.derivedTaskId;
@@ -161,6 +194,13 @@ export const addTaskSync: SyncCompiler = (ctx, args) => {
   const dates = dateRoleCommand(ctx, args, id, { available_from: null, deadline: null }, 1);
   const parent = args.parent_id === undefined ? null : parentRef(ctx, args.parent_id, ['parent_id']);
   if (dates) commands.push(dates);
+  if (args.priority !== undefined && args.priority !== 'none') commands.push({ kind: 'task.priority.set', id, expectedRevision: 1, priority: args.priority });
+  if ((args.estimate_minutes ?? null) !== null) commands.push({ kind: 'task.estimate.set', id, expectedRevision: 1, estimateMinutes: args.estimate_minutes });
+  if (args.tags !== undefined) {
+    const { ids, create } = tagRefs(ctx, args.tags);
+    commands.push(...create);
+    if (ids.length > 0) commands.push({ kind: 'task.tags.set', id, expectedRevision: 1, tagIds: ids });
+  }
   if (parent) commands.push({ kind: 'task.parent.set', id, expectedRevision: 1, expectedStructuralRevision: ctx.structural, parent, position: positionArg(args) });
   return {
     kind: 'commands',
@@ -223,7 +263,8 @@ export const updateTaskSync: SyncCompiler = (ctx, args) => {
   const { row, revision } = liveTask(ctx, id);
   const base = ctx.expectedRevision ?? revision;
   const commands: Json[] = [];
-  const guard = () => (commands.length === 0 ? base : base + 1);
+  // Every write to the task in one call lands as a single revision step; creating a tag writes something else.
+  const guard = () => (commands.some(command => command.kind !== 'tag.create') ? base + 1 : base);
 
   if (patch.status === 'pending' && row.status === 'done') commands.push({ kind: 'task.reopen', id, expectedRevision: guard() });
 
@@ -259,6 +300,13 @@ export const updateTaskSync: SyncCompiler = (ctx, args) => {
   if (dates) commands.push(dates);
 
   if (patch.task_type !== undefined) commands.push({ kind: 'task.type.set', id, expectedRevision: guard(), taskType: patch.task_type });
+
+  if (patch.priority !== undefined) commands.push({ kind: 'task.priority.set', id, expectedRevision: guard(), priority: patch.priority });
+  if (patch.estimate_minutes !== undefined) commands.push({ kind: 'task.estimate.set', id, expectedRevision: guard(), estimateMinutes: patch.estimate_minutes });
+  if (patch.tags !== undefined) {
+    const { ids, create } = tagRefs(ctx, patch.tags);
+    commands.push(...create, { kind: 'task.tags.set', id, expectedRevision: guard(), tagIds: ids });
+  }
 
   const parentChange = patch.parent_id !== undefined || patch.position !== undefined;
   const parentCommand = (parent: unknown, position: number | null) =>

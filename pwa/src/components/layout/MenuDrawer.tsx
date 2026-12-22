@@ -116,6 +116,9 @@ export function MenuDrawer({ onClose, onShowHelp, onNewProject }: Props) {
           <button className={`menu-item${state.currentView === 'routines' ? ' active' : ''}`} onClick={() => go('routines')}>
             <span className="menu-item-title">Routines</span>
           </button>
+          <button className={`menu-item${state.currentView === 'tags' ? ' active' : ''}`} onClick={() => go('tags')}>
+            <span className="menu-item-title">Tags</span>
+          </button>
           <button className={`menu-item${state.currentView === 'settings' ? ' active' : ''}`} onClick={() => go('settings')}>
             <span className="menu-item-title">Settings</span>
           </button>

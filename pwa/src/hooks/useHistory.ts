@@ -6,7 +6,7 @@ import type { AppState } from '../context/reducer';
 import { loadView } from '../sync/view';
 
 const HistoryStateSchema = v.object({
-  view: v.picklist(['tasks', 'routines', 'settings']),
+  view: v.picklist(['tasks', 'routines', 'tags', 'settings']),
   /** The project the task list is narrowed to. */
   projectId: v.nullable(v.string()),
   detailId: v.nullable(v.string()),

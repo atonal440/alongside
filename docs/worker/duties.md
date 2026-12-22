@@ -10,7 +10,7 @@ A duty is a recurring series: `rrule` + `dtstart` + `timezone` define its calend
 4. **Plan.** `materializeDutyPlan` is pure. With `catch_up: 'next'` it creates one instance at the newest occurrence at or before now and jumps the cursor there; older open instances are left alone. With `'all'` it creates the backlog oldest first, at most `INSTANCES_PER_DUTY` (50) per run, so the cursor only passes what was created. A series with nothing left becomes `ended`.
 5. **Apply.** One atomic plan: instance inserts first, then `duty.update_cursor`. Instance inserts only succeed while the duty is active and the cursor is behind that occurrence, and conflict on `(duty_id, occurrence_at)` as a no-op, so replays, concurrent triggers and stale plans cannot duplicate or regress anything.
 
-An instance copies the duty's title, notes, task type and project; is due at the occurrence (a timed `due_date`, not all-day); starts with the duty's kickoff note, or the `session_log` of the latest completed instance (the re-entry ramp the legacy spawner carried forward); and carries `duty_id` and `occurrence_at`. Completing an instance never creates the next one: calendar generation is independent of completion.
+An instance copies the duty's title, notes, task type, project, priority, estimate and tags; is due at the occurrence (a timed `due_date`, not all-day); starts with the duty's kickoff note, or the `session_log` of the latest completed instance (the re-entry ramp the legacy spawner carried forward); and carries `duty_id` and `occurrence_at`. Completing an instance never creates the next one: calendar generation is independent of completion.
 
 ## Triggers
 

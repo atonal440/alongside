@@ -1,14 +1,15 @@
-import type { Task, TaskLink, Project, Duty, Reminder, SavedFilter } from '../types';
+import type { Task, TaskLink, Project, Duty, Reminder, SavedFilter, Tag } from '../types';
 import type { IsoDateTime, Timezone } from '@shared/parse';
 import { archivedBy } from '@shared/readiness';
 import { subtreeIds } from '@shared/hierarchy';
 import { taskQueryText } from '@shared/taskQuery';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
-import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
+import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
+import { EMPTY_PLANNING_FIELDS, tagIdsText } from '@shared/wire/rows';
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
-import { applyIntentToTask, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, linkEndpoints, type DutyIntent, type FilterIntent, type ProjectIntent, type ReminderIntent } from './intent';
+import { applyIntentToTask, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, linkEndpoints, type DutyIntent, type FilterIntent, type ProjectIntent, type ReminderIntent, type TagIntent } from './intent';
 import { firstOccurrence } from '../domain/routines';
 
 /**
@@ -18,7 +19,7 @@ import { firstOccurrence } from '../domain/routines';
  */
 export type OverlayOutcome =
   | { kind: 'applied' }
-  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'project_missing' | 'project_exists' | 'duty_missing' | 'duty_exists' | 'reminder_missing' | 'reminder_exists' | 'filter_missing' | 'filter_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
+  | { kind: 'skipped'; reason: 'task_missing' | 'task_exists' | 'project_missing' | 'project_exists' | 'duty_missing' | 'duty_exists' | 'reminder_missing' | 'reminder_exists' | 'tag_missing' | 'tag_exists' | 'filter_missing' | 'filter_exists' | 'invalid' | 'link_exists' | 'link_missing' | 'endpoint_missing'; message: string };
 
 export interface OverlayView {
   tasks: Task[];
@@ -28,6 +29,7 @@ export interface OverlayView {
   duties: Duty[];
   /** Reminders, acknowledged and cancelled ones included. */
   reminders: Reminder[];
+  tags: Tag[];
   filters: SavedFilter[];
   /** The workspace's time zone, which all-day dates are read in; null until it is set. */
   planningZone: Timezone | null;
@@ -44,6 +46,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
   const projects = new Map<string, Project>();
   const duties = new Map<string, Duty>();
   const reminders = new Map<string, Reminder>();
+  const tags = new Map<string, Tag>();
   const filters = new Map<string, SavedFilter>();
   let planningZone: Timezone | null = null;
   for (const image of base.entities.values()) {
@@ -53,6 +56,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     else if (image.entity === 'project') projects.set(image.key, image.row);
     else if (image.entity === 'duty') duties.set(image.key, image.row);
     else if (image.entity === 'reminder') reminders.set(image.key, image.row);
+    else if (image.entity === 'tag') tags.set(image.key, image.row);
     else if (image.entity === 'filter') filters.set(image.key, image.row);
     else if (image.entity === 'planning_settings') planningZone = image.row.timezone;
   }
@@ -63,6 +67,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     if (isDutyIntent(intent)) return applyDutyIntent(duties, intent, at);
     if (isProjectIntent(intent)) return applyProjectIntent(projects, tasks, duties, intent, at);
     if (isReminderIntent(intent)) return applyReminderIntent(reminders, tasks, intent, at);
+    if (isTagIntent(intent)) return applyTagIntent(tags, tasks, duties, intent, at);
     if (isFilterIntent(intent)) return applyFilterIntent(filters, intent, at);
     if (intent.kind === 'planning.zone') {
       if (planningZone !== null) return skipped('invalid', 'The workspace already has a time zone.');
@@ -122,7 +127,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
     return { kind: 'applied' };
   });
 
-  return { tasks: [...tasks.values()], projects: [...projects.values()], links: [...links.values()], duties: [...duties.values()], reminders: [...reminders.values()], filters: [...filters.values()], planningZone, outcomes };
+  return { tasks: [...tasks.values()], projects: [...projects.values()], links: [...links.values()], duties: [...duties.values()], reminders: [...reminders.values()], tags: [...tags.values()], filters: [...filters.values()], planningZone, outcomes };
 }
 
 function applyFilterIntent(filters: Map<string, SavedFilter>, intent: FilterIntent, at: IsoDateTime): OverlayOutcome {
@@ -193,19 +198,45 @@ function applyDutyIntent(duties: Map<string, Duty>, intent: DutyIntent, at: IsoD
     duties.set(intent.id, {
       id: intent.id, title: intent.title, notes: intent.notes, kickoff_note: intent.kickoffNote, task_type: intent.taskType,
       project_id: intent.projectId, rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone, status: 'active',
-      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at, ...EMPTY_PLANNING_FIELDS,
+      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at, ...EMPTY_PLANNING_FIELDS, ...dutyPlanning(intent),
     });
     return { kind: 'applied' };
   }
   const duty = duties.get(intent.id);
   if (!duty) return skipped('duty_missing', `Routine ${intent.id} is not in the workspace.`);
   if (intent.kind === 'duty.content') {
-    duties.set(intent.id, { ...duty, title: intent.title, notes: intent.notes, task_type: intent.taskType, catch_up: intent.catchUp, updated_at: at });
+    duties.set(intent.id, { ...duty, title: intent.title, notes: intent.notes, task_type: intent.taskType, catch_up: intent.catchUp, updated_at: at, ...dutyPlanning(intent) });
     return { kind: 'applied' };
   }
   if (duty.status === 'ended') return skipped('invalid', 'That routine has ended.');
   if (intent.status === duty.status) return skipped('invalid', `That routine is already ${duty.status}.`);
   duties.set(intent.id, { ...duty, status: intent.status, ...(intent.status === 'ended' ? { next_occurrence_at: null } : {}), updated_at: at });
+  return { kind: 'applied' };
+}
+
+const dutyPlanning = (intent: Extract<DutyIntent, { kind: 'duty.create' | 'duty.content' }>): Partial<Duty> => ({
+  ...(intent.priority === undefined ? {} : { priority: intent.priority }),
+  ...(intent.estimateMinutes === undefined ? {} : { estimate_minutes: intent.estimateMinutes }),
+  ...(intent.tagIds === undefined ? {} : { tag_ids: tagIdsText(intent.tagIds) }),
+});
+
+/** Replay a tag command as the worker would (`worker/src/domain/tagCommands.ts`). */
+function applyTagIntent(tags: Map<string, Tag>, tasks: Map<string, Task>, duties: Map<string, Duty>, intent: TagIntent, at: IsoDateTime): OverlayOutcome {
+  const current = tags.get(intent.id);
+  if (intent.kind === 'tag.delete') {
+    if (!current) return skipped('tag_missing', `Tag ${intent.id} is not in the workspace.`);
+    tags.delete(intent.id);
+    for (const task of tasks.values()) if (tagIdsOf(task).includes(intent.id)) tasks.set(task.id, { ...task, tag_ids: withTags(task, [], [intent.id]) });
+    for (const duty of duties.values()) if (tagIdsOf(duty).includes(intent.id)) duties.set(duty.id, { ...duty, tag_ids: withTags(duty, [], [intent.id]) });
+    return { kind: 'applied' };
+  }
+  if (intent.kind === 'tag.create' ? current : !current) {
+    return current ? skipped('tag_exists', `Tag ${intent.id} already exists.`) : skipped('tag_missing', `Tag ${intent.id} is not in the workspace.`);
+  }
+  const taken = [...tags.values()].some(tag => tag.id !== intent.id && tagTitleKey(tag.title) === tagTitleKey(intent.title));
+  // Two devices may each have made this tag. A create still shows, so what already carries the new one has a name until they are merged.
+  if (taken && intent.kind === 'tag.title') return skipped('tag_exists', `There is already a tag called “${intent.title}”.`);
+  tags.set(intent.id, current ? { ...current, title: intent.title, updated_at: at } : { id: intent.id, title: intent.title, position: null, created_at: at, updated_at: at });
   return { kind: 'applied' };
 }
 

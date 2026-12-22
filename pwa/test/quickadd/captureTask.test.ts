@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString, TaskId } from '@shared/parse';
+import type { BoundedString, NonEmptyString, ProjectId, TagId, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import { deleteTaskAction, registerSyncCallback, updateTaskAction } from '../../src/context/actions';
 import type { AppAction } from '../../src/context/reducer';
@@ -120,6 +120,43 @@ describe('captureTask', () => {
     await captureTask('every sunday', config, dispatch, {}, { ...weekly, parse: () => parsed({ recurrence: 'FREQ=WEEKLY;BYDAY=SU', rest: '' }) }, NOW).refined;
     expect(await intents()).toMatchObject([{ kind: 'task.create', title: 'every sunday' }]);
     expect(toasts(actions)[0]).toMatch(/Couldn't make a routine/);
+  });
+
+  test('marks become the task’s project, priority, estimate and tags, making tags that are new', async () => {
+    const { actions, dispatch } = makeDispatch();
+    const plain = { parse: (text: string) => parsed({ rest: text }), interpret: async () => null };
+    await captureTask('book flights @travel', config, dispatch, {}, plain, NOW).refined;
+    await captureTask('buy adapter !high ~1h30m @Travel @errand', config, dispatch, { names: { projects: [], tags: lastData(actions)!.tags } }, plain, NOW).refined;
+    const data = lastData(actions)!;
+    expect(data.tags.map(tag => tag.title)).toEqual(['travel', 'errand']);
+    const [travel, errand] = data.tags.map(tag => tag.id);
+    expect(data.tasks.find(t => t.title === 'buy adapter')).toMatchObject({ priority: 'high', estimate_minutes: 90, tag_ids: JSON.stringify([errand, travel].sort()) });
+    expect((await intents()).map(i => i.kind)).toEqual(['task.create', 'tag.create', 'task.content', 'task.tags', 'task.create', 'tag.create', 'task.content', 'task.priority', 'task.estimate', 'task.tags']);
+    expect(toasts(actions)).toEqual(['Added “book flights” · new tag @travel', 'Added “buy adapter” · high priority · takes 1h 30m · @travel · new tag @errand']);
+  });
+
+  const garden = { id: 'p_gar001' as ProjectId, title: 'Garden' };
+  const home = { id: 'g_home01' as TagId, title: 'home' };
+
+  test('a #project in the text wins over the project on show', async () => {
+    const { dispatch } = makeDispatch();
+    await captureTask('buy seeds #garden', config, dispatch, { projectId: 'p_work01' as ProjectId, names: { projects: [garden], tags: [] } }, { ...weekly, parse: text => parsed({ rest: text }) }, NOW).refined;
+    expect(await intents()).toMatchObject([{ kind: 'task.create', projectId: 'p_work01' }, { kind: 'task.content', title: 'buy seeds' }, { kind: 'task.project', projectId: 'p_gar001' }]);
+  });
+
+  test('marks go to the routine that repeating text makes', async () => {
+    const { actions, dispatch } = makeDispatch();
+    await captureTask('water plants every sunday #garden !high ~10m @outside', config, dispatch, { names: { projects: [garden], tags: [home] } }, weekly, NOW).refined;
+    const [tag, duty] = await intents() as Record<string, unknown>[];
+    expect(tag).toMatchObject({ kind: 'tag.create', title: 'outside' });
+    expect(duty).toMatchObject({ kind: 'duty.create', title: 'water plants', projectId: 'p_gar001', priority: 'high', estimateMinutes: 10, tagIds: [tag!['id']] });
+    expect(toasts(actions)).toEqual(['Added routine “water plants” · Weekly on Sun · first Tomorrow · in Garden · high priority · takes 10m · new tag @outside']);
+  });
+
+  test('marks count for repeating text that stays a task, and the repeat stays in its title', async () => {
+    const { dispatch } = makeDispatch();
+    await captureTask('water plants every sunday !high', config, dispatch, { asTask: true }, weekly, NOW).refined;
+    expect(await intents()).toMatchObject([{ kind: 'task.create' }, { kind: 'task.content', title: 'water plants every sunday' }, { kind: 'task.priority', priority: 'high' }]);
   });
 
   test('empty and over-long text is refused with a toast and queues nothing', async () => {

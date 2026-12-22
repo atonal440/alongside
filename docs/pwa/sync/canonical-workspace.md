@@ -161,7 +161,8 @@ identity it was made against.
   server's current revision; other 4xx are retained as `rejected`; 5xx/network/426 keep it queued and halt the flush.
 - **After a refusal.** `heldBehind` (`api/syncPolicy.ts`) picks the later commands that can no longer be sent; they are
   retained too, as a `dependency`. Behind a refused create that is everything that needs what it would have made
-  (`intentNeeds`): for a project its subprojects, the tasks and routines going into it and the steps of those tasks.
+  (`intentNeeds`): for a project its subprojects, the tasks and routines going into it and the steps of those tasks; for a
+  tag, what it was being put on (a refused rename holds back none of that).
   Behind any refusal it is every command that writes an identity the refused one wrote. Both rules also apply behind a
   held command. A command's
   `base` was predicted assuming the refused command would land, so it no longer means anything, and

@@ -1,7 +1,9 @@
 package com.atonal440.alongside.data.sync
 
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.ProjectStatus
+import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -24,10 +26,19 @@ class BuildContext(
     val duty: Duty? = null,
     /** Current revision of the parent task or project the intent names, when relevant. */
     val parentRevision: Long? = null,
+    /** Current server row of the tag the intent writes, for the intents whose target is a tag. */
+    val tag: Tag? = null,
 )
 
 /** The change cannot be expressed as a command; it is retained as rejected rather than sent. */
 class EnvelopeRefused(message: String) : Exception(message)
+
+/** What a routine gives each task it makes. What is left out the server keeps as it is. */
+private fun JsonObjectBuilder.putPlanning(priority: Priority?, setEstimate: Boolean, estimateMinutes: Int?, tagIds: List<String>?) {
+    priority?.let { put("priority", it.wireValue) }
+    if (setEstimate) put("estimateMinutes", estimateMinutes)
+    tagIds?.let { ids -> put("tagIds", buildJsonArray { ids.forEach { add(it) } }) }
+}
 
 /** An empty list is left out, which every version of the worker reads the same way. */
 private fun JsonObjectBuilder.putAffected(rows: List<AffectedRow>) {
@@ -143,7 +154,15 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                     put("dtstart", intent.dtstart)
                     put("timezone", intent.timezone.json())
                 })
+                putPlanning(intent.priority, intent.setEstimate, intent.estimateMinutes, intent.tagIds)
             })
+        })
+    }
+    if (intent is Intent.CreateTag) {
+        return wrap(buildJsonObject {
+            put("kind", "tag.create"); put("id", intent.taskId); put("expectedRevision", JsonNull)
+            put("expectedStructuralRevision", structural)
+            put("values", buildJsonObject { put("title", intent.title); put("position", JsonNull) })
         })
     }
     if (intent is Intent.CreateProject) {
@@ -168,6 +187,24 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             put("linkType", intent.linkType.wireValue)
             put("expectedRevision", base)
             put("expectedStructuralRevision", structural)
+        })
+    }
+    if (intent is Intent.RenameTag) {
+        val tag = ctx.tag ?: throw EnvelopeRefused("That tag no longer exists on the server.")
+        return wrap(buildJsonObject {
+            put("kind", "tag.content.set"); put("id", intent.taskId); put("expectedRevision", base)
+            put("values", buildJsonObject { put("title", intent.title); put("position", tag.position) })
+        })
+    }
+    if (intent is Intent.DeleteTag) {
+        return wrap(buildJsonObject {
+            put("kind", "tag.delete"); put("id", intent.taskId); put("expectedRevision", base)
+            put("expectedStructuralRevision", structural)
+            put("affected", buildJsonArray {
+                intent.affected.forEach { row ->
+                    add(buildJsonObject { put("entity", row.entity); put("id", row.id); put("expectedRevision", row.expectedRevision) })
+                }
+            })
         })
     }
     if (intent.entity == "project") {
@@ -205,6 +242,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                         put("taskType", intent.taskType.wireValue)
                         put("project", project(duty.project_id))
                         put("catchUp", intent.catchUp.wireValue)
+                        putPlanning(intent.priority, intent.setEstimate, intent.estimateMinutes, intent.tagIds)
                     })
                 }
                 else -> error("handled above")
@@ -216,7 +254,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
     return wrap(
         when (intent) {
             is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus -> error("handled above")
-            is Intent.AddLink, is Intent.RemoveLink -> error("handled above")
+            is Intent.AddLink, is Intent.RemoveLink, is Intent.CreateTag, is Intent.RenameTag, is Intent.DeleteTag -> error("handled above")
             is Intent.CreateProject, is Intent.RenameProject, is Intent.SetProjectParent, is Intent.SetProjectStatus, is Intent.DeleteProject -> error("handled above")
             is Intent.SetContent -> buildJsonObject {
                 put("kind", "task.content.set"); put("id", id); put("expectedRevision", base)
@@ -230,6 +268,18 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             is Intent.SetType -> buildJsonObject {
                 put("kind", "task.type.set"); put("id", id); put("expectedRevision", base)
                 put("taskType", intent.taskType.wireValue)
+            }
+            is Intent.SetPriority -> buildJsonObject {
+                put("kind", "task.priority.set"); put("id", id); put("expectedRevision", base)
+                put("priority", intent.priority.wireValue)
+            }
+            is Intent.SetEstimate -> buildJsonObject {
+                put("kind", "task.estimate.set"); put("id", id); put("expectedRevision", base)
+                put("estimateMinutes", intent.estimateMinutes)
+            }
+            is Intent.SetTags -> buildJsonObject {
+                put("kind", "task.tags.set"); put("id", id); put("expectedRevision", base)
+                put("tagIds", buildJsonArray { intent.apply(row, row.updated_at).tagIds.forEach { add(it) } })
             }
             is Intent.SetProject -> buildJsonObject {
                 put("kind", "task.project.set"); put("id", id); put("expectedRevision", base)

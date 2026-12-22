@@ -6,6 +6,7 @@ import { useNavigate } from '../../hooks/useNavigate';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, isFocused, localDateOf, projectColor } from '../../utils/design';
 import { ruleLabel } from '../../domain/routines';
+import { formatEstimate, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
 import { pathTitle } from '../../domain/projects';
 import { remindersOf } from '../../domain/reminders';
 import { ReminderList } from './ReminderList';
@@ -96,6 +97,9 @@ export function TaskDetail({ task, actions, onClose }: Props) {
             {project ? <button className="detail-project" onClick={() => goTo('tasks', project.id)}>{pathTitle(state.projects, project.id)}</button> : 'No project'}
             {statusLabel && <span>- {statusLabel}</span>}
             {task.due_date && !statusLabel.startsWith('Overdue') && <span>- Due {dueDateLabel(task)}</span>}
+            {task.priority !== 'none' && <span>- {PRIORITY_LABELS[task.priority]} priority</span>}
+            {task.estimate_minutes !== null && <span>- Takes {formatEstimate(task.estimate_minutes)}</span>}
+            {tagsOn(task, state.tags).map(tag => <span key={tag.id} className="chip chip-tag">@{tag.title}</span>)}
             {task.duty_id && (
               <button className="routine-chip routine-link" onClick={openRoutine} title="Open the routine that made this task">
                 {routine ? `Routine · ${ruleLabel(routine.rrule)}` : 'Routine'}
