@@ -231,6 +231,14 @@ describe('MCP verbs and reads', () => {
     expect(context.context.open_tasks.map((task: { title: string }) => task.title)).toEqual(['two']);
   }));
 
+  it('pages through names in any script', () => using(async ({ engine }) => {
+    await verb(engine, 'add_task', { title: 'one', tags: ['買い物', '電話'] });
+    const first = await find(engine, { entity: 'tag', limit: 1 });
+    const second = await find(engine, { entity: 'tag', limit: 1, cursor: first.nextCursor });
+    expect([first.items[0].title, second.items[0].title].sort()).toEqual(['買い物', '電話'].sort());
+    expect(second.nextCursor).toBeNull();
+  }));
+
   it('shows tags as a list over MCP', () => using(async ({ engine }) => {
     await verb(engine, 'add_task', { title: 'one', tags: ['home'] });
     const request = new Request('https://test/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { entity: 'task' } } }) });

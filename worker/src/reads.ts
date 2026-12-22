@@ -172,7 +172,8 @@ function pageKeyed<T>(
   const slice = entries.slice(start, start + limit);
   const last = slice[slice.length - 1];
   const nextCursor = last !== undefined && start + limit < entries.length
-    ? btoa(JSON.stringify(last.key)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    // btoa takes Latin-1 only, and a key can hold a name in any script.
+    ? btoa(JSON.stringify(last.key).replace(/[\u0080-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     : null;
   return { items: slice.map(entry => entry.item), nextCursor };
 }
