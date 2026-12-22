@@ -48,7 +48,10 @@ export function FilterDialog({ target, onClose }: { target: { save: TaskQuery } 
   function save() {
     if (!canSave) return;
     if ('save' in target) void run(async () => openFilter(await createFilterAction(parsed.value, target.save, config, dispatch)));
-    else void run(() => updateFilterAction(target.edit.id, { ...(renamed ? { title: parsed.value } : {}), ...(moved ? { beforeId } : {}) }, config, dispatch));
+    else {
+      const changes = { ...(renamed ? { title: parsed.value } : {}), ...(moved ? { beforeId } : {}) };
+      void run(async () => { await updateFilterAction(target.edit.id, changes, config, dispatch); });
+    }
   }
 
   if (filter && deleting) {

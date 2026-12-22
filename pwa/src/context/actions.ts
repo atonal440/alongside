@@ -481,12 +481,13 @@ export interface FilterChanges {
   beforeId?: FilterId | null;
 }
 
-export function updateFilterAction(id: FilterId, { beforeId, ...values }: FilterChanges, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+/** False when the filter is gone; the user has been told. */
+export function updateFilterAction(id: FilterId, { beforeId, ...values }: FilterChanges, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
   return serialized(async () => {
     const { filters } = await loadView(config.apiBase);
     if (!filters.some(filter => filter.id === id)) {
       dispatch({ type: 'SET_TOAST', message: 'That filter was deleted on another device.' });
-      return;
+      return false;
     }
     const intents: Intent[] = Object.keys(values).length > 0 ? [{ kind: 'filter.edit', id, ...values }] : [];
     if (beforeId !== undefined) {
@@ -495,6 +496,7 @@ export function updateFilterAction(id: FilterId, { beforeId, ...values }: Filter
       intents.push(...placeAt(others, id, index < 0 ? others.length : index).map((write): Intent => ({ kind: 'filter.edit', ...write })));
     }
     await commit(intents, config, dispatch);
+    return true;
   });
 }
 

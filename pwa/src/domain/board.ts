@@ -186,7 +186,9 @@ const isPutOff = (item: BoardItem) => item.bucket === 'deferred' || item.bucket 
 export function projectColumns(items: readonly BoardItem[], tasks: readonly Task[], { projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectColumn[] {
   const inside = projectId ? subtreeIds(projects, projectId) : null;
   const shows = shown({ projectId, projects });
-  const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && shows({ project_id: p.id })));
+  // A filter can name an archived project, which then has items although it is hidden.
+  const used = new Set<string | null>(items.map(item => item.task.project_id));
+  const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && (used.has(p.id) || shows({ project_id: p.id }))));
   const drawn = new Set<string>(flattenTree(roots).map(node => node.project.id));
   const byProject = new Map<string | null, BoardItem[]>();
   for (const item of withoutNestedSteps(items, tasks)) {

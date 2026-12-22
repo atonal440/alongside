@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ProjectId, TagId } from '@shared/parse';
 import { parseTaskQuery, taskQueryText, type TaskQuery } from '@shared/taskQuery';
 import {
-  changedQuery, currentFilter, describeQuery, EMPTY_QUERY, filtersNaming, isNarrowed, namedByLine, nextPosition, projectsToggled, sameQuery, tagsWith, tidyQuery, toggledIn,
+  changedQuery, currentFilter, describeQuery, draftFor, EMPTY_QUERY, filtersNaming, isNarrowed, namedByLine, nextPosition, projectsToggled, sameQuery, tagsWith, tidyQuery, toggledIn,
   withoutMissing, withProject,
 } from '../../src/domain/filters';
 import type { Tag } from '../../src/types';
@@ -98,6 +98,14 @@ describe('saved filters', () => {
     expect(current('f_home1')).toMatchObject({ saved: home, changed: false, problem: null });
     expect(current('f_home1', query({ tags: { any: ['g_phone'] }, projects: { includeSubprojects: true, ids: ['p_home1'] } })).changed).toBe(false);
     expect(current('f_home1', query({ text: 'x' }))).toMatchObject({ changed: true, query: { text: 'x' } });
+  });
+
+  test('changing it back leaves nothing changed, so it is followed again', () => {
+    const open = current('f_phone');
+    expect(draftFor(query({ tags: { none: ['g_phone'] } }), open)).toBeNull();
+    // A space being typed is kept.
+    expect(draftFor({ version: 1, tags: { none: [PHONE] }, text: ' ' }, open)).not.toBeNull();
+    expect(draftFor(EMPTY_QUERY, current(null))).toEqual(EMPTY_QUERY);
   });
 
   test('one from a newer app is not guessed at, and a deleted one leaves the list as it is', () => {

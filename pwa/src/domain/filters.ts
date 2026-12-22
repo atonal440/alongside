@@ -152,8 +152,14 @@ export interface CurrentFilter {
   changed: boolean;
 }
 
+/** What to keep as the draft for `query`: none when it is what the open filter already asks, so that the filter is followed again. */
+export function draftFor(query: TaskQuery, { saved }: CurrentFilter): TaskQuery | null {
+  const stored = saved && readStoredQuery(saved.query_json);
+  return stored?.ok && sameQuery(query, stored.value) ? null : query;
+}
+
 /**
- * `draft` is what was chosen on this device: a filter of its own, or changes to the open saved one. While there is none
+ * `filterDraft` is what was chosen on this device: a filter of its own, or changes to the open saved one. While there is none
  * the saved one is followed, so an edit from another device shows at once.
  */
 export function currentFilter({ filters, openFilterId, filterDraft, projects, tags }: {

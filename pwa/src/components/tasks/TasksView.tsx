@@ -8,7 +8,7 @@ import { closeDetailNav, openDetailNav } from '../../hooks/useHistory';
 import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
 import { deferTaskAction } from '../../context/actions';
 import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
-import { changedQuery, currentFilter, EMPTY_QUERY, isWorthSaving, tidyQuery, withProject } from '../../domain/filters';
+import { changedQuery, currentFilter, draftFor, EMPTY_QUERY, isWorthSaving, tidyQuery, withProject } from '../../domain/filters';
 import { saveGrouping, type TaskLayout } from '../../domain/layout';
 import type { DeferInput } from '../../domain/taskMutations';
 import { count } from '../../utils/count';
@@ -138,7 +138,7 @@ export function TasksView() {
     actions.completeStep(step.id);
   }
 
-  const setQuery = (next: TaskQuery) => dispatch({ type: 'SET_FILTER_DRAFT', query: next });
+  const setQuery = (next: TaskQuery) => dispatch({ type: 'SET_FILTER_DRAFT', query: draftFor(next, current) });
   const setText = (text: string) => setQuery(changedQuery(query, { text: text === '' ? undefined : text }));
 
   function toggleGrouping() {

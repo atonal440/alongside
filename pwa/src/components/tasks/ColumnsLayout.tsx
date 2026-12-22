@@ -61,13 +61,14 @@ function dateColumns(items: BoardItem[], nowIso: string, actions: TaskActions): 
 }
 
 function columnsByProject(items: BoardItem[], tasks: readonly Task[], filter: BoardFilter, actions: TaskActions): Column[] {
+  const archived = archivedBy(filter.projects);
   return projectColumns(items, tasks, filter).map(column => ({
     key: column.projectId ?? '',
     title: column.title,
     sections: column.sections.map((section, i) => ({
       key: section.projectId ?? '',
       label: i === 0 ? 'No subproject' : section.title,
-      place: task => actions.moveToProject(task, section.projectId),
+      ...(archived.has(section.projectId ?? '') ? {} : { place: (task: Task) => actions.moveToProject(task, section.projectId) }),
       items: section.items,
     })),
   }));
@@ -81,7 +82,7 @@ export function ColumnsLayout({ items, done, filter, whole, grouping, nowIso, cu
   const { state: { tasks } } = useAppState();
   const byProject = grouping === 'project';
   // Tasks can't be moved between archived projects.
-  const frozen = byProject && filter.projectId !== null && archivedBy(filter.projects).has(filter.projectId);
+  const archived = byProject ? archivedBy(filter.projects) : null;
   const [over, setOver] = useState<string | null>(null);
 
   function onDragOver(event: DragEvent, key: string, section: Section) {
@@ -128,7 +129,7 @@ export function ColumnsLayout({ items, done, filter, whole, grouping, nowIso, cu
                   {section.items.map(item => (
                     <TaskRow key={item.task.id} item={item} nowIso={nowIso} actions={actions} cursor={cursorId === item.task.id} variant="card" showDeferral={byProject}
                       // A step stays in its parent's project.
-                      draggable={item.task.status !== 'pending' ? false : byProject ? !frozen && !item.task.parent_id : true} />
+                      draggable={item.task.status !== 'pending' ? false : byProject ? !archived?.has(item.task.project_id ?? '') && !item.task.parent_id : true} />
                   ))}
                 </div>
               );

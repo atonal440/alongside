@@ -12,7 +12,7 @@ import { makeFilter, makeProject, makeTask } from '../helpers/fixtures';
 vi.mock('../../src/context/actions', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../src/context/actions')>(),
   createFilterAction: vi.fn(async () => 'f_new01'),
-  updateFilterAction: vi.fn(async () => undefined),
+  updateFilterAction: vi.fn(async () => true),
   deleteFilterAction: vi.fn(async () => undefined),
 }));
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
@@ -65,6 +65,16 @@ describe('opening a saved filter', () => {
     expect(localStorage.length).toBe(0);
   });
 
+  test('on an archived project shows its tasks there, where they can’t be moved', () => {
+    const projects = { ids: ['p_yard1' as ProjectId], includeSubprojects: true } as TaskQuery['projects'];
+    renderWithState(<TasksView />, {
+      tasks: [makeTask({ id: 't_yard1', title: 'Rake', project_id: 'p_yard1' })], projects: [makeProject({ id: 'p_yard1', title: 'Yard', status: 'archived' })],
+      filters: [saved({ projects: projects!, group: 'project' })], openFilterId: 'f_quick', taskLayout: 'columns',
+    });
+    const card = within(screen.getByRole('region', { name: 'Yard' })).getByText('Rake').closest('[data-task-id]');
+    expect(card?.getAttribute('draggable')).not.toBe('true');
+  });
+
   test('one from a newer app shows its name and what to do', () => {
     renderWithState(<TasksView />, { tasks, filters: [saved({}, { query_json: '{"version":9}' })], openFilterId: 'f_quick' });
     expect(screen.getByText(/newer version of Alongside/)).toBeTruthy();
@@ -89,6 +99,15 @@ describe('changing a saved filter', () => {
     fireEvent.click(button('Save changes'));
     expect(updateFilterAction).toHaveBeenCalledWith('f_quick', { query: { version: 1, maxEstimateMinutes: 15, text: 'gate' } }, ...anything);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull());
+  });
+
+  test('one that was deleted meanwhile keeps the changes', async () => {
+    vi.mocked(updateFilterAction).mockResolvedValueOnce(false);
+    renderWithState(<TasksView />, state);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tasks' }), { target: { value: 'gate' } });
+    fireEvent.click(button('Save changes'));
+    await waitFor(() => expect(button('Save changes').disabled).toBe(false));
+    expect(rowIds()).toEqual(['t_short']);
   });
 
   test('says when a project it leaves out is gone, and can do without it', () => {

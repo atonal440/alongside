@@ -31,8 +31,8 @@ export function FilterHeader({ filter, current, nowIso }: { filter: SavedFilter;
     if (!query) return;
     setSaving(true);
     try {
-      await updateFilterAction(filter.id, { query }, { apiBase: state.apiBase, authToken: state.authToken }, dispatch);
-      dispatch({ type: 'DROP_FILTER_DRAFT', saved: state.filterDraft });
+      const saved = await updateFilterAction(filter.id, { query }, { apiBase: state.apiBase, authToken: state.authToken }, dispatch);
+      if (saved) dispatch({ type: 'DROP_FILTER_DRAFT', saved: state.filterDraft });
     } catch {
       dispatch({ type: 'SET_TOAST', message: "Couldn't save on this device. Try again." });
     } finally {
