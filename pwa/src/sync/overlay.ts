@@ -1,5 +1,6 @@
 import type { Task, TaskLink, Project, Duty, Reminder } from '../types';
 import type { IsoDateTime, Timezone } from '@shared/parse';
+import { archivedBy } from '@shared/readiness';
 import { subtreeIds } from '@shared/hierarchy';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
@@ -142,13 +143,18 @@ function applyProjectIntent(projects: Map<string, Project>, tasks: Map<string, T
       if (intent.status === project.status) return skipped('invalid', `That project is already ${project.status}.`);
       projects.set(intent.id, { ...project, status: intent.status, updated_at: at });
       break;
-    case 'project.delete':
+    case 'project.delete': {
       if ([...projects.values()].some(other => other.parent_id === intent.id)) return skipped('invalid', 'This project has subprojects; delete or move them first.');
       // What was in it is kept, and does not count as changed.
       for (const [id, task] of tasks) if (task.project_id === intent.id) tasks.set(id, { ...task, project_id: null });
-      for (const [id, duty] of duties) if (duty.project_id === intent.id) duties.set(id, { ...duty, project_id: null });
+      // Routines that archiving had stopped are paused, or they would restart unasked.
+      const hidden = archivedBy([...projects.values()]).has(intent.id);
+      for (const [id, duty] of duties) {
+        if (duty.project_id === intent.id) duties.set(id, { ...duty, project_id: null, status: hidden && duty.status === 'active' ? 'paused' : duty.status });
+      }
       projects.delete(intent.id);
       break;
+    }
   }
   return { kind: 'applied' };
 }

@@ -7,7 +7,7 @@ import { TasksView } from '../../src/components/tasks/TasksView';
 import { MenuDrawer } from '../../src/components/layout/MenuDrawer';
 import type { Duty, Reminder } from '../../src/types';
 import { dutyRow, reminderRow } from '../helpers/syncFixtures';
-import { completeTaskAction, deferTaskAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
+import { completeTaskAction, deferTaskAction, reopenProjectAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
 import { shiftDay, todayKey } from '../../src/domain/board';
 import { LAYOUT_STORAGE_KEY } from '../../src/domain/layout';
 
@@ -16,6 +16,7 @@ vi.mock('../../src/context/actions', async (importOriginal) => {
   return {
     ...original,
     completeTaskAction: vi.fn(async () => null),
+    reopenProjectAction: vi.fn(async () => undefined),
     reopenTaskAction: vi.fn(async () => undefined),
     deferTaskAction: vi.fn(async () => undefined),
     focusTaskAction: vi.fn(async () => undefined),
@@ -218,5 +219,23 @@ describe('menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Home/ }));
     expect(screen.getByRole('button', { name: 'Stop filtering by Home' })).toBeTruthy();
     expect(rowIds()).toEqual([]);
+  });
+  test('keeps archived projects behind a toggle, to open or reopen', () => {
+    renderWithState(<><MenuDrawer onClose={() => undefined} onShowHelp={() => undefined} /><TasksView /></>, {
+      tasks: [makeTask({ id: 't_a', project_id: 'p_attic' })],
+      projects: [
+        makeProject({ id: 'p_home', title: 'Home', status: 'archived' }),
+        makeProject({ id: 'p_attic', title: 'Attic', parent_id: 'p_home' }),
+      ],
+    });
+    expect(rowIds()).toEqual([]);
+    expect(screen.queryByRole('button', { name: /Attic|Home/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Archived/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen Home' }));
+    expect(reopenProjectAction).toHaveBeenCalledWith('p_home', expect.anything(), expect.anything());
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    expect(rowIds()).toEqual(['t_a']);
+    fireEvent.click(screen.getByRole('button', { name: 'Archived. Reopen' }));
+    expect(reopenProjectAction).toHaveBeenCalledTimes(2);
   });
 });

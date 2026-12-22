@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReminderId, TaskId } from '@shared/parse';
+import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { closeDetailNav, openDetailNav } from '../../hooks/useHistory';
 import { useNavigate } from '../../hooks/useNavigate';
 import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
-import { deferTaskAction } from '../../context/actions';
+import { deferTaskAction, reopenProjectAction } from '../../context/actions';
 import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
 import type { TaskLayout } from '../../domain/layout';
 import type { DeferInput } from '../../domain/taskMutations';
@@ -47,6 +48,7 @@ export function TasksView() {
   // A sync can delete the project the list is narrowed to; the filter ends with it.
   const project = projects.find(p => p.id === selectedProjectId);
   const projectId = project?.id ?? null;
+  const archived = projects.find(p => p.id === archivedBy(projects).get(projectId ?? ''));
   const filter: BoardFilter = useMemo(() => ({ projectId, query, projects }), [projectId, query, projects]);
   const items = useMemo(() => buildBoard(tasks, links, nowIso, filter), [tasks, links, nowIso, filter]);
   const done = useMemo(() => buildDone(tasks, filter), [tasks, filter]);
@@ -157,6 +159,11 @@ export function TasksView() {
           {project && (
             <button className="project-filter" onClick={() => goTo('tasks')} aria-label={`Stop filtering by ${project.title}`}>
               {project.title}<span aria-hidden="true">×</span>
+            </button>
+          )}
+          {archived && (
+            <button className="project-reopen" onClick={() => void reopenProjectAction(archived.id, { apiBase: state.apiBase, authToken: state.authToken }, dispatch)}>
+              Archived. Reopen{archived.id === projectId ? '' : ` ${archived.title}`}
             </button>
           )}
           <input

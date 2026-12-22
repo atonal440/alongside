@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,11 +60,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.Project
 import com.atonal440.alongside.data.Settings
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.domain.Board
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.INBOX
+import com.atonal440.alongside.domain.STOPPED_LABEL
 import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.liveSeries
@@ -102,15 +105,15 @@ private fun ScreenTitle(title: String, subtitle: String, badge: String? = null) 
 /** Projects with their live counts in an expressive 2-column bento grid; tapping one narrows the task list to it. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ProjectsScreen(board: Board, onOpenProject: (String) -> Unit, modifier: Modifier = Modifier) {
+fun ProjectsScreen(board: Board, onOpenProject: (String) -> Unit, onReopenProject: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalColors.current
-    val active = remember(board) { board.ws.projects.filter { it.isActive }.sortedBy { it.title.lowercase() } }
+    val active = remember(board) { board.ws.openProjects.sortedBy { it.title.lowercase() } }
     val pending = remember(board) { board.facts.filterNot { it.isDone } }
     val rows = remember(active) { active.chunked(2) }
     val inbox = remember(board, pending) {
         pending.filter { it.task.project_id == null || board.ws.project(it.task.project_id) == null }
     }
-    val archived = board.ws.projects.count { !it.isActive }
+    val archived = remember(board) { board.ws.projects.filter { !it.isActive }.sortedBy { it.title.lowercase() } }
 
     LazyColumn(
         modifier.fillMaxSize().navigationBarsPadding(),
@@ -150,16 +153,38 @@ fun ProjectsScreen(board: Board, onOpenProject: (String) -> Unit, modifier: Modi
                 onClick = { onOpenProject(INBOX) },
             )
         }
-        if (archived > 0) {
+        if (archived.isNotEmpty()) {
             item(key = "archived") {
                 Text(
-                    "$archived archived",
-                    style = Type.meta,
+                    "Archived",
+                    style = Type.section,
                     color = c.muted,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 8.dp),
                 )
             }
+            itemsIndexed(archived, key = { _, it -> "archived:" + it.id }) { index, p ->
+                Column {
+                    ArchivedRow(p, index, archived.size, onOpen = { onOpenProject(p.id) }, onReopen = { onReopenProject(p.id) })
+                    if (index < archived.lastIndex) Spacer(Modifier.height(3.dp))
+                }
+            }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ArchivedRow(project: Project, index: Int, total: Int, onOpen: () -> Unit, onReopen: () -> Unit) {
+    val c = LocalColors.current
+    SegmentedListItem(
+        onClick = onOpen,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = total),
+        modifier = Modifier.padding(horizontal = 16.dp),
+        colors = ListItemDefaults.segmentedColors(containerColor = c.soft, contentColor = c.ink),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        trailingContent = { TextButton(onClick = onReopen) { Text("Reopen", style = Type.tag, color = c.ink) } },
+    ) {
+        Text(project.title, style = Type.rowTitle, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -315,6 +340,7 @@ fun RoutinesScreen(board: Board, onOpenTask: (String) -> Unit, onOpenSeries: (St
             Column {
                 SeriesRow(
                     duty = d,
+                    stopped = board.ws.isStopped(d),
                     projectTitle = board.ws.project(d.project_id)?.title,
                     index = index,
                     total = totalCount,
@@ -341,21 +367,21 @@ fun RoutinesScreen(board: Board, onOpenTask: (String) -> Unit, onOpenSeries: (St
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SeriesRow(duty: Duty, projectTitle: String?, index: Int, total: Int, onClick: () -> Unit) {
+private fun SeriesRow(duty: Duty, stopped: Boolean, projectTitle: String?, index: Int, total: Int, onClick: () -> Unit) {
     val c = LocalColors.current
     SegmentedListItem(
         onClick = onClick,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = total),
         modifier = Modifier.padding(horizontal = 16.dp),
         colors = ListItemDefaults.segmentedColors(
-            containerColor = if (duty.isPaused) c.soft else c.card,
+            containerColor = if (duty.isPaused || stopped) c.soft else c.card,
             contentColor = c.ink,
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         leadingContent = {
             ExpressiveBadge(
                 polygon = MaterialShapes.Cookie6Sided,
-                containerColor = if (duty.isPaused) c.surfaceHigh else c.lavender,
+                containerColor = if (duty.isPaused || stopped) c.surfaceHigh else c.lavender,
                 size = 40.dp,
             ) {
                 Icon(AppIcons.Repeat, null, Modifier.size(18.dp), tint = c.ink)
@@ -366,7 +392,7 @@ private fun SeriesRow(duty: Duty, projectTitle: String?, index: Int, total: Int,
         },
     ) {
         Column {
-            Text(duty.title, style = Type.rowTitle, color = if (duty.isPaused) c.muted else c.ink)
+            Text(duty.title, style = Type.rowTitle, color = if (duty.isPaused || stopped) c.muted else c.ink)
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -376,6 +402,8 @@ private fun SeriesRow(duty: Duty, projectTitle: String?, index: Int, total: Int,
                 Tag(recurrenceLabel(duty.rrule) ?: "Repeats", c.soft, c.ink)
                 if (duty.isPaused) {
                     Tag("Paused", c.urgentBg, c.urgentFg)
+                } else if (stopped) {
+                    Tag(STOPPED_LABEL, c.soft, c.muted)
                 } else {
                     nextOccurrenceLabel(duty)?.let { Text("Next $it", style = Type.meta, color = c.muted) }
                 }

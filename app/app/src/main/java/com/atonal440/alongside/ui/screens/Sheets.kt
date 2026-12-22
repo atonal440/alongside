@@ -179,7 +179,7 @@ fun FiltersSheet(board: Board, current: Filters, onApply: (Filters) -> Unit, onD
                 Column {
                     SheetLabel("Project")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        board.ws.projects.filter { it.isActive }.forEach { p ->
+                        board.ws.openProjects.forEach { p ->
                             FilterChip(
                                 p.title,
                                 selected = p.id in draft.projects,

@@ -16,7 +16,8 @@ import {
   readinessScore,
   readinessScoreIndexed,
 } from '@shared/readiness';
-import { makeTask, makeLink } from '../helpers/fixtures';
+import type { Project } from '@shared/types';
+import { makeTask, makeLink, makeProject, type FixtureOverrides } from '../helpers/fixtures';
 
 const NOW = '2026-06-09T12:00:00.000Z';
 const FUTURE = '2026-12-31T00:00:00.000Z';
@@ -246,6 +247,7 @@ describe('readinessScore', () => {
 
 interface ParityCase {
   name: string;
+  projects?: FixtureOverrides<Project>[];
   tasks: Array<Partial<ReturnType<typeof makeTask>> & { id: string }>;
   links: Array<{ from_task_id: string; to_task_id: string; link_type: 'blocks' | 'related' }>;
   target: string;
@@ -262,16 +264,17 @@ describe('shared readiness parity cases (also indexed)', () => {
     const tasks = c.tasks.map(t => makeTask(t));
     const links = c.links.map(l => makeLink(l));
     const target = tasks.find(t => t.id === c.target)!;
-    const index = createReadinessIndex(tasks, links);
+    const projects = (c.projects ?? []).map(p => makeProject(p));
+    const index = createReadinessIndex(tasks, links, projects);
 
-    const r = readiness(target, links, tasks, paritySpec.now);
+    const r = readiness(target, links, tasks, paritySpec.now, projects);
     const ri = readinessIndexed(target, index, paritySpec.now);
     expect(ri).toEqual(r);
     expect(r.ready).toBe(c.ready);
     expect(isReadyIndexed(target, index, paritySpec.now)).toBe(c.ready);
     expect(r.reasons.map(reason => reason.code)).toEqual(c.reasons);
 
-    const score = readinessScore(target, paritySpec.now, links, tasks);
+    const score = readinessScore(target, paritySpec.now, links, tasks, projects);
     const indexedScore = readinessScoreIndexed(target, paritySpec.now, index);
     expect(indexedScore).toBe(score);
     expect(score).toBe(c.score);

@@ -512,6 +512,10 @@
         { "call": "delta", "from": 11, "reply": { "delta": [], "to": 11, "watermark": 11 } }
       ], "ends": "idle" }
     ] },
+    { "name": "deleting a project under an archived one pauses its active routines", "start": [{ "$like": "project", "row": { "status": "archived" } }, { "$like": "project", "key": "p_under1", "row": { "id": "p_under1", "parent_id": "p_home01" } }, { "$like": "duty", "row": { "project_id": "p_under1" } }, { "$like": "duty", "key": "d_ended1", "row": { "id": "d_ended1", "project_id": "p_under1", "status": "ended", "next_occurrence_at": null } }], "steps": [
+      { "commit": [{ "kind": "project.delete", "id": "p_under1" }] },
+      { "expect": { "projects": { "p_home01": { "status": "archived" } }, "duties": { "d_water1": { "project_id": null, "status": "paused", "updated_at": "2026-10-01T10:00:00Z" }, "d_ended1": { "project_id": null, "status": "ended" } } } }
+    ] },
     { "name": "deleting a project keeps its tasks and routines, unchanged but for the project", "start": [
       { "$like": "project", "revision": 2 }, { "$like": "duty", "revision": 6, "row": { "project_id": "p_home01" } },
       { "$like": "task", "row": { "project_id": "p_home01" } }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }

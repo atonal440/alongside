@@ -135,6 +135,77 @@ function readSteps(reader: SyncCommandReader, id: string) {
   return steps;
 }
 
+/** The nearest archived project that hides this one: itself or one above it. */
+function archivedProject(reader: SyncCommandReader, id: string): Extract<EntitySnapshot, { entity: 'project' }> | null {
+  const seen = new Set<string>();
+  for (let next: string | null = id; next !== null && !seen.has(next);) {
+    seen.add(next);
+    const key = parseEntityReadKey({ entity: 'project', id: next });
+    if (!key.ok) throw new Error('Invalid project identity.');
+    const project = reader.entity(key.value);
+    if (project.entity !== 'project') throw new Error('Expected a project.');
+    if (project.row?.status === 'archived') return project;
+    next = project.row?.parent_id ?? null;
+  }
+  return null;
+}
+
+/** Nothing new goes into a hidden project, where it would disappear at once. What is already in it can still change. */
+function refuseHiddenTarget(reader: SyncCommandReader, input: CommandEnvelope): void {
+  const command = input.commands[0]!;
+  const projectOf = (entity: 'task' | 'duty', id: string) => {
+    const key = parseEntityReadKey({ entity, id });
+    if (!key.ok) throw new Error('Invalid identity.');
+    const snapshot = reader.entity(key.value);
+    return snapshot.entity === 'task' || snapshot.entity === 'duty' ? snapshot.row?.project_id ?? null : null;
+  };
+  let target: string | null = null;
+  let path: string[] = [];
+  switch (command.kind) {
+    case 'task.create':
+      target = command.values.parent ? projectOf('task', command.values.parent.id) : command.values.project?.id ?? null;
+      path = ['values', command.values.parent ? 'parent' : 'project'];
+      break;
+    case 'project.create':
+      target = command.values.parent?.id ?? null;
+      path = ['values', 'parent'];
+      break;
+    case 'duty.create':
+      target = command.values.project?.id ?? null;
+      path = ['values', 'project'];
+      break;
+    case 'duty.content.set':
+      target = command.values.project?.id ?? null;
+      if (target === projectOf('duty', command.id)) return;
+      path = ['values', 'project'];
+      break;
+    case 'task.project.set':
+      target = command.project?.id ?? null;
+      if (target === projectOf('task', command.id)) return;
+      path = ['project'];
+      break;
+    case 'project.parent.set': {
+      target = command.parent?.id ?? null;
+      const current = reader.entity({ entity: 'project', id: command.id });
+      if (current.entity === 'project' && current.row?.parent_id === target) return;
+      path = ['parent'];
+      break;
+    }
+    default: return;
+  }
+  const archived = target === null ? null : archivedProject(reader, target);
+  if (archived === null) return;
+  const title = archived.row?.title ?? archived.id;
+  throw new CommandError({
+    code: 'invalid_transition',
+    path: ['commands', '0', ...path],
+    message: archived.id === target ? `The project "${title}" is archived. Reopen it first.` : `That project is under "${title}", which is archived. Reopen "${title}" first.`,
+    retryable: false,
+    currentEntity: archived,
+    recoveryHint: 'Reopen the archived project with project.reopen, or choose another project, then use a new command ID.',
+  });
+}
+
 export function planCommandSync(
   driver: SqlDriver,
   input: CommandEnvelope,
@@ -152,6 +223,13 @@ export function planCommandSync(
       clock,
     );
   }
+  const planned = planOneCommandSync(driver, input, hash, clock, reader);
+  // After planning, so that a stale revision is reported as that and not as an archived project.
+  refuseHiddenTarget(reader, input);
+  return planned;
+}
+
+function planOneCommandSync(driver: SqlDriver, input: CommandEnvelope, hash: string, clock: EventInstant, reader: SyncCommandReader): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (isDutyCommand(command)) {
     const current = reader.entity({ entity: 'duty', id: command.id });
@@ -172,7 +250,7 @@ export function planCommandSync(
       command.kind === 'task.delete' ? reader.children([command.id]) : reader.subprojects([command.id]),
       hash,
       clock,
-      { maxStatements: null },
+      { maxStatements: null, hidden: command.kind === 'project.delete' && archivedProject(reader, command.id) !== null },
     );
   }
   if (command.kind === 'link.add' || command.kind === 'link.remove') {

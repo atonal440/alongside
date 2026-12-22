@@ -100,7 +100,7 @@ fun ProjectPickerChips(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FilterChip("Inbox", selectedProjectId == null, onClick = { onSelect(null) })
-        projects.filter { it.isActive }.forEach { project ->
+        projects.forEach { project ->
             FilterChip(
                 text = project.title,
                 selected = selectedProjectId == project.id,

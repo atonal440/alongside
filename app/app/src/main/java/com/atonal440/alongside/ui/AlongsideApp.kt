@@ -158,7 +158,7 @@ fun AlongsideApp(vm: AppViewModel) {
                             onOpenSettings = { vm.openSettings(true) },
                         )
                     }
-                    Tab.Projects -> ProjectsScreen(board, onOpenProject = vm::showProject)
+                    Tab.Projects -> ProjectsScreen(board, onOpenProject = vm::showProject, onReopenProject = { vm.reopenProject(it) })
                     Tab.Routines -> RoutinesScreen(board, onOpenTask = vm::open, onOpenSeries = { seriesFor = it })
                 }
             }
@@ -234,7 +234,7 @@ fun AlongsideApp(vm: AppViewModel) {
             QuickAddSheet(
                 board = board,
                 // Only the Tasks list shows its project filter, so only there does it preset the new task's project.
-                initialProject = if (tab == Tab.Tasks) filters.projects.singleOrNull() else null,
+                initialProject = if (tab == Tab.Tasks) filters.projects.singleOrNull()?.takeUnless(board.ws::isHidden) else null,
                 quickAdd = vm.quickAdd,
                 onCreate = { d, onCreated ->
                     vm.create(
@@ -288,6 +288,7 @@ fun AlongsideApp(vm: AppViewModel) {
     board.ws.duty(seriesFor)?.let { duty ->
         SeriesSheet(
             duty,
+            stopped = board.ws.isStopped(duty),
             onSave = { title, notes, plan, catchUpAll -> vm.editSeries(duty.id, title, notes, plan, catchUpAll) },
             onStatus = { vm.setSeriesStatus(duty.id, it) },
             onDismiss = { seriesFor = null },

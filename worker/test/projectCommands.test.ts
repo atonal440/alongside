@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { callReadTool } from '../src/reads';
+import { computeNextAlarmMs, materializeDueDutiesSync } from '../src/workspace/dutyScheduler';
 import { createTestWorkspace } from './helpers/testWorkspace';
 
 type Json = Record<string, any>;
@@ -81,6 +82,106 @@ describe('subprojects', () => {
     expect(await ws.engine.getTask(stays)).toMatchObject({ project_id: null });
     expect(await ws.engine.getTask(moves)).toMatchObject({ project_id: to });
     expect(await ws.engine.getTask(goes)).toBeNull();
+  });
+});
+
+describe('archiving a project', () => {
+  const NEXT = '2036-01-01T09:00:00Z';
+  async function seed() {
+    const home = await createProject('Home');
+    const garden = await createProject('Garden', home);
+    const work = await createProject('Work');
+    const weeds = await createTask('Weeds', { project: garden });
+    await createTask('Gloves', { parent: weeds });
+    await createTask('Mail', { project: work });
+    const water = (await run({ kind: 'duty.create', values: { title: 'Water', project: garden, schedule: { rrule: 'FREQ=DAILY', dtstart: NEXT, timezone: 'UTC' } } })).changes[0].id as string;
+    return { home, garden, work, weeds, water };
+  }
+  const context = async (entity: string, id: string) => (await callReadTool('get_context', { entity, id }, ws.engine) as Json).context as Json;
+
+  it('hides the whole tree until it is reopened, unless asked for', async () => {
+    const { home, garden, weeds } = await seed();
+    const done = await createTask('Dug', { project: garden });
+    await run({ kind: 'task.complete', id: done });
+    await run({ kind: 'project.archive', id: home });
+    expect(await project(garden)).toMatchObject({ status: 'active' });
+
+    expect(await found('task', {})).toEqual(['Mail']);
+    expect(await found('task', {}, { preset: 'ready' })).toEqual(['Mail']);
+    expect(await found('task', { text: 'weeds' })).toEqual([]);
+    expect(await found('task', { statuses: ['done'] })).toEqual(['Dug']);
+    for (const id of [home, garden]) expect(await found('task', { project_id: id })).toEqual(['Gloves', 'Weeds']);
+    expect(await found('task', { project_id: garden }, { preset: 'ready' })).toEqual([]);
+    expect(await found('task', { parent_id: weeds })).toEqual(['Gloves']);
+    expect((await context('task', weeds)).readiness).toMatchObject({ ready: false, reasons: [{ code: 'project_archived', projectId: home }] });
+
+    expect(await found('project', {})).toEqual(['Work']);
+    expect(await found('project', { parent_id: home })).toEqual(['Garden']);
+    expect(await found('project', { status: 'archived' })).toEqual(['Home']);
+    expect(await context('project', garden)).toMatchObject({ archived_by: { id: home, title: 'Home' }, ready_tasks: [], task_counts: { pending: 2, done: 1 } });
+
+    await run({ kind: 'project.reopen', id: home });
+    expect(await found('task', {}, { preset: 'ready' })).toEqual(['Gloves', 'Mail', 'Weeds']);
+    expect(await found('project', {})).toEqual(['Garden', 'Home', 'Work']);
+  });
+
+  it('leaves an archived subproject out of its open parent', async () => {
+    const { home, garden } = await seed();
+    await createTask('Roof', { project: home });
+    await run({ kind: 'project.archive', id: garden });
+    expect(await found('task', { project_id: home })).toEqual(['Roof']);
+    expect(await context('project', home)).toMatchObject({ archived_by: null, task_counts: { pending: 1, done: 0 }, facts: { undated: 1 } });
+  });
+
+  it('stops its routines without changing them', async () => {
+    const { home, garden, water } = await seed();
+    const before = await ws.engine.getEntitySnapshot({ entity: 'duty', id: water as never });
+    await run({ kind: 'project.archive', id: home });
+    expect(materializeDueDutiesSync(ws.driver, '2036-01-03T10:00:00Z' as never)).toEqual({ duties: 0, instances: 0, failed: 0 });
+    expect(computeNextAlarmMs(ws.driver)).toBeNull();
+    const stopped = { status: 'active', next_occurrence_at: null, stopped_by_project: { id: home, title: 'Home' } };
+    expect((await read({ entity: 'duty' })).items).toMatchObject([stopped]);
+    expect((await context('project', garden)).duties).toMatchObject([stopped]);
+    expect(await context('duty', water)).toMatchObject({ stopped_by_project: { id: home } });
+    expect((await ws.engine.getEntitySnapshot({ entity: 'duty', id: water as never })).row).toEqual(before.row);
+
+    await run({ kind: 'project.reopen', id: home });
+    expect((await read({ entity: 'duty' })).items).toMatchObject([{ next_occurrence_at: NEXT, stopped_by_project: null }]);
+    expect(computeNextAlarmMs(ws.driver)).toBe(Date.parse(NEXT));
+    expect(materializeDueDutiesSync(ws.driver, '2036-01-03T10:00:00Z' as never)).toMatchObject({ instances: 1 });
+  });
+
+  it('refuses to put anything new in it, and lets what is there change', async () => {
+    const { home, garden, work, weeds, water } = await seed();
+    const mail = await createTask('More mail', { project: work });
+    const post = (await run({ kind: 'duty.create', values: { title: 'Post', schedule: { rrule: 'FREQ=DAILY', dtstart: NEXT, timezone: 'UTC' } } })).changes[0].id;
+    await run({ kind: 'project.archive', id: home });
+    const under = 'under "Home", which is archived';
+    await expect(createTask('New', { project: home })).rejects.toThrow('"Home" is archived. Reopen it first.');
+    await expect(createTask('New', { project: garden })).rejects.toThrow(under);
+    await expect(createTask('New step', { parent: weeds })).rejects.toThrow(under);
+    await expect(run({ kind: 'task.project.set', id: mail, project: garden })).rejects.toThrow(under);
+    await expect(createProject('New', garden)).rejects.toThrow(under);
+    await expect(run({ kind: 'project.parent.set', id: work, parent: home })).rejects.toThrow('archived');
+    await expect(run({ kind: 'duty.content.set', id: post, values: { project: garden } })).rejects.toThrow(under);
+    await expect(run({ kind: 'duty.create', values: { title: 'New', project: garden, schedule: { rrule: 'FREQ=DAILY', dtstart: NEXT, timezone: 'UTC' } } })).rejects.toThrow(under);
+    // The batch before this command decides, not only what is stored.
+    await expect(run({ kind: 'project.archive', id: work }, { kind: 'task.create', values: { title: 'New', project: work } })).rejects.toThrow('"Work" is archived');
+    await run({ kind: 'project.reopen', id: home }, { kind: 'task.create', values: { title: 'New', project: garden } }, { kind: 'project.archive', id: home });
+
+    await run({ kind: 'duty.content.set', id: water, values: { title: 'Water well' } });
+    await run({ kind: 'project.parent.set', id: garden, parent: home, position: 1 });
+    await run({ kind: 'task.project.set', id: weeds, project: work });
+    await run({ kind: 'project.parent.set', id: garden, parent: null });
+    expect(await found('project', {})).toEqual(['Garden', 'Work']);
+  });
+
+  it('pauses the active routines of a hidden project it deletes', async () => {
+    const { home, garden, water } = await seed();
+    await run({ kind: 'project.archive', id: home });
+    await run({ kind: 'project.delete', id: garden });
+    expect((await ws.engine.getEntitySnapshot({ entity: 'duty', id: water as never })).row).toMatchObject({ project_id: null, status: 'paused', next_occurrence_at: NEXT });
+    expect(await found('task', {})).toEqual(['Gloves', 'Mail', 'Weeds']);
   });
 });
 

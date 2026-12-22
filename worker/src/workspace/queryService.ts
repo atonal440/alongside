@@ -107,7 +107,7 @@ export function listReadyTasksSync(driver: SqlDriver, projectIds?: ReadonlySet<s
   const ts = nowIso();
   const tasks = listAllTasksSync(driver);
   const links = listAllLinksSync(driver);
-  const index = createReadinessIndex(tasks, links);
+  const index = createReadinessIndex(tasks, links, listProjectsSync(driver));
   const scored = tasks
     .filter(task => (!projectIds || (task.project_id !== null && projectIds.has(task.project_id))) && isReadyIndexed(task, index, ts))
     .map(task => ({ task, score: readinessScoreIndexed(task, ts, index) }));

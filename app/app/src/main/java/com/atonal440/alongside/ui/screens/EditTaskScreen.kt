@@ -279,9 +279,9 @@ fun EditTaskScreen(
             // 2. Project
             EditorCard(Modifier.bringIntoViewRequester(requesters.getValue(EditSection.Project))) {
                 SheetLabel("Project")
-                val activeProjects = remember(board) { board.ws.projects.filter { it.isActive } }
+                val activeProjects = remember(board) { board.ws.openProjects }
                 val archivedSelected = remember(board, draft.projectId) {
-                    draft.projectId?.let { board.ws.project(it) }?.takeIf { !it.isActive }
+                    draft.projectId?.let { board.ws.project(it) }?.takeIf { board.ws.isHidden(it.id) }
                 }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

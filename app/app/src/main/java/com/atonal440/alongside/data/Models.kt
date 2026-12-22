@@ -127,6 +127,24 @@ data class Project(
 }
 
 /**
+ * Projects hidden by archiving, each with the nearest archived project that hides it: itself or one above it.
+ * The same rule as `archivedBy` in shared/readiness.ts. Loop-safe.
+ */
+fun archivedBy(projects: Collection<Project>): Map<String, String> {
+    val byId = projects.associateBy { it.id }
+    return buildMap {
+        for (project in projects) {
+            val seen = mutableSetOf<String>()
+            var at: Project? = project
+            while (at != null && seen.add(at.id)) {
+                if (!at.isActive) { put(project.id, at.id); break }
+                at = at.parent_id?.let(byId::get)
+            }
+        }
+    }
+}
+
+/**
  * A recurring series (`DutyRowSchema` in shared/wire/rows.ts). [rrule], [dtstart] and [timezone] are its calendar and never
  * change after creation. The worker turns an occurrence into a task only once it is due, so a series can exist with no task yet.
  */
@@ -191,6 +209,9 @@ data class Workspace(
     // Indices keep the first row for a repeated id, as the old firstOrNull lookups did. They stay out of the primary constructor so serialization, equals, hashCode and copy stay unchanged.
     private val tasksById: Map<String, Task> by lazy { tasks.asReversed().associateBy { it.id } }
     private val projectsById: Map<String, Project> by lazy { projects.asReversed().associateBy { it.id } }
+    private val hiddenProjects: Map<String, String> by lazy { archivedBy(projects) }
+    /** Projects that archiving does not hide: what lists and pickers offer. */
+    val openProjects: List<Project> by lazy { projects.filter { it.id !in hiddenProjects } }
     private val dutiesById: Map<String, Duty> by lazy { duties.asReversed().associateBy { it.id } }
     private val childrenByParent: Map<String, List<Task>> by lazy {
         tasks.asSequence()
@@ -225,6 +246,9 @@ data class Workspace(
     fun task(id: String): Task? = tasksById[id]
     fun duty(id: String?): Duty? = id?.let { dutiesById[it] }
     fun project(id: String?): Project? = id?.let { projectsById[it] }
+    fun isHidden(projectId: String?): Boolean = projectId != null && projectId in hiddenProjects
+    /** An active series makes nothing while an archived project hides it. */
+    fun isStopped(duty: Duty): Boolean = duty.status == DutyStatus.ACTIVE && isHidden(duty.project_id)
     fun children(parentId: String): List<Task> = childrenByParent[parentId].orEmpty()
     fun blockersOf(taskId: String): List<Task> = blockersByTarget[taskId].orEmpty().mapNotNull(::task)
     fun blockingFrom(taskId: String): List<Task> = blockingBySource[taskId].orEmpty().mapNotNull(::task)

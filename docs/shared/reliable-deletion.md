@@ -33,6 +33,9 @@ changes, `updated_at` included: the apps read it as the time a done task was
 finished. (Receipts from before 2026-12 carry the deletion time there; result
 validation accepts both.) A project that has subprojects is refused.
 
+`project.delete` also pauses the project's active routines when the project is hidden
+by archiving (they were stopped, and would restart unasked).
+
 `project.delete` changes rows it does not name, so it carries `affected`: every
 task and routine in the project, finished ones too, as
 `{entity: "task" | "duty", id, expectedRevision}` (`shared/wire/affected.ts`).

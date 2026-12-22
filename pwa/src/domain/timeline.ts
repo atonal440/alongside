@@ -1,5 +1,6 @@
 import type { DutyId, IsoDateTime, MinuteInstant, ReminderId, Timezone } from '@shared/parse';
 import { occurrencesBetween, parseSeriesRrule } from '@shared/parse/recurrence';
+import { archivedBy } from '@shared/readiness';
 import { resolveReminder } from '@shared/reminders';
 import type { Duty, Reminder, Task } from '../types';
 import { localDateOf } from '../utils/design';
@@ -44,15 +45,17 @@ export interface ComingOccurrence {
 /** A routine with this many occurrences around the week (five or so a day) is too crowded to list. */
 const CROWDED = 50;
 
-/** What active routines will make from `today` to the end of the agenda's week. */
+/** What active routines, not stopped by an archived project, will make from `today` to the end of the agenda's week. */
 export function comingOccurrences(duties: readonly Duty[], filter: BoardFilter, today: DayKey): ComingOccurrence[] {
   const matches = matcher(filter);
+  const stopped = archivedBy(filter.projects);
   const lastDay = shiftDay(today, WEEK_DAYS);
   // A day wider than the agenda on both sides, to cover every time zone; the day check below trims it.
   const from = `${shiftDay(today, -2)}T00:00:00Z` as IsoDateTime;
   const through = `${shiftDay(lastDay, 2)}T00:00:00Z` as IsoDateTime;
   return duties.flatMap(duty => {
     if (duty.status !== 'active' || duty.next_occurrence_at === null || !matches(duty)) return [];
+    if (duty.project_id !== null && stopped.has(duty.project_id)) return [];
     const rule = parseSeriesRrule(duty.rrule);
     if (!rule.ok) return [];
     const { parts } = rule.value;
