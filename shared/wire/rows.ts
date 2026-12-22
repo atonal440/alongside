@@ -1,7 +1,8 @@
 import * as v from 'valibot';
 import type { InferOutput } from 'valibot';
 import { REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, REMINDER_STATUSES, ReminderTriggerTextSchema } from '../reminders';
-import type { Result } from '../result';
+import type { Brand } from '../brand';
+import { err, type Result } from '../result';
 import { TemporalPointTextSchema } from '../temporal';
 import {
   ActionNameSchema,
@@ -9,6 +10,7 @@ import {
   DeferKindSchema,
   DueDateTimeSchema,
   DutyIdSchema,
+  FilterIdSchema,
   ReminderIdSchema,
   MinuteInstantSchema,
   SeriesRruleSchema,
@@ -17,14 +19,17 @@ import {
   IsoDateTimeSchema,
   LinkTypeSchema,
   parseSchema,
+  PrioritySchema,
   ProjectIdSchema,
   ProjectStatusSchema,
+  TagIdSchema,
   TaskIdSchema,
   TaskStatusSchema,
   TaskTypeSchema,
   type NonEmptyString,
   type ProjectId,
   type StoredText,
+  type TagId,
   type TaskId,
   type ValidationError,
 } from '../parse';
@@ -36,6 +41,11 @@ export const TASK_SESSION_LOG_MAX = 10_000;
 export const PROJECT_TITLE_MAX = 200;
 export const PROJECT_NOTES_MAX = 10_000;
 export const PROJECT_KICKOFF_MAX = 2_000;
+
+export const TAG_TITLE_MAX = 50;
+export const FILTER_TITLE_MAX = 200;
+export const TASK_TAGS_MAX = 20;
+export const ESTIMATE_MINUTES_MAX = 60_000;
 
 export const DUTY_STATUSES = ['active', 'paused', 'ended'] as const;
 export const DUTY_CATCH_UP = ['next', 'all'] as const;
@@ -61,6 +71,49 @@ export function rowTitleSchema<const Max extends number>(max: Max) {
   );
 }
 
+/** Sorts siblings in a tree or list; null sorts by the view's own rule. */
+const RowPositionSchema = v.nullable(v.pipe(v.number(), v.finite()));
+
+export type TagIdsText = Brand<string, 'TagIdsText'>;
+
+/** The single stored spelling of a tag list: no repeats, ascending, so equal lists are equal text. */
+export function tagIdsText(ids: Iterable<TagId>): TagIdsText {
+  return JSON.stringify([...new Set(ids)].sort()) as TagIdsText;
+}
+
+const TagIdsSchema = v.pipe(v.array(TagIdSchema), v.maxLength(TASK_TAGS_MAX));
+
+export function parseTagIdsText(text: string): Result<TagId[], ValidationError[]> {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch {
+    return err([{ path: [], code: 'invalid_json', message: 'Expected a JSON array of tag ids.' }]);
+  }
+  return parseSchema(TagIdsSchema, raw);
+}
+
+/** A stored tag list: JSON text that is already in the `tagIdsText` spelling. Output stays text. */
+export const TagIdsTextSchema = v.pipe(
+  v.string(),
+  v.check(text => {
+    const parsed = parseTagIdsText(text);
+    return parsed.ok && tagIdsText(parsed.value) === text;
+  }, `Expected canonical JSON of at most ${TASK_TAGS_MAX} tag ids.`),
+  v.transform(value => value as TagIdsText),
+);
+
+/** What the planning fields of a new task or duty hold until someone sets them. */
+export const EMPTY_PLANNING_FIELDS = { priority: 'none', estimate_minutes: null, tag_ids: tagIdsText([]) } as const;
+
+/**
+ * Fields tasks and duties share. Rows written before these columns existed stay in the sync feed, receipts,
+ * the audit log, exports and each app's stored copy, so a missing field reads as empty.
+ */
+const planningEntries = {
+  priority: v.optional(PrioritySchema, EMPTY_PLANNING_FIELDS.priority),
+  estimate_minutes: v.optional(v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(ESTIMATE_MINUTES_MAX))), EMPTY_PLANNING_FIELDS.estimate_minutes),
+  tag_ids: v.optional(TagIdsTextSchema, EMPTY_PLANNING_FIELDS.tag_ids),
+};
+
 export const taskRowEntries = {
   id: RowTaskIdSchema,
   title: rowTitleSchema(TASK_TITLE_MAX),
@@ -83,7 +136,8 @@ export const taskRowEntries = {
   available_from: v.optional(v.nullable(TemporalPointTextSchema), null),
   deadline: v.optional(v.nullable(TemporalPointTextSchema), null),
   parent_id: v.optional(v.nullable(RowTaskIdSchema), null),
-  position: v.optional(v.nullable(v.pipe(v.number(), v.finite())), null),
+  position: v.optional(RowPositionSchema, null),
+  ...planningEntries,
 };
 
 export const TaskRowSchema = v.object(taskRowEntries);
@@ -96,6 +150,9 @@ export const projectRowEntries = {
   status: ProjectStatusSchema,
   created_at: IsoDateTimeSchema,
   updated_at: IsoDateTimeSchema,
+  // Absent in rows written before subprojects existed.
+  parent_id: v.optional(v.nullable(RowProjectIdSchema), null),
+  position: v.optional(RowPositionSchema, null),
 };
 
 export const ProjectRowSchema = v.object(projectRowEntries);
@@ -117,6 +174,7 @@ export const DutyRowSchema = v.strictObject({
   status: v.picklist(DUTY_STATUSES), catch_up: v.picklist(DUTY_CATCH_UP),
   last_spawned_at: v.nullable(MinuteInstantSchema), next_occurrence_at: v.nullable(MinuteInstantSchema),
   created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
+  ...planningEntries,
 });
 export type ParsedDutyRow = InferOutput<typeof DutyRowSchema>;
 export const REMINDER_TITLE_MAX = 200;
@@ -136,6 +194,26 @@ export const ReminderRowSchema = v.pipe(v.strictObject({
   'A reminder without a task needs a title and a fixed time.'),
 v.check(row => (row.snoozed_until === null) === (row.snoozed_fire_at === null), 'A snooze names both its time and the firing it delays.'));
 export type ParsedReminderRow = InferOutput<typeof ReminderRowSchema>;
+
+export const TagRowSchema = v.strictObject({
+  id: TagIdSchema, title: rowTitleSchema(TAG_TITLE_MAX), position: RowPositionSchema,
+  created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
+});
+export type ParsedTagRow = InferOutput<typeof TagRowSchema>;
+
+/**
+ * A saved filter. `query_json` is checked only for being an object with a `version`: a client that does not
+ * know that version must still be able to sync and list the filter, so parsing the query is left to whoever
+ * evaluates it.
+ */
+export const FilterRowSchema = v.strictObject({
+  id: FilterIdSchema, title: rowTitleSchema(FILTER_TITLE_MAX), position: RowPositionSchema,
+  query_json: v.pipe(boundedStringSchema(ROW_TEXT_READ_MAX), v.check(text => {
+    try { return v.safeParse(v.object({ version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)) }), JSON.parse(text)).success; } catch { return false; }
+  }, 'Expected a JSON object with a version.')),
+  created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
+});
+export type ParsedFilterRow = InferOutput<typeof FilterRowSchema>;
 export type ParsedTaskRow = InferOutput<typeof TaskRowSchema>;
 export type ParsedProjectRow = InferOutput<typeof ProjectRowSchema>;
 export type ParsedTaskLinkRow = InferOutput<typeof TaskLinkRowSchema>;

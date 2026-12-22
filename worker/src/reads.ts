@@ -349,7 +349,7 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
   const key = parseEntityReadKey(rest);
   if (!key.ok) throw new CommandError(invalidInput(key.error), 400);
   const snapshot = await db.getEntitySnapshot(key.value);
-  if (depth === 0 || snapshot.row === null) return snapshot;
+  if (depth === 0 || snapshot.row === null || snapshot.entity === 'tag' || snapshot.entity === 'filter') return snapshot;
 
   if (snapshot.entity === 'reminder') {
     const row = snapshot.row;

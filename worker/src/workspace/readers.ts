@@ -3,8 +3,10 @@ import {
   TaskStatusSchema,
   type CommandId,
   type DutyId,
+  type FilterId,
   type ProjectId,
   type ReminderId,
+  type TagId,
   type Revision,
   type TaskId,
   type Timezone,
@@ -29,6 +31,7 @@ import { CommandError, type ChildState, type PreferenceState } from '../domain/c
 import type { Task } from '@shared/types';
 import {
   ExistsFlagRowSchema,
+  IdRowSchema,
   SqlFlagSchema,
   StructuralRevisionRowSchema,
   queryFirst,
@@ -44,6 +47,8 @@ export interface DeleteContext {
   members: EntitySnapshot[];
   links: LinkSnapshot[];
   hasDutyReferences: boolean;
+  /** Projects that name this one as their parent. */
+  subprojectIds: readonly string[];
 }
 
 export interface LinkPlanningContext {
@@ -144,7 +149,9 @@ export type EntityLookupKey =
   | { entity: 'task'; id: TaskId }
   | { entity: 'project'; id: ProjectId }
   | { entity: 'duty'; id: DutyId }
-  | { entity: 'reminder'; id: ReminderId };
+  | { entity: 'reminder'; id: ReminderId }
+  | { entity: 'tag'; id: TagId }
+  | { entity: 'filter'; id: FilterId };
 
 export function readEntitySnapshotSync(driver: SqlDriver, key: EntityLookupKey): EntitySnapshot {
   const table = ENTITY_TABLES[key.entity];
@@ -248,7 +255,7 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
       if (!parsed.ok) throw new Error('Invalid cascaded link snapshot.');
       return parsed.value;
     });
-    return { current, affectedCount: rows.length, members: [], links, hasDutyReferences: false };
+    return { current, affectedCount: rows.length, members: [], links, hasDutyReferences: false, subprojectIds: [] };
   }
 
   const memberTasks = TASKS_TABLE.selectAll(driver, 'WHERE project_id=? ORDER BY id', key.id);
@@ -283,7 +290,8 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
     'SELECT EXISTS(SELECT 1 FROM duties WHERE project_id=?) AS n',
     key.id,
   );
-  return { current, affectedCount: memberTasks.length, members, links: [], hasDutyReferences: dutyRow.n === 1 };
+  const subprojectIds = queryRows(driver, IdRowSchema, 'projects:children', 'SELECT id FROM projects WHERE parent_id=? ORDER BY id', key.id).map(row => row.id);
+  return { current, affectedCount: memberTasks.length, members, links: [], hasDutyReferences: dutyRow.n === 1, subprojectIds };
 }
 
 export function readChildrenSync(driver: SqlDriver, ids: readonly string[]): ChildState[] {

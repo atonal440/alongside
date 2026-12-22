@@ -10,9 +10,11 @@ import type { Result } from '@shared/result';
 import {
   ActionLogRowSchema,
   DutyRowSchema,
+  FilterRowSchema,
   ProjectRowSchema,
   ReminderRowSchema,
   RowTaskIdSchema,
+  TagRowSchema,
   TaskLinkRowSchema,
   TaskRowSchema,
 } from '@shared/wire/rows';
@@ -177,6 +179,8 @@ export const PROJECTS_TABLE = defineTable({
     status: sqlIdentity,
     created_at: sqlIdentity,
     updated_at: sqlIdentity,
+    parent_id: sqlIdentity,
+    position: sqlIdentity,
   },
 });
 
@@ -199,6 +203,9 @@ export const DUTIES_TABLE = defineTable({
     next_occurrence_at: sqlIdentity,
     created_at: sqlIdentity,
     updated_at: sqlIdentity,
+    priority: sqlIdentity,
+    estimate_minutes: sqlIdentity,
+    tag_ids: sqlIdentity,
   },
 });
 
@@ -228,6 +235,9 @@ export const TASKS_TABLE = defineTable({
     deadline: sqlIdentity,
     parent_id: sqlIdentity,
     position: sqlIdentity,
+    priority: sqlIdentity,
+    estimate_minutes: sqlIdentity,
+    tag_ids: sqlIdentity,
   },
 });
 
@@ -255,6 +265,31 @@ export const REMINDERS_TABLE_DEF = defineTable({
     expires_after_minutes: sqlIdentity,
     snoozed_until: sqlIdentity,
     snoozed_fire_at: sqlIdentity,
+    created_at: sqlIdentity,
+    updated_at: sqlIdentity,
+  },
+});
+
+export const TAGS_TABLE = defineTable({
+  name: 'tags',
+  schema: TagRowSchema,
+  columns: {
+    id: sqlIdentity,
+    title: sqlIdentity,
+    position: sqlIdentity,
+    created_at: sqlIdentity,
+    updated_at: sqlIdentity,
+  },
+});
+
+export const SAVED_FILTERS_TABLE = defineTable({
+  name: 'saved_filters',
+  schema: FilterRowSchema,
+  columns: {
+    id: sqlIdentity,
+    title: sqlIdentity,
+    position: sqlIdentity,
+    query_json: sqlIdentity,
     created_at: sqlIdentity,
     updated_at: sqlIdentity,
   },
@@ -336,12 +371,14 @@ export const ENTITY_TABLES = {
   project: PROJECTS_TABLE,
   duty: DUTIES_TABLE,
   reminder: REMINDERS_TABLE_DEF,
+  tag: TAGS_TABLE,
+  filter: SAVED_FILTERS_TABLE,
 } as const;
 
 /**
  * Expected column order for every table created by `WORKSPACE_MIGRATIONS`.
  * Entity/sync tables derive directly from their `TableDef`; infra tables are
- * listed explicitly so `PRAGMA table_info` parity tests cover all 23 tables.
+ * listed explicitly so `PRAGMA table_info` parity tests cover every table.
  */
 export const WORKSPACE_TABLE_COLUMN_SPEC: Record<WorkspaceTableName, readonly string[]> = {
   projects: PROJECTS_TABLE.columns,
@@ -350,6 +387,8 @@ export const WORKSPACE_TABLE_COLUMN_SPEC: Record<WorkspaceTableName, readonly st
   task_links: TASK_LINKS_TABLE.columns,
   reminders: REMINDERS_TABLE_DEF.columns,
   reminder_firings: REMINDER_FIRINGS_TABLE_DEF.columns,
+  tags: TAGS_TABLE.columns,
+  saved_filters: SAVED_FILTERS_TABLE.columns,
   user_preferences: PREFERENCES_TABLE.columns,
   action_log: ACTION_LOG_TABLE.columns,
   command_audit: COMMAND_AUDIT_TABLE.columns,

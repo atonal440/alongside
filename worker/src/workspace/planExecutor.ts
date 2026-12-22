@@ -16,6 +16,8 @@ import {
   DUTIES_TABLE,
   PROJECTS_TABLE,
   REMINDERS_TABLE_DEF,
+  SAVED_FILTERS_TABLE,
+  TAGS_TABLE,
   TASKS_TABLE,
   TASK_LINKS_TABLE,
 } from './tables';
@@ -24,7 +26,7 @@ export type ApplyResult = Result<{ appliedOps: number }, AppError>;
 
 const DUTY_UPDATE_COLUMNS = [
   'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'status', 'catch_up', 'last_spawned_at',
-  'next_occurrence_at', 'updated_at',
+  'next_occurrence_at', 'updated_at', 'priority', 'estimate_minutes', 'tag_ids',
 ] as const satisfies readonly (keyof Omit<DutyRow, 'id' | 'created_at'>)[];
 const REMINDER_UPDATE_COLUMNS = [
   'title', 'notes', 'trigger_json', 'status', 'past_due', 'expires_after_minutes', 'snoozed_until', 'snoozed_fire_at', 'updated_at',
@@ -32,9 +34,12 @@ const REMINDER_UPDATE_COLUMNS = [
 const TASK_UPDATE_COLUMNS = [
   'title', 'notes', 'status', 'due_date', 'due_all_day', 'recurrence', 'updated_at', 'defer_until',
   'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until', 'available_from',
-  'deadline', 'parent_id', 'position',
+  'deadline', 'parent_id', 'position', 'priority', 'estimate_minutes', 'tag_ids',
 ] as const satisfies readonly (keyof Omit<TaskRow, 'id' | 'created_at'>)[];
-const PROJECT_UPDATE_COLUMNS = ['title', 'notes', 'kickoff_note', 'status', 'updated_at'] as const satisfies readonly (keyof Omit<ProjectRow, 'id' | 'created_at'>)[];
+const PROJECT_UPDATE_COLUMNS = ['title', 'notes', 'kickoff_note', 'status', 'updated_at', 'parent_id', 'position'] as const satisfies readonly (keyof Omit<ProjectRow, 'id' | 'created_at'>)[];
+
+/** What a restore replaces, in an order the foreign keys allow. */
+const WIPED_TABLES = ['task_links', 'action_log', 'reminders', 'tasks', 'duties', 'projects', 'tags', 'saved_filters', 'user_preferences', 'planning_settings'] as const;
 
 const HIERARCHY_VIOLATION = {
   'task.no_open_children': "EXISTS (SELECT 1 FROM tasks WHERE parent_id=? AND status='pending')",
@@ -332,7 +337,7 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       return;
     case 'workspace.wipe':
       // reminder_firings survives: it records what already fired, so restored reminders do not fire again.
-      for (const table of ['task_links', 'action_log', 'reminders', 'tasks', 'duties', 'projects', 'user_preferences', 'planning_settings']) {
+      for (const table of WIPED_TABLES) {
         driver.run(`DELETE FROM ${table}`);
       }
       return;
@@ -342,6 +347,12 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
     case 'task.restore':
       assertTaskDutyIdentity(op.row);
       TASKS_TABLE.insert(driver, op.row);
+      return;
+    case 'tag.restore':
+      TAGS_TABLE.insert(driver, op.row);
+      return;
+    case 'filter.restore':
+      SAVED_FILTERS_TABLE.insert(driver, op.row);
       return;
     case 'pref.restore':
       driver.run('INSERT INTO user_preferences (key,value) VALUES (?,?)', op.key, op.value);
@@ -369,7 +380,7 @@ function opStatementCount(op: Op): number {
     case 'project.delete':
       return 3;
     case 'workspace.wipe':
-      return 8;
+      return WIPED_TABLES.length;
     default:
       return 1;
   }

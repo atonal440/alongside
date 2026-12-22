@@ -1,4 +1,4 @@
-export type { Task, Project, TaskLink, ActionLog, Duty, Reminder } from './schema';
+export type { Task, Project, TaskLink, ActionLog, Duty, Reminder, Tag, SavedFilter } from './schema';
 
 import type { Task, Project } from './schema';
 

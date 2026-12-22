@@ -10,6 +10,8 @@ export const WORKSPACE_TABLES = [
   'task_links',
   'reminders',
   'reminder_firings',
+  'tags',
+  'saved_filters',
   'user_preferences',
   'action_log',
   'planning_settings',
@@ -32,7 +34,7 @@ export const WORKSPACE_TABLES = [
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
 
 
-// Frozen: migrations 001-006 must emit identical trigger SQL forever, so these strings
+// Frozen: migrations 001-008 must emit identical trigger SQL forever, so these strings
 // deliberately do not derive from the live table definitions in ../tables.
 const TASK_ROW_JSON =
   "json_object('id',id,'title',title,'notes',notes,'status',status,'due_date',due_date,'due_all_day',CASE due_all_day WHEN 1 THEN json('true') WHEN 0 THEN json('false') ELSE due_all_day END,'recurrence',recurrence,'created_at',created_at,'updated_at',updated_at,'defer_until',defer_until,'defer_kind',defer_kind,'task_type',task_type,'project_id',project_id,'kickoff_note',kickoff_note,'session_log',session_log,'focused_until',focused_until,'duty_id',duty_id,'occurrence_at',occurrence_at,'available_from',available_from,'deadline',deadline,'parent_id',parent_id,'position',position)";
@@ -52,13 +54,13 @@ const AUDIT_ROW_JSON =
 const PLANNING_ROW_JSON =
   "json_object('id',id,'timezone',timezone,'buffer_minutes',buffer_minutes,'revision',revision,'created_at',created_at,'updated_at',updated_at,'working_hours',json((SELECT COALESCE(json_group_array(json_object('weekday',weekday,'start_time',start_time,'end_time',end_time)),'[]') FROM (SELECT weekday,start_time,end_time FROM planning_working_hours WHERE settings_id=1 ORDER BY weekday,start_time))))";
 
-/** Entities with a revision in entity_versions. Migration 002 added 'reminder'. */
+/** Entities with a revision in entity_versions as of 001-008. Migration 002 added 'reminder'; 009 widens both lists. */
 const VERSIONED_ENTITIES = "'task','project','link','duty','reminder'";
 const SYNC_ENTITIES = "'task','project','link','duty','reminder','preference','planning_settings','action_log','command_audit'";
 
-function entityVersionsTable(name: string): string {
+function entityVersionsTable(name: string, entities = VERSIONED_ENTITIES): string {
   return `CREATE TABLE IF NOT EXISTS ${name} (
-    entity TEXT NOT NULL CHECK (entity IN (${VERSIONED_ENTITIES})),
+    entity TEXT NOT NULL CHECK (entity IN (${entities})),
     entity_key TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
     deleted_at TEXT,
@@ -66,11 +68,11 @@ function entityVersionsTable(name: string): string {
   )`;
 }
 
-function syncFeedTable(name: string): string {
+function syncFeedTable(name: string, entities = SYNC_ENTITIES): string {
   return `CREATE TABLE IF NOT EXISTS ${name} (
     seq INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(seq) = 'integer' AND seq BETWEEN 1 AND 9007199254740991),
     epoch INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch BETWEEN 0 AND 9007199254740991),
-    entity TEXT NOT NULL CHECK (entity IN (${SYNC_ENTITIES})),
+    entity TEXT NOT NULL CHECK (entity IN (${entities})),
     entity_key TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision BETWEEN 0 AND 9007199254740991),
     operation TEXT NOT NULL CHECK (operation IN ('upsert','delete')),
@@ -297,7 +299,7 @@ export const WORKSPACE_TABLE_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS sync_feed_entity ON sync_feed(entity,entity_key,seq)`,
 ];
 
-function entityVersionTriggers(table: string, entity: 'task' | 'project' | 'duty' | 'reminder'): string[] {
+function entityVersionTriggers(table: string, entity: 'task' | 'project' | 'duty' | 'reminder' | 'tag' | 'filter'): string[] {
   return [
     `CREATE TRIGGER IF NOT EXISTS ${table}_immutable_identity BEFORE UPDATE ON ${table}
      WHEN OLD.id IS NOT NEW.id
@@ -391,7 +393,9 @@ function syncAuxSourceTriggers(table: string, entity: string, keyNew: string, ke
   ];
 }
 
-export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
+interface TriggerRowJson { task: string; project: string; duty: string }
+
+const triggerStatements = (rows: TriggerRowJson): readonly string[] => [
   ...entityVersionTriggers('tasks', 'task'),
   ...entityVersionTriggers('projects', 'project'),
   `CREATE TRIGGER IF NOT EXISTS task_links_immutable_identity BEFORE UPDATE ON task_links
@@ -465,10 +469,10 @@ export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
    BEGIN SELECT RAISE(ABORT,'Sync identity is immutable and revision must advance.'); END`,
   `CREATE TRIGGER IF NOT EXISTS sync_aux_retained BEFORE DELETE ON sync_aux_versions
    BEGIN SELECT RAISE(ABORT,'Sync revisions must be retained.'); END`,
-  ...syncEntityTriggers('entity_versions', 'task', 'tasks', 'id', TASK_ROW_JSON),
-  ...syncEntityTriggers('entity_versions', 'project', 'projects', 'id', PROJECT_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'task', 'tasks', 'id', rows.task),
+  ...syncEntityTriggers('entity_versions', 'project', 'projects', 'id', rows.project),
   ...syncEntityTriggers('entity_versions', 'link', 'task_links', 'json_array(from_task_id,to_task_id,link_type)', LINK_ROW_JSON),
-  ...syncEntityTriggers('entity_versions', 'duty', 'duties', 'id', DUTY_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'duty', 'duties', 'id', rows.duty),
   ...syncEntityTriggers('entity_versions', 'reminder', 'reminders', 'id', REMINDER_ROW_JSON),
   ...syncEntityTriggers('sync_aux_versions', 'preference', 'user_preferences', 'key', PREF_ROW_JSON),
   ...syncEntityTriggers('sync_aux_versions', 'action_log', 'action_log', 'CAST(id AS TEXT)', LOG_ROW_JSON),
@@ -496,15 +500,43 @@ export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
   ),
 ];
 
-export const WORKSPACE_TRIGGER_NAMES: readonly string[] = WORKSPACE_TRIGGER_STATEMENTS.map(stmt => {
+/** The triggers migrations 001-008 create. 009 replaces them with WORKSPACE_TRIGGER_STATEMENTS. */
+export const BASELINE_TRIGGER_STATEMENTS = triggerStatements({ task: TASK_ROW_JSON, project: PROJECT_ROW_JSON, duty: DUTY_ROW_JSON });
+
+const triggerNames = (statements: readonly string[]): readonly string[] => statements.map(stmt => {
   const match = /CREATE TRIGGER IF NOT EXISTS (\S+)/.exec(stmt);
   if (!match) throw new Error(`Invalid trigger statement: ${stmt}`);
   return match[1]!;
 });
 
+const BASELINE_TRIGGER_NAMES = triggerNames(BASELINE_TRIGGER_STATEMENTS);
+
 export interface WorkspaceMigration {
   id: string;
   statements: readonly string[];
+}
+
+/**
+ * SQLite cannot widen a CHECK in place, so these two tables are copied into new ones that allow more
+ * entities, keeping every row and the feed's AUTOINCREMENT counter (the rename carries its
+ * sqlite_sequence row). Triggers must be dropped first and recreated after.
+ */
+function rebuildSyncTables(suffix: string, versionedEntities: string, syncEntities: string): string[] {
+  const versions = `entity_versions_${suffix}`;
+  const feed = `sync_feed_${suffix}`;
+  return [
+    entityVersionsTable(versions, versionedEntities),
+    `INSERT INTO ${versions}(entity,entity_key,revision,deleted_at) SELECT entity,entity_key,revision,deleted_at FROM entity_versions`,
+    'DROP TABLE entity_versions',
+    `ALTER TABLE ${versions} RENAME TO entity_versions`,
+    syncFeedTable(feed, syncEntities),
+    `INSERT INTO ${feed}(seq,epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at) SELECT seq,epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at FROM sync_feed`,
+    `UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='sync_feed'),0)) WHERE name='${feed}'`,
+    `INSERT INTO sqlite_sequence(name,seq) SELECT '${feed}',seq FROM sqlite_sequence WHERE name='sync_feed' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='${feed}')`,
+    'DROP TABLE sync_feed',
+    `ALTER TABLE ${feed} RENAME TO sync_feed`,
+    'CREATE INDEX IF NOT EXISTS sync_feed_entity ON sync_feed(entity,entity_key,seq)',
+  ];
 }
 
 /**
@@ -515,21 +547,11 @@ export interface WorkspaceMigration {
  * and this rebuild copies them unchanged.
  */
 const REMINDERS_MIGRATION: readonly string[] = [
-  ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
-  entityVersionsTable('entity_versions_002'),
-  'INSERT INTO entity_versions_002(entity,entity_key,revision,deleted_at) SELECT entity,entity_key,revision,deleted_at FROM entity_versions',
-  'DROP TABLE entity_versions',
-  'ALTER TABLE entity_versions_002 RENAME TO entity_versions',
-  syncFeedTable('sync_feed_002'),
-  'INSERT INTO sync_feed_002(seq,epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at) SELECT seq,epoch,entity,entity_key,revision,operation,row_json,deleted_at,recorded_at FROM sync_feed',
-  "UPDATE sqlite_sequence SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='sync_feed'),0)) WHERE name='sync_feed_002'",
-  "INSERT INTO sqlite_sequence(name,seq) SELECT 'sync_feed_002',seq FROM sqlite_sequence WHERE name='sync_feed' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='sync_feed_002')",
-  'DROP TABLE sync_feed',
-  'ALTER TABLE sync_feed_002 RENAME TO sync_feed',
-  'CREATE INDEX IF NOT EXISTS sync_feed_entity ON sync_feed(entity,entity_key,seq)',
+  ...BASELINE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  ...rebuildSyncTables('002', VERSIONED_ENTITIES, SYNC_ENTITIES),
   REMINDERS_TABLE,
   'CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)',
-  ...WORKSPACE_TRIGGER_STATEMENTS,
+  ...BASELINE_TRIGGER_STATEMENTS,
 ];
 
 const OAUTH_AND_QUOTA_STATEMENTS: readonly string[] = [
@@ -571,8 +593,8 @@ const DROP_PUSH_STATEMENTS: readonly string[] = [
 ];
 
 const RECREATE_TRIGGERS: readonly string[] = [
-  ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
-  ...WORKSPACE_TRIGGER_STATEMENTS,
+  ...BASELINE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  ...BASELINE_TRIGGER_STATEMENTS,
 ];
 
 const LEGACY_INVALID_ROWS_TABLE = `CREATE TABLE IF NOT EXISTS legacy_invalid_rows (
@@ -718,7 +740,7 @@ const LEGACY_INVALID_ROW_STATEMENTS: readonly string[] = [
  * repaired or removed first, so the copy can never abort the migration.
  */
 const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
-  ...WORKSPACE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  ...BASELINE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
   ...LEGACY_INVALID_ROW_STATEMENTS,
   `CREATE TABLE projects_008 (
     id           TEXT PRIMARY KEY CHECK (id GLOB 'p_*'),
@@ -820,13 +842,74 @@ const STRICT_DOMAIN_TABLES_MIGRATION: readonly string[] = [
   'CREATE UNIQUE INDEX IF NOT EXISTS tasks_duty_occurrence ON tasks(duty_id, occurrence_at)',
   "CREATE INDEX IF NOT EXISTS tasks_legacy_recurrence ON tasks(id) WHERE status = 'pending' AND recurrence IS NOT NULL AND duty_id IS NULL",
   'CREATE INDEX IF NOT EXISTS reminders_task_id ON reminders(task_id)',
+  ...BASELINE_TRIGGER_STATEMENTS,
+];
+
+// Frozen with migration 009, like the row JSON above.
+const withColumns = (rowJson: string, columns: readonly string[]): string =>
+  `${rowJson.slice(0, -1)}${columns.map(column => `,'${column}',${column}`).join('')})`;
+const PLANNING_COLUMNS = ['priority', 'estimate_minutes', 'tag_ids'];
+const TAG_ROW_JSON = "json_object('id',id,'title',title,'position',position,'created_at',created_at,'updated_at',updated_at)";
+const FILTER_ROW_JSON =
+  "json_object('id',id,'title',title,'position',position,'query_json',query_json,'created_at',created_at,'updated_at',updated_at)";
+
+/** The triggers a fully migrated workspace has. */
+export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
+  ...triggerStatements({
+    task: withColumns(TASK_ROW_JSON, PLANNING_COLUMNS),
+    project: withColumns(PROJECT_ROW_JSON, ['parent_id', 'position']),
+    duty: withColumns(DUTY_ROW_JSON, PLANNING_COLUMNS),
+  }),
+  ...entityVersionTriggers('tags', 'tag'),
+  ...entityVersionTriggers('saved_filters', 'filter'),
+  ...syncEntityTriggers('entity_versions', 'tag', 'tags', 'id', TAG_ROW_JSON),
+  ...syncEntityTriggers('entity_versions', 'filter', 'saved_filters', 'id', FILTER_ROW_JSON),
+];
+export const WORKSPACE_TRIGGER_NAMES = triggerNames(WORKSPACE_TRIGGER_STATEMENTS);
+
+const POSITION_COLUMN = 'position REAL CHECK (position IS NULL OR (position > -9e999 AND position < 9e999))';
+const NON_BLANK_TITLE = "title TEXT NOT NULL CHECK (length(trim(title, ' ' || char(9,10,11,12,13,160))) > 0)";
+
+/**
+ * 009 adds subprojects, saved filters, tags, priority and estimates (docs/shared/schema.md). Existing rows
+ * are untouched: every new column is null or has a default, so no revision moves and nothing is re-sent.
+ * entity_versions and sync_feed are rebuilt as in 002, because their CHECKs must accept the two new entities.
+ *
+ * projects.parent_id has no foreign key, like tasks.parent_id: a restore inserts rows in document order.
+ */
+const PROJECTS_TAGS_FILTERS_MIGRATION: readonly string[] = [
+  ...BASELINE_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  "ALTER TABLE projects ADD COLUMN parent_id TEXT CHECK (parent_id IS NULL OR (parent_id GLOB 'p_*' AND parent_id != id))",
+  `ALTER TABLE projects ADD COLUMN ${POSITION_COLUMN}`,
+  'CREATE INDEX IF NOT EXISTS projects_parent_id ON projects(parent_id)',
+  ...['tasks', 'duties'].flatMap(table => [
+    `ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'none' CHECK (priority IN ('none','low','normal','high','urgent'))`,
+    `ALTER TABLE ${table} ADD COLUMN estimate_minutes INTEGER CHECK (estimate_minutes IS NULL OR estimate_minutes BETWEEN 1 AND 60000)`,
+    `ALTER TABLE ${table} ADD COLUMN tag_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tag_ids) AND json_type(tag_ids) = 'array')`,
+  ]),
+  `CREATE TABLE tags (
+    id         TEXT PRIMARY KEY CHECK (id GLOB 'g_*'),
+    ${NON_BLANK_TITLE},
+    ${POSITION_COLUMN},
+    created_at TEXT NOT NULL CHECK (length(created_at) > 0),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) > 0)
+  ) STRICT`,
+  `CREATE TABLE saved_filters (
+    id         TEXT PRIMARY KEY CHECK (id GLOB 'f_*'),
+    ${NON_BLANK_TITLE},
+    ${POSITION_COLUMN},
+    query_json TEXT NOT NULL CHECK (json_valid(query_json) AND json_type(query_json) = 'object' AND COALESCE(json_type(query_json,'$.version'),'') IN ('integer','real')),
+    created_at TEXT NOT NULL CHECK (length(created_at) > 0),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) > 0)
+  ) STRICT`,
+  ...rebuildSyncTables('009', `${VERSIONED_ENTITIES},'tag','filter'`, `${SYNC_ENTITIES},'tag','filter'`),
   ...WORKSPACE_TRIGGER_STATEMENTS,
 ];
 
 export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   {
     id: '001_workspace_baseline',
-    statements: [...WORKSPACE_TABLE_STATEMENTS, ...WORKSPACE_TRIGGER_STATEMENTS],
+    statements: [...WORKSPACE_TABLE_STATEMENTS, ...BASELINE_TRIGGER_STATEMENTS],
   },
   { id: '002_reminders', statements: REMINDERS_MIGRATION },
   { id: '003_reminder_firings', statements: [REMINDER_FIRINGS_TABLE, 'CREATE INDEX IF NOT EXISTS reminder_firings_due ON reminder_firings(due_at)'] },
@@ -835,6 +918,7 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '006_perf_triggers', statements: RECREATE_TRIGGERS },
   { id: '007_drop_push', statements: DROP_PUSH_STATEMENTS },
   { id: '008_strict_domain_tables', statements: STRICT_DOMAIN_TABLES_MIGRATION },
+  { id: '009_projects_tags_filters', statements: PROJECTS_TAGS_FILTERS_MIGRATION },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

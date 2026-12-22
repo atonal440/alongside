@@ -53,10 +53,16 @@ function entityIdSchema<const Name extends string>(prefix: string, _name: Name) 
 }
 export const DutyIdSchema = entityIdSchema('d', 'DutyId');
 export const ReminderIdSchema = entityIdSchema('r', 'ReminderId');
+export const TagIdSchema = entityIdSchema('g', 'TagId');
+export const FilterIdSchema = entityIdSchema('f', 'FilterId');
 export const CommandIdSchema = entityIdSchema('c', 'CommandId');
 export type DutyId = v.InferOutput<typeof DutyIdSchema>;
 export type ReminderId = v.InferOutput<typeof ReminderIdSchema>;
+export type TagId = v.InferOutput<typeof TagIdSchema>;
+export type FilterId = v.InferOutput<typeof FilterIdSchema>;
 export type CommandId = v.InferOutput<typeof CommandIdSchema>;
 export const parseDutyId = (input: unknown) => parseSchema(DutyIdSchema, input);
 export const parseReminderId = (input: unknown) => parseSchema(ReminderIdSchema, input);
+export const parseTagId = (input: unknown) => parseSchema(TagIdSchema, input);
+export const parseFilterId = (input: unknown) => parseSchema(FilterIdSchema, input);
 export const parseCommandId = (input: unknown) => parseSchema(CommandIdSchema, input);

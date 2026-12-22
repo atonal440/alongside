@@ -1,4 +1,4 @@
-import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, SavedFilter, Tag, Task, TaskLink } from '@shared/types';
 import type { LinkType, ProjectId, TaskId } from '../parse';
 import type { PreferenceEntry } from './preference';
 import type { CommandId, EventInstant, IsoDateTime, Revision } from '@shared/parse';
@@ -62,6 +62,8 @@ export type Op =
   | { kind: 'duty.restore'; row: Duty }
   | { kind: 'reminder.restore'; row: ReminderRow }
   | { kind: 'task.restore'; row: TaskRow }
+  | { kind: 'tag.restore'; row: Tag }
+  | { kind: 'filter.restore'; row: SavedFilter }
   | { kind: 'pref.restore'; key: string; value: string }
   | { kind: 'log.restore'; entry: ActionLogRow };
 

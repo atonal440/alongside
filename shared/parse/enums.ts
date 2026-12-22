@@ -7,6 +7,7 @@ export const TASK_TYPES = ['action', 'plan'] as const;
 export const DEFER_KINDS = ['none', 'until', 'someday'] as const;
 export const LINK_TYPES = ['blocks', 'related'] as const;
 export const PROJECT_STATUSES = ['active', 'archived'] as const;
+export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent'] as const;
 
 export const TOOL_NAMES = [
   'start_session',
@@ -35,15 +36,20 @@ export const TOOL_NAMES = [
 /** Tool names retired from `tools/list` whose action-log rows must stay readable. */
 export const RETIRED_TOOL_NAMES = ['snooze_task'] as const;
 
-/** Command kinds that phase C of the MCP surface plan will record in `action_log.tool_name`. */
+/**
+ * Command kinds `action_log.tool_name` may hold. A kind is listed before the worker accepts it, so that
+ * every client can read its log rows by the time the first one is written.
+ */
 export const COMMAND_KINDS = [
   'planning.set', 'preference.set',
-  'project.create', 'project.content.set', 'project.archive', 'project.reopen', 'project.delete',
+  'project.create', 'project.content.set', 'project.archive', 'project.reopen', 'project.parent.set', 'project.delete',
   'task.create', 'task.content.set', 'task.focus.set', 'task.defer.set', 'task.reopen', 'task.complete',
-  'task.project.set', 'task.parent.set', 'task.type.set', 'task.legacy-schedule.set', 'task.due.set', 'task.dates.set', 'task.delete',
+  'task.project.set', 'task.parent.set', 'task.type.set', 'task.legacy-schedule.set', 'task.due.set', 'task.dates.set', 'task.priority.set', 'task.estimate.set', 'task.tags.set', 'task.delete',
   'duty.create', 'duty.content.set', 'duty.status.set',
   'reminder.create', 'reminder.content.set', 'reminder.trigger.set', 'reminder.status.set', 'reminder.snooze', 'reminder.acknowledge',
   'link.add', 'link.remove',
+  'tag.create', 'tag.content.set', 'tag.delete',
+  'filter.create', 'filter.content.set', 'filter.delete',
 ] as const;
 
 export const USER_PREFERENCE_KEYS = [
@@ -65,6 +71,7 @@ export type TaskType = (typeof TASK_TYPES)[number];
 export type DeferKind = (typeof DEFER_KINDS)[number];
 export type LinkType = (typeof LINK_TYPES)[number];
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+export type Priority = (typeof PRIORITIES)[number];
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type UserPreferenceKey = (typeof USER_PREFERENCE_KEYS)[number];
 export type InternalPreferenceKey = (typeof INTERNAL_PREFERENCE_KEYS)[number];
@@ -83,6 +90,8 @@ export const DeferKindSchema = v.picklist(DEFER_KINDS);
 export const LinkTypeSchema = v.picklist(LINK_TYPES);
 
 export const ProjectStatusSchema = v.picklist(PROJECT_STATUSES);
+
+export const PrioritySchema = v.picklist(PRIORITIES);
 
 export const ToolNameSchema = v.picklist(TOOL_NAMES);
 

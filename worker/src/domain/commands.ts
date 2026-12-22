@@ -1,6 +1,7 @@
 import { parseRevision, type EventInstant, type TaskId, type TaskStatus } from '@shared/parse';
 import { MAX_TASK_DEPTH } from '@shared/hierarchy';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
+import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import type { FoundationErrorDetail, PlanningSettings } from '@shared/wire/planning';
 import type { Plan, TaskRow, ProjectRow } from './Op';
 import type { EntitySnapshot, EntityReadKey } from '@shared/wire/versions';
@@ -132,7 +133,7 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
   let mutation: Plan['ops'][number];
   let change: ChangesResult['changes'][number];
   if (command.kind === 'project.create') {
-    const row = { ...common, id: command.id, status: 'active' as const };
+    const row = { ...common, id: command.id, status: 'active' as const, parent_id: null, position: null };
     mutation = { kind: 'project.insert', row };
     change = { entity: 'project', id: command.id, before: null, after: { revision: rev.value, row } };
   } else {
@@ -147,7 +148,7 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
     }
     const row = { ...common, id: command.id, task_type: command.values.taskType, project_id: command.values.project?.id ?? null,
       status: 'pending' as const, due_date: null, due_all_day: null, recurrence: null, defer_until: null, defer_kind: 'none' as const,
-      session_log: null, focused_until: null, duty_id: null, occurrence_at: null, available_from: null, deadline: null, parent_id: null, position: null,
+      session_log: null, focused_until: null, duty_id: null, occurrence_at: null, available_from: null, deadline: null, parent_id: null, position: null, ...EMPTY_PLANNING_FIELDS,
     };
     mutation = { kind: 'task.insert', row };
     change = { entity: 'task', id: command.id, before: null, after: { revision: rev.value, row } };

@@ -1,8 +1,8 @@
 import * as v from 'valibot';
-import { hierarchyProblems } from '../hierarchy';
-import { CommandIdSchema, DutyIdSchema, PREFERENCE_KEYS, ReminderIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
+import { hierarchyProblems, projectHierarchyProblems } from '../hierarchy';
+import { CommandIdSchema, DutyIdSchema, FilterIdSchema, PREFERENCE_KEYS, ReminderIdSchema, TagIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
   ProjectIdSchema, RevisionSchema, TaskIdSchema, TimezoneSchema, parseSchema } from '../parse';
-import { ActionLogRowSchema as SyncActionLogRowSchema, DutyRowSchema, ProjectRowSchema, ReminderRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
+import { ActionLogRowSchema as SyncActionLogRowSchema, DutyRowSchema, FilterRowSchema, ProjectRowSchema, ReminderRowSchema, TagRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
 export { DutyRowSchema, ReminderRowSchema, SyncActionLogRowSchema };
 import { PlanningSettingsSchema, WorkingHoursSchema } from './planning';
 import { ChangeDiffSchema } from './commands';
@@ -52,6 +52,8 @@ export const SyncEntitySchema = v.pipe(v.variant('entity', [
   v.strictObject({ ...version, entity: v.literal('link'), key: linkKey, row: v.nullable(TaskLinkRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('duty'), key: DutyIdSchema, row: v.nullable(DutyRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('reminder'), key: ReminderIdSchema, row: v.nullable(ReminderRowSchema) }),
+  v.strictObject({ ...version, entity: v.literal('tag'), key: TagIdSchema, row: v.nullable(TagRowSchema) }),
+  v.strictObject({ ...version, entity: v.literal('filter'), key: FilterIdSchema, row: v.nullable(FilterRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('preference'), key: v.picklist(PREFERENCE_KEYS), row: v.nullable(PreferenceRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('planning_settings'), key: v.literal('workspace'), row: v.nullable(SyncPlanningRowSchema) }),
   v.strictObject({ ...version, entity: v.literal('action_log'), key: logKey, row: v.nullable(SyncActionLogRowSchema) }),
@@ -60,7 +62,7 @@ export const SyncEntitySchema = v.pipe(v.variant('entity', [
   if (value.row === null) return value.deletedAt !== null;
   if (value.deletedAt !== null) return false;
   switch (value.entity) {
-    case 'task': case 'project': case 'duty': case 'reminder': return value.row.id === value.key;
+    case 'task': case 'project': case 'duty': case 'reminder': case 'tag': case 'filter': return value.row.id === value.key;
     case 'link': return JSON.stringify([value.row.from_task_id, value.row.to_task_id, value.row.link_type]) === value.key;
     case 'preference': return value.row.key === value.key;
     case 'action_log': return String(value.row.id) === value.key;
@@ -72,7 +74,8 @@ export type SyncEntity = v.InferOutput<typeof SyncEntitySchema>;
 /**
  * First live reference that does not resolve to a live entity, or null. Historical
  * logs and audit deliberately retain references to deleted task/duty IDs, and a reminder may
- * outlive its task (it then waits as task_missing).
+ * outlive its task (it then waits as task_missing). Tag ids on tasks and duties, and ids named inside a saved
+ * filter, are looked up where they are shown and a missing one is ignored there, so they are not checked either.
  */
 export function findDanglingReference(entities: Iterable<SyncEntity>): string | null {
   const images = [...entities];
@@ -85,6 +88,9 @@ export function findDanglingReference(entities: Iterable<SyncEntity>): string | 
         if (!has('project', image.row.project_id)) return `Task ${image.key} references missing project ${image.row.project_id}.`;
         if (!has('duty', image.row.duty_id)) return `Task ${image.key} references missing duty ${image.row.duty_id}.`;
         if (!has('task', image.row.parent_id)) return `Task ${image.key} references missing parent ${image.row.parent_id}.`;
+        break;
+      case 'project':
+        if (image.row !== null && !has('project', image.row.parent_id)) return `Project ${image.key} references missing parent ${image.row.parent_id}.`;
         break;
       case 'duty':
         if (image.row !== null && !has('project', image.row.project_id)) return `Duty ${image.key} references missing project ${image.row.project_id}.`;
@@ -100,6 +106,9 @@ export function findDanglingReference(entities: Iterable<SyncEntity>): string | 
   const tasks = images.flatMap(image => image.entity === 'task' && image.row !== null ? [image.row] : []);
   const issue = hierarchyProblems(tasks)[0];
   if (issue) return `Task ${tasks[issue.index]!.id}: ${issue.message}`;
+  const projects = images.flatMap(image => image.entity === 'project' && image.row !== null ? [image.row] : []);
+  const projectIssue = projectHierarchyProblems(projects)[0];
+  if (projectIssue) return `Project ${projects[projectIssue.index]!.id}: ${projectIssue.message}`;
   return null;
 }
 export const WorkspaceSnapshotSchema = v.pipe(v.strictObject({
