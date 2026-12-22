@@ -1,21 +1,20 @@
-import { parseRevision, type EventInstant, type TaskId, type TaskStatus } from '@shared/parse';
-import { MAX_TASK_DEPTH } from '@shared/hierarchy';
+import { parseRevision, type EventInstant, type ProjectId, type TaskId, type TaskStatus } from '@shared/parse';
 import type { CommandEnvelope, ChangesResult } from '@shared/wire/commands';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
-import type { FoundationErrorDetail, PlanningSettings } from '@shared/wire/planning';
+import type { PlanningSettings } from '@shared/wire/planning';
 import type { Plan, TaskRow, ProjectRow } from './Op';
 import type { EntitySnapshot, EntityReadKey } from '@shared/wire/versions';
 import { taskFromRow } from './task';
 import { projectFromRow } from './project';
 import { completeTaskPlan } from './ops/task';
 import { parseIsoDateTime } from '@shared/parse';
+import { CommandError } from './errors';
+import { placementAssertions, type Placement } from './placement';
 import { invalidInput } from './temporalFoundation';
 import { preferenceEntryFromParts } from './preference';
 import { taskDateRoleProblem, temporalPointText } from '@shared/temporal';
 
-export class CommandError extends Error {
-  constructor(readonly detail: FoundationErrorDetail, readonly status: number = 409) { super(detail.message); }
-}
+export { CommandError };
 export function revisionConflict(expected: CommandEnvelope['commands'][number]['expectedRevision'], current: PlanningSettings | null): CommandError {
   return new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'expectedRevision'],
     message: 'Planning settings changed since the supplied revision.', retryable: false,
@@ -113,10 +112,10 @@ export function creationConflict(input: CommandEnvelope, current: EntitySnapshot
   return null;
 }
 
-export function planCreateCommand(input: CommandEnvelope, current: EntitySnapshot, project: EntitySnapshot | null, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
+export function planCreateCommand(input: CommandEnvelope, current: EntitySnapshot, project: EntitySnapshot | null, placement: Placement | null, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (command.kind !== 'task.create' && command.kind !== 'project.create') throw new Error('Expected a creation command.');
-  if (current.entity !== (command.kind === 'task.create' ? 'task' : 'project') || current.id !== command.id) throw new Error('Creation snapshot identity mismatch.');
+  if ((current.entity !== 'task' && current.entity !== 'project') || current.entity !== (command.kind === 'task.create' ? 'task' : 'project') || current.id !== command.id) throw new Error('Creation snapshot identity mismatch.');
   const conflict = creationConflict(input, current);
   if (conflict) throw conflict;
   if (!parseRevision(current.structuralRevision + 1).ok) throw new CommandError({ code: 'revision_exhausted', path: ['commands', '0', 'expectedStructuralRevision'],
@@ -129,11 +128,13 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
     { kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision },
   ];
   const values = command.values;
-  const common = { title: values.title, notes: values.notes, kickoff_note: values.kickoffNote, created_at: now, updated_at: now };
+  const parent = values.parent ?? null;
+  if (parent !== null) assertions.push(...placementAssertions(current, parent, placement, ['commands', '0', 'values', 'parent']));
+  const common = { title: values.title, notes: values.notes ?? null, kickoff_note: values.kickoffNote ?? null, position: values.position ?? null, created_at: now, updated_at: now };
   let mutation: Plan['ops'][number];
   let change: ChangesResult['changes'][number];
   if (command.kind === 'project.create') {
-    const row = { ...common, id: command.id, status: 'active' as const, parent_id: null, position: null };
+    const row = { ...common, id: command.id, status: 'active' as const, parent_id: command.values.parent?.id ?? null };
     mutation = { kind: 'project.insert', row };
     change = { entity: 'project', id: command.id, before: null, after: { revision: rev.value, row } };
   } else {
@@ -146,9 +147,9 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
       });
       assertions.push({ kind: 'entity.revision', key: { entity: 'project', id: selected.id }, expected: selected.expectedRevision }, { kind: 'project.exists', id: selected.id });
     }
-    const row = { ...common, id: command.id, task_type: command.values.taskType, project_id: command.values.project?.id ?? null,
+    const row = { ...common, id: command.id, task_type: command.values.taskType, project_id: placement?.parent.entity === 'task' ? placement.parent.row?.project_id ?? null : command.values.project?.id ?? null,
       status: 'pending' as const, due_date: null, due_all_day: null, recurrence: null, defer_until: null, defer_kind: 'none' as const,
-      session_log: null, focused_until: null, duty_id: null, occurrence_at: null, available_from: null, deadline: null, parent_id: null, position: null, ...EMPTY_PLANNING_FIELDS,
+      session_log: null, focused_until: null, duty_id: null, occurrence_at: null, available_from: null, deadline: null, parent_id: command.values.parent?.id ?? null, ...EMPTY_PLANNING_FIELDS,
     };
     mutation = { kind: 'task.insert', row };
     change = { entity: 'task', id: command.id, before: null, after: { revision: rev.value, row } };
@@ -164,7 +165,7 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
 export function commandEntityKey(command: Exclude<CommandEnvelope['commands'][number], { kind: 'planning.set' | 'preference.set' | 'link.add' | 'link.remove' }>): EntityReadKey {
   switch (command.kind) {
     case 'task.delete': case 'task.create': case 'task.content.set': case 'task.focus.set': case 'task.defer.set': case 'task.reopen': case 'task.complete': case 'task.project.set': case 'task.parent.set': case 'task.type.set': case 'task.due.set': case 'task.dates.set': return { entity: 'task', id: command.id };
-    case 'project.delete': case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': return { entity: 'project', id: command.id };
+    case 'project.delete': case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': case 'project.parent.set': return { entity: 'project', id: command.id };
     case 'duty.create': case 'duty.content.set': case 'duty.status.set': return { entity: 'duty', id: command.id };
     case 'reminder.create': case 'reminder.content.set': case 'reminder.trigger.set': case 'reminder.status.set': case 'reminder.snooze': case 'reminder.acknowledge': return { entity: 'reminder', id: command.id };
   }
@@ -185,13 +186,13 @@ export function planContentCommand(input: CommandEnvelope, current: EntitySnapsh
   if (command.kind !== 'task.content.set' && command.kind !== 'project.content.set') throw new Error('Expected a content command.');
   const conflict = entityCommandConflict(input, current);
   if (conflict) throw conflict;
-  const common = { title: command.values.title, notes: command.values.notes, kickoff_note: command.values.kickoffNote, updated_at: now };
   if (command.kind === 'task.content.set') {
     if (current.entity !== 'task' || current.row === null) throw new Error('Update snapshot identity mismatch.');
-    return planEntityUpdate(input, current, { entity: 'task', row: { ...current.row, ...common, session_log: command.values.sessionLog } }, hash, now);
+    return planEntityUpdate(input, current, { entity: 'task', row: { ...current.row, title: command.values.title, notes: command.values.notes, kickoff_note: command.values.kickoffNote, session_log: command.values.sessionLog, updated_at: now } }, hash, now);
   }
   if (current.entity !== 'project' || current.row === null) throw new Error('Update snapshot identity mismatch.');
-  return planEntityUpdate(input, current, { entity: 'project', row: { ...current.row, ...common } }, hash, now);
+  const { title, notes = current.row.notes, kickoffNote = current.row.kickoff_note } = command.values;
+  return planEntityUpdate(input, current, { entity: 'project', row: { ...current.row, title, notes, kickoff_note: kickoffNote, updated_at: now } }, hash, now);
 }
 
 type EntityUpdate = { entity: 'task'; row: TaskRow } | { entity: 'project'; row: ProjectRow };
@@ -336,41 +337,38 @@ export function planCompleteCommand(input: CommandEnvelope, current: EntitySnaps
   } };
 }
 
-export { MAX_TASK_DEPTH };
 /** A subtask as the hierarchy rules see it: identity and lifecycle only. */
 export interface ChildState { id: TaskId; status: TaskStatus; parent_id: TaskId }
 
-export function planTaskParentCommand(input: CommandEnvelope, current: EntitySnapshot, parent: EntitySnapshot | null, ancestors: EntitySnapshot[], subtreeHeight: number, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
+/** A subproject as the hierarchy rules see it. */
+export interface SubprojectState { id: ProjectId; parent_id: ProjectId }
+
+/** Moves a task or project under a parent or to the top level. Its children come along: they only name it. */
+export function planParentCommand(input: CommandEnvelope, current: EntitySnapshot, placement: Placement | null, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
-  if (command.kind !== 'task.parent.set' || current.entity !== 'task' || current.id !== command.id) throw new Error('Expected matching task parent command.');
+  if ((command.kind !== 'task.parent.set' && command.kind !== 'project.parent.set') || current.id !== command.id) throw new Error('Expected matching parent command.');
   const conflict = entityCommandConflict(input, current);
   if (conflict) throw conflict;
   if (current.structuralRevision !== command.expectedStructuralRevision) throw new CommandError({ code: 'structural_conflict', path: ['commands', '0', 'expectedStructuralRevision'],
     message: 'Workspace changed since planning the hierarchy.', retryable: false, currentEntity: current, expectedStructuralRevision: command.expectedStructuralRevision,
     recoveryHint: 'Retain the intended placement, inspect current state and submit a new command ID after explicitly rebasing.',
   });
-  const reject = (message: string, hint: string, path: string[] = ['commands', '0', 'parent']): never => { throw new CommandError({ code: 'invalid_transition', path, message,
-    retryable: false, currentEntity: current, recoveryHint: hint }); };
+  if ((current.entity !== 'task' && current.entity !== 'project') || current.row === null) throw new Error('Expected a task or project to place.');
+  const path = ['commands', '0', 'parent'];
   const assertions: Plan['assertions'] = [{ kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision }];
   if (command.parent !== null) {
-    if (command.parent.id === command.id) reject('A task cannot be its own parent.', 'Choose a different parent.');
-    if (parent?.entity !== 'task' || parent.id !== command.parent.id) throw new Error('Selected parent snapshot mismatch.');
-    if (parent.row === null || parent.version?.revision !== command.parent.expectedRevision) throw new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'parent'],
-      message: 'Selected parent is missing or changed.', retryable: false, currentEntity: parent, expectedRevision: command.parent.expectedRevision,
-      recoveryHint: 'Retain the placement intent and inspect the selected parent before explicitly rebasing with a new command ID.',
-    });
-    if (parent.structuralRevision !== current.structuralRevision) throw new CommandError({ code: 'structural_conflict', path: ['commands', '0', 'expectedStructuralRevision'],
-      message: 'Workspace changed between hierarchy reads.', retryable: false, currentEntity: parent, expectedStructuralRevision: command.expectedStructuralRevision,
-      recoveryHint: 'Retain the placement intent and preview again after explicitly rebasing with a new command ID.',
-    });
-    if ((parent.row.project_id ?? null) !== (current.row!.project_id ?? null)) reject('A subtask must be in the same project as its parent.',
-      'Move the task into the parent\'s project first, or choose a parent in the task\'s project.');
-    const chain = [parent, ...ancestors];
-    if (chain.some(task => task.id === command.id)) reject('That placement would make the task its own ancestor.', 'Choose a parent outside this task\'s own subtasks.');
-    if (chain.length + 1 + subtreeHeight > MAX_TASK_DEPTH) reject(`Tasks nest at most ${MAX_TASK_DEPTH} levels deep.`, 'Choose a shallower parent.');
-    assertions.push({ kind: 'entity.revision', key: { entity: 'task', id: command.parent.id }, expected: command.parent.expectedRevision }, { kind: 'task.exists', id: command.parent.id });
+    assertions.push(...placementAssertions(current, command.parent, placement, path));
+    if (current.entity === 'task' && placement?.parent.entity === 'task' && (placement.parent.row?.project_id ?? null) !== (current.row.project_id ?? null)) {
+      throw new CommandError({ code: 'invalid_transition', path, message: 'A subtask must be in the same project as its parent.', retryable: false, currentEntity: current,
+        recoveryHint: 'Move the task into the parent\'s project first, or choose a parent in the task\'s project.' });
+    }
   }
-  const planned = planEntityUpdate(input, current, { entity: 'task', row: { ...current.row!, parent_id: command.parent?.id ?? null, position: command.parent === null ? null : command.position, updated_at: now } }, hash, now);
+  const update: EntityUpdate = current.entity === 'task' && command.kind === 'task.parent.set'
+    ? { entity: 'task', row: { ...current.row, parent_id: command.parent?.id ?? null, position: command.parent === null ? null : command.position, updated_at: now } }
+    : current.entity === 'project' && command.kind === 'project.parent.set'
+      ? { entity: 'project', row: { ...current.row, parent_id: command.parent?.id ?? null, position: command.position, updated_at: now } }
+      : (() => { throw new Error('Parent command and snapshot disagree.'); })();
+  const planned = planEntityUpdate(input, current, update, hash, now);
   return { result: planned.result, plan: { ...planned.plan, assertions: [...planned.plan.assertions, ...assertions] } };
 }
 

@@ -31,8 +31,9 @@ revision after a conflict.
 ```
 
 All value fields are required. Null clears that field; omission does not mean
-preserve it in this full-content command. A project uses title/notes/kickoffNote
-without sessionLog. Titles trim before hashing; other text retains its content.
+preserve it in this full-content command. A project is
+the exception: it takes `title`, and optional `notes` and `kickoffNote` for older callers,
+which keep their stored value when left out. Titles trim before hashing; other text retains its content.
 Bounds remain title 200, notes/sessionLog 10,000 and kickoffNote 2,000 characters.
 Unknown fields are rejected. These commands do not accept clientRef mappings.
 

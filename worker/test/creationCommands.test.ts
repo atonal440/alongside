@@ -211,7 +211,7 @@ describe('creation/read boundaries', () => {
       const conflict = (await handleCommandRequest(stale, new URL(stale.url), ws.engine))!;
       expect(conflict.status).toBe(409);
       expect(parseFoundationErrorEnvelope(await conflict.json()).ok).toBe(true);
-      expect(COMMAND_TOOLS.find(tool => tool.name === 'apply_changes')?.inputSchema.properties.commands.items.oneOf).toHaveLength(30);
+      expect(COMMAND_TOOLS.find(tool => tool.name === 'apply_changes')?.inputSchema.properties.commands.items.oneOf).toHaveLength(31);
     } finally {
       ws.close();
     }

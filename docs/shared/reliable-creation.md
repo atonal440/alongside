@@ -57,8 +57,15 @@ required; null explicitly represents no notes, kickoff note or project. A task
 creates in pending status with no dates, recurrence, deferral, focus or duty
 identity. Those fields are not arbitrary creation patches. Explicit date roles
 remain Slice 3 work; legacy date/recurrence creation stays available through
-legacy adapters. A project uses the same title/notes/kickoffNote fields and
-creates in active status, without taskType/project.
+legacy adapters. A project needs only a title and is created active. `notes` and
+`kickoffNote` are still accepted for older callers and default to empty.
+
+`values.parent` (`{id, expectedRevision}`, optional) places the new row in its
+tree, with an optional `position` among its siblings. A task with a parent is a
+step: it takes its project from the parent, so `project` must be null, and
+`position` is only allowed with a parent. A project with a parent is a
+subproject, at most five levels deep. Both follow the rules of
+`task.parent.set` and `project.parent.set`.
 
 To assign a new task to an existing project, provide
 `project: {id: "p_example", expectedRevision: 3}` from a coherent project read.

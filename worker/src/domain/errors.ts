@@ -1,4 +1,10 @@
 import type { ValidationError } from '@shared/parse';
+import type { FoundationErrorDetail } from '@shared/wire/planning';
+
+/** A refused command, in the shape callers receive it. */
+export class CommandError extends Error {
+  constructor(readonly detail: FoundationErrorDetail, readonly status: number = 409) { super(detail.message); }
+}
 
 export type AppError =
   | { kind: 'validation'; errors: ValidationError[] }

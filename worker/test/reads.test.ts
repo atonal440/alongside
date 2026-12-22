@@ -159,7 +159,7 @@ describe('get_context', () => {
     const { ws, db, a, project } = await seeded();
     try {
       const ctx = (await callReadTool('get_context', { entity: 'project', id: project.id }, db)) as any;
-      expect(ctx.context.ready_tasks.map((t: any) => t.id)).toEqual((await db.listReadyTasks(project.id)).map(t => t.id));
+      expect(ctx.context.ready_tasks.map((t: any) => t.id)).toEqual((await db.listReadyTasks(new Set([project.id]))).map(t => t.id));
       expect(ctx.context.ready_tasks.map((t: any) => t.id)).toEqual([a.id]);
       expect(ctx.context.task_counts).toEqual({ pending: 2, done: 0 });
       expect(await callReadTool('get_context', { entity: 'task', id: 't_missing' }, db)).toMatchObject({ row: null, version: null });

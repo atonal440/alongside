@@ -77,7 +77,7 @@ describe('compound lifecycle batches', () => {
     try {
       const input = envelope(
         [
-          { kind: 'project.delete', id: project.id, expectedRevision: 1, expectedStructuralRevision: structural },
+          { kind: 'project.delete', id: project.id, expectedRevision: 1, expectedStructuralRevision: structural, affected: [{ entity: 'task', id: task.id, expectedRevision: 1 }] },
           { kind: 'task.type.set', id: other.id, expectedRevision: 1, taskType: 'plan' },
         ],
         structural,
@@ -120,7 +120,7 @@ it('rejects overlapping derived writes before any mutation', async () => {
     const input = envelope(
       [
         { kind: 'task.type.set', id: task.id, expectedRevision: 1, taskType: 'plan' },
-        { kind: 'project.delete', id: project.id, expectedRevision: 1, expectedStructuralRevision: structural },
+        { kind: 'project.delete', id: project.id, expectedRevision: 1, expectedStructuralRevision: structural, affected: [{ entity: 'task', id: task.id, expectedRevision: 2 }] },
       ],
       structural,
     );
@@ -175,7 +175,7 @@ it.each(['phantom', 'identical', 'failure'] as const)('keeps compound lifecycle 
 });
 
 it('handles large compound lifecycle deletions without a 100-statement D1 cap', async () => {
-  const { ws, project, other, structural } = await setup();
+  const { ws, project, task, other, structural } = await setup();
   try {
     const count = 30;
     for (let i = 1; i < count; i++) {
@@ -186,7 +186,8 @@ it('handles large compound lifecycle deletions without a 100-statement D1 cap', 
     const expected = structural + count - 1;
     const input = envelope(
       [
-        { kind: 'project.delete', id: project.id, expectedRevision: 1, expectedStructuralRevision: expected },
+        { kind: 'project.delete', id: project.id, expectedRevision: 1, expectedStructuralRevision: expected,
+          affected: [task.id, ...Array.from({ length: count - 1 }, (_, i) => `t_mem${String(i + 1).padStart(3, '0')}`)].map(id => ({ entity: 'task', id, expectedRevision: 1 })) },
         { kind: 'task.type.set', id: other.id, expectedRevision: 1, taskType: 'plan' },
       ],
       expected,

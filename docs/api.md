@@ -89,7 +89,7 @@ Commands sent to `POST /api/v2/changes` use contract v2:
 | Family | Kinds | Notes |
 | --- | --- | --- |
 | Task | `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set`, `task.dates.set`, `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete` | `task.due.set` manages target `dueDate`/`dueAllDay`; `task.dates.set` manages explicit `availableFrom`/`deadline` `TemporalPoint` values. Tasks never hold recurrence or mint recurring successors. |
-| Project | `project.create`, `project.content.set`, `project.archive`, `project.reopen`, `project.delete` | Deleting/reopening validates graph integrity. |
+| Project | `project.create`, `project.content.set`, `project.parent.set`, `project.archive`, `project.reopen`, `project.delete` | Projects nest up to 5 levels. `project.delete` keeps the project's tasks and routines and must list them in `affected`; see [reliable-deletion.md](shared/reliable-deletion.md). |
 | Duty | `duty.create`, `duty.content.set`, `duty.status.set` | Timed `SeriesRrule` + `dtstart` + optional `timezone` + `catchUp` (`next`\|`all`). Status: `active`, `paused`, `ended`. |
 | Reminder | `reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge` | Attached to a `taskId`; `trigger` is either `{ kind: "at", at }` or `{ kind: "task_date", role, offset }`. |
 | Link | `link.add`, `link.remove` | `blocks` (acyclic, cannot connect ancestor/descendant) or `related` (normalized ascending endpoints on add). |

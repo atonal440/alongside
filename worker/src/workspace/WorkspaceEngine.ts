@@ -17,7 +17,6 @@ import { computeNextAlarmMs, materializeDueDutiesSync, type MaterializeSummary }
 import { exportWorkspaceSync, restoreWorkspaceSync } from './exportRestore';
 import { pruneRetentionSync, runOAuthOpSync, takeQuickAddQuotaSync, type OAuthRpcRequest, type PruneSummary } from './oauthStore';
 import {
-  countProjectTasksSync,
   getActionLogSync,
   getAllPreferencesSync,
   getProjectSync,
@@ -189,8 +188,8 @@ export class WorkspaceEngine {
     return listSubtasksSync(this.driver, parentId);
   }
 
-  async listReadyTasks(projectId?: string): Promise<Task[]> {
-    return listReadyTasksSync(this.driver, projectId);
+  async listReadyTasks(projectIds?: ReadonlySet<string>): Promise<Task[]> {
+    return listReadyTasksSync(this.driver, projectIds);
   }
 
   async getProject(id: string): Promise<Project | null> {
@@ -199,10 +198,6 @@ export class WorkspaceEngine {
 
   async listProjects(status?: Project['status']): Promise<Project[]> {
     return listProjectsSync(this.driver, status);
-  }
-
-  async countProjectTasks(projectId: string): Promise<{ pending: number; done: number }> {
-    return countProjectTasksSync(this.driver, projectId);
   }
 
   async listDuties(): Promise<Duty[]> {
