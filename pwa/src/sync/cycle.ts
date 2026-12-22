@@ -15,5 +15,5 @@ export async function runSyncCycle(config: ApiConfig): Promise<{ flush: FlushSum
   const flush = await flushPendingOps(config);
   if (!flush.halted || flush.unrecorded) return { flush, result: await refreshFromCanonical(config) };
   const view = await loadView(config.apiBase);
-  return { flush, result: { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties } };
+  return { flush, result: { online: true, tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone } };
 }

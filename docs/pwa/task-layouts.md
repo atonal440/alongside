@@ -35,4 +35,4 @@ state.tasks + links ── buildBoard() ──> BoardItem[] ──> OutlineLayou
 ## Not covered
 
 - Dragging needs a mouse. On touch, change dates from Defer or Edit.
-- The timeline shows tasks only. Reminders are not in the PWA's data, and coming routine occurrences are not previewed.
+- The timeline shows tasks only. Reminders are listed in a task's details instead, and coming routine occurrences are not previewed.

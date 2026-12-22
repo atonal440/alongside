@@ -5,6 +5,7 @@ import {
   LinkTypeSchema,
   MinuteInstantSchema,
   parseMinuteInstant,
+  ReminderIdSchema,
   SeriesRruleSchema,
   TaskTypeSchema,
   TimezoneSchema,
@@ -13,9 +14,11 @@ import {
   type TaskId,
   type TaskStatus,
 } from '@shared/parse';
+import { ReminderTriggerSchema } from '@shared/reminders';
 import {
   DUTY_CATCH_UP,
   DUTY_STATUSES,
+  REMINDER_TITLE_MAX,
   RowProjectIdSchema,
   RowTaskIdSchema,
   RowTextSchema,
@@ -38,6 +41,8 @@ const ndueDate = v.nullable(IsoDateTimeSchema);
 const nminute = v.nullable(MinuteInstantSchema);
 const catchUpSchema = v.picklist(DUTY_CATCH_UP);
 const dutyStatusSchema = v.picklist(DUTY_STATUSES);
+/** A reminder's own text; null shows the task's title. */
+const reminderTitleSchema = v.nullable(rowTitleSchema(REMINDER_TITLE_MAX));
 
 export const IntentSchema = v.variant('kind', [
   v.object({ kind: v.literal('task.create'), id: RowTaskIdSchema, title: titleSchema, notes: ntext, kickoffNote: ntext, taskType: TaskTypeSchema }),
@@ -59,18 +64,30 @@ export const IntentSchema = v.variant('kind', [
   /** Rewrite a routine's template for occurrences still to come (`duty.content.set`); its kickoff note and project are kept as the server has them. */
   v.object({ kind: v.literal('duty.content'), id: DutyIdSchema, title: titleSchema, notes: ntext, taskType: TaskTypeSchema, catchUp: catchUpSchema }),
   v.object({ kind: v.literal('duty.status'), id: DutyIdSchema, status: dutyStatusSchema }),
+  v.object({ kind: v.literal('reminder.create'), id: ReminderIdSchema, taskId: RowTaskIdSchema, title: reminderTitleSchema, trigger: ReminderTriggerSchema }),
+  /** Move a reminder (`reminder.trigger.set`); its past-due policy and expiry are kept as the server has them. */
+  v.object({ kind: v.literal('reminder.trigger'), id: ReminderIdSchema, trigger: ReminderTriggerSchema }),
+  /** Reword a reminder (`reminder.content.set`); its notes are kept as the server has them. */
+  v.object({ kind: v.literal('reminder.title'), id: ReminderIdSchema, title: reminderTitleSchema }),
+  v.object({ kind: v.literal('reminder.status'), id: ReminderIdSchema, status: v.picklist(['active', 'cancelled']) }),
+  v.object({ kind: v.literal('reminder.acknowledge'), id: ReminderIdSchema }),
+  /** Give the workspace its first planning settings, for its time zone. Never changes settings that exist. */
+  v.object({ kind: v.literal('planning.zone'), timezone: TimezoneSchema }),
 ]);
 
 export type Intent = v.InferOutput<typeof IntentSchema>;
 
 export type DutyIntent = Extract<Intent, { kind: 'duty.create' | 'duty.content' | 'duty.status' }>;
 export const isDutyIntent = (intent: Intent): intent is DutyIntent => intent.kind.startsWith('duty.');
+export type ReminderIntent = Extract<Intent, { kind: `reminder.${string}` }>;
+export const isReminderIntent = (intent: Intent): intent is ReminderIntent => intent.kind.startsWith('reminder.');
 /** A create has no revision to guard against: its identity has never existed. */
-export const isCreateIntent = (intent: Intent): boolean => intent.kind === 'task.create' || intent.kind === 'duty.create';
+export const isCreateIntent = (intent: Intent): boolean =>
+  intent.kind === 'task.create' || intent.kind === 'duty.create' || intent.kind === 'reminder.create' || intent.kind === 'planning.zone';
 
-/** The task (or routine) an entity-scoped intent writes, or null for link intents. */
-export function intentTaskId(intent: Intent): string | null {
-  return intent.kind === 'link.add' || intent.kind === 'link.remove' ? null : intent.id;
+/** The task, routine or reminder an entity-scoped intent writes, or null for link and planning intents. */
+export function intentEntityId(intent: Intent): string | null {
+  return 'id' in intent ? intent.id : null;
 }
 
 /**
@@ -84,7 +101,9 @@ export function linkEndpoints(intent: Extract<Intent, { kind: 'link.add' | 'link
 /** Identity keys (`task:<id>`, `link:<json>`) this intent writes; used to predict revisions. */
 export function intentWrites(intent: Intent): string[] {
   if (intent.kind === 'link.add' || intent.kind === 'link.remove') return [linkIdentity(...linkEndpoints(intent), intent.linkType)];
+  if (intent.kind === 'planning.zone') return ['planning_settings:workspace'];
   if (isDutyIntent(intent)) return [`duty:${intent.id}`];
+  if (isReminderIntent(intent)) return [`reminder:${intent.id}`];
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : [])];
 }
 
@@ -190,5 +209,11 @@ export function describeIntent(intent: Intent): string {
     case 'duty.create': return intent.replaces ? `Restart routine “${intent.title}” on a new schedule` : `Start routine “${intent.title}”`;
     case 'duty.content': return `Edit routine “${intent.title}”`;
     case 'duty.status': return intent.status === 'ended' ? 'End a routine' : intent.status === 'paused' ? 'Pause a routine' : 'Resume a routine';
+    case 'reminder.create': return intent.title ? `Set reminder “${intent.title}”` : 'Set a reminder';
+    case 'reminder.trigger': return 'Move a reminder';
+    case 'reminder.title': return 'Reword a reminder';
+    case 'reminder.status': return intent.status === 'cancelled' ? 'Remove a reminder' : 'Resume a reminder';
+    case 'reminder.acknowledge': return 'Dismiss a reminder';
+    case 'planning.zone': return `Set the workspace time zone to ${intent.timezone}`;
   }
 }

@@ -5,6 +5,8 @@ import { useNavigate } from '../../hooks/useNavigate';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, isFocused, localDateOf, projectColor } from '../../utils/design';
 import { ruleLabel } from '../../domain/routines';
+import { remindersOf } from '../../domain/reminders';
+import { ReminderList } from './ReminderList';
 import { StepList } from './StepList';
 import { currentStep, stepsOf } from '../../utils/steps';
 import type { TaskActions } from '../tasks/types';
@@ -46,6 +48,11 @@ export function TaskDetail({ task, actions, onClose }: Props) {
       parent: task.parent_id ? byId.get(task.parent_id) : undefined,
     };
   }, [state.tasks, state.links, task]);
+
+  const reminders = useMemo(
+    () => remindersOf(task, state.reminders, state.tasks, state.planningZone),
+    [task, state.reminders, state.tasks, state.planningZone],
+  );
 
   const routine = task.duty_id ? state.duties.find(d => d.id === task.duty_id) : undefined;
   const step = currentStep(steps);
@@ -109,6 +116,8 @@ export function TaskDetail({ task, actions, onClose }: Props) {
         </div>
 
         <StepList steps={steps} onComplete={actions.completeStep} onOpen={actions.open} />
+
+        <ReminderList items={reminders} nowIso={nowIso} onAdd={open ? () => actions.remind(task.id) : undefined} onEdit={id => actions.remind(task.id, id)} onDismiss={actions.dismissReminder} onResume={actions.resumeReminder} />
 
         {blocking.length > 0 && <TaskLinks label="Unlocks" tasks={blocking} onOpen={actions.open} />}
         {related.length > 0 && <TaskLinks label="Related" tasks={related} onOpen={actions.open} />}

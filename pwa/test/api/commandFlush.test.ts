@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
 import { closeDb } from '../../src/idb/db';
 import { installFetchStub, type FetchStub } from '../helpers/fetchStub';
-import { config, dutyRow, taskRow } from '../helpers/syncFixtures';
+import { config, dutyRow, reminderRow, taskRow } from '../helpers/syncFixtures';
 import { flushPendingOps, _resetStuckNotice } from '../../src/api/sync';
 import { idbGetPendingOps, idbQueueOp } from '../../src/idb/pendingOps';
 import { idbGetRetainedOps } from '../../src/idb/retainedOps';
@@ -193,6 +193,42 @@ describe('flushing routine commands', () => {
     const retained = await idbGetRetainedOps();
     expect(retained.map(r => (r.op as { intent: Intent }).intent.kind)).toEqual(['duty.status', 'duty.create']);
     expect(retained[1]?.reason).toMatchObject({ kind: 'dependency', dependsOn: 'd_old001' });
+    expect(bodies('/api/v2/changes')).toHaveLength(1);
+  });
+});
+
+describe('flushing reminder commands', () => {
+  const at9 = { kind: 'at', at: '2026-12-24T09:00:00Z' };
+  const create = (id: string, taskId: string) => ({ kind: 'reminder.create', id, taskId, title: null, trigger: at9 });
+
+  it('creates a reminder and records the revision it was given', async () => {
+    await queue(create('r_new001', 't_abc001'), null);
+    entity({ contractVersion: 2, entity: 'reminder', id: 'r_new001', structuralRevision: 7, row: null, version: null });
+    changes(200, { ...applied('c_cmd0001', 't_abc001', 1, {}), changes: [{ entity: 'reminder', id: 'r_new001', before: null, after: { revision: 1, row: reminderRow('r_new001', { task_id: 't_abc001' }) } }] });
+    expect(await flushPendingOps(config)).toMatchObject({ flushed: 1, rejected: [] });
+    expect(bodies('/api/v2/changes')[0]).toMatchObject({ commands: [{ kind: 'reminder.create', id: 'r_new001', expectedStructuralRevision: 7 }] });
+    expect((await idbGetLandedOps())[0]).toMatchObject({ revisions: { 'reminder:r_new001': 1 } });
+  });
+
+  it('sets the workspace time zone without reading anything first', async () => {
+    await queue({ kind: 'planning.zone', timezone: 'Europe/Oslo' }, null);
+    const settings = { timezone: 'Europe/Oslo', workingHours: [], bufferMinutes: 0, revision: 1 };
+    // No canonical copy is stored here, so this also covers setting the zone before the first pull.
+    changes(200, { ...applied('c_cmd0001', 't_abc001', 1, {}), changes: [{ entity: 'planning_settings', id: 'workspace', before: null, after: settings }] });
+    expect(await flushPendingOps(config)).toMatchObject({ flushed: 1, rejected: [] });
+    expect(bodies('/api/v2/entity')).toHaveLength(0);
+    expect((await idbGetLandedOps())[0]).toMatchObject({ revisions: { 'planning_settings:workspace': 1 } });
+  });
+
+  it('a refused task holds back its reminder and that reminder\'s later edits', async () => {
+    await queue({ kind: 'task.create', id: 't_new001', title: 'Hello', notes: null, kickoffNote: null, taskType: 'action' }, null, 'c_cmd0001');
+    await queue(create('r_new001', 't_new001'), null, 'c_cmd0002');
+    await queue({ kind: 'reminder.title', id: 'r_new001', title: 'Later' }, 1, 'c_cmd0003');
+    entity(entityBody('t_new001', null));
+    changes(400, error('invalid_input'));
+    await flushPendingOps(config);
+    expect(await idbGetPendingOps()).toEqual([]);
+    expect((await idbGetRetainedOps()).map(r => [r.op.intent.kind, r.reason.kind])).toEqual([['task.create', 'rejected'], ['reminder.create', 'dependency'], ['reminder.title', 'dependency']]);
     expect(bodies('/api/v2/changes')).toHaveLength(1);
   });
 });

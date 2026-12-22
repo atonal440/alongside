@@ -37,6 +37,8 @@ export function useSync() {
               projects: result.projects ?? [],
               links: result.links ?? [],
               duties: result.duties ?? [],
+              reminders: result.reminders ?? [],
+              planningZone: result.planningZone ?? null,
             });
           }
           dispatch({ type: 'SET_SYNC_STATUS', status: flush.halted ? 'offline' : 'online' });

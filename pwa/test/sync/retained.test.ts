@@ -53,4 +53,13 @@ describe('retained reliable commands', () => {
     expect(await discardRetainedOp(again!.id!)).toBe(1);
     expect(await discardRetainedOp(9999)).toBe(0);
   });
+
+  test('retrying one part of a refused reminder edit brings the held parts along', async () => {
+    const trigger = { kind: 'at', at: '2026-12-25T09:00:00Z' };
+    await idbRetainOp(command({ kind: 'reminder.trigger', id: 'r_first1', trigger }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
+    await idbRetainOp(command({ kind: 'reminder.status', id: 'r_first1', status: 'active' }, 'c_old0002'), { kind: 'dependency', dependsOn: 'r_first1', message: 'dep' });
+    const [moved] = await idbGetRetainedOps();
+    expect(await retryRetainedOp(moved!.id!, 'http://localhost:8787')).toBe(2);
+    expect((await idbGetPendingOps()).map(p => p.intent.kind)).toEqual(['reminder.trigger', 'reminder.status']);
+  });
 });

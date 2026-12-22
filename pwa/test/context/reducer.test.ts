@@ -8,7 +8,7 @@ function baseState(): AppState {
     tasks: [],
     projects: [],
     links: [],
-    duties: [],
+    duties: [], reminders: [], planningZone: null,
     currentView: 'tasks',
     taskLayout: 'outline',
     outlineScope: 'open',

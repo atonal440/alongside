@@ -4,8 +4,10 @@ import { pushNav } from '../../hooks/useHistory';
 import {
   completeTaskAction,
   deferTaskAction,
+  dismissReminderAction,
   focusTaskAction,
   reopenTaskAction,
+  resumeReminderAction,
   unfocusTaskAction,
   updateTaskAction,
 } from '../../context/actions';
@@ -13,8 +15,8 @@ import { dueMove, moveRefusal } from '../../domain/board';
 import { isFocused } from '../../utils/design';
 import type { TaskActions } from './types';
 
-/** The one set of task actions every layout and the details share. TasksView supplies the two that are about its own screen. */
-export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer'>): TaskActions {
+/** The one set of task actions every layout and the details share. TasksView supplies the ones that are about its own screen. */
+export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer' | 'remind'>): TaskActions {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
 
@@ -32,6 +34,8 @@ export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer'>): Tas
       dispatch({ type: 'SET_EDITING', id });
       pushNav({ view: state.currentView, projectId: state.selectedProjectId, detailId: state.detailTaskId, editId: id });
     },
+    dismissReminder: id => void dismissReminderAction(id, config, dispatch),
+    resumeReminder: id => void resumeReminderAction(id, config, dispatch),
     putInSomeday: id => void deferTaskAction(id, { kind: 'someday' }, config, dispatch),
     moveToDay(task, day) {
       const refusal = moveRefusal(task, day, state.tasks, new Date().toISOString());

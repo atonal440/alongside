@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString, TaskId } from '@shared/parse';
+import type { BoundedString, NonEmptyString, ReminderId, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import {
   registerSyncCallback,
@@ -12,13 +12,19 @@ import {
   updateTaskAction,
   deleteTaskAction,
   focusTaskAction,
+  createReminderAction,
+  dismissReminderAction,
+  resumeReminderAction,
+  updateReminderAction,
 } from '../../src/context/actions';
+import type { ReminderTrigger } from '@shared/reminders';
+import type { Reminder } from '../../src/types';
 import type { AppAction } from '../../src/context/reducer';
 import type { ApiConfig } from '../../src/api/client';
 import { idbGetPendingOps } from '../../src/idb/pendingOps';
 import { closeDb } from '../../src/idb/db';
 import { resetPullCache, pullWorkspace } from '../../src/sync/pull';
-import { config as syncConfig, snapshot, taskImage } from '../helpers/syncFixtures';
+import { config as syncConfig, reminderImage, snapshot, taskImage } from '../helpers/syncFixtures';
 
 const config: ApiConfig = syncConfig;
 const tid = (id: string) => id as TaskId;
@@ -216,5 +222,39 @@ describe('mutations are serialized', () => {
     stub.restore();
     const kinds = (await idbGetPendingOps()).flatMap(o => (o as { intent?: { kind: string } }).intent?.kind ?? []);
     expect(kinds).toEqual(['task.create', 'task.delete']);
+  });
+});
+
+describe('reminder actions', () => {
+  const later = { kind: 'at', at: '2026-12-25T09:00:00Z' } as ReminderTrigger;
+
+  test('a new time on a paused reminder also resumes it, each command guarded by the one before', async () => {
+    const stub = await seed([taskImage('t_aaaaa1', 1), reminderImage('r_first1', 4, { status: 'paused', title: 'Call Bob' })]);
+    const { actions, dispatch } = makeDispatch();
+    const reminder = { id: 'r_first1', status: 'paused' } as Reminder;
+    await updateReminderAction(reminder, { trigger: later }, config, dispatch);
+    stub.restore();
+    expect((await idbGetPendingOps()).map(op => [op.intent.kind, op.base])).toEqual([['reminder.trigger', 4], ['reminder.status', 5]]);
+    expect(lastData(actions)?.reminders[0]).toMatchObject({ status: 'active', title: 'Call Bob' });
+  });
+
+  test('two quick writes to a reminder are guarded in turn', async () => {
+    const stub = await seed([taskImage('t_aaaaa1', 1)]);
+    const { dispatch } = makeDispatch();
+    const id = await createReminderAction(tid('t_aaaaa1'), { trigger: later, title: null }, config, dispatch);
+    const reminder = { id, status: 'active' } as Reminder;
+    await Promise.all(['One', 'Two'].map(title => updateReminderAction(reminder, { title: title as NonEmptyString<200> }, config, dispatch)));
+    stub.restore();
+    expect((await idbGetPendingOps()).map(op => op.base)).toEqual([null, 1, 2]);
+  });
+
+  test('a second tap on a state change queues nothing', async () => {
+    const stub = await seed([taskImage('t_aaaaa1', 1), reminderImage('r_first1', 1)]);
+    const { dispatch } = makeDispatch();
+    const id = 'r_first1' as ReminderId;
+    await Promise.all([dismissReminderAction(id, config, dispatch), dismissReminderAction(id, config, dispatch)]);
+    await resumeReminderAction(id, config, dispatch);
+    stub.restore();
+    expect((await idbGetPendingOps()).map(op => op.intent.kind)).toEqual(['reminder.acknowledge']);
   });
 });
