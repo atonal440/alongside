@@ -114,6 +114,8 @@ describe('parseTaskForm — dueDate', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.due_date).toBeNull();
+    // The worker refuses an all-day flag without a date.
+    expect(result.value.due_all_day).toBeNull();
   });
 
   test('valid ISO date → anchored to noon UTC, due_all_day true (Decision 4 all-day convention)', () => {
