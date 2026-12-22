@@ -9,7 +9,7 @@
     { "id": "p_paint1", "title": "Paint", "parent_id": "p_shed01" },
     { "id": "p_works1", "title": "Works" }
   ],
-  "tags": [{ "id": "g_phone1" }, { "id": "g_quick1" }],
+  "tags": [{ "id": "g_phone1", "title": "phone" }, { "id": "g_quick1", "title": "quick" }],
   "links": [
     { "from_task_id": "t_noproj", "to_task_id": "t_blocked", "link_type": "blocks" },
     { "from_task_id": "t_done01", "to_task_id": "t_noproj", "link_type": "blocks" }
@@ -71,6 +71,7 @@
     { "name": "an estimate at most this long leaves out the unestimated", "query": { "maxEstimateMinutes": 15 }, "finds": ["t_timed1", "t_noproj"] },
     { "name": "text looks in titles and notes, in any case", "query": { "text": " timber " }, "finds": ["t_plan01"] },
     { "name": "text looks in the project's path", "query": { "text": "house / gar" }, "finds": ["t_night1", "t_today1", "t_plan01", "t_week01", "t_step01"] },
+    { "name": "text looks in the names of tags, written with their mark", "query": { "text": "@PHO" }, "finds": ["t_timed1", "t_noproj"] },
     { "name": "different fields all have to match", "query": { "projects": { "ids": ["p_works1"], "includeSubprojects": true }, "when": ["overdue"], "tags": { "any": ["g_phone1"] } }, "finds": ["t_timed1"] },
     { "name": "a deleted project matches nothing, and the others still do", "query": { "projects": { "ids": ["p_gone01", "p_works1"], "includeSubprojects": true } }, "finds": ["t_timed1", "t_dead01", "t_focus1"], "missing": { "projects": ["p_gone01"], "tags": [] } },
     { "name": "a deleted tag matches nothing", "query": { "tags": { "any": ["g_gone01"] } }, "finds": [], "missing": { "projects": [], "tags": ["g_gone01"] } },

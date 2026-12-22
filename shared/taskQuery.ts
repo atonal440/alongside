@@ -45,7 +45,7 @@ export const TaskQuerySchema = v.strictObject({
   priority: v.optional(listOf(PrioritySchema)),
   /** Tasks with no estimate do not match. */
   maxEstimateMinutes: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(ESTIMATE_MINUTES_MAX))),
-  /** Looked for in the title, the notes and the project's path. */
+  /** Looked for in the title, the notes, the project's path, and `@` with each tag's name. */
   text: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(QUERY_TEXT_MAX))),
   sort: v.optional(v.picklist(QUERY_SORTS)),
   group: v.optional(v.picklist(QUERY_GROUPS)),
@@ -81,7 +81,7 @@ export interface QueryWorkspace {
   tasks: readonly Task[];
   links: readonly TaskLink[];
   projects: readonly Project[];
-  tags: readonly Pick<Tag, 'id'>[];
+  tags: readonly Pick<Tag, 'id' | 'title'>[];
 }
 
 export interface QueryResult {
@@ -135,6 +135,7 @@ export function runTaskQuery(query: TaskQuery, workspace: QueryWorkspace, clock:
 
   const projectIds = new Set<string>(projects.map(project => project.id));
   const tagIds = new Set<string>(workspace.tags.map(tag => tag.id));
+  const tagNames = new Map<string, string>(workspace.tags.map(tag => [tag.id, `@${tag.title}`]));
   const named = query.projects?.ids ?? [];
   const missing = {
     projects: named.filter(id => id !== null).filter(id => !projectIds.has(id)),
@@ -157,6 +158,10 @@ export function runTaskQuery(query: TaskQuery, workspace: QueryWorkspace, clock:
     if (path === undefined) paths.set(id, path = projectPath(projects, id).map(project => project.title).join(' / '));
     return path;
   };
+  const tagsOn = (task: Task) => {
+    const parsed = parseTagIdsText(task.tag_ids);
+    return new Set<string>(parsed.ok ? parsed.value.filter(id => tagIds.has(id)) : []);
+  };
   const text = query.text?.toLowerCase();
 
   const matches = (task: Task): boolean => {
@@ -169,12 +174,14 @@ export function runTaskQuery(query: TaskQuery, workspace: QueryWorkspace, clock:
     if (query.priority !== undefined && !query.priority.includes(task.priority)) return false;
     if (query.maxEstimateMinutes !== undefined && (task.estimate_minutes === null || task.estimate_minutes > query.maxEstimateMinutes)) return false;
     if (query.tags !== undefined) {
-      const parsed = parseTagIdsText(task.tag_ids);
-      const on = new Set<string>(parsed.ok ? parsed.value.filter(id => tagIds.has(id)) : []);
+      const on = tagsOn(task);
       const { any, all, none } = query.tags;
       if ((any && !any.some(id => on.has(id))) || (all && !all.every(id => on.has(id))) || none?.some(id => on.has(id))) return false;
     }
-    if (text !== undefined && ![task.title, task.notes ?? '', task.project_id === null ? '' : pathOf(task.project_id)].some(field => field.toLowerCase().includes(text))) return false;
+    if (text !== undefined) {
+      const fields = [task.title, task.notes ?? '', task.project_id === null ? '' : pathOf(task.project_id), ...[...tagsOn(task)].map(id => tagNames.get(id) ?? '')];
+      if (!fields.some(field => field.toLowerCase().includes(text))) return false;
+    }
     if (query.kinds !== undefined && !query.kinds.some(kind => {
       switch (kind) {
         case 'action': case 'plan': return task.task_type === kind;

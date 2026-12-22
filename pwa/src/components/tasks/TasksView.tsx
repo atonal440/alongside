@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReminderId, TaskId } from '@shared/parse';
+import { QUERY_TEXT_MAX, type TaskQuery } from '@shared/taskQuery';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -7,9 +8,14 @@ import { closeDetailNav, openDetailNav } from '../../hooks/useHistory';
 import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
 import { deferTaskAction } from '../../context/actions';
 import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
+import { changedQuery, currentFilter, EMPTY_QUERY, isWorthSaving, tidyQuery, withProject } from '../../domain/filters';
 import { saveGrouping, type TaskLayout } from '../../domain/layout';
 import type { DeferInput } from '../../domain/taskMutations';
+import { count } from '../../utils/count';
 import { currentStep, stepsOf } from '../../utils/steps';
+import { EmptyState } from '../common/EmptyState';
+import { FilterDialog } from '../filters/FilterDialog';
+import { FilterHeader } from '../filters/FilterHeader';
 import { ProjectHeader } from '../projects/ProjectHeader';
 import { DeferMenu } from '../task/DeferMenu';
 import { ReminderDialog } from '../task/ReminderDialog';
@@ -34,25 +40,36 @@ const LAYOUTS: Record<TaskLayout, (props: LayoutProps) => JSX.Element> = {
 /** The tasks screen. It owns what the three layouts share: the filtered tasks, the keyboard cursor, and the details. */
 export function TasksView() {
   const { state, dispatch } = useAppState();
-  const { tasks, links, projects, tags, planningFilter, taskLayout, taskGrouping: grouping, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
+  const { tasks, links, projects, tags, filters, openFilterId, filterDraft, taskLayout, detailTaskId, selectedProjectId, cursorTaskId: cursorId } = state;
   const nowIso = useNow();
   const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
   const [deferId, setDeferId] = useState<TaskId | null>(null);
   const [reminding, setReminding] = useState<{ taskId: TaskId; reminderId: ReminderId | null } | null>(null);
+  /** The filter being given a name. */
+  const [naming, setNaming] = useState<TaskQuery | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   /** Where the cursor last was in the list, so j and k carry on from there after its task leaves the list. */
   const cursorIndex = useRef(0);
 
-  // A sync can delete the project or a tag the list is narrowed to; that part of the filter ends with it.
+  // A sync can delete the project the list is narrowed to; then the list is no longer narrowed.
   const project = projects.find(p => p.id === selectedProjectId);
   const projectId = project?.id ?? null;
+  const current = useMemo(() => currentFilter({ filters, openFilterId, filterDraft, projects, tags }), [filters, openFilterId, filterDraft, projects, tags]);
+  const { saved } = current;
+  /** With the text as typed. */
+  const query = current.query ?? EMPTY_QUERY;
+  const grouping = saved ? query.group ?? state.taskGrouping : state.taskGrouping;
+  /** The filter says what to list, so everything it finds is on show rather than one tab of it. */
+  const whole = saved !== null || query.show !== undefined;
   const filter: BoardFilter = useMemo(
-    () => ({ projectId, query, projects, tags, planning: { ...planningFilter, tagIds: planningFilter.tagIds.filter(id => tags.some(tag => tag.id === id)) } }),
-    [projectId, query, projects, tags, planningFilter],
+    () => ({ projectId, query: tidyQuery(query), projects, tags }),
+    [projectId, query, projects, tags],
   );
   const items = useMemo(() => buildBoard(tasks, links, nowIso, filter), [tasks, links, nowIso, filter]);
-  const done = useMemo(() => buildDone(tasks, filter), [tasks, filter]);
+  const done = useMemo(() => (saved && !filter.query.show ? [] : buildDone(tasks, links, nowIso, filter)), [saved, tasks, links, nowIso, filter]);
+
+  const offDay = done.length + items.filter(({ bucket }) => bucket === 'deferred' || bucket === 'someday').length;
 
   const taskById = (id: string | null) => (id ? tasks.find(t => t.id === id) : undefined);
   const deferTask = taskById(deferId);
@@ -62,7 +79,7 @@ export function TasksView() {
 
   function openTask(id: string) {
     dispatch({ type: 'SET_DETAIL', id });
-    openDetailNav(id, selectedProjectId);
+    openDetailNav(id, { projectId: selectedProjectId, filterId: openFilterId });
   }
 
   const closeDetail = useCallback(() => {
@@ -121,9 +138,17 @@ export function TasksView() {
     actions.completeStep(step.id);
   }
 
+  const setQuery = (next: TaskQuery) => dispatch({ type: 'SET_FILTER_DRAFT', query: next });
+  const setText = (text: string) => setQuery(changedQuery(query, { text: text === '' ? undefined : text }));
+
   function toggleGrouping() {
     if (taskLayout === 'timeline') return;
     const next = grouping === 'project' ? 'date' : 'project';
+    // A saved filter keeps its own grouping.
+    if (saved) {
+      if (!current.problem) setQuery(changedQuery(query, { group: next }));
+      return;
+    }
     saveGrouping(next);
     dispatch({ type: 'SET_GROUPING', grouping: next });
   }
@@ -170,28 +195,37 @@ export function TasksView() {
     <div className="tasks-view">
       <div className="tasks-main">
         {project && <ProjectHeader key={project.id} project={project} nowIso={nowIso} />}
-        <div className="tasks-toolbar">
-          {taskLayout === 'outline' && <ScopeTabs items={items} done={done} tasks={tasks} filter={filter} grouping={grouping} />}
+        {saved && <FilterHeader key={saved.id} filter={saved} current={current} nowIso={nowIso} />}
+        {!current.problem && <div className="tasks-toolbar">
+          {!whole && taskLayout === 'outline' && <ScopeTabs items={items} done={done} tasks={tasks} filter={filter} grouping={grouping} />}
           {taskLayout !== 'timeline' && (
             <button className={`scope-chip${grouping === 'project' ? ' active' : ''}`} aria-pressed={grouping === 'project'} onClick={toggleGrouping}>By project</button>
           )}
-          <FilterMenu filter={filter.planning} />
+          <div className="toolbar-gap" />
+          {!saved && isWorthSaving(filter.query) && <button className="scope-chip" onClick={() => setNaming({ ...withProject(filter.query, projectId), group: grouping })}>Save filter</button>}
+          <FilterMenu query={query} inProject={projectId !== null} onChange={setQuery} />
           <input
             ref={filterRef}
             className="filter-input"
             type="search"
             placeholder="Filter tasks"
             aria-label="Filter tasks"
-            value={query}
-            onChange={event => dispatch({ type: 'SET_TASK_QUERY', query: event.target.value })}
-            onKeyDown={event => { if (event.key === 'Escape') { dispatch({ type: 'SET_TASK_QUERY', query: '' }); event.currentTarget.blur(); } }}
+            maxLength={QUERY_TEXT_MAX}
+            value={query.text ?? ''}
+            onChange={event => setText(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Escape') { setText(''); event.currentTarget.blur(); } }}
           />
-        </div>
+        </div>}
+        {whole && !current.problem && taskLayout === 'timeline' && offDay > 0 && (
+          <p className="filter-note">{count(offDay, 'task')} it finds {offDay === 1 ? 'is' : 'are'} finished or put off, so not on the timeline.</p>
+        )}
         <div className="tasks-list" ref={listRef}>
-          <Layout items={items} done={done} filter={filter} grouping={grouping} nowIso={nowIso} cursorId={cursorId} actions={actions} />
+          {current.problem ? <EmptyState message="Nothing to show." />
+            : <Layout items={items} done={done} filter={filter} whole={whole} grouping={grouping} nowIso={nowIso} cursorId={cursorId} actions={actions} />}
         </div>
       </div>
       <Details task={taskById(detailTaskId)} docked={docked} actions={actions} onClose={closeDetail} />
+      {naming && <FilterDialog target={{ save: naming }} onClose={() => setNaming(null)} />}
       {deferTask && (
         <DeferMenu
           taskTitle={deferTask.title}

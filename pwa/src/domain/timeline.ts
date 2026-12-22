@@ -1,10 +1,10 @@
-import type { DutyId, IsoDateTime, MinuteInstant, ReminderId, Timezone } from '@shared/parse';
+import type { DutyId, IsoDateTime, MinuteInstant, ReminderId, TaskId, Timezone } from '@shared/parse';
 import { occurrencesBetween, parseSeriesRrule } from '@shared/parse/recurrence';
 import { archivedBy } from '@shared/readiness';
 import { resolveReminder } from '@shared/reminders';
-import type { Duty, Reminder, Task } from '../types';
+import type { Duty, Reminder, Task, TaskLink } from '../types';
 import { localDateOf } from '../utils/design';
-import { matcher, shiftDay, WEEK_DAYS, type BoardFilter, type DayKey } from './board';
+import { keptIds, shiftDay, todayKey, WEEK_DAYS, type BoardFilter, type DayKey } from './board';
 import { isAllDay, ruleLabel } from './routines';
 
 /** What the timeline shows besides tasks. Both are worked out from rules, with the same code the worker uses. */
@@ -18,13 +18,13 @@ export interface ReminderMark {
 }
 
 /** Reminders with a time to ring, on tasks the filter keeps. Those on tasks an archived project hides still ring, so they still show. */
-export function reminderMarks(reminders: readonly Reminder[], tasks: readonly Task[], zone: Timezone | null, filter: BoardFilter): ReminderMark[] {
-  const matches = matcher(filter);
+export function reminderMarks(reminders: readonly Reminder[], tasks: readonly Task[], links: readonly TaskLink[], zone: Timezone | null, filter: BoardFilter, nowIso: string): ReminderMark[] {
+  const kept = keptIds(tasks, links, nowIso, filter);
   const byId = new Map<string, Task>(tasks.map(t => [t.id, t]));
   return reminders.flatMap(reminder => {
     // Reminders from before every one needed a task have nothing to open.
     const task = reminder.task_id === null ? undefined : byId.get(reminder.task_id);
-    if (!task || !matches(task)) return [];
+    if (!task || !kept.has(task.id)) return [];
     const resolution = resolveReminder(reminder, tasks, zone);
     return resolution.state === 'scheduled' ? [{ id: reminder.id, taskId: task.id, title: reminder.title ?? task.title, at: resolution.dueAt }] : [];
   });
@@ -46,15 +46,15 @@ export interface ComingOccurrence {
 const CROWDED = 50;
 
 /** What active routines, not stopped by an archived project, will make from `today` to the end of the agenda's week. */
-export function comingOccurrences(duties: readonly Duty[], filter: BoardFilter, today: DayKey): ComingOccurrence[] {
-  const matches = matcher(filter);
+export function comingOccurrences(duties: readonly Duty[], filter: BoardFilter, nowIso: string): ComingOccurrence[] {
+  const today = todayKey(nowIso);
   const stopped = archivedBy(filter.projects);
   const lastDay = shiftDay(today, WEEK_DAYS);
   // A day wider than the agenda on both sides, to cover every time zone; the day check below trims it.
   const from = `${shiftDay(today, -2)}T00:00:00Z` as IsoDateTime;
   const through = `${shiftDay(lastDay, 2)}T00:00:00Z` as IsoDateTime;
-  return duties.flatMap(duty => {
-    if (duty.status !== 'active' || duty.next_occurrence_at === null || !matches(duty)) return [];
+  const found = duties.flatMap(duty => {
+    if (duty.status !== 'active' || duty.next_occurrence_at === null) return [];
     if (duty.project_id !== null && stopped.has(duty.project_id)) return [];
     const rule = parseSeriesRrule(duty.rrule);
     if (!rule.ok) return [];
@@ -76,6 +76,17 @@ export function comingOccurrences(duties: readonly Duty[], filter: BoardFilter, 
         const allDay = isAllDay({ timezone: duty.timezone, dtstart: at });
         return { key: `${duty.id}@${at}`, dutyId: duty.id, title: duty.title, repeats: ruleLabel(duty.rrule), at, allDay, day: allDay ? at.slice(0, 10) : localDateOf(at) };
       })
-      .filter(({ day }) => day >= today && day <= lastDay);
+      .filter(({ day }) => day >= today && day <= lastDay)
+      .map(occurrence => ({ occurrence, task: taskToCome(duty, occurrence) }));
   });
+  const kept = keptIds(found.map(({ task }) => task), [], nowIso, filter);
+  return found.filter(({ task }) => kept.has(task.id)).map(({ occurrence }) => occurrence);
 }
+
+/** The task as the routine will make it, so that the filter treats it like any other. */
+const taskToCome = (duty: Duty, { key, at, allDay }: ComingOccurrence): Task => ({
+  id: key as TaskId, title: duty.title, notes: duty.notes, kickoff_note: duty.kickoff_note, session_log: null,
+  status: 'pending', task_type: duty.task_type, project_id: duty.project_id, parent_id: null, position: null, duty_id: duty.id, occurrence_at: at, recurrence: null,
+  due_date: at, due_all_day: allDay, deadline: null, available_from: null, defer_kind: 'none', defer_until: null, focused_until: null,
+  priority: duty.priority, estimate_minutes: duty.estimate_minutes, tag_ids: duty.tag_ids, created_at: duty.created_at, updated_at: duty.updated_at,
+});

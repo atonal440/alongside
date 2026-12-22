@@ -4,7 +4,7 @@ import { compareTags, tagIdsOf } from '@shared/tags';
 import { TagTitleSchema } from '@shared/wire/tagCommands';
 import { deleteTagAction, saveTagAction } from '../../context/actions';
 import { buildBoard } from '../../domain/board';
-import { NO_PLANNING_FILTER } from '../../domain/planning';
+import { changedQuery, EMPTY_QUERY, namedByLine } from '../../domain/filters';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useNavigate } from '../../hooks/useNavigate';
@@ -23,7 +23,7 @@ const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? 
 
 /** Every tag, with what carries it. The place to rename and delete them. */
 export function TagsView() {
-  const { state: { tags, tasks, links, duties, projects, apiBase, authToken }, dispatch } = useAppState();
+  const { state: { tags, filters, tasks, links, duties, projects, apiBase, authToken }, dispatch } = useAppState();
   const { goTo } = useNavigate();
   const nowIso = useNow();
   const config = { apiBase, authToken };
@@ -37,9 +37,9 @@ export function TagsView() {
     };
     for (const task of tasks) count(task, 'tasks');
     for (const duty of duties) count(duty, 'routines');
-    const planning = { ...NO_PLANNING_FILTER, tagIds: tags.map(tag => tag.id) };
+    const query = changedQuery(EMPTY_QUERY, { tags: { any: tags.map(tag => tag.id) } });
     if (tags.length > 0) {
-      for (const { task, bucket } of buildBoard(tasks, links, nowIso, { projectId: null, query: '', projects, tags, planning })) {
+      for (const { task, bucket } of buildBoard(tasks, links, nowIso, { projectId: null, query, projects, tags })) {
         count(task, bucket === 'deferred' || bucket === 'someday' ? 'deferred' : 'open');
       }
     }
@@ -47,10 +47,9 @@ export function TagsView() {
   }, [tags, tasks, links, duties, projects, nowIso]);
 
   function show(tag: Tag, { open, deferred }: Carried) {
-    dispatch({ type: 'SET_PLANNING_FILTER', filter: { ...NO_PLANNING_FILTER, tagIds: [tag.id] } });
-    dispatch({ type: 'SET_TASK_QUERY', query: '' });
-    dispatch({ type: 'SET_OUTLINE_SCOPE', scope: open === 0 && deferred > 0 ? 'deferred' : 'open' });
     goTo('tasks');
+    dispatch({ type: 'SET_FILTER_DRAFT', query: changedQuery(EMPTY_QUERY, { tags: { any: [tag.id] } }) });
+    dispatch({ type: 'SET_OUTLINE_SCOPE', scope: open === 0 && deferred > 0 ? 'deferred' : 'open' });
   }
 
   return (
@@ -63,7 +62,7 @@ export function TagsView() {
         <TagForm label="New tag" title="" action="Add" onSave={title => saveTagAction(null, title, config, dispatch)} />
         {tags.length === 0 && <div className="page-empty">No tags yet.</div>}
         {[...tags].sort(compareTags).map(tag => (
-          <TagRow key={tag.id} tag={tag} carried={carried.get(tag.id)!} onShow={() => show(tag, carried.get(tag.id)!)}
+          <TagRow key={tag.id} tag={tag} carried={carried.get(tag.id)!} named={namedByLine(tag.id, filters)} onShow={() => show(tag, carried.get(tag.id)!)}
             onRename={title => saveTagAction(tag.id, title, config, dispatch)}
             onDelete={() => void deleteTagAction(tag.id, config, dispatch)} />
         ))}
@@ -72,9 +71,11 @@ export function TagsView() {
   );
 }
 
-function TagRow({ tag, carried, onShow, onRename, onDelete }: {
+function TagRow({ tag, carried, named, onShow, onRename, onDelete }: {
   tag: Tag;
   carried: Carried;
+  /** What to say about the saved filters that name it. */
+  named: readonly string[];
   onShow: () => void;
   onRename: (title: Tag['title']) => Promise<boolean>;
   onDelete: () => void;
@@ -95,7 +96,7 @@ function TagRow({ tag, carried, onShow, onRename, onDelete }: {
     const uses = [...(carried.tasks > 0 ? [counted(carried.tasks, 'task')] : []), ...(carried.routines > 0 ? [counted(carried.routines, 'routine')] : [])];
     return (
       <div className="tag-row">
-        <span className="tag-name">Delete @{tag.title}? {uses.length > 0 ? `It comes off ${uses.join(' and ')}, which stay.` : 'Nothing carries it.'}</span>
+        <span className="tag-name">Delete @{tag.title}? {uses.length > 0 ? `It comes off ${uses.join(' and ')}, which stay.` : 'Nothing carries it.'} {named.join(' ')}</span>
         <button className="btn-delete" onClick={onDelete}>Delete it</button>
         <button className="btn-cancel" onClick={back}>Keep</button>
       </div>

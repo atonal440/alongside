@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, moveRefusal, planDay, projectColumns, projectSections, shiftDay, todayKey, type BoardItem, type TimelineEvent } from '../../src/domain/board';
 import { tagRow } from '../helpers/syncFixtures';
 import type { Tag } from '../../src/types';
-import { NO_PLANNING_FILTER } from '../../src/domain/planning';
+import type { TaskQuery } from '@shared/taskQuery';
 import { makeLink, makeProject, makeTask } from '../helpers/fixtures';
 
 // Monday 21 December 2026, 11:05 local. Dates below are built in local time so the tests hold in any zone.
@@ -12,7 +12,9 @@ const at = (dayOffset: number, hour = 12, minute = 0) => new Date(2026, 11, 21 +
 const allDay = (dayOffset: number) => ({ due_date: `${shiftDay(TODAY, dayOffset)}T12:00:00Z`, due_all_day: true });
 const timed = (dayOffset: number, hour: number, minute = 0) => ({ due_date: at(dayOffset, hour, minute), due_all_day: false });
 const board = (tasks: ReturnType<typeof makeTask>[], links: ReturnType<typeof makeLink>[] = [], projectId: string | null = null) =>
-  buildBoard(tasks, links, NOW, { projectId, query: '', projects: [], tags: [], planning: NO_PLANNING_FILTER });
+  buildBoard(tasks, links, NOW, { projectId, query: asking(''), projects: projectId === null ? [] : [makeProject({ id: projectId })], tags: [] });
+/** A query with this text, if any. */
+const asking = (text: string): TaskQuery => ({ version: 1, ...(text === '' ? {} : { text }) });
 const bucketOf = (task: ReturnType<typeof makeTask>) => board([task])[0]?.bucket;
 
 describe('shiftDay', () => {
@@ -33,18 +35,18 @@ describe('archived projects', () => {
     makeTask({ id: 't_dug', project_id: 'p_garden', status: 'done' }),
     makeTask({ id: 't_mail', project_id: 'p_work' }),
   ];
-  const listed = (projectId: string | null, query = '') => buildBoard(tasks, [], NOW, { projectId, query, projects, tags: [], planning: NO_PLANNING_FILTER }).map(i => i.task.id);
+  const listed = (projectId: string | null, query = '') => buildBoard(tasks, [], NOW, { projectId, query: asking(query), projects, tags: [] }).map(i => i.task.id);
 
   test('hide the open tasks of their whole tree, even from a search, and keep finished ones', () => {
     expect(listed(null)).toEqual(['t_mail']);
     expect(listed(null, 'garden')).toEqual([]);
-    expect(buildDone(tasks, { projectId: null, query: '', projects, tags: [], planning: NO_PLANNING_FILTER }).map(i => i.task.id)).toEqual(['t_dug']);
+    expect(buildDone(tasks, [], NOW, { projectId: null, query: asking(''), projects, tags: [] }).map(i => i.task.id)).toEqual(['t_dug']);
   });
 
   test('show their tasks, by date as usual, when one of them is opened', () => {
     expect(listed('p_home')).toEqual(['t_weeds']);
     expect(listed('p_garden')).toEqual(['t_weeds']);
-    expect(buildBoard(tasks, [], NOW, { projectId: 'p_home', query: '', projects, tags: [], planning: NO_PLANNING_FILTER })[0]?.bucket).toBe('today');
+    expect(buildBoard(tasks, [], NOW, { projectId: 'p_home', query: asking(''), projects, tags: [] })[0]?.bucket).toBe('today');
   });
 });
 
@@ -68,7 +70,7 @@ describe('grouping by project', () => {
     makeTask({ id: 't_gone', project_id: 'p_old' }),
   ];
   const by = (projectId: string | null, query = '') => {
-    const filter = { projectId, query, projects, tags: [], planning: NO_PLANNING_FILTER };
+    const filter = { projectId, query: asking(query), projects, tags: [] };
     return { filter, items: buildBoard(tasks, [], NOW, filter) };
   };
   const sections = (projectId: string | null, query = '', keep: (item: BoardItem) => boolean = () => true) => {
@@ -140,9 +142,9 @@ describe('buildBoard buckets', () => {
       makeTask({ id: 't_hotel', title: 'Book hotel', parent_id: 't_trip', position: 2, defer_kind: 'someday' }),
       makeTask({ id: 't_visa', title: 'Passport photos', parent_id: 't_trip', status: 'done' }),
     ];
-    const filter = { projectId: null, query: 'passport', projects: [], tags: [], planning: NO_PLANNING_FILTER };
+    const filter = { projectId: null, query: asking('passport'), projects: [], tags: [] };
     expect(buildBoard(tasks, [], NOW, filter).map(i => i.task.id)).toEqual(['t_passport']);
-    expect(buildDone(tasks, filter).map(i => i.task.id)).toEqual(['t_visa']);
+    expect(buildDone(tasks, [], NOW, filter).map(i => i.task.id)).toEqual(['t_visa']);
     expect(board(tasks).map(i => [i.task.id, i.bucket])).toEqual(expect.arrayContaining([['t_trip', 'undated'], ['t_hotel', 'someday']]));
     expect(board(tasks)).toHaveLength(2);
   });
@@ -161,7 +163,7 @@ describe('buildBoard buckets', () => {
 
   test('the filter matches titles and project names', () => {
     const tasks = [makeTask({ id: 't_a', title: 'Call dentist' }), makeTask({ id: 't_b', title: 'Mow', project_id: 'p_home' })];
-    const found = (query: string) => buildBoard(tasks, [], NOW, { projectId: null, query, projects: [makeProject({ id: 'p_home', title: 'Home' })], tags: [], planning: NO_PLANNING_FILTER }).map(i => i.task.id);
+    const found = (query: string) => buildBoard(tasks, [], NOW, { projectId: null, query: asking(query), projects: [makeProject({ id: 'p_home', title: 'Home' })], tags: [] }).map(i => i.task.id);
     expect(found('DENT')).toEqual(['t_a']);
     expect(found('home')).toEqual(['t_b']);
   });
@@ -169,10 +171,10 @@ describe('buildBoard buckets', () => {
   test('the filter matches tag names, and lists the steps that match it', () => {
     const tags = [tagRow('g_phone', 'phone') as unknown as Tag];
     const tasks = [makeTask({ id: 't_trip', title: 'Trip' }), makeTask({ id: 't_call', title: 'Call hotel', parent_id: 't_trip', tag_ids: '["g_phone"]' })];
-    const found = (query: string, planning = NO_PLANNING_FILTER) => buildBoard(tasks, [], NOW, { projectId: null, query, projects: [], tags, planning }).map(i => i.task.id);
+    const found = (query: string, more: Partial<TaskQuery> = {}) => buildBoard(tasks, [], NOW, { projectId: null, query: { ...asking(query), ...more }, projects: [], tags }).map(i => i.task.id);
     expect(found('')).toEqual(['t_trip']);
     expect(found('@pho')).toEqual(['t_call']);
-    expect(found('', { ...NO_PLANNING_FILTER, tagIds: [tags[0]!.id] })).toEqual(['t_call']);
+    expect(found('', { tags: { any: [tags[0]!.id] } })).toEqual(['t_call']);
   });
 
   test('a timed task fills the time it is estimated to take, and never less than its box needs', () => {
@@ -218,7 +220,7 @@ describe('buildDone', () => {
       makeTask({ id: 't_new', status: 'done', updated_at: '2026-06-01T00:00:00.000Z' }),
       makeTask({ id: 't_step', status: 'done', parent_id: 't_new' }),
       makeTask({ id: 't_open' }),
-    ], { projectId: null, query: '', projects: [], tags: [], planning: NO_PLANNING_FILTER });
+    ], [], NOW, { projectId: null, query: asking(''), projects: [], tags: [] });
     expect(done.map(i => i.task.id)).toEqual(['t_new', 't_old']);
   });
 });

@@ -36,6 +36,8 @@ export interface LayoutProps {
   done: BoardItem[];
   /** What `items` was narrowed by, for layouts that show more than tasks. */
   filter: BoardFilter;
+  /** List all of it, rather than a tab at a time: a filter says what to show. */
+  whole: boolean;
   grouping: TaskGrouping;
   nowIso: string;
   /** The task the keyboard cursor is on. */

@@ -1,5 +1,5 @@
 import { useAppState } from '../../hooks/useAppState';
-import { isSearching, projectSections, type BoardFilter, type BoardItem, type Bucket } from '../../domain/board';
+import { BUCKETS, isSearching, projectSections, type BoardFilter, type BoardItem, type Bucket } from '../../domain/board';
 import type { OutlineScope, TaskGrouping } from '../../domain/layout';
 import { EmptyState } from '../common/EmptyState';
 import { TaskRow } from './TaskRow';
@@ -13,7 +13,11 @@ const SCOPES: { id: OutlineScope; label: string }[] = [
   { id: 'done', label: 'Done' },
 ];
 
-const SCOPE_BUCKETS: Record<Exclude<OutlineScope, 'done'>, readonly Bucket[]> = {
+/** What is listed: one of the tabs, or everything a filter finds. */
+type Listed = OutlineScope | 'whole';
+
+const SCOPE_BUCKETS: Record<Exclude<Listed, 'done'>, readonly Bucket[]> = {
+  whole: BUCKETS,
   open: ['overdue', 'today', 'week', 'later', 'undated'],
   today: ['overdue', 'today'],
   deferred: ['deferred', 'someday'],
@@ -53,9 +57,11 @@ export interface OutlineItems {
 
 /**
  * By date, what is in focus comes first, whatever its date; then the scope's buckets in order. By project, a section for
- * each one that has something in this scope. Finished tasks are always one list, latest first.
+ * each one that has something in this scope. Finished tasks are always one list, after the others when all is listed.
  */
-function groupsFor(scope: OutlineScope, { items, done, tasks, filter, grouping }: OutlineItems): Group[] {
+function groupsFor(scope: Listed, listed: OutlineItems): Group[] {
+  const { items, done, tasks, filter, grouping } = listed;
+  if (scope === 'whole' && done.length > 0) return [...groupsFor(scope, { ...listed, done: [] }), ...groupsFor('done', listed)];
   if (scope === 'done') return [{ key: 'done', label: 'Done', items: done }];
   const focusFirst = scope !== 'deferred';
   if (grouping === 'project') {
@@ -93,11 +99,12 @@ export function ScopeTabs(listed: OutlineItems) {
 }
 
 /** The densest layout: one line per task, grouped by when it is due or by project. Details open in the pane beside it. */
-export function OutlineLayout({ items, done, filter, grouping, nowIso, cursorId, actions }: LayoutProps) {
+export function OutlineLayout({ items, done, filter, whole, grouping, nowIso, cursorId, actions }: LayoutProps) {
   const { state: { outlineScope, tasks } } = useAppState();
-  const byProject = grouping === 'project' && outlineScope !== 'done';
-  const groups = groupsFor(outlineScope, { items, done, tasks, filter, grouping });
-  if (groups.every(group => group.items.length === 0)) return <EmptyState message={isSearching(filter) ? 'Nothing here matches the filter.' : EMPTY[outlineScope]} />;
+  const scope = whole ? 'whole' : outlineScope;
+  const byProject = grouping === 'project' && scope !== 'done';
+  const groups = groupsFor(scope, { items, done, tasks, filter, grouping });
+  if (groups.every(group => group.items.length === 0)) return <EmptyState message={whole || isSearching(filter) ? 'Nothing here matches the filter.' : EMPTY[outlineScope]} />;
   return (
     <div className={`outline${byProject ? ' by-project' : ''}`}>
       {groups.map(group => (

@@ -1,20 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
+import { archivedBy } from '@shared/readiness';
 import { compareTags } from '@shared/tags';
+import { QUERY_KINDS, QUERY_SHOW, QUERY_SORTS, QUERY_WHEN, type TaskQuery } from '@shared/taskQuery';
 import {
-  describePlanningFilter, formatEstimate, NO_PLANNING_FILTER, planningFilterSize, PRIORITY_CHOICES, PRIORITY_LABELS, toggled, type PlanningFilter,
-} from '../../domain/planning';
+  changedQuery, describeQuery, EMPTY_QUERY, KIND_LABELS, projectsToggled, SHOW_LABELS, SORT_LABELS, tagsWith, toggledIn, WHEN_LABELS,
+} from '../../domain/filters';
+import { formatEstimate, PRIORITY_CHOICES, PRIORITY_LABELS } from '../../domain/planning';
+import { flattenTree, projectTree } from '../../domain/projects';
 
 const ESTIMATES = [15, 30, 60, 120];
 
-/** The button that opens the filters for priority, estimate and tags, naming those in use. */
-export function FilterMenu({ filter }: { filter: PlanningFilter }) {
-  const { state: { tags }, dispatch } = useAppState();
+interface Props {
+  query: TaskQuery;
+  /** The list is already narrowed to one project, so there are none to choose. */
+  inProject: boolean;
+  onChange: (query: TaskQuery) => void;
+}
+
+/** The button that opens the filters, naming those in use. The text has its own box beside it. */
+export function FilterMenu({ query, inProject, onChange }: Props) {
+  const { state: { projects, tags } } = useAppState();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const inUse = planningFilterSize(filter) > 0;
-  const summary = describePlanningFilter(filter, tags);
+  const summary = describeQuery(changedQuery(query, { text: undefined, ...(inProject ? { projects: undefined } : {}) }), projects, tags).join(', ');
+  const inUse = summary !== '';
 
   useEffect(() => {
     if (!open) return undefined;
@@ -36,10 +47,22 @@ export function FilterMenu({ filter }: { filter: PlanningFilter }) {
     };
   }, [open]);
 
-  const change = (part: Partial<PlanningFilter>) => dispatch({ type: 'SET_PLANNING_FILTER', filter: { ...filter, ...part } });
-  const choice = (label: string, on: boolean, toggle: () => void) => (
-    <button key={label} className={`scope-chip${on ? ' active' : ''}`} aria-pressed={on} onClick={toggle}>{label}</button>
+  const change = (part: Parameters<typeof changedQuery>[1]) => onChange(changedQuery(query, part));
+  const choice = (label: string, on: boolean, toggle: () => void, key: string = label) => (
+    <button key={key} className={`scope-chip${on ? ' active' : ''}`} aria-pressed={on} onClick={toggle}>{label}</button>
   );
+  const choices = (label: string, chips: JSX.Element[]) => (
+    <div role="group" aria-label={label}>
+      <div className="menu-label">{label}</div>
+      <div className="filter-choices">{chips}</div>
+    </div>
+  );
+
+  const within = query.projects;
+  const hidden = archivedBy(projects);
+  // An archived one is on offer only while it is chosen, so that it can be taken out.
+  const offered = flattenTree(projectTree(projects.filter(project => !hidden.has(project.id) || within?.ids.some(id => id === project.id))));
+  const sort = query.sort ?? 'date';
 
   return (
     <div className="filter-menu" ref={rootRef}>
@@ -48,20 +71,20 @@ export function FilterMenu({ filter }: { filter: PlanningFilter }) {
       </button>
       {open && (
         <div className="filter-panel" role="group" aria-label="Filter by">
-          <div className="menu-label">Priority</div>
-          <div className="filter-choices">
-            {PRIORITY_CHOICES.map(priority => choice(PRIORITY_LABELS[priority], filter.priorities.includes(priority), () => change({ priorities: toggled(filter.priorities, priority) })))}
-          </div>
-          <div className="menu-label">Takes at most</div>
-          <div className="filter-choices">
-            {ESTIMATES.map(minutes => choice(formatEstimate(minutes), filter.maxEstimateMinutes === minutes, () => change({ maxEstimateMinutes: filter.maxEstimateMinutes === minutes ? null : minutes })))}
-          </div>
-          <div className="menu-label">Any of these tags</div>
-          <div className="filter-choices">
-            {tags.length === 0 && <span className="menu-empty">No tags yet. Type @name when you add a task.</span>}
-            {[...tags].sort(compareTags).map(tag => choice(`@${tag.title}`, filter.tagIds.includes(tag.id), () => change({ tagIds: toggled(filter.tagIds, tag.id) })))}
-          </div>
-          {inUse && <button className="btn-cancel filter-clear" onClick={() => dispatch({ type: 'SET_PLANNING_FILTER', filter: NO_PLANNING_FILTER })}>Clear filters</button>}
+          {choices('Status', QUERY_SHOW.map(show => choice(SHOW_LABELS[show], query.show?.includes(show) === true, () => change({ show: toggledIn(query.show, show) }))))}
+          {choices('When', QUERY_WHEN.map(when => choice(WHEN_LABELS[when], query.when?.includes(when) === true, () => change({ when: toggledIn(query.when, when) }))))}
+          {choices('Priority', PRIORITY_CHOICES.map(priority => choice(PRIORITY_LABELS[priority], query.priority?.includes(priority) === true, () => change({ priority: toggledIn(query.priority, priority) }))))}
+          {choices('Takes at most', ESTIMATES.map(minutes => choice(formatEstimate(minutes), query.maxEstimateMinutes === minutes, () => change({ maxEstimateMinutes: query.maxEstimateMinutes === minutes ? undefined : minutes }))))}
+          {choices('Any of these tags', tags.length === 0
+            ? [<span key="none" className="menu-empty">No tags yet. Type @name when you add a task.</span>]
+            : [...tags].sort(compareTags).map(tag => choice(`@${tag.title}`, query.tags?.any?.includes(tag.id) === true, () => change({ tags: tagsWith(query.tags, { any: toggledIn(query.tags?.any, tag.id) }) }), tag.id)))}
+          {!inProject && projects.length > 0 && choices(within?.exclude ? 'Not in these projects' : 'Projects', [
+            ...offered.map(({ project }) => choice(project.title, within?.ids.some(id => id === project.id) === true, () => onChange(projectsToggled(query, project.id)), project.id)),
+            choice('No project', within?.ids.includes(null) === true, () => onChange(projectsToggled(query, null)), 'none'),
+          ])}
+          {choices('Kind', QUERY_KINDS.map(kind => choice(KIND_LABELS[kind], query.kinds?.includes(kind) === true, () => change({ kinds: toggledIn(query.kinds, kind) }))))}
+          {choices('Sort by', QUERY_SORTS.map(by => choice(SORT_LABELS[by], sort === by, () => change({ sort: by === 'date' ? undefined : by }))))}
+          {inUse && <button className="btn-cancel filter-clear" onClick={() => onChange(changedQuery(EMPTY_QUERY, { text: query.text, group: query.group }))}>Clear filters</button>}
         </div>
       )}
     </div>

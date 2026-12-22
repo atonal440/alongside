@@ -6,7 +6,7 @@ import { TagTitleSchema } from '@shared/wire/tagCommands';
 import { EMPTY_PLANNING_FIELDS, ESTIMATE_MINUTES_MAX, TASK_TAGS_MAX } from '@shared/wire/rows';
 import type { Tag, Task } from '../types';
 
-/** Priority, estimate and tags: how they are written, typed and filtered by. Tasks and routines share all of it. */
+/** Priority, estimate and tags: how they are written and typed. Tasks and routines share all of it. */
 
 export type TagTitle = Tag['title'];
 
@@ -112,37 +112,3 @@ export function changedPlanning(input: PlanningInput, tags: readonly Tag[], row:
     ...(change ? { tags: change } : {}),
   });
 }
-
-// ---------- filtering ----------
-
-/** What the task list can be narrowed by besides project and text. Different fields must all hold; any value in a field will do. */
-export interface PlanningFilter {
-  tagIds: readonly TagId[];
-  priorities: readonly Priority[];
-  /** Tasks without an estimate don't match. */
-  maxEstimateMinutes: number | null;
-}
-
-export const NO_PLANNING_FILTER: PlanningFilter = { tagIds: [], priorities: [], maxEstimateMinutes: null };
-
-/** How many of its conditions a filter uses. */
-export const planningFilterSize = (filter: PlanningFilter): number =>
-  filter.tagIds.length + filter.priorities.length + (filter.maxEstimateMinutes === null ? 0 : 1);
-
-/** What a filter keeps, in a few words. */
-export function describePlanningFilter({ tagIds, priorities, maxEstimateMinutes }: PlanningFilter, tags: readonly Tag[]): string {
-  return [
-    ...tags.filter(tag => tagIds.includes(tag.id)).sort(compareTags).map(tag => `@${tag.title}`),
-    ...PRIORITY_CHOICES.filter(priority => priorities.includes(priority)).map(priority => PRIORITY_LABELS[priority]),
-    ...(maxEstimateMinutes === null ? [] : [`up to ${formatEstimate(maxEstimateMinutes)}`]),
-  ].join(', ');
-}
-
-export function matchesPlanning(row: PlanningFields, { tagIds, priorities, maxEstimateMinutes }: PlanningFilter): boolean {
-  return (priorities.length === 0 || priorities.includes(row.priority))
-    && (maxEstimateMinutes === null || (row.estimate_minutes !== null && row.estimate_minutes <= maxEstimateMinutes))
-    && (tagIds.length === 0 || tagIdsOf(row).some(id => tagIds.includes(id)));
-}
-
-/** `items` with `item` taken out if it is there, or added if it is not. */
-export const toggled = <T,>(items: readonly T[], item: T): T[] => (items.includes(item) ? items.filter(other => other !== item) : [...items, item]);

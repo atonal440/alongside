@@ -1,7 +1,6 @@
 import { useReducer, type ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { AppContext } from '../../src/context/AppContext';
-import { NO_PLANNING_FILTER } from '../../src/domain/planning';
 import { reducer, type AppState, type AppAction } from '../../src/context/reducer';
 
 const DEFAULT_STATE: AppState = {
@@ -17,8 +16,8 @@ const DEFAULT_STATE: AppState = {
   taskGrouping: 'date',
   outlineScope: 'open',
   timelineDay: null,
-  taskQuery: '',
-  planningFilter: NO_PLANNING_FILTER,
+  openFilterId: null,
+  filterDraft: null,
   cursorTaskId: null,
   selectedProjectId: null,
   editingTaskId: null,

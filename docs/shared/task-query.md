@@ -16,7 +16,7 @@ Every field but `version` is optional. Different fields must all match; within a
 | `tags` | `{any?, all?, none?}`, at least one of them |
 | `priority` | Any of the priorities |
 | `maxEstimateMinutes` | Tasks with no estimate do not match |
-| `text` | In the title, the notes or the project's path (`Home / Garden`), ignoring case |
+| `text` | In the title, the notes, the project's path (`Home / Garden`) or a tag written `@tag`, ignoring case |
 | `sort` | `date` (default), `priority`, `created`, `updated`, `title` |
 | `group` | `date` or `project`: how a view groups the list. It does not change what is found. |
 

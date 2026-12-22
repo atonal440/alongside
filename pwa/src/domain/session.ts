@@ -33,5 +33,5 @@ export async function logOut(dispatch: Dispatch<AppAction>): Promise<void> {
   }
   clearCredentials();
   dispatch({ type: 'LOG_OUT' });
-  pushNav({ view: 'tasks', projectId: null, detailId: null, editId: null });
+  pushNav({ view: 'tasks', projectId: null, filterId: null, detailId: null, editId: null });
 }
