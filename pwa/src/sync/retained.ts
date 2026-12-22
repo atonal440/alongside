@@ -66,32 +66,42 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[],
   return tasks.some(t => t.id === intent.id);
 }
 
+/** True when `r` belongs with `member` because both came from one save: a routine's schedule change, or an edit of a reminder. */
+const isSameSave = (r: RetainedOp, member: RetainedOp): boolean => {
+  if (isScheduleChange(member, r) || isScheduleChange(r, member)) return true;
+  const { intent } = member.op;
+  return isReminderIntent(intent) && intent.kind !== 'reminder.create'
+    && r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
+};
+
+/** True when `r` was held back and needs something that `member` creates. */
+const needsCreated = (r: RetainedOp, member: RetainedOp): boolean => {
+  const created = createdIdentity(member.op);
+  return created !== null && r.reason.kind === 'dependency' && intentNeeds(r.op.intent).includes(created);
+};
+
 /**
- * The retained ops to re-queue or discard together for `target`, each after what it needs. A refused
- * create takes the changes that need what it creates, and those that need what they create in turn. Other changes
- * held behind it, such as an edit of a task that was to move into a refused project, stay for the user to decide.
- * A retry leaves out any that also wait behind another refusal still undecided. Both halves of a routine's schedule
- * change always go together, and so do the held parts of the same save of a reminder, since one edit of a reminder
- * can be several commands.
+ * The retained ops to re-queue or discard together for `target`, in the order they were made. A refused create takes
+ * the changes that need what it creates, and those that need what they create in turn. Other changes held behind it,
+ * such as an edit of a task that was to move into a refused project, stay for the user to decide. Parts of one save go
+ * together (`isSameSave`). A retry also leaves out a change made after one that stays undecided and writes something it
+ * writes or needs: sent first, it would be refused, or be undone when the other is retried.
  */
 export function retainedGroup(all: readonly RetainedOp[], target: RetainedOp, action: 'retry' | 'discard'): RetainedOp[] {
-  const needs = (r: RetainedOp, member: RetainedOp): boolean => {
-    const { intent } = member.op;
-    if (isReminderIntent(intent) && intent.kind !== 'reminder.create') {
-      return r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id && r.op.created_at === member.op.created_at;
-    }
-    const created = createdIdentity(member.op);
-    if (created === null || r.reason.kind !== 'dependency' || !intentNeeds(r.op.intent).includes(created)) return false;
-    return action === 'discard' || (!isReplacement(r)
-      && !all.some(o => o !== member && o.reason.kind !== 'dependency' && intentWrites(o.op.intent)[0] === created && byWhenMade(o, r) < 0));
-  };
-  const group = new Set([target]);
   const ordered = [...all].sort(byWhenMade);
-  // A Set visits members added while it is being iterated, so this follows chains.
-  for (const member of group) {
-    for (const r of ordered) if (needs(r, member) || isScheduleChange(member, r) || isScheduleChange(r, member)) group.add(r);
+  const group = new Set([target]);
+  const isBlocked = (r: RetainedOp): boolean => {
+    const uses = [...intentWrites(r.op.intent), ...intentNeeds(r.op.intent)];
+    return ordered.slice(0, ordered.indexOf(r)).some(o => !group.has(o) && intentWrites(o.op.intent).some(identity => uses.includes(identity)));
+  };
+  // In the order made, so whatever comes before a change is decided first.
+  for (const r of ordered) {
+    if (group.has(r)) continue;
+    const members = [...group];
+    if (members.some(member => isSameSave(r, member))
+      || (members.some(member => needsCreated(r, member)) && (action === 'discard' || (!isReplacement(r) && !isBlocked(r))))) group.add(r);
   }
-  return [...group];
+  return ordered.filter(r => group.has(r));
 }
 
 /** Put the user's intent back in the queue (original order) and forget the retained copies. */
