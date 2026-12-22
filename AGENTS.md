@@ -44,8 +44,8 @@ pwa/
   src/sync/        Canonical workspace reconciliation, queue replay overlay, and staged pulls
   src/quickadd/    Quick-add parser + Workers AI interpretation capture helper
   src/hooks/       App state, sync, history hooks
-  src/components/  Layout (Sidebar, RetainedOps), common UI, task cards, views (All, Suggest, Detail, Edit, Routines, Settings)
-  src/utils/       Queueing, task flow, design helpers, link maps
+  src/components/  Layout (TopBar, MenuDrawer, RetainedOps), common UI, tasks/ (the outline, columns and timeline layouts), task detail, views (Edit, Routines, Settings)
+  src/utils/       Design helpers, steps, link maps
   src/sw.ts        Minimal Workbox precache service worker
 
 app/               Android app (Gradle project; open in Android Studio)
@@ -193,7 +193,7 @@ Output directory: `pwa/dist`.
 - Keep IndexedDB access in `pwa/src/idb/` as pure async modules, not hooks.
 - Keep shared data types in `shared/types.ts`, row types in `shared/schema.ts`, and SQLite DDL in `worker/src/workspace/migrations/`.
 - Preserve the PWA local-first behavior: write locally first, then flush pending operations to the worker.
-- Prefer existing task-flow helpers in `pwa/src/utils/taskFlow.ts` for task-card action logic.
+- The task layouts share one pure model, `pwa/src/domain/board.ts`; put bucketing, ordering and date moves there, not in a layout. See `docs/pwa/task-layouts.md`.
 - Prefer existing design helpers in `pwa/src/utils/design.ts` for labels, colors, and sorting.
 - Do not introduce a new state library unless the existing reducer/context model is intentionally being replaced.
 

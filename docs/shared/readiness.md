@@ -1,6 +1,6 @@
 # shared/readiness.ts
 
-Shared predicate and scoring functions for task readiness. Used by the worker (`worker/src/reads.ts` sorts and filters with them) and by the PWA (sidebar badge, suggest queue, status filter chips, readiness score bars).
+Shared predicate and scoring functions for task readiness. Used by the worker (`worker/src/reads.ts` sorts and filters with them) and by the PWA (menu project counts, and the buckets and order of the task layouts).
 
 A task is **ready** when it is pending, not deferred, already available (its own `available_from`, and every ancestor's, has opened), not blocked by an unfinished task (its own prerequisites and those of any ancestor), and has no finished ancestor.
 
@@ -22,7 +22,7 @@ A task is **ready** when it is pending, not deferred, already available (its own
 
 **`isFocused(task, nowIso)`** — Returns true when `focused_until` is set and greater than `nowIso`. Pure function; call sites pass the current ISO timestamp.
 
-**`readinessScore(task, nowIso, links?, tasks?)`** — Canonical numeric readiness score used by both the worker (`listReadyTasks` sort) and the PWA (`suggestQueue`, `taskFlow`, `sortTasksIndexed`). Higher = more actionable. Score table:
+**`readinessScore(task, nowIso, links?, tasks?)`** — Canonical numeric readiness score used by both the worker (`listReadyTasks` sort) and the PWA (`sortTasksIndexed`). Higher = more actionable. Score table:
 
 | Condition | Points |
 |---|---|
@@ -48,6 +48,4 @@ The target and the hard deadline do not add: the larger of the two bumps applies
 
 - [[schema]] — `Task` and `TaskLink` types consumed by these functions
 - [[design|pwa/src/utils/design.ts]] — re-exports `readinessScore` with a backward-compatible signature; imports `isFocused` and `hasActiveBlocker`
-- [[suggestQueue]] — builds one `ReadinessIndex` and uses `isReadyIndexed` and `readinessScoreIndexed` for queue ordering
-- [[taskFlow]] — `design.readinessScore` populates the `readiness` field on `TaskFlow` objects
-- [[AllView]] — uses ready/deferred/blocked groupings from `isReady` and `hasActiveBlocker`
+- [[task-layouts]] — `buildBoard` buckets and orders tasks with one `ReadinessIndex`
