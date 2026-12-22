@@ -82,6 +82,11 @@ describe('outline', () => {
   });
 });
 
+test('a filter on a project that no longer exists hides nothing', () => {
+  renderWithState(<TasksView />, { tasks: [makeTask({ id: 't_a' })], selectedProjectId: 'p_gone' });
+  expect(rowIds()).toEqual(['t_a']);
+});
+
 describe('cursor', () => {
   const three = ['t_a', 't_b', 't_c'].map((id, i) => makeTask({ id, title: id, ...dueOn(i) }));
 

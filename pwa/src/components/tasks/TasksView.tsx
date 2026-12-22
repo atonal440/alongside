@@ -42,13 +42,15 @@ export function TasksView() {
   /** Where the cursor last was in the list, so j and k carry on from there after its task leaves the list. */
   const cursorIndex = useRef(0);
 
-  const filter: BoardFilter = useMemo(() => ({ projectId: selectedProjectId, query, projects }), [selectedProjectId, query, projects]);
+  // A sync can delete the project the list is narrowed to; the filter ends with it.
+  const project = projects.find(p => p.id === selectedProjectId);
+  const projectId = project?.id ?? null;
+  const filter: BoardFilter = useMemo(() => ({ projectId, query, projects }), [projectId, query, projects]);
   const items = useMemo(() => buildBoard(tasks, links, nowIso, filter), [tasks, links, nowIso, filter]);
   const done = useMemo(() => buildDone(tasks, filter), [tasks, filter]);
 
   const taskById = (id: string | null) => (id ? tasks.find(t => t.id === id) : undefined);
   const deferTask = taskById(deferId);
-  const project = projects.find(p => p.id === selectedProjectId);
 
   function openTask(id: string) {
     dispatch({ type: 'SET_DETAIL', id });
