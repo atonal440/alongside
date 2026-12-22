@@ -6,7 +6,9 @@ import type { AppState } from '../context/reducer';
 import { loadView } from '../sync/view';
 
 const HistoryStateSchema = v.object({
-  view: v.picklist(['suggest', 'all', 'routines', 'settings']),
+  view: v.picklist(['tasks', 'routines', 'settings']),
+  /** The project the task list is narrowed to. */
+  projectId: v.nullable(v.string()),
   detailId: v.nullable(v.string()),
   editId: v.nullable(v.string()),
 });
@@ -18,7 +20,10 @@ export function parseHistoryState(raw: unknown): HistoryState | null {
   return parsed.ok ? parsed.value : null;
 }
 
+/** Add a step for the back button, unless it would lead to where the app already is. */
 export function pushNav(state: HistoryState) {
+  const at = parseHistoryState(history.state);
+  if (at && at.view === state.view && at.projectId === state.projectId && at.detailId === state.detailId && at.editId === state.editId) return;
   history.pushState(state, '');
 }
 
@@ -26,22 +31,30 @@ export function replaceNav(state: HistoryState) {
   history.replaceState(state, '');
 }
 
+/**
+ * Record open details. Moving from one task to another reuses the entry, so there is never more than
+ * one between the list and the details, and `closeDetailNav` can step back over it.
+ */
+export function openDetailNav(id: string, projectId: string | null) {
+  const nav = parseHistoryState(history.state)?.detailId ? replaceNav : pushNav;
+  nav({ view: 'tasks', projectId, detailId: id, editId: null });
+}
+
+export function closeDetailNav() {
+  if (parseHistoryState(history.state)?.detailId) history.back();
+}
+
 export function useHistory() {
   const { state, dispatch } = useAppState();
 
-  useEffect(() => {
-    if (!parseHistoryState(history.state)) {
-      history.replaceState(
-        { view: state.currentView, detailId: state.detailTaskId, editId: state.editingTaskId } satisfies HistoryState,
-        '',
-      );
-    }
-  }, [state.currentView, state.detailTaskId, state.editingTaskId]);
+  // A reload keeps the browser's entry but starts the app on the task list, so make the entry say so.
+  useEffect(() => replaceNav({ view: 'tasks', projectId: null, detailId: null, editId: null }), []);
 
   useEffect(() => {
     async function handlePopState(e: PopStateEvent) {
       const s = parseHistoryState(e.state);
       if (!s) return;
+      dispatch({ type: 'SET_PROJECT_FILTER', id: s.projectId });
       dispatch({ type: 'SET_VIEW', view: s.view satisfies AppState['currentView'] });
       if (s.editId || s.detailId) {
         const { tasks } = await loadView(state.apiBase);

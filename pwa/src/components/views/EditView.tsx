@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
+import { parseHistoryState } from '../../hooks/useHistory';
 import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction } from '../../context/actions';
 import { parseTaskForm, type FieldErrors } from '../../domain/taskForm';
 import { localDateOf } from '../../utils/design';
@@ -9,10 +10,28 @@ import type { TaskLink } from '../../types';
 
 export function EditView() {
   const { state, dispatch } = useAppState();
+  /** Set once the editor is on its way out, so another click can't step back twice. */
+  const leaving = useRef(false);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
 
   const task = state.tasks.find(t => t.id === state.editingTaskId);
   if (!task) return null;
+
+  /** Finish `write`, then step back to where the editor was opened. A failed write keeps the editor, and its text, open. */
+  async function leaveAfter(write: () => Promise<void>) {
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      await write();
+    } catch {
+      leaving.current = false;
+      dispatch({ type: 'SET_TOAST', message: "Couldn't save on this device. Try again." });
+      return;
+    }
+    // The browser's own Back may have left already.
+    if (parseHistoryState(history.state)?.editId === task?.id) history.back();
+    else dispatch({ type: 'SET_EDITING', id: null });
+  }
 
   const taskLinks = state.links.filter(
     l => l.from_task_id === task.id || l.to_task_id === task.id,
@@ -38,16 +57,11 @@ export function EditView() {
       otherTasks={otherTasks}
       taskMap={taskMap}
       onSave={async (patch) => {
-        await updateTaskAction(task.id, patch, config, dispatch);
-        dispatch({ type: 'SET_EDITING', id: null });
+        await leaveAfter(() => updateTaskAction(task.id, patch, config, dispatch));
       }}
-      onCancel={() => history.back()}
+      onCancel={() => void leaveAfter(async () => undefined)}
       onDelete={async () => {
-        if (confirm('Delete this task?')) {
-          await deleteTaskAction(task.id, config, dispatch);
-          dispatch({ type: 'SET_EDITING', id: null });
-          dispatch({ type: 'SET_DETAIL', id: null });
-        }
+        if (!leaving.current && confirm('Delete this task?')) await leaveAfter(() => deleteTaskAction(task.id, config, dispatch));
       }}
       onAddLink={async (toId, linkType) => {
         await createLinkAction(task.id, toId, linkType, config, dispatch);

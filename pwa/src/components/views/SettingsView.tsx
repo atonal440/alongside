@@ -81,8 +81,8 @@ function AppearanceCard() {
 export function SettingsView() {
   return (
     <section className="settings-view">
-      <div className="review-header">
-        <div className="review-kicker">Settings</div>
+      <div className="page-header">
+        <div className="page-title">Settings</div>
         <p>Settings for this device.</p>
       </div>
       <AppearanceCard />

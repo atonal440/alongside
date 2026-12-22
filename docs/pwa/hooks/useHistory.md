@@ -1,11 +1,10 @@
 # pwa/src/hooks/useHistory.ts
 
-Bidirectional sync between React app state and the browser History API, enabling back/forward navigation within the SPA.
+Keeps the browser's Back and Forward buttons in step with app state. Each entry holds `{ view, projectId, detailId, editId }`, parsed with `parseHistoryState` on the way back in. The URL does not change.
 
-## Functions
+- **`pushNav(state)`** adds an entry, unless it equals the current one.
+- **`openDetailNav(id, projectId)`** records open details. Moving from one task to another replaces the entry, so there is at most one between the list and the details.
+- **`closeDetailNav()`** steps back over that entry.
+- **`useHistory()`** restores state on `popstate`. On load it resets the entry to the task list, because a reload keeps the browser's entry while the app starts fresh.
 
-**`pushNav(view, taskId?)`** — Pushes a new History entry with `{ view, taskId }` as state and updates the URL hash, so the current view is bookmarkable and the back button works.
-
-**`replaceNav(view, taskId?)`** — Same as `pushNav` but replaces the current History entry instead of adding one (used for redirects within the same logical screen).
-
-**`useHistory()`** — Hook that registers a `popstate` listener on mount. When the user presses Back or Forward, reads the History state and dispatches `SET_VIEW` (and `SET_SELECTED_TASK` if applicable) to restore the correct view. Cleaned up on unmount.
+Moving between views goes through `hooks/useNavigate.ts`. Switching layout adds no entry.

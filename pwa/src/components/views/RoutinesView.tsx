@@ -30,8 +30,8 @@ export function RoutinesView() {
 
   return (
     <section className="routines-view">
-      <div className="review-header routines-header">
-        <div className="review-kicker">Routines</div>
+      <div className="page-header routines-header">
+        <div className="page-title">Routines</div>
         <p>Things that repeat. Each one becomes a task when it comes due.</p>
         <div>
           <button className="btn-act" onClick={() => { dispatch({ type: 'SET_ROUTINE', id: null }); setCreating(true); }}>New routine</button>
@@ -40,7 +40,7 @@ export function RoutinesView() {
 
       <div className="routines-layout">
         <div className="routines-list" aria-label="Routines">
-          {live.length === 0 && <div className="review-empty">No routines yet.</div>}
+          {live.length === 0 && <div className="page-empty">No routines yet.</div>}
           {live.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
           {ended.length > 0 && (
             <button className="btn-cancel routines-ended-toggle" onClick={() => setShowEnded(v => !v)} aria-expanded={showEnded}>
@@ -68,7 +68,7 @@ function RoutineRow({ duty, projects, active, onOpen }: { duty: Duty; projects: 
         {duty.status === 'paused' && <span className="routine-chip paused">Paused</span>}
         {duty.status === 'ended' && <span className="routine-chip ended">Ended</span>}
         {duty.status === 'active' && next && <span>Next {next}</span>}
-        {project && <span className="routine-project"><span className="sidebar-dot" style={{ background: projectColor(project.id) }} />{project.title}</span>}
+        {project && <span className="routine-project"><span className="dot" style={{ background: projectColor(project.id) }} />{project.title}</span>}
       </span>
     </button>
   );

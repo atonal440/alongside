@@ -8,11 +8,10 @@ The PWA is built around **local-first command queuing** over a **single canonica
 
 1. **IndexedDB (`idb/`)**: stores the last server-committed workspace snapshot (`canonical.ts`), queued command-only mutations (`pendingOps.ts`), accepted-but-not-yet-pulled commands (`landedOps.ts`), and server-refused commands awaiting review (`retainedOps.ts`). There is no separate mutable task/project mirror.
 2. **State & Actions (`context/`, `hooks/`)**: `useReducer` + React Context (`AppContext.tsx`, `reducer.ts`). User edits enqueue command intents in `context/actions.ts`, re-project the view immediately via `sync/view.ts`, and trigger background syncing via `useSync.ts`.
-3. **Sync Engine (`api/`, `sync/`)**: single-flight `flushPendingOps` sends queued intents in order (skipping pre-flight `POST /api/v2/entity` reads via `localBuildContext` when the local canonical cache matches `op.base`), then `refreshFromCanonical` pulls incremental deltas (`pull.ts`) with a fixed watermark. Refused 4xx commands move to `retainedOps` with dependency cascading for Retry/Discard review in the sidebar (`RetainedOps.tsx`). Hidden tabs pause background polling until focused or back online.
-4. **Views (`components/views/`)**:
-   - **Suggest (`SuggestView.tsx`)** — primary focus & ready-task suggestion queue plus natural-language quick capture (`quickadd/capture.ts`: pure-TS `@shared/quickadd/parser` + Workers AI `POST /api/v2/quick-add/interpret` fallback).
-   - **All (`AllView.tsx`)** — browse, filter, and bulk-act across projects and buckets.
-   - **Detail (`DetailView.tsx`)** — task detail, Markdown notes (`Markdown.tsx`), steps (`StepList.tsx`), defer menu (`DeferMenu.tsx`), links, and routine link.
+3. **Sync Engine (`api/`, `sync/`)**: single-flight `flushPendingOps` sends queued intents in order (skipping pre-flight `POST /api/v2/entity` reads via `localBuildContext` when the local canonical cache matches `op.base`), then `refreshFromCanonical` pulls incremental deltas (`pull.ts`) with a fixed watermark. Refused 4xx commands move to `retainedOps` with dependency cascading for Retry/Discard review in a banner above every screen (`RetainedOps.tsx`). Hidden tabs pause background polling until focused or back online.
+4. **Screens (`components/`)**, under a top bar (`layout/TopBar.tsx`) with capture and the menu:
+   - **Tasks (`tasks/TasksView.tsx`)** — the open tasks as an outline, columns or a timeline, with details in a pane or sheet (`task/TaskDetail.tsx`). See [[task-layouts]].
+   - **Capture (`quickadd/capture.ts`)** — natural-language quick add from the top bar: pure-TS `@shared/quickadd/parser` plus Workers AI `POST /api/v2/quick-add/interpret` fallback.
    - **Edit (`EditView.tsx`)** — validated task editing via `domain/taskForm.ts`.
    - **Routines (`RoutinesView.tsx`)** — create, edit template, reschedule, pause/resume, or end repeating duties (`SchedulePicker.tsx`).
    - **Settings (`SettingsView.tsx`)** — server URL/token setup, weekday/fixed theme selection (`domain/theme.ts`), and backup/diagnostics.
@@ -32,11 +31,11 @@ pwa/src/
 ├── App.tsx, main.tsx, sw.ts, types.ts
 ├── api/          REST client, endpoint parsers, result classifier, sync flush
 ├── context/      AppContext, reducer, async actions
-├── domain/       routines, taskForm, taskMutations, theme
-├── hooks/        useAppState, useHistory, useSync
+├── domain/       board, layout, routines, session, taskForm, taskMutations, theme
+├── hooks/        useAppState, useHistory, useNavigate, useShortcuts, useSync
 ├── idb/          db, canonical, pendingOps, landedOps, retainedOps
 ├── quickadd/     capture.ts (shared TS parser + Workers AI interpret fallback)
 ├── sync/         canonical, envelope, intent, ledger, overlay, pull, refresh, retained, view
-├── utils/        design, genId, linkMaps, steps, suggestQueue, taskFlow
-└── components/   common/, layout/ (Sidebar, RetainedOps), routines/, task/, views/
+├── utils/        design, genId, steps
+└── components/   common/, layout/ (TopBar, MenuDrawer, RetainedOps), routines/, task/, tasks/, views/
 ```

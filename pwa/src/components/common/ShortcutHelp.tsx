@@ -4,9 +4,10 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
   {
     title: 'Go to',
     rows: [
-      { keys: ['g', 't'], label: 'Today' },
-      { keys: ['g', 'a'], label: 'All tasks' },
+      { keys: ['g', 't'], label: 'Tasks' },
       { keys: ['g', 'o'], label: 'Routines' },
+      { keys: ['v'], label: 'Next layout (outline, columns, timeline)' },
+      { keys: ['m'], label: 'Menu' },
     ],
   },
   {
@@ -14,23 +15,18 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
     rows: [
       { keys: ['j'], label: 'Next task' },
       { keys: ['k'], label: 'Previous task' },
-      { keys: ['o'], label: 'Open task full-width' },
-      { keys: ['x'], label: 'Mark done' },
+      { keys: ['o'], label: 'Show details' },
+      { keys: ['x'], label: 'Mark done (the current step, if it has steps)' },
       { keys: ['f'], label: 'Focus or unfocus' },
-      { keys: ['d'], label: 'Defer (Today, All tasks)' },
+      { keys: ['d'], label: 'Defer' },
       { keys: ['e'], label: 'Edit' },
-    ],
-  },
-  {
-    title: 'Today and All tasks',
-    rows: [
-      { keys: ['/'], label: 'Add a task (filter, in All tasks)' },
-      { keys: ['c'], label: 'Add a task' },
+      { keys: ['/'], label: 'Filter tasks' },
     ],
   },
   {
     title: 'Anywhere',
     rows: [
+      { keys: ['c'], label: 'Add a task' },
       { keys: ['?'], label: 'This help' },
       { keys: ['Esc'], label: 'Close or go back' },
     ],

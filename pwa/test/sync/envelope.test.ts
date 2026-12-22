@@ -3,7 +3,8 @@ import { buildEnvelope, type BuildContext, type CommandOp } from '../../src/sync
 import { parseTaskRow } from '@shared/wire/rows';
 import { taskRow } from '../helpers/syncFixtures';
 import type { CommandId, IsoDateTime } from '@shared/parse';
-import type { Intent } from '../../src/sync/intent';
+import { intentsFromPatch, type Intent } from '../../src/sync/intent';
+import { dueMove } from '../../src/domain/board';
 
 const parsedRow = (extra: Record<string, unknown> = {}) => { const r = parseTaskRow(taskRow('t_abc001', { title: 'Server title', notes: 'server notes', session_log: 'log', ...extra })); if (!r.ok) throw new Error('fixture'); return r.value; };
 const op = (intent: Intent, base: number | null = 3): CommandOp => ({ op: 'command', commandId: 'c_cmd0001' as CommandId, intent, base, created_at: '2026-10-01T00:00:00.000Z' as IsoDateTime, attempts: 0 });
@@ -70,6 +71,17 @@ describe('buildEnvelope', () => {
     expect(r.value.commandId).toBe('c_cmd0001');
     expect(r.value.commands).toHaveLength(1);
     expect(r.value.expectedStructuralRevision).toBeUndefined();
+  });
+});
+
+describe('a due date moved by drag', () => {
+  it('builds a valid command, whether set or cleared', () => {
+    const row = parsedRow({ due_date: '2026-10-05T12:00:00Z', due_all_day: true });
+    for (const [day, values] of [['2026-10-09', { dueDate: expect.stringContaining('2026-10-09'), dueAllDay: true }], [null, { dueDate: null, dueAllDay: null }]] as const) {
+      const intents = intentsFromPatch(row, dueMove(row, day)!);
+      expect(intents).toHaveLength(1);
+      expect(command(intents[0]! as never, 3, ctx({ row }))).toMatchObject({ kind: 'task.due.set', values });
+    }
   });
 });
 

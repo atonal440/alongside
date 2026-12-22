@@ -9,7 +9,6 @@ import {
   dueDateLabel,
   projectColor,
   projectTitle,
-  firstNoteEntry,
   readinessScore,
   sortTasksIndexed,
 } from '../../src/utils/design';
@@ -200,28 +199,6 @@ describe('projectTitle', () => {
   test('project in list → project title', () => {
     const p = makeProject({ id: 'p_1', title: 'My project' });
     expect(projectTitle(makeTask({ project_id: 'p_1' }), [p])).toBe('My project');
-  });
-});
-
-describe('firstNoteEntry', () => {
-  test('null → empty string', () => {
-    expect(firstNoteEntry(null)).toBe('');
-  });
-
-  test('empty string → empty string', () => {
-    expect(firstNoteEntry('')).toBe('');
-  });
-
-  test('single paragraph → that paragraph trimmed', () => {
-    expect(firstNoteEntry('  Hello world  ')).toBe('Hello world');
-  });
-
-  test('two paragraphs → first only', () => {
-    expect(firstNoteEntry('First\n\nSecond')).toBe('First');
-  });
-
-  test('three blank lines split too', () => {
-    expect(firstNoteEntry('First\n\n\nThird')).toBe('First');
   });
 });
 

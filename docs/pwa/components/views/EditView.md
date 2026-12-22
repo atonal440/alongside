@@ -2,7 +2,7 @@
 
 ## Components
 
-**`EditView`** — Edit form for a single task. Fields: title (text), notes (textarea), due date (date input), recurrence (select), defer state (`None` / `Until…` / `Someday`, with a required date input for `Until…`), kickoff note (textarea), session note (textarea), and relationship management. Parses the entire form with `parseTaskForm` at submit time; renders per-field `role="alert"` error spans for validation failures and does not call `updateTaskAction` unless parsing succeeds. On success passes a fully typed `TaskUpdatePatch` to `updateTaskAction` and navigates back to `DetailView`.
+**`EditView`** — Edit form for a single task. Fields: title (text), notes (textarea), due date (date input), recurrence (select), defer state (`None` / `Until…` / `Someday`, with a required date input for `Until…`), kickoff note (textarea), session note (textarea), and relationship management. Parses the entire form with `parseTaskForm` at submit time; renders per-field `role="alert"` error spans for validation failures and does not call `updateTaskAction` unless parsing succeeds. On success passes a fully typed `TaskUpdatePatch` to `updateTaskAction` and steps back to where the editor was opened; a failed write keeps the editor open.
 
 ## Validation (three-layer contract)
 
@@ -18,4 +18,4 @@ Fields validated at the form layer: title (non-empty, ≤ 200 chars); notes/kick
 
 - [[taskForm]] — `parseTaskForm` and `FieldErrors` type
 - [[taskMutations]] — `TaskUpdatePatch` (branded field types)
-- [[DetailView]] — navigated to on successful save
+- [[task-layouts]] — where the editor is opened from

@@ -105,7 +105,7 @@ await page.addInitScript(([api, token]) => { localStorage.setItem('alongside_api
 
 // "Offline" blocks only the API origin: the dev server has no service worker to serve the app shell offline.
 const setOffline = async off => { await page.unroute(`${API}/**`).catch(() => {}); if (off) await page.route(`${API}/**`, route => route.abort('internetdisconnected')); };
-const open = async () => { await page.goto(APP); await page.getByText('Log out').first().waitFor(); await page.waitForTimeout(1500); };
+const open = async () => { await page.goto(APP); await page.getByRole('button', { name: 'Menu', exact: true }).waitFor(); await page.waitForTimeout(1500); };
 const seen = async text => (await page.locator('body').innerText()).toLowerCase().includes(text.toLowerCase());
 const waitFor = async (what, fn, ms = 8000) => {
   const end = Date.now() + ms;
@@ -170,7 +170,7 @@ try {
   await add(name('offline add'));
   await waitFor('offline add on screen', () => seen(name('offline add')));
   await page.reload();
-  await page.getByText('Log out').first().waitFor();
+  await page.getByRole('button', { name: 'Menu', exact: true }).waitFor();
   await waitFor('offline add after offline reload', () => seen(name('offline add')));
   assert.equal((await serverTasks()).filter(t => t.title === name('offline add')).length, 0);
   await setOffline(false);
@@ -211,13 +211,12 @@ try {
   // 4b. Completing a task offline is queued (not lost across a reload) and reaches the server on reconnect.
   const doomed = (await serverTasks()).find(t => t.title === name('online add'));
   await open();
-  await page.getByRole('button', { name: 'All Tasks' }).first().click();
   await page.getByText(name('online add')).first().click();
   await setOffline(true);
   await page.getByRole('button', { name: 'Mark done', exact: true }).click();
   await page.waitForTimeout(500);
   await page.reload();
-  await page.getByText('Log out').first().waitFor();
+  await page.getByRole('button', { name: 'Menu', exact: true }).waitFor();
   await page.waitForTimeout(1500);
   assert.equal((await getTask(doomed.id)).status, 'pending');
   await setOffline(false);
@@ -239,7 +238,6 @@ try {
   // 4d. A change made elsewhere while this device was offline is a conflict to review, never a silent overwrite.
   const contested = await createTask(name('contested'));
   await open();
-  await page.getByRole('button', { name: 'All Tasks' }).first().click();
   await page.getByText(name('contested')).first().click();
   await setOffline(true);
   await page.getByRole('button', { name: 'Focus', exact: true }).click();
@@ -271,12 +269,47 @@ try {
   await setParent(stepTwo.id, stepsParent.id, 2);
   await open();
   await page.keyboard.press('g');
-  await page.keyboard.press('t');
-  await waitFor('g t opens Today', async () => (await seen('ready queue')) || (await seen('up next')));
+  await page.keyboard.press('o');
+  await page.getByRole('button', { name: 'New routine' }).waitFor();
   await page.keyboard.press('g');
-  await page.keyboard.press('a');
-  await page.getByPlaceholder('Filter tasks, or Enter to add...').waitFor();
-  step('g t / g a navigate between Today and All tasks');
+  await page.keyboard.press('t');
+  await page.locator('.outline').waitFor();
+  step('g o / g t navigate between Routines and Tasks');
+
+  // The same tasks in every layout; the choice survives a reload.
+  await page.keyboard.press('v');
+  await page.locator('.columns').getByText(name('keyed')).first().waitFor();
+  await page.reload();
+  await page.locator('.columns').getByText(name('keyed')).first().waitFor();
+  await page.locator('.task-row', { hasText: name('keyed') }).dragTo(page.getByRole('group', { name: 'Tomorrow' }));
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  await waitFor('dropping a card on Tomorrow sets its date', async () => {
+    const due = (await getTask(keyed.id)).due_date;
+    return due && new Date(due).toDateString() === tomorrow.toDateString();
+  });
+  await page.locator('.task-row', { hasText: name('keyed') }).dragTo(page.getByRole('group', { name: 'Open' }));
+  await waitFor('dropping a card on No date clears it', async () => (await getTask(keyed.id)).due_date === null);
+  await page.keyboard.press('v');
+  await page.locator('.timeline').waitFor();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Outline/ }).click();
+  await page.locator('.outline').getByText(name('keyed')).first().waitFor();
+  // Back undoes one visible step at a time, and choosing a layout leaves the editor.
+  await page.locator('.outline').getByText(name('keyed')).first().click();
+  await page.keyboard.press('Escape');
+  await page.locator('.task-row.cursor', { hasText: name('keyed') }).waitFor();
+  await page.keyboard.press('e');
+  await page.locator('.edit-form').waitFor();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Outline/ }).click();
+  await page.locator('.outline').waitFor();
+  await page.goBack();
+  await page.locator('.edit-form').waitFor();
+  await page.goBack();
+  await page.locator('.outline').waitFor();
+  step('Back retraces the editor and the list one step at a time');
+
+  step('v and the menu switch layouts; a card dragged to a day gets that date, and to No date loses it');
 
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('?');
@@ -290,39 +323,38 @@ try {
   await help.waitFor({ state: 'detached' });
   step('the help sheet owns the keyboard while open');
 
-  await page.keyboard.press('Escape'); // back from the opened task to the list
-  await page.getByPlaceholder('Filter tasks, or Enter to add...').waitFor();
+  await page.keyboard.press('Escape'); // close the opened task
   await page.keyboard.press('/');
-  assert.equal(await page.evaluate(() => document.activeElement?.className ?? ''), 'list-search-input');
+  assert.equal(await page.evaluate(() => document.activeElement?.className ?? ''), 'filter-input');
   await page.keyboard.type('qqx'); // typing never fires shortcuts
   await page.waitForTimeout(500);
   assert.equal((await getTask(keyed.id)).status, 'pending');
-  await page.locator('.list-search-input').fill('');
+  await page.locator('input.filter-input').fill('');
   await page.keyboard.press('Escape');
   step('/ focuses the filter; typing in it fires no shortcuts');
 
-  // Opening a task shows it full-width; the bare keys then act on that task.
-  const toAllTasks = async () => {
+  // Opening a task shows its details; the bare keys then act on that task.
+  const toTasks = async () => {
     await open();
     await page.keyboard.press('Escape');
     await page.keyboard.press('g');
-    await page.keyboard.press('a');
-    await page.getByPlaceholder('Filter tasks, or Enter to add...').waitFor();
+    await page.keyboard.press('t');
+    await page.locator('.outline').waitFor();
   };
-  await toAllTasks();
+  await toTasks();
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('f');
   await waitFor('f focuses the selected task', async () => (await getTask(keyed.id)).focused_until !== null);
   await page.keyboard.press('e');
   await page.getByRole('button', { name: 'Cancel' }).click();
-  await toAllTasks();
+  await toTasks();
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('x');
   await waitFor('x completes the selected task', async () => (await getTask(keyed.id)).status === 'done');
   step('f focuses, e opens the editor, x completes the selected task');
 
   // The current step owns the check: x completes steps in order, then the task itself.
-  await toAllTasks();
+  await toTasks();
   await page.getByText(name('steps parent')).first().click();
   await page.keyboard.press('x');
   await waitFor('first step done', async () => (await getTask(stepOne.id)).status === 'done');

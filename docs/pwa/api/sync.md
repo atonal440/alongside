@@ -13,7 +13,7 @@ Every mutation in the PWA queues a command intent (`sync/intent.ts`) into Indexe
 | --- | --- | --- |
 | **`2xx ok`** | Record written revisions in `landedOps` (`idbLandOp`) | Removed from pending queue; stays in UI overlay until a pull advances past those revisions |
 | **`2xx contract`** | Server applied write, reply failed validation | Removed from queue, sets `_unreconciled = true` so next cycle pulls even if a later op halts |
-| **Durable `4xx`** (other than `401`/`403`/`408`/`426`/`429`, or local invalid build) | Move op to `retainedOps` (`conflict` with `currentRevision` or `rejected` with server message) | Toast notice + **Needs attention** card in `Sidebar` (`RetainedOps.tsx`) with **Retry** (fresh `commandId` & predicted `base`) or **Discard**. Refused creates retain dependent ops; refused writes hold later commands touching the same identity as `dependency` |
+| **Durable `4xx`** (other than `401`/`403`/`408`/`426`/`429`, or local invalid build) | Move op to `retainedOps` (`conflict` with `currentRevision` or `rejected` with server message) | Toast notice + **Needs attention** banner above every screen (`RetainedOps.tsx`) with **Retry** (fresh `commandId` & predicted `base`) or **Discard**. Refused creates retain dependent ops; refused writes hold later commands touching the same identity as `dependency` |
 | **Transient** (network error, `5xx`, `401`, `403`, `408`, `426`, `429`, double `structural_conflict`) | Increment `op.attempts`, return `halted: true`, preserve queue order | At `ATTEMPTS_CAP = 25`, surfaces a one-time notice per session. `useSync` skips `refreshFromCanonical` while `halted && !unrecorded` and renders `localView` |
 
 ## Background Polling (`hooks/useSync.ts`)
