@@ -8,6 +8,9 @@ import { loadView } from '../sync/view';
 import { queueIntents } from '../sync/commit';
 import { intentsFromPatch, type Intent, type ReminderIntent } from '../sync/intent';
 import { genId } from '../utils/genId';
+import { stepsOf } from '../utils/steps';
+import { placeAt } from '../domain/order';
+import { subprojectsOf } from '../domain/projects';
 import {
   applyUpdate,
   applyComplete,
@@ -23,7 +26,10 @@ import {
   type TaskWrite,
 } from '../domain/taskMutations';
 import type { Result } from '@shared/result';
+import type { PROJECT_TITLE_MAX } from '@shared/wire/rows';
 import type { ReminderTrigger } from '@shared/reminders';
+
+export type ProjectTitle = NonEmptyString<typeof PROJECT_TITLE_MAX>;
 
 // Registered by useSync so that actions can ask for a prompt sync after queueing a command.
 let _requestSync: (() => void) | null = null;
@@ -90,10 +96,41 @@ export async function createTaskAction(
   title: NonEmptyString<200>,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
+  projectId: ProjectId | null = null,
 ): Promise<TaskId> {
   const id = genId('t');
-  await commit([{ kind: 'task.create', id, title, notes: null, kickoffNote: null, taskType: 'action' }], config, dispatch);
+  await commit([{ kind: 'task.create', id, title, notes: null, kickoffNote: null, taskType: 'action', ...(projectId ? { projectId } : {}) }], config, dispatch);
   return id;
+}
+
+// ---------- Steps ----------
+
+/** Add a step at the end of a task, in the task's project. */
+export async function addStepAction(parentId: TaskId, title: NonEmptyString<200>, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  // A step with no position sorts after those that have one, oldest first, so the newest is last either way.
+  const step: Intent = { kind: 'task.create', id: genId('t'), title, notes: null, kickoffNote: null, taskType: 'action', parentId, position: null };
+  await serialized(() => commit([step], config, dispatch));
+}
+
+/** Move a step one place up (-1) or down (1) among its parent's steps. */
+export function moveStepAction(id: TaskId, by: 1 | -1, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const { tasks } = await loadView(config.apiBase);
+    const parentId = tasks.find(t => t.id === id)?.parent_id;
+    if (!parentId) return;
+    const steps = stepsOf({ id: parentId }, tasks);
+    const to = steps.findIndex(step => step.id === id) + by;
+    if (to < 0 || to >= steps.length) return;
+    await commit(placeAt(steps.filter(step => step.id !== id), id, to).map(write => ({ kind: 'task.parent', parentId, ...write })), config, dispatch);
+  });
+}
+
+/** Make a step a task of its own, in the same project. */
+export function detachStepAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const step = (await loadView(config.apiBase)).tasks.find(t => t.id === id);
+    if (step?.parent_id) await commit([{ kind: 'task.parent', id, parentId: null, position: null }], config, dispatch);
+  });
 }
 
 /**
@@ -219,6 +256,68 @@ export async function deleteLinkAction(
   await commit([{ kind: 'link.remove', from: stored.from_task_id, to: stored.to_task_id, linkType }], config, dispatch);
 }
 
+// ---------- Projects ----------
+
+/** Add a project at the end of its parent's subprojects, or of the top level. */
+export async function createProjectAction(title: ProjectTitle, parentId: ProjectId | null, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<ProjectId> {
+  const id = genId('p');
+  // As for a new step, no position puts it last.
+  await serialized(() => commit([{ kind: 'project.create', id, title, parentId, position: null }], config, dispatch));
+  return id;
+}
+
+export interface ProjectChanges {
+  title?: ProjectTitle;
+  /** Where to put it: under which project (null for the top level), and before which of the ones there (null for last). */
+  place?: { parentId: ProjectId | null; beforeId: ProjectId | null };
+}
+
+export function updateProjectAction(id: ProjectId, { title, place }: ProjectChanges, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const { projects } = await loadView(config.apiBase);
+    if (!projects.some(p => p.id === id)) return;
+    const intents: Intent[] = [];
+    if (title !== undefined) intents.push({ kind: 'project.title', id, title });
+    if (place) {
+      const { parentId, beforeId } = place;
+      const siblings = subprojectsOf(projects, parentId).filter(p => p.id !== id);
+      const index = beforeId === null ? -1 : siblings.findIndex(p => p.id === beforeId);
+      intents.push(...placeAt(siblings, id, index < 0 ? siblings.length : index).map((write): Intent => ({ kind: 'project.parent', parentId, ...write })));
+    }
+    await commit(intents, config, dispatch);
+  });
+}
+
+/** Hide a project with everything under it. Nothing in it changes, so reopening brings it all back. */
+export function archiveProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const project = (await loadView(config.apiBase)).projects.find(p => p.id === id);
+    if (project?.status === 'active') await commit([{ kind: 'project.status', id, status: 'archived' }], config, dispatch);
+  });
+}
+
+/** Bring back an archived project with everything in it. A second press finds it open already and does nothing. */
+export async function reopenProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  await serialized(async () => {
+    const project = (await loadView(config.apiBase)).projects.find(p => p.id === id);
+    if (project?.status === 'archived') await commit([{ kind: 'project.status', id, status: 'active' }], config, dispatch);
+  });
+}
+
+/** Delete a project without subprojects. Its tasks and routines stay, with no project. False when it could not be. */
+export function deleteProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const { projects } = await loadView(config.apiBase);
+    if (!projects.some(p => p.id === id)) return true;
+    if (subprojectsOf(projects, id).length > 0) {
+      dispatch({ type: 'SET_TOAST', message: 'This project has subprojects; move or delete them first.' });
+      return false;
+    }
+    await commit([{ kind: 'project.delete', id }], config, dispatch);
+    return true;
+  });
+}
+
 // ---------- Routines (duties) ----------
 
 export interface RoutineTemplate {
@@ -247,14 +346,6 @@ export async function updateRoutineAction(id: DutyId, template: RoutineTemplate,
 
 export async function setRoutineStatusAction(id: DutyId, status: 'active' | 'paused' | 'ended', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   await commit([{ kind: 'duty.status', id, status }], config, dispatch);
-}
-
-/** Bring back an archived project with everything in it. A second press finds it open already and does nothing. */
-export async function reopenProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  await serialized(async () => {
-    const project = (await loadView(config.apiBase)).projects.find(p => p.id === id);
-    if (project?.status === 'archived') await commit([{ kind: 'project.status', id, status: 'active' }], config, dispatch);
-  });
 }
 
 /**

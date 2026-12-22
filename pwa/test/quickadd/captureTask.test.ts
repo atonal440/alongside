@@ -36,7 +36,7 @@ describe('captureTask', () => {
       interpret: async () => { await gate; return { title: 'Call Mom', notes: 'about the trip', task_type: 'plan' }; },
     };
     const { actions, dispatch } = makeDispatch();
-    const handle = captureTask('call mom tomorrow at 5pm', config, dispatch, deps, NOW);
+    const handle = captureTask('call mom tomorrow at 5pm', config, dispatch, null, deps, NOW);
     expect(handle.accepted).toBe(true);
 
     // Nothing has been read yet, and the task is already queued with the typed text.
@@ -58,7 +58,7 @@ describe('captureTask', () => {
 
   test('plain text queues one create and nothing more', async () => {
     const { actions, dispatch } = makeDispatch();
-    const handle = captureTask('buy milk', config, dispatch, { parse: () => parsed({ rest: 'buy milk' }), interpret: async () => null }, NOW);
+    const handle = captureTask('buy milk', config, dispatch, null, { parse: () => parsed({ rest: 'buy milk' }), interpret: async () => null }, NOW);
     await handle.refined;
     expect(await intents()).toMatchObject([{ kind: 'task.create', title: 'buy milk' }]);
     expect(toasts(actions)).toEqual([]);
@@ -68,7 +68,7 @@ describe('captureTask', () => {
     let release!: () => void;
     const gate = new Promise<void>(r => { release = r; });
     const { actions, dispatch } = makeDispatch();
-    const handle = captureTask('call mom tomorrow', config, dispatch, {
+    const handle = captureTask('call mom tomorrow', config, dispatch, null, {
       parse: () => parsed({ date: '2026-12-06', rest: 'call mom' }),
       interpret: async () => { await gate; return { title: 'Call Mom', notes: 'about the trip', task_type: 'plan' }; },
     }, NOW);
@@ -87,7 +87,7 @@ describe('captureTask', () => {
     let release!: () => void;
     const gate = new Promise<void>(r => { release = r; });
     const { dispatch } = makeDispatch();
-    const handle = captureTask('call mom tomorrow', config, dispatch, {
+    const handle = captureTask('call mom tomorrow', config, dispatch, null, {
       parse: () => parsed({ date: '2026-12-06', rest: 'call mom' }),
       interpret: async () => { await gate; return null; },
     }, NOW);
@@ -101,7 +101,7 @@ describe('captureTask', () => {
 
   test('a repeat stays in the title and the user is told why', async () => {
     const { actions, dispatch } = makeDispatch();
-    const handle = captureTask('water plants every sunday', config, dispatch, { parse: () => parsed({ recurrence: 'FREQ=WEEKLY;BYDAY=SU', rest: 'water plants' }), interpret: async () => null }, NOW);
+    const handle = captureTask('water plants every sunday', config, dispatch, null, { parse: () => parsed({ recurrence: 'FREQ=WEEKLY;BYDAY=SU', rest: 'water plants' }), interpret: async () => null }, NOW);
     await handle.refined;
     expect(await intents()).toMatchObject([{ kind: 'task.create', title: 'water plants every sunday' }]);
     expect(toasts(actions)[0]).toMatch(/created in Routines/);
@@ -109,8 +109,8 @@ describe('captureTask', () => {
 
   test('empty and over-long text is refused with a toast and queues nothing', async () => {
     const { actions, dispatch } = makeDispatch();
-    expect(captureTask('   ', config, dispatch, { parse: () => parsed({}), interpret: async () => null }, NOW).accepted).toBe(false);
-    expect(captureTask('x'.repeat(201), config, dispatch, { parse: () => parsed({}), interpret: async () => null }, NOW).accepted).toBe(false);
+    expect(captureTask('   ', config, dispatch, null, { parse: () => parsed({}), interpret: async () => null }, NOW).accepted).toBe(false);
+    expect(captureTask('x'.repeat(201), config, dispatch, null, { parse: () => parsed({}), interpret: async () => null }, NOW).accepted).toBe(false);
     expect(await intents()).toEqual([]);
     expect(toasts(actions)).toHaveLength(2);
   });
@@ -118,7 +118,7 @@ describe('captureTask', () => {
   test('a parser that throws leaves the typed task alone', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { dispatch } = makeDispatch();
-    const handle = captureTask('call mom tomorrow', config, dispatch, { parse: () => { throw new Error('offline'); }, interpret: async () => null }, NOW);
+    const handle = captureTask('call mom tomorrow', config, dispatch, null, { parse: () => { throw new Error('offline'); }, interpret: async () => null }, NOW);
     await handle.refined;
     expect(await intents()).toMatchObject([{ kind: 'task.create', title: 'call mom tomorrow' }]);
   });

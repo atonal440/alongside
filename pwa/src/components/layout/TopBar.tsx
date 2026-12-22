@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { archivedBy } from '@shared/readiness';
 import { useAppState } from '../../hooks/useAppState';
 import { captureTask } from '../../quickadd/capture';
 import { SYNC_TEXT } from './syncText';
@@ -10,10 +11,17 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const sync = state.apiBase && state.authToken ? state.syncStatus : 'logged-out';
 
+  // What is added while looking at a project goes in it, but nothing new goes in an archived one.
+  const project = state.currentView === 'tasks' ? state.projects.find(p => p.id === state.selectedProjectId) : undefined;
+  const archived = project !== undefined && archivedBy(state.projects).has(project.id);
+  const target = archived ? undefined : project;
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = draft.trim();
-    if (text && captureTask(text, config, dispatch).accepted) setDraft('');
+    if (!text || !captureTask(text, config, dispatch, target?.id).accepted) return;
+    setDraft('');
+    if (archived) dispatch({ type: 'SET_TOAST', message: 'Added with no project, because this one is archived.' });
   }
 
   return (
@@ -29,7 +37,7 @@ export function TopBar({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
           value={draft}
           onChange={event => setDraft(event.target.value)}
           onKeyUp={event => { if (event.key === 'Escape') event.currentTarget.blur(); }}
-          placeholder="Add a task..."
+          placeholder={target ? `Add a task to ${target.title}...` : 'Add a task...'}
           aria-label="Add a task"
         />
         <span className="kbd capture-hint" aria-hidden="true">c</span>

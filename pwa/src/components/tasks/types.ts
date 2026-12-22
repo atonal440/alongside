@@ -1,5 +1,6 @@
-import type { ReminderId, TaskId } from '@shared/parse';
+import type { NonEmptyString, ProjectId, ReminderId, TaskId } from '@shared/parse';
 import type { BoardFilter, BoardItem } from '../../domain/board';
+import type { TaskGrouping } from '../../domain/layout';
 import type { Task } from '../../types';
 
 /** What a layout can do to a task. TasksView supplies one set, so every layout behaves the same. */
@@ -18,6 +19,13 @@ export interface TaskActions {
   dismissReminder: (id: ReminderId) => void;
   resumeReminder: (id: ReminderId) => void;
   putInSomeday: (id: TaskId) => void;
+  addStep: (parentId: TaskId, title: NonEmptyString<200>) => void;
+  /** Move a step up (-1) or down (1) one place. */
+  moveStep: (id: TaskId, by: 1 | -1) => void;
+  /** Make a step a task of its own. */
+  detachStep: (id: TaskId) => void;
+  /** Put a task, with its steps, in a project (`null` for none). */
+  moveToProject: (task: Task, projectId: ProjectId | null) => void;
   /** Move a task's due date to a calendar day (`null` clears it). */
   moveToDay: (task: Task, day: string | null) => void;
 }
@@ -28,6 +36,7 @@ export interface LayoutProps {
   done: BoardItem[];
   /** What `items` was narrowed by, for layouts that show more than tasks. */
   filter: BoardFilter;
+  grouping: TaskGrouping;
   nowIso: string;
   /** The task the keyboard cursor is on. */
   cursorId: string | null;

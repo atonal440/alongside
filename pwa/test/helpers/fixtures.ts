@@ -42,6 +42,8 @@ export function makeProject(overrides: FixtureOverrides<Project> = {}): Project 
     notes: null,
     kickoff_note: null,
     status: 'active',
+    parent_id: null,
+    position: null,
     created_at: '2026-06-09T10:00:00.000Z',
     updated_at: '2026-06-09T10:00:00.000Z',
     ...overrides,

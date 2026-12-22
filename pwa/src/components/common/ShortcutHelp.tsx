@@ -21,6 +21,7 @@ const GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
       { keys: ['d'], label: 'Defer' },
       { keys: ['r'], label: 'Remind me' },
       { keys: ['e'], label: 'Edit' },
+      { keys: ['p'], label: 'Group by project or by date' },
       { keys: ['/'], label: 'Filter tasks' },
     ],
   },

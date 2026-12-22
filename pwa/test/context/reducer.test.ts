@@ -11,6 +11,7 @@ function baseState(): AppState {
     duties: [], reminders: [], planningZone: null,
     currentView: 'tasks',
     taskLayout: 'outline',
+    taskGrouping: 'date',
     outlineScope: 'open',
     timelineDay: null,
   taskQuery: '',
