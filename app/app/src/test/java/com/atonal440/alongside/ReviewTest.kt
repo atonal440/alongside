@@ -7,7 +7,9 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -183,7 +185,7 @@ class ReviewTest {
         rule.onAllNodesWithText("Discard")[0].performClick()
         rule.onNodeWithText("Another change that only makes sense with it goes too.", substring = true).assertExists()
         assertEquals(emptyList<Long>(), discarded)
-        rule.onAllNodesWithText("Discard")[2].performClick()
+        rule.onNode(hasText("Discard") and hasAnyAncestor(isDialog())).performClick()
         assertEquals(listOf(1L), discarded)
     }
 
@@ -203,6 +205,7 @@ class ReviewTest {
         rule.onNodeWithText("Try all again").performScrollTo().assertIsNotEnabled()
         // An earlier change to the same task is sent too, and could undo it.
         rule.runOnIdle { shown = ops(Intent.SetPriority("t_fern", Priority.LOW) to conflict, Intent.SetPriority("t_fern", Priority.HIGH) to conflict, Intent.Delete("t_none") to conflict) }
+        rule.waitForIdle()
         rule.mainClock.advanceTimeBy(700)
         rule.onNodeWithText("Try all again").performScrollTo().performClick()
         assertEquals("retry 2 {}", all)
@@ -213,7 +216,7 @@ class ReviewTest {
         rule.onNodeWithText("Try all again").performClick()
         rule.onNodeWithText("Discard all").performClick()
         assertEquals("retry 2 {}", all)
-        rule.onAllNodesWithText("Discard all")[1].performClick()
+        rule.onNode(hasText("Discard all") and hasAnyAncestor(isDialog())).performClick()
         assertEquals("retry 2 {}discard 2", all)
     }
 }
