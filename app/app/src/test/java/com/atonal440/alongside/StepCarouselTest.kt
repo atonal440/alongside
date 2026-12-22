@@ -5,8 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -59,7 +61,7 @@ class StepCarouselTest {
     private fun showDetail(id: String = "t_trip") = rule.setContent {
         AlongsideTheme(darkTheme = false, expressive = true) {
             DetailScreen(
-                Board(ws), id, onBack = {}, onOpenTask = { calls += "open $it" }, onComplete = { calls += "done $it" }, onToggleFocus = {},
+                Board(ws), id, onBack = {}, onOpenTask = { calls += "open $it" }, onComplete = { calls += "done $it"; finish(it) }, onToggleFocus = {},
                 onNap = {}, onWake = {}, onSomeday = {}, onDelete = {},
             )
         }
@@ -111,6 +113,46 @@ class StepCarouselTest {
         rule.onNodeWithContentDescription("1 of 4 steps done").assertIsDisplayed()
         rule.onNodeWithText("Step 2 done").performClick()
         assertEquals(listOf("done t_2"), calls)
+    }
+
+    @Test fun `a double tap in detail finishes one step`() {
+        showDetail()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Step 2 done").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        rule.onNodeWithText("Step 3 done").performClick()
+        assertEquals(listOf("done t_2"), calls)
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Step 3 done").performClick()
+        assertEquals(listOf("done t_2", "done t_3"), calls)
+    }
+
+    @Test fun `a second change while it is moving is followed too`() {
+        showRow()
+        rule.mainClock.autoAdvance = false
+        finish("t_2")
+        rule.mainClock.advanceTimeBy(80)
+        finish("t_3")
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Complete Pack").assertIsDisplayed()
+        rule.onAllNodesWithText("Step 2 of 4").assertCountEquals(0)
+    }
+
+    @Test fun `a row that comes back into view shows the step that is current by then`() {
+        val restorer = StateRestorationTester(rule)
+        restorer.setContent {
+            AlongsideTheme(darkTheme = false, expressive = true) { TaskRow(Board(ws).facts("t_trip")!!, null, onOpen = {}, onComplete = {}) }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        finish("t_2")
+        restorer.emulateSavedInstanceStateRestore()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Complete Find a room").assertIsDisplayed()
+        rule.onNodeWithText("Pack").assertIsDisplayed()
     }
 
     @Test fun `the button in detail opens a step that has steps left`() {

@@ -664,7 +664,8 @@ private fun FocusContent(board: Board) {
             Text(
                 f.task.title,
                 style = style(if (wide) 20.sp else 18.sp, W.ink, bold = true),
-                maxLines = if (tall) 4 else 3,
+                // The button finishes the current step, so there must be room to say which.
+                maxLines = if (tall) 4 else if (f.currentStep != null) 1 else 3,
             )
 
             f.currentStep?.let {

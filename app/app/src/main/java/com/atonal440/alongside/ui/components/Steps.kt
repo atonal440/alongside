@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,9 @@ import com.atonal440.alongside.domain.Step
 import com.atonal440.alongside.domain.TaskFacts
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 /** How many steps are done, where the check of a task without steps would be. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -86,13 +90,25 @@ fun StepCarousel(facts: TaskFacts, onOpenStep: (String) -> Unit, onCompleteStep:
     val steps by rememberUpdatedState(facts.steps)
     val currentId = facts.currentStep?.task?.id
     val pager = rememberPagerState(initialPage = steps.indexOfFirst { it.task.id == currentId }.coerceAtLeast(0)) { steps.size }
-    var followed by remember { mutableStateOf(currentId) }
+    // Saved like the pager's page: a row scrolled out of sight may come back after its current step has changed.
+    var followed by rememberSaveable { mutableStateOf(currentId) }
+    var moving by remember { mutableStateOf(false) }
     LaunchedEffect(currentId) {
         // Only from the step that was current: someone looking at another one is not taken away from it.
-        val wasShown = steps.getOrNull(pager.currentPage)?.task?.id == followed
-        followed = currentId
+        val follows = moving || steps.getOrNull(pager.currentPage)?.task?.id == followed
         val to = steps.indexOfFirst { it.task.id == currentId }
-        if (wasShown && to >= 0 && to != pager.currentPage) pager.animateScrollToPage(to)
+        if (follows && to >= 0 && to != pager.currentPage) {
+            // Still set when a newer current step cuts this short, which then carries on from wherever it got to.
+            moving = true
+            try {
+                pager.animateScrollToPage(to)
+            } catch (e: CancellationException) {
+                // A swipe took over, unless this effect itself was replaced.
+                if (!currentCoroutineContext().isActive) throw e
+            }
+            moving = false
+        }
+        followed = currentId
     }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {

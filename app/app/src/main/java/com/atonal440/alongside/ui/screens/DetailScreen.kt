@@ -36,6 +36,7 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +94,7 @@ import com.atonal440.alongside.ui.components.Tag
 import com.atonal440.alongside.ui.components.TonalButton
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
+import kotlinx.coroutines.delay
 import java.time.Instant
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
@@ -532,6 +534,9 @@ fun DetailScreen(
             ) {
                 val step = facts.currentStep
                 val number = facts.steps.indexOf(step) + 1
+                // The button is for the next step as soon as this one is done, so the second half of a double tap must not count.
+                var settling by remember(taskId) { mutableStateOf(false) }
+                LaunchedEffect(settling) { if (settling) { delay(SETTLE_MS); settling = false } }
                 PrimaryButton(
                     text = when {
                         step == null -> "Mark done"
@@ -541,8 +546,9 @@ fun DetailScreen(
                     icon = if (step == null || step.canFinish) AppIcons.Check else null,
                     onClick = {
                         when {
+                            settling -> Unit
                             step == null -> onComplete(task.id)
-                            step.canFinish -> onComplete(step.task.id)
+                            step.canFinish -> { settling = true; onComplete(step.task.id) }
                             else -> onOpenTask(step.task.id)
                         }
                     },
@@ -568,6 +574,8 @@ fun DetailScreen(
         }
     }
 }
+
+private const val SETTLE_MS = 600L
 
 @Composable
 private fun SectionHeaderWithAction(
