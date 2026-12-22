@@ -191,6 +191,7 @@ sealed interface Intent {
         }
     }
 
+    /** Adds a link. A `related` link has no direction, so the worker takes it only with its ids in ascending order. */
     @Serializable @SerialName("link.add")
     data class AddLink(
         override val taskId: String,
@@ -205,6 +206,10 @@ sealed interface Intent {
         override fun describe() = if (linkType == LinkType.RELATED) "Link related tasks" else "Link tasks"
     }
 
+    /**
+     * Removes the link stored from [fromId] to [toId]. The ends are taken as given: a `related` link from before
+     * the worker required ascending ids may be stored the other way round, and only its own identity removes it.
+     */
     @Serializable @SerialName("link.remove")
     data class RemoveLink(
         override val taskId: String,
@@ -213,17 +218,15 @@ sealed interface Intent {
         val linkType: LinkType,
     ) : Intent {
         override val isStructural get() = true
-        val canonicalFrom get() = if (linkType == LinkType.RELATED && fromId > toId) toId else fromId
-        val canonicalTo get() = if (linkType == LinkType.RELATED && fromId > toId) fromId else toId
-        override val writes get() = listOf(identity("link", linkKey(canonicalFrom, canonicalTo, linkType)))
+        override val writes get() = listOf(identity("link", linkKey(fromId, toId, linkType)))
         override fun describe() = if (linkType == LinkType.RELATED) "Unlink related tasks" else "Unlink tasks"
     }
 
-    /** Deferring clears focus on the server, so it does here. */
+    /** Deferring clears focus on the server, so it does here; clearing a defer leaves focus alone. */
     @Serializable @SerialName("task.defer")
     data class Defer(override val taskId: String, val kind: DeferKind, val until: String? = null) : Intent {
         override fun apply(task: Task, at: String) =
-            task.copy(defer_kind = kind, defer_until = until.takeIf { kind == DeferKind.UNTIL }, focused_until = null, updated_at = at)
+            task.copy(defer_kind = kind, defer_until = until.takeIf { kind == DeferKind.UNTIL }, focused_until = if (kind == DeferKind.NONE) task.focused_until else null, updated_at = at)
         override fun describe() = when (kind) {
             DeferKind.NONE -> "Wake a task"
             DeferKind.SOMEDAY -> "Move a task to someday"
@@ -245,7 +248,8 @@ sealed interface Intent {
 
     @Serializable @SerialName("task.reopen")
     data class Reopen(override val taskId: String, val spawnedId: String? = null) : Intent {
-        override fun apply(task: Task, at: String) = task.copy(status = TaskStatus.PENDING, updated_at = at)
+        override fun apply(task: Task, at: String) =
+            task.copy(status = TaskStatus.PENDING, defer_kind = DeferKind.NONE, defer_until = null, focused_until = null, updated_at = at)
         override fun describe() = "Reopen a task"
     }
 

@@ -4,6 +4,7 @@ import { err } from '@shared/result';
 import type { ValidationError } from '@shared/parse';
 import { parseCommandEnvelope, type CommandEnvelope } from '@shared/wire/commands';
 import type { PendingOp } from '../api/pendingOps';
+import { linkEndpoints } from './intent';
 
 export type CommandOp = Extract<PendingOp, { op: 'command' }>;
 
@@ -44,7 +45,7 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
   }
   if (intent.kind === 'link.add') {
     // A link identity never seen before has no revision to guard (null); a tombstone has one.
-    const [from, to] = intent.linkType === 'related' && intent.from > intent.to ? [intent.to, intent.from] : [intent.from, intent.to];
+    const [from, to] = linkEndpoints(intent);
     return wrap({ kind: 'link.add', from, to, linkType: intent.linkType, expectedRevision: base, expectedStructuralRevision: S });
   }
   if (base === null) return missingBase();

@@ -1,5 +1,5 @@
 import type { Duty, Task } from '../types';
-import type { ApiConfig } from './client';
+import { markUpgradeRequired, type ApiConfig } from './client';
 import type { ApiResult } from './result';
 import { api } from './endpoints';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../sync/envelope';
@@ -94,6 +94,16 @@ function lookupTaskId(op: CommandOp): string {
   return i.kind === 'link.add' || i.kind === 'link.remove' ? i.from : i.id;
 }
 
+// An unreadable reply to a read says nothing about the command, which has not been sent: keep it queued and try later.
+// (Only an unreadable reply to the write itself means the server applied it.)
+// JSON in a shape this build does not know will not fix itself, so also tell the user to reload; a page that is not
+// JSON at all is something in between (a captive portal, a proxy) and passes.
+function failedRead(result: ApiResult<unknown>): ApiResult<unknown> {
+  if (result.kind !== 'contract') return result;
+  if (!result.issues.some(issue => issue.code === 'invalid_json')) markUpgradeRequired();
+  return { kind: 'network' };
+}
+
 const synthetic = (status: number, error: string): ApiResult<unknown> => ({ kind: 'http', status, body: { error } });
 
 /**
@@ -151,14 +161,14 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
         let structuralRevision: number;
         if (isDutyIntent(op.intent)) {
           const target = await api.entity({ entity: 'duty', id: op.intent.id }, config);
-          if (target.kind !== 'ok') return { result: target, op };
+          if (target.kind !== 'ok') return { result: failedRead(target), op };
           duty = target.value.entity === 'duty' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         } else {
           const taskId = parseTaskId(lookupTaskId(op));
           if (!taskId.ok) return { result: synthetic(422, 'The change refers to an invalid task ID.'), op };
           const target = await api.entity({ entity: 'task', id: taskId.value }, config);
-          if (target.kind !== 'ok') return { result: target, op };
+          if (target.kind !== 'ok') return { result: failedRead(target), op };
           row = target.value.entity === 'task' ? target.value.row : null;
           structuralRevision = target.value.structuralRevision;
         }
@@ -169,7 +179,7 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
           const projectId = parseProjectId(projectRef);
           if (!projectId.ok) return { result: synthetic(422, 'The change refers to an invalid project ID.'), op };
           const project = await api.entity({ entity: 'project', id: projectId.value }, config);
-          if (project.kind !== 'ok') return { result: project, op };
+          if (project.kind !== 'ok') return { result: failedRead(project), op };
           projectRevision = project.value.version?.revision ?? null;
         }
         ctx = { row, duty, structuralRevision, projectRevision };
@@ -182,15 +192,13 @@ async function sendCommand(initial: StoredPendingOp, config: ApiConfig): Promise
     }
     const result = await api.applyChanges(envelope, config);
     const code = result.kind === 'http' ? result.body.contractError?.code : undefined;
-    if (code === 'structural_conflict' && attempt === 0) {
-      const { sent: _discarded, ...rest } = op;
-      op = rest as StoredPendingOp;
-      await idbPutPendingOp(op);
-      continue;
-    }
-    // Two structural conflicts in a row mean the graph is busy, not that the command is wrong.
-    return { result: code === 'structural_conflict' ? { kind: 'network' } : result, op };
+    if (code !== 'structural_conflict') return { result, op };
+    // Nothing was applied, and this envelope's structural guard can never match again: build a new one.
+    const { sent: _discarded, ...rest } = op;
+    op = rest as StoredPendingOp;
+    await idbPutPendingOp(op);
   }
+  // Two structural conflicts in a row mean the graph is busy, not that the command is wrong.
   return { result: { kind: 'network' }, op };
 }
 

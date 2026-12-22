@@ -142,8 +142,8 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 if (intent.taskId in duties) return@map SkipReason.TaskExists
                 // The first occurrence is not a task until the worker makes it, so only the series shows (in Routines).
                 duties[intent.taskId] = Duty(
-                    id = intent.taskId, title = intent.title, notes = intent.notes, task_type = intent.taskType,
-                    project_id = intent.projectId, rrule = intent.rrule, dtstart = intent.dtstart, timezone = intent.timezone,
+                    id = intent.taskId, title = intent.title, notes = intent.notes, kickoff_note = intent.kickoffNote,
+                    task_type = intent.taskType, project_id = intent.projectId, rrule = intent.rrule, dtstart = intent.dtstart, timezone = intent.timezone,
                     catch_up = intent.catchUp, next_occurrence_at = intent.dtstart, created_at = at, updated_at = at,
                 )
                 null
@@ -174,12 +174,16 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
             is Intent.AddLink -> {
                 if (intent.canonicalFrom == intent.canonicalTo) return@map SkipReason.Invalid
                 if (intent.canonicalFrom !in tasks || intent.canonicalTo !in tasks) return@map SkipReason.TaskMissing
-                links[linkKey(intent.canonicalFrom, intent.canonicalTo, intent.linkType)] =
+                val key = linkKey(intent.canonicalFrom, intent.canonicalTo, intent.linkType)
+                val reversed = linkKey(intent.canonicalTo, intent.canonicalFrom, intent.linkType)
+                // The worker refuses a link that is already there, in either direction for a `related` one.
+                if (key in links || (intent.linkType == com.atonal440.alongside.data.LinkType.RELATED && reversed in links)) return@map SkipReason.Invalid
+                links[key] =
                     TaskLink(intent.canonicalFrom, intent.canonicalTo, intent.linkType)
                 null
             }
             is Intent.RemoveLink -> {
-                val key = linkKey(intent.canonicalFrom, intent.canonicalTo, intent.linkType)
+                val key = linkKey(intent.fromId, intent.toId, intent.linkType)
                 if (key !in links) return@map SkipReason.Invalid
                 links.remove(key)
                 null
