@@ -59,6 +59,7 @@ alongside/
 - [Duties Overview](worker/duties.md)
 - [Reminders](worker/reminders.md)
 - [Sync parity cases](shared/sync-parity.md): what both sync engines must do
+- [Tags, priority and estimates](shared/tags-priority-estimates.md): fields, commands and the quick-add marks
 - [PWA Overview](pwa/overview.md) & [Canonical Workspace Sync](pwa/sync/canonical-workspace.md)
 - [Android Overview](android/overview.md) & [Android Sync](android/sync.md)
 - [Active Plans](plans/README.md)

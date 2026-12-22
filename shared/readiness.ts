@@ -1,4 +1,5 @@
 import { MAX_TASK_DEPTH } from './hierarchy';
+import type { Priority } from './parse';
 import type { Task, TaskLink } from './schema';
 import { parseTemporalPointText, resolveDateBoundary } from './temporal';
 
@@ -265,6 +266,9 @@ export function isFocused(task: Pick<Task, 'focused_until'>, nowIso: string): bo
   return !!task.focused_until && task.focused_until > nowIso;
 }
 
+/** What a judged priority adds to the ready order. Never enough to pass a closed gate, which scores 5. */
+const PRIORITY_POINTS: Record<Priority, number> = { none: 0, low: -3, normal: 2, high: 6, urgent: 11 };
+
 export function readinessScoreIndexed(task: Task, nowIso: string, index: ReadinessIndex): number {
   if (task.status === 'done') return 0;
   const nowMs = Date.parse(nowIso);
@@ -281,6 +285,8 @@ export function readinessScoreIndexed(task: Task, nowIso: string, index: Readine
   if (task.session_log) score += 15;
   if (isFocused(task, nowIso)) score += 12;
   if (nowMs - Date.parse(task.updated_at) < 14 * 86_400_000) score += 8;
+
+  score += PRIORITY_POINTS[task.priority];
 
   const dueMs = task.due_date ? Date.parse(task.due_date) : null;
   let pressure = 0;

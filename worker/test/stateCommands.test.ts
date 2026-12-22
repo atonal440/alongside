@@ -3,6 +3,7 @@ import { parseCommandEnvelope, parseChangesResult, parseChangesPreview } from '@
 import { parseEntityReadKey } from '@shared/wire/versions';
 import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { COMMAND_TOOLS, handleCommandRequest } from '../src/commands';
+import { presentRows } from '../src/present';
 import { handleMcpRequest } from '../src/mcp';
 import { createTestWorkspace } from './helpers/testWorkspace';
 
@@ -250,7 +251,7 @@ it('shares state contracts over REST/MCP, including parsed invalid-transition er
       method: 'POST',
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apply_changes', arguments: envelope } }),
     });
-    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: result } });
+    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: presentRows(result) } });
     const reopen = new Request('https://test/api/v2/changes', {
       method: 'POST',
       body: JSON.stringify(input('project.reopen', (await ws.engine.getProject(task.project_id!))!.id)),

@@ -101,7 +101,7 @@ export function planSettingsCommand(input: CommandEnvelope, before: PlanningSett
 
 export function creationConflict(input: CommandEnvelope, current: EntitySnapshot): CommandError | null {
   const command = input.commands[0]!;
-  if (command.kind !== 'task.create' && command.kind !== 'project.create' && command.kind !== 'duty.create' && command.kind !== 'reminder.create') throw new Error('Expected a creation command.');
+  if (command.kind !== 'task.create' && command.kind !== 'project.create' && command.kind !== 'duty.create' && command.kind !== 'reminder.create' && command.kind !== 'tag.create') throw new Error('Expected a creation command.');
   if (current.version !== null || current.row !== null) return new CommandError({ code: 'revision_conflict', path: ['commands', '0', 'id'],
     message: 'This identity already has live or deleted history.', retryable: false, currentEntity: current, expectedRevision: null,
     recoveryHint: 'Replay the original command if this is a retry. For a different creation, keep intent and mint a new entity and command ID.',
@@ -163,9 +163,10 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
 
 export function commandEntityKey(command: Exclude<CommandEnvelope['commands'][number], { kind: 'planning.set' | 'preference.set' | 'link.add' | 'link.remove' }>): EntityReadKey {
   switch (command.kind) {
-    case 'task.delete': case 'task.create': case 'task.content.set': case 'task.focus.set': case 'task.defer.set': case 'task.reopen': case 'task.complete': case 'task.project.set': case 'task.parent.set': case 'task.type.set': case 'task.due.set': case 'task.dates.set': return { entity: 'task', id: command.id };
+    case 'task.delete': case 'task.create': case 'task.content.set': case 'task.focus.set': case 'task.defer.set': case 'task.reopen': case 'task.complete': case 'task.project.set': case 'task.parent.set': case 'task.type.set': case 'task.due.set': case 'task.dates.set': case 'task.priority.set': case 'task.estimate.set': case 'task.tags.set': return { entity: 'task', id: command.id };
     case 'project.delete': case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': return { entity: 'project', id: command.id };
     case 'duty.create': case 'duty.content.set': case 'duty.status.set': return { entity: 'duty', id: command.id };
+    case 'tag.create': case 'tag.content.set': case 'tag.delete': return { entity: 'tag', id: command.id };
     case 'reminder.create': case 'reminder.content.set': case 'reminder.trigger.set': case 'reminder.status.set': case 'reminder.snooze': case 'reminder.acknowledge': return { entity: 'reminder', id: command.id };
   }
 }
@@ -195,7 +196,7 @@ export function planContentCommand(input: CommandEnvelope, current: EntitySnapsh
 }
 
 type EntityUpdate = { entity: 'task'; row: TaskRow } | { entity: 'project'; row: ProjectRow };
-function planEntityUpdate(input: CommandEnvelope, current: EntitySnapshot, update: EntityUpdate, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
+export function planEntityUpdate(input: CommandEnvelope, current: EntitySnapshot, update: EntityUpdate, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (command.kind === 'planning.set' || command.kind === 'preference.set' || command.kind === 'link.add' || command.kind === 'link.remove' || command.kind === 'task.create' || command.kind === 'project.create') throw new Error('Expected an existing-entity command.');
   if (current.id !== command.id || current.entity !== (command.kind.startsWith('task.') ? 'task' : 'project')) throw new Error('Update snapshot identity mismatch.');
@@ -231,6 +232,9 @@ function planEntityUpdate(input: CommandEnvelope, current: EntitySnapshot, updat
   } };
 }
 
+/** `updated_at` after an edit that only annotates a task. Both apps read it as when a finished task was finished, so there it stays. */
+export const annotatedAt = (row: TaskRow, now: EventInstant): TaskRow['updated_at'] => (row.status === 'done' ? row.updated_at : now);
+
 export function planStateCommand(input: CommandEnvelope, current: EntitySnapshot, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (command.kind === 'planning.set' || command.kind === 'preference.set' || command.kind === 'link.add' || command.kind === 'link.remove' || command.kind === 'task.create' || command.kind === 'project.create') throw new Error('Expected a state command.');
@@ -245,6 +249,12 @@ export function planStateCommand(input: CommandEnvelope, current: EntitySnapshot
     switch (command.kind) {
       case 'task.type.set':
         row = { ...row, task_type: command.taskType };
+        break;
+      case 'task.priority.set':
+        row = { ...row, priority: command.priority, updated_at: annotatedAt(current.row!, now) };
+        break;
+      case 'task.estimate.set':
+        row = { ...row, estimate_minutes: command.estimateMinutes, updated_at: annotatedAt(current.row!, now) };
         break;
       case 'task.due.set':
         row = { ...row, due_date: command.values.dueDate, due_all_day: command.values.dueAllDay };

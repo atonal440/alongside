@@ -1,11 +1,12 @@
 import { parseRevision, type EventInstant } from '@shared/parse';
 import type { ChangesResult, CommandEnvelope } from '@shared/wire/commands';
 import type { EntitySnapshot } from '@shared/wire/versions';
-import { DutyRowSchema } from '@shared/wire/rows';
+import { DutyRowSchema, tagIdsText } from '@shared/wire/rows';
 import { parseSchema } from '@shared/parse';
 import { nextOccurrenceAfter, parseSeriesRrule } from '@shared/parse/recurrence';
 import { parseIsoDateTimeMinute } from '@shared/parse/primitives';
 import { invalidInput } from './temporalFoundation';
+import { assertTagsExist } from './tagCommands';
 import { CommandError, creationConflict, entityCommandConflict } from './commands';
 import { dutyFromRow } from './duty';
 import type { DutyRow, Plan } from './Op';
@@ -38,7 +39,7 @@ function projectAssertions(project: EntitySnapshot | null, selected: SelectedPro
   return [{ kind: 'entity.revision', key: { entity: 'project', id: selected.id }, expected: selected.expectedRevision }, { kind: 'project.exists', id: selected.id }];
 }
 
-export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot, project: EntitySnapshot | null, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
+export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot, project: EntitySnapshot | null, tags: ReadonlyMap<string, EntitySnapshot>, hash: string, now: EventInstant): { plan: Plan; result: ChangesResult } {
   const command = input.commands[0]!;
   if (!isDutyCommand(command) || current.entity !== 'duty' || current.id !== command.id) throw new Error('Duty snapshot identity mismatch.');
   const bookkeeping = (result: ChangesResult): Plan['ops'] => [{ kind: 'receipt.insert', result },
@@ -51,7 +52,7 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
     if (!parseRevision(current.structuralRevision + 1).ok) throw exhausted(['commands', '0', 'expectedStructuralRevision']);
     const rev = parseRevision(1);
     if (!rev.ok) throw new Error('Invalid initial revision.');
-    const { schedule, project: selected, title, notes, kickoffNote, taskType, catchUp } = command.values;
+    const { schedule, project: selected, title, notes, kickoffNote, taskType, catchUp, priority = 'none', estimateMinutes = null, tagIds = [] } = command.values;
     const rule = parseSeriesRrule(schedule.rrule);
     if (!rule.ok) throw new CommandError(invalidInput(rule.error), 400);
     const start = parseIsoDateTimeMinute(schedule.dtstart);
@@ -62,10 +63,11 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
     if (first === null) throw new CommandError(invalidInput([{ path: ['commands', '0', 'values', 'schedule', 'rrule'], code: 'empty_series', message: 'The schedule has no occurrence at or after its start.' }]), 400);
     const row = validRow({ id: command.id, title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null,
       rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, status: 'active', catch_up: catchUp,
-      last_spawned_at: null, next_occurrence_at: first, created_at: now, updated_at: now }, ['commands', '0', 'values']);
+      last_spawned_at: null, next_occurrence_at: first, priority, estimate_minutes: estimateMinutes, tag_ids: tagIdsText(tagIds), created_at: now, updated_at: now }, ['commands', '0', 'values']);
     const assertions: Plan['assertions'] = [{ kind: 'entity.revision', key, expected: null },
       { kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision },
-      ...projectAssertions(project, selected, ['commands', '0', 'values', 'project'])];
+      ...projectAssertions(project, selected, ['commands', '0', 'values', 'project']),
+      ...assertTagsExist(tagIds, null, tags, ['commands', '0', 'values', 'tagIds'])];
     const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, applied: true,
       changes: [{ entity: 'duty', id: command.id, before: null, after: { revision: rev.value, row } }], warnings: [],
       refs: command.clientRef === undefined ? {} : { [command.clientRef]: command.id } };
@@ -83,8 +85,11 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
   let candidate: DutyRow;
   let assertions: Plan['assertions'] = [{ kind: 'entity.revision', key, expected: command.expectedRevision }];
   if (command.kind === 'duty.content.set') {
-    const { title, notes, kickoffNote, taskType, project: selected, catchUp } = command.values;
-    candidate = { ...before, title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null, catch_up: catchUp, updated_at: now };
+    const { title, notes, kickoffNote, taskType, project: selected, catchUp, priority, estimateMinutes, tagIds } = command.values;
+    candidate = { ...before, title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null, catch_up: catchUp, updated_at: now,
+      priority: priority ?? before.priority, estimate_minutes: estimateMinutes === undefined ? before.estimate_minutes : estimateMinutes,
+      tag_ids: tagIds === undefined ? before.tag_ids : tagIdsText(tagIds) };
+    assertions = [...assertions, ...assertTagsExist(tagIds ?? [], before, tags, ['commands', '0', 'values', 'tagIds'])];
     if (selected !== null && selected.id !== before.project_id) assertions = [...assertions, ...projectAssertions(project, selected, ['commands', '0', 'values', 'project'])];
   } else {
     if (before.status === 'ended') reject('An ended duty cannot change status; create a new duty to start the series again.');

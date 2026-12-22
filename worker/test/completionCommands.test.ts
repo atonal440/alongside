@@ -3,6 +3,7 @@ import { parseCommandEnvelope, parseChangesPreview, parseChangesResult } from '@
 import { parseEntityReadKey } from '@shared/wire/versions';
 import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { handleCommandRequest } from '../src/commands';
+import { presentRows } from '../src/present';
 import { handleMcpRequest } from '../src/mcp';
 import { createTestWorkspace } from './helpers/testWorkspace';
 
@@ -209,7 +210,7 @@ it('shares completion results and structured errors over REST/MCP', async () => 
       method: 'POST',
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apply_changes', arguments: envelope } }),
     });
-    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: result } });
+    expect(await (await handleMcpRequest(rpc, ws.engine)).json()).toMatchObject({ result: { structuredContent: presentRows(result) } });
     const stale = new Request('https://test/api/v2/changes', { method: 'POST', body: JSON.stringify({ ...envelope, commandId: 'c_stale001' }) });
     const rejected = (await handleCommandRequest(stale, new URL(stale.url), ws.engine))!;
     expect(rejected.status).toBe(409);

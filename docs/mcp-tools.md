@@ -48,14 +48,15 @@ Resolves relative date/time expressions (such as `"tomorrow morning"`, `"end of 
 ### `find`
 Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `nextCursor`).
 
-- `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox'`
+- `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox' | 'tag'`
 - For `entity: "task"`:
   - `preset: "ready"` restricts to unblocked, non-deferred pending tasks (mutually exclusive with `filter.statuses`).
-  - `filter`: `statuses` (`['pending']` default, or `['pending', 'done']`), `text` (case-insensitive substring in title/notes), `project_id`, `parent_id` (task ID or `null` for top-level only), `focused` (`boolean`).
-  - `sort`: `'created' | 'updated' | 'due' | 'deadline' | 'readiness'` (default `'created'`); `order`: `'asc' | 'desc'`.
+  - `filter`: `statuses` (`['pending']` default, or `['pending', 'done']`), `text` (case-insensitive substring in title/notes), `project_id`, `parent_id` (task ID or `null` for top-level only), `focused` (`boolean`), `tags` (names or IDs; keeps what carries any of them), `priority` (a list), `max_estimate_minutes` (leaves out the unestimated).
+  - `sort`: `'created' | 'updated' | 'due' | 'deadline' | 'readiness' | 'priority'` (default `'created'`); `order`: `'asc' | 'desc'`.
 - For `entity: "project"`: `filter.status` (`'active'` default or `'archived'`).
-- For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused) and `filter.project_id`. Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
+- For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused), `filter.project_id`, and the same `tags`, `priority` and `max_estimate_minutes` as tasks. Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
 - For `entity: "reminder"`: `filter.status` (`'active' | 'paused' | 'acknowledged' | 'cancelled'`; default active + paused) and `filter.task_id`. Returns each reminder with its resolved firing state.
+- For `entity: "tag"`: every tag in the order the apps show them, each with `open_tasks`. Takes no filters.
 - For `entity: "inbox"`: lists `reminder_firings`, newest `due_at` first, filterable by `filter.outcome` (`'notify' | 'inbox_only' | 'skipped' | 'missed'`) and `filter.reminder_id`.
 
 ### `get_context`
@@ -64,6 +65,7 @@ Reads a single entity at `depth: 0` (row + entity/structural revisions) or `dept
 - **`project`:** ready tasks and status counts.
 - **`duty`:** project plus the 20 most recent materialized task instances.
 - **`reminder`:** parent task, current schedule resolution, and 5 most recent inbox firings.
+- **`tag`:** its open tasks and its routines that have not ended.
 - **`link`:** `{ entity: 'link', from, to, linkType }`.
 - **`settings` / `preferences`:** workspace planning settings or preference key/value map.
 
@@ -72,7 +74,7 @@ Returns recent workspace mutations sorted newest first (`{ entries }`). Merges `
 
 ### `describe_commands`
 Returns live JSON Schema variants, an example envelope, and exact error codes for one command family:
-`'task' | 'project' | 'duty' | 'reminder' | 'link' | 'planning' | 'preference'`.
+`'task' | 'project' | 'duty' | 'reminder' | 'tag' | 'link' | 'planning' | 'preference'`.
 
 ---
 
@@ -100,10 +102,11 @@ Executes a strict `CommandEnvelope` (standalone command, or 2–100 commands sha
 
 - **Idempotency:** Retrying the exact same `commandId` and normalized payload replays the stored `ChangesResult` receipt without re-applying. Using the same `commandId` with a different payload fails with `command_id_conflict`.
 - **Command Families:**
-  - `task.*`: `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set` (target date/all-day), `task.dates.set` (`availableFrom`/`deadline` `TemporalPoint`), `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete`.
+  - `task.*`: `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set` (target date/all-day), `task.dates.set` (`availableFrom`/`deadline` `TemporalPoint`), `task.priority.set`, `task.estimate.set`, `task.tags.set` (the whole list), `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete`.
   - `project.*`: `project.create`, `project.content.set`, `project.archive`, `project.reopen`, `project.delete`.
   - `duty.*`: `duty.create` (`SeriesRrule` + minute-UTC `dtstart` + optional `timezone` + `catchUp: 'next' | 'all'`), `duty.content.set`, `duty.status.set`.
   - `reminder.*`: `reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge`.
+  - `tag.*`: `tag.create`, `tag.content.set` (name and position), `tag.delete` (standalone). See [Tags, priority and estimates](shared/tags-priority-estimates.md).
   - `link.*`: `link.add`, `link.remove` (`blocks` or `related`).
   - `preference.*` & `planning.*`: `preference.set`, `planning.set` (standalone only).
 
@@ -113,15 +116,16 @@ Executes a strict `CommandEnvelope` (standalone command, or 2–100 commands sha
 
 These five tools accept ergonomic arguments, mint/check an optional `commandId` and `expectedRevision`, compile into the command planner inside `WorkspaceDO`, and return the updated entities cleanly:
 
-- **`add_task`** — Creates a non-recurring pending task (`title` required; optional `notes`, `due_date`, `task_type`, `project_id`, `kickoff_note`, `parent_id`, `position`, `deadline`, `available_from`, `timezone`). Directs repeating work to `duty.create`.
+- **`add_task`** — Creates a non-recurring pending task (`title` required; optional `notes`, `due_date`, `task_type`, `project_id`, `kickoff_note`, `parent_id`, `position`, `deadline`, `available_from`, `timezone`, `priority`, `estimate_minutes`, `tags`). Directs repeating work to `duty.create`.
 - **`complete_task`** — Marks a task `done` (refuses while subtasks are open; never spawns recurring successor tasks).
 - **`defer_task`** — Sets `kind: "until"` (ISO timestamp) or `"someday"`.
-- **`update_task`** — Updates any subset of `title`, `notes`, `status` (`"pending"` to reopen), `due_date`, `task_type`, `project_id`, `kickoff_note`, `session_log`, `parent_id`, `position`, `deadline`, `available_from`, `timezone`, `focused_until`.
+- **`update_task`** — Updates any subset of `title`, `notes`, `status` (`"pending"` to reopen), `due_date`, `task_type`, `project_id`, `kickoff_note`, `session_log`, `parent_id`, `position`, `deadline`, `available_from`, `timezone`, `focused_until`, `priority`, `estimate_minutes`, `tags` (replaces the list). In both verbs `tags` takes names or IDs, and a name not in use yet creates the tag.
 - **`focus_task`** — Focuses a task for `hours` (`0 < hours ≤ 24`, default `3`), clearing deferral.
 
 ---
 
 ## Output Shaping & Error Envelope
 
-- **Structured date roles (`presentDateRoles`):** Tool outputs parse stored JSON strings for `available_from` and `deadline` into readable `TemporalPoint` objects (`{ kind: 'date', date, timezone }` or `{ kind: 'instant', at, timezone }`) for conversational callers; `/mcp/admin` portable tools (`export_workspace`, `get_workspace_snapshot`, etc.) preserve raw stored strings so exports round-trip byte for byte.
+- **Tags:** rows show `tag_ids` as a list, and `find` and `get_context` add `tags`, a map from the IDs in the result to their names, when there are any.
+- **Structured date roles (`presentRows`):** Tool outputs parse stored JSON strings for `available_from` and `deadline` into readable `TemporalPoint` objects (`{ kind: 'date', date, timezone }` or `{ kind: 'instant', at, timezone }`) for conversational callers; `/mcp/admin` portable tools (`export_workspace`, `get_workspace_snapshot`, etc.) preserve raw stored strings so exports round-trip byte for byte.
 - **Tool errors:** Domain and validation failures return MCP tool results with `isError: true` and `structuredContent: { contractVersion: 2, error: { code, path, message, retryable, recoveryHint } }`. Exact family codes (`revision_conflict`, `structural_conflict`, `command_id_conflict`, `graph_cycle`, `missing_date`, `invalid_transition`, `capacity_exceeded`, etc.) are listed dynamically by `describe_commands`.

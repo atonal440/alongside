@@ -1,6 +1,6 @@
 import { parseSchema, type IsoDateTime } from '@shared/parse';
 import { resolveReminder } from '@shared/reminders';
-import type { ActionLog, Duty, Project, Reminder, Task, TaskLink } from '@shared/types';
+import type { ActionLog, Duty, Project, Reminder, Tag, Task, TaskLink } from '@shared/types';
 import { CommandEnvelopeSchema, PlanningSettingsExportSchema, type ChangesPreview, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import { CapabilitiesInputSchema, ResolveTimeInputSchema, type Capabilities, type PlanningSettings, type TimeResolution } from '@shared/wire/planning';
 import { parseWorkspaceDeltaInput, type WorkspaceDelta, type WorkspaceDeltaInput, type WorkspaceSnapshot } from '@shared/wire/sync';
@@ -41,6 +41,7 @@ import {
   readLinkContextSync,
   readPlanningSettingsSync,
   readReminderContextSync,
+  readTagsSync,
 } from './readers';
 import {
   dispatchDueRemindersSync,
@@ -203,6 +204,10 @@ export class WorkspaceEngine {
 
   async countProjectTasks(projectId: string): Promise<{ pending: number; done: number }> {
     return countProjectTasksSync(this.driver, projectId);
+  }
+
+  async listTags(): Promise<Tag[]> {
+    return readTagsSync(this.driver);
   }
 
   async listDuties(): Promise<Duty[]> {
