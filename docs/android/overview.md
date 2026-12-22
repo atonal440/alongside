@@ -39,7 +39,7 @@ and device transfer.
 - **Tasks**: greeting, a one-line summary, search, quick views (Ready, Focus, Due soon, Waiting,
   Someday), the Focus section above Ready now, and folded Napping / Waiting groups. The filter
   sheet adds When, Project, Kind and Order by.
-- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links).
+- **Task detail**: kickoff note with the next subtask, Markdown notes parsed with `org.jetbrains:markdown-jvm` (clickable links, lists, and link chips), carry-forward note, subtasks, task connections (Waiting on, Unlocks, Related), schedule/activity details, Mark done / Reopen / Nap until / Wake, and full task editing (`EditTaskScreen`, supporting title, kind, project, kickoff, notes with live Markdown preview, carry-forward note, dates, and links). The editor keeps its draft when a sync removes the task it is editing: a notice says so and Save is off, so the text can still be copied.
 - **Projects** and **Routines**: repeating series (duties) soonest first. Tapping a series opens its sheet (`SeriesSheet.kt`): title, notes, kind and catch-up, Pause / Resume, End. A task made from a series opens the same sheet under "Edit repeat".
 - **Widgets**: *Ready now* (resizable; at 4×2 a header with a New task button over as many task
   cards as fit, and taller sizes split into "Focus & today" (or "Today") and "Up next", above a dock
@@ -109,7 +109,7 @@ A time makes the due date a local instant (not all-day). A sentence with a repea
 
 ## Reminder alarms
 
-`reminders/`: after each sync the app asks the worker which reminders fire in the next week and
+`reminders/`: after each sync, including the one that follows a change made on the phone, the app asks the worker which reminders fire in the next week and
 sets an exact alarm for each, so they ring with the app closed and the phone offline; the
 notification has Done and Snooze 10 min. Alarms come back after a reboot, and a half-hourly
 wake-up picks up reminders made elsewhere while the app is closed. Details in

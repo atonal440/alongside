@@ -2,6 +2,14 @@ package com.atonal440.alongside.ui.screens
 
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,9 +61,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atonal440.alongside.data.Task
@@ -100,12 +114,59 @@ private fun editQuickDays(): List<Pair<String, LocalDate>> {
     )
 }
 
+/** One opening of the editor. Not a data class: opening the same task again is a new session with a fresh draft. */
+class EditSession(val task: Task, val section: EditSection?)
+
+/**
+ * Shows the editor for [session] over the app. The editor belongs to the session rather than to the task in
+ * [board], so its draft stays up when a sync removes the task, and while the editor animates away.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun EditTaskOverlay(
+    session: EditSession?,
+    board: Board,
+    onSave: (task: Task, initial: TaskEditDraft, draft: TaskEditDraft) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val fastEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    AnimatedContent(
+        targetState = session,
+        transitionSpec = {
+            (slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec)) togetherWith
+                (slideOutVertically(spatialSpec) { it / 2 } + fadeOut(fastEffectsSpec)) using SizeTransform(clip = false)
+        },
+        label = "editTask",
+    ) { shown ->
+        if (shown != null) {
+            val live = board.ws.task(shown.task.id)
+            EditTaskScreen(
+                board = board,
+                task = live ?: shown.task,
+                initialSection = shown.section,
+                open = transition.targetState == EnterExitState.Visible,
+                taskGone = live == null,
+                onSave = { initial, draft -> live?.let { onSave(it, initial, draft) } },
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+/**
+ * @param open false while the editor animates away, when it must not save or close a second time.
+ * @param taskGone the task was deleted elsewhere while it was being edited: nothing can be saved, but the text can be copied.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EditTaskScreen(
     board: Board,
     task: Task,
     initialSection: EditSection? = null,
+    open: Boolean = true,
+    taskGone: Boolean = false,
     onSave: (initial: TaskEditDraft, draft: TaskEditDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -134,18 +195,20 @@ fun EditTaskScreen(
 
     val hasChanges = draft.hasChanges(initial)
     val dateError = draft.dateWindowError()
-    val canSave = draft.canSave(initial)
+    val canSave = open && !taskGone && draft.canSave(initial)
 
     fun requestClose() {
+        if (!open) return
         if (hasChanges) confirmDiscard = true else onDismiss()
     }
 
-    BackHandler { requestClose() }
+    BackHandler(enabled = open) { requestClose() }
 
     Column(
         Modifier
             .fillMaxSize()
             .background(c.ground)
+            .pointerInput(Unit) {} // Taps on empty parts must not reach the screen underneath.
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -174,6 +237,21 @@ fun EditTaskScreen(
                     Icon(AppIcons.Check, null, Modifier.size(16.dp))
                     Text("Save", style = Type.label)
                 }
+            }
+        }
+
+        if (taskGone && open) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = c.urgentBg,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "This task no longer exists. It may have been deleted on another device, so it can't be saved. Copy any text you want to keep before you close.",
+                    style = Type.body,
+                    color = c.urgentFg,
+                    modifier = Modifier.padding(14.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
         }
 

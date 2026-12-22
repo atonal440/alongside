@@ -90,6 +90,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                 // The reply names the snoozed firing; without it, fetch the list so the snooze still rings.
                 if (next != null) ReminderAlarms.applySnooze(context, settings, next) else ReminderAlarms.refresh(context, settings)
             }
+            if (result == "acknowledged") ReminderAlarms.applyDone(context, settings, item)
             // Widgets and lists catch up; best effort after the broadcast ends.
             Repository.get(context).refreshInBackground()
         }
