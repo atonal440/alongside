@@ -47,4 +47,5 @@ Bare keys are handled by `hooks/useShortcuts.ts`, which ignores events while typ
 | `x` | Done (the current step, if the task has steps) |
 | `f` | Focus or unfocus |
 | `d` / `e` | Defer / edit |
+| `r` | Remind me |
 | `Esc` | Close the dialog, menu or details |

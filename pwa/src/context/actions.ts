@@ -1,12 +1,12 @@
 import type { Dispatch } from 'react';
-import type { Duty, Task, TaskLink } from '../types';
+import type { Duty, Reminder, Task, TaskLink } from '../types';
 import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
-import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, ProjectId, TaskId, TaskStatus } from '@shared/parse';
+import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, ProjectId, ReminderId, TaskId, TaskStatus, Timezone } from '@shared/parse';
 import { loadView } from '../sync/view';
 import { queueIntents } from '../sync/commit';
-import { intentsFromPatch, type Intent } from '../sync/intent';
+import { intentsFromPatch, type Intent, type ReminderIntent } from '../sync/intent';
 import { genId } from '../utils/genId';
 import {
   applyUpdate,
@@ -23,6 +23,7 @@ import {
   type TaskWrite,
 } from '../domain/taskMutations';
 import type { Result } from '@shared/result';
+import type { ReminderTrigger } from '@shared/reminders';
 
 // Registered by useSync so that actions can ask for a prompt sync after queueing a command.
 let _requestSync: (() => void) | null = null;
@@ -42,13 +43,20 @@ function nowIso(): IsoDateTime {
 // Queue intents as reliable commands, replay onto the canonical workspace once, and ask for a sync.
 async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   await queueIntents(intents, config.apiBase);
-  const view = await loadView(config.apiBase);
-  dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties });
+  try {
+    const view = await loadView(config.apiBase);
+    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
+  } catch (error) {
+    // The commands are stored, so this write succeeded; reporting a failure would invite doing it twice.
+    if (intents.length === 0) throw error;
+    console.warn('Queued, but the view could not be refreshed:', error);
+  }
   if (intents.length > 0) requestSync();
 }
 
 // Task writes that read the task and then queue commands run one at a time, so quick-add's
-// follow-up refinement always sees an edit or delete the user made meanwhile.
+// follow-up refinement always sees an edit or delete the user made meanwhile. Reminder writes join them,
+// so two quick ones on a reminder can't predict the same base revision.
 let mutationChain: Promise<unknown> = Promise.resolve();
 
 function serialized<T>(work: () => Promise<T>): Promise<T> {
@@ -253,4 +261,59 @@ export async function changeRoutineScheduleAction(duty: Duty, schedule: Schedule
       catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id },
   ], config, dispatch);
   return id;
+}
+
+// ---------- Reminders ----------
+
+export interface ReminderDraft {
+  trigger: ReminderTrigger;
+  /** The reminder's own words; null shows the task's title. */
+  title: NonEmptyString<200> | null;
+}
+
+export async function createReminderAction(taskId: TaskId, draft: ReminderDraft, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<ReminderId> {
+  const id = genId('r');
+  await serialized(() => commit([{ kind: 'reminder.create', id, taskId, ...draft }], config, dispatch));
+  return id;
+}
+
+/**
+ * Save an edited reminder. `changes` holds only what the user changed, so an edit made elsewhere to the rest survives.
+ * A paused one given a new time is resumed, since that asks for it to ring.
+ */
+export async function updateReminderAction(reminder: Reminder, changes: Partial<ReminderDraft>, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  const intents: Intent[] = [];
+  if (changes.title !== undefined) intents.push({ kind: 'reminder.title', id: reminder.id, title: changes.title });
+  if (changes.trigger !== undefined) {
+    intents.push({ kind: 'reminder.trigger', id: reminder.id, trigger: changes.trigger });
+    if (reminder.status === 'paused') intents.push({ kind: 'reminder.status', id: reminder.id, status: 'active' });
+  }
+  await serialized(() => commit(intents, config, dispatch));
+}
+
+/** Queue a change of state unless the reminder is no longer in one of `from`, as after a double tap. */
+function changeReminderState(from: Reminder['status'][], intent: ReminderIntent, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const reminder = (await loadView(config.apiBase)).reminders.find(r => r.id === intent.id);
+    if (reminder && from.includes(reminder.status)) await commit([intent], config, dispatch);
+  });
+}
+
+export function resumeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return changeReminderState(['paused'], { kind: 'reminder.status', id, status: 'active' }, config, dispatch);
+}
+
+/** Stop a reminder for good. A removed reminder can't come back; set a new one instead. */
+export function removeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return changeReminderState(['active', 'paused', 'acknowledged'], { kind: 'reminder.status', id, status: 'cancelled' }, config, dispatch);
+}
+
+/** Mark a reminder that has rung as dealt with. */
+export function dismissReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return changeReminderState(['active'], { kind: 'reminder.acknowledge', id }, config, dispatch);
+}
+
+/** Give a workspace without planning settings its time zone, which all-day dates are read in. */
+export async function setWorkspaceZoneAction(timezone: Timezone, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  await serialized(() => commit([{ kind: 'planning.zone', timezone }], config, dispatch));
 }

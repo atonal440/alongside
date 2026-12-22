@@ -165,8 +165,9 @@ identity it was made against.
   retried or discarded (`isWaitingBehindRefusal`). They are never re-queued as a group the way a refused
   create's dependents are, so retrying a rename cannot also send a delete made after it. A retried
   change keeps its `created_at`, so one that is refused again still comes before the changes made after it.
-  The exception is a routine's schedule change (`retainedGroup`): the end and the create that replaces it are
+  There are two exceptions (`retainedGroup`). The end and the create of a routine's schedule change are
   retried or discarded together, and the create is never offered alone, so two are not left side by side.
+  The held parts of one save of a reminder go along with the refused part, since one edit can be several commands.
 - **Unresolved sends.** When the flush halts (5xx, network, 426) the sync cycle does not pull: a
   command the server committed whose reply was lost (a gateway 502/504 after the write) would be
   absorbed into canonical while still queued, `predictBase` would count it twice, and the next edit

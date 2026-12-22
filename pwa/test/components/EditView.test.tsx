@@ -35,7 +35,7 @@ beforeEach(async () => {
 /** Stands in for a sync that replaces the workspace while the form is open. */
 function Sync({ tasks }: { tasks: Task[] }) {
   const { dispatch } = useAppState();
-  return <button onClick={() => dispatch({ type: 'SET_DATA', tasks, projects: [], links: [], duties: [] })}>sync</button>;
+  return <button onClick={() => dispatch({ type: 'SET_DATA', tasks, projects: [], links: [], duties: [], reminders: [], planningZone: null })}>sync</button>;
 }
 
 function renderEditView(task: Task = TASK, afterSync: Task[] = [task]) {

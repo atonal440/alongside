@@ -1,4 +1,4 @@
-import type { Duty, Task } from '../types';
+import type { Duty, Reminder, Task } from '../types';
 import type { Result } from '@shared/result';
 import { err } from '@shared/result';
 import type { ValidationError } from '@shared/parse';
@@ -17,6 +17,8 @@ export interface BuildContext {
   projectRevision: number | null;
   /** Current server row of the routine a duty intent writes (null when it does not exist, e.g. a create). */
   duty?: Duty | null;
+  /** Current server row of the reminder a reminder intent writes (null when it does not exist, e.g. a create). */
+  reminder?: Reminder | null;
 }
 
 const missingBase = (): Result<CommandEnvelope, ValidationError[]> => err([{ path: ['base'], code: 'missing_base', message: 'This command has no base revision to guard against.' }]);
@@ -48,6 +50,14 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     const [from, to] = linkEndpoints(intent);
     return wrap({ kind: 'link.add', from, to, linkType: intent.linkType, expectedRevision: base, expectedStructuralRevision: S });
   }
+  if (intent.kind === 'reminder.create') {
+    // A reminder that syncs after its time still rings: late beats never.
+    return wrap({ kind: 'reminder.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
+      values: { title: intent.title, notes: null, taskId: intent.taskId, trigger: intent.trigger, pastDue: 'send_now' } });
+  }
+  if (intent.kind === 'planning.zone') {
+    return wrap({ kind: 'planning.set', expectedRevision: null, values: { timezone: intent.timezone, workingHours: [], bufferMinutes: 0 } });
+  }
   if (base === null) return missingBase();
   if (intent.kind === 'link.remove') {
     return wrap({ kind: 'link.remove', from: intent.from, to: intent.to, linkType: intent.linkType, expectedRevision: base, expectedStructuralRevision: S });
@@ -58,6 +68,16 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     if (duty === null) return err([{ path: ['intent', 'id'], code: 'duty_missing', message: `Routine ${intent.id} does not exist on the server.` }]);
     return wrap({ kind: 'duty.content.set', id: intent.id, expectedRevision: base, values: { title: intent.title, notes: intent.notes,
       kickoffNote: duty.kickoff_note, taskType: intent.taskType, project: project(duty.project_id), catchUp: intent.catchUp } });
+  }
+  if (intent.kind === 'reminder.status') return wrap({ kind: 'reminder.status.set', id: intent.id, expectedRevision: base, status: intent.status });
+  if (intent.kind === 'reminder.acknowledge') return wrap({ kind: 'reminder.acknowledge', id: intent.id, expectedRevision: base });
+  if (intent.kind === 'reminder.trigger' || intent.kind === 'reminder.title') {
+    const reminder = ctx.reminder ?? null;
+    if (reminder === null) return err([{ path: ['intent', 'id'], code: 'reminder_missing', message: `Reminder ${intent.id} does not exist on the server.` }]);
+    return intent.kind === 'reminder.title'
+      ? wrap({ kind: 'reminder.content.set', id: intent.id, expectedRevision: base, values: { title: intent.title, notes: reminder.notes } })
+      : wrap({ kind: 'reminder.trigger.set', id: intent.id, expectedRevision: base,
+        values: { trigger: intent.trigger, pastDue: reminder.past_due, expiresAfterMinutes: reminder.expires_after_minutes } });
   }
   const row = ctx.row;
   if (row === null) return missingRow(intent.id);

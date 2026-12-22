@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TaskId } from '@shared/parse';
+import type { ReminderId, TaskId } from '@shared/parse';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -12,6 +12,7 @@ import type { TaskLayout } from '../../domain/layout';
 import type { DeferInput } from '../../domain/taskMutations';
 import { currentStep, stepsOf } from '../../utils/steps';
 import { DeferMenu } from '../task/DeferMenu';
+import { ReminderDialog } from '../task/ReminderDialog';
 import { ColumnsLayout } from './ColumnsLayout';
 import { Details } from './Details';
 import { OutlineLayout, ScopeTabs } from './OutlineLayout';
@@ -37,6 +38,7 @@ export function TasksView() {
   const nowIso = useNow();
   const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
   const [deferId, setDeferId] = useState<TaskId | null>(null);
+  const [reminding, setReminding] = useState<{ taskId: TaskId; reminderId: ReminderId | null } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   /** Where the cursor last was in the list, so j and k carry on from there after its task leaves the list. */
@@ -51,6 +53,9 @@ export function TasksView() {
 
   const taskById = (id: string | null) => (id ? tasks.find(t => t.id === id) : undefined);
   const deferTask = taskById(deferId);
+  const remindTask = taskById(reminding?.taskId ?? null);
+  const remindReminder = state.reminders.find(r => r.id === reminding?.reminderId) ?? null;
+  const closeReminder = useCallback(() => setReminding(null), []);
 
   function openTask(id: string) {
     dispatch({ type: 'SET_DETAIL', id });
@@ -62,7 +67,7 @@ export function TasksView() {
     closeDetailNav();
   }, [dispatch]);
 
-  const taskActions = useTaskActions({ open: openTask, defer: setDeferId });
+  const taskActions = useTaskActions({ open: openTask, defer: setDeferId, remind: (taskId, reminderId) => setReminding({ taskId, reminderId: reminderId ?? null }) });
   const actions: TaskActions = {
     ...taskActions,
     toggle(task) {
@@ -113,6 +118,7 @@ export function TasksView() {
     { keys: 'x', run: () => onKeyTask(check) },
     { keys: 'f', run: () => onKeyTask(task => { if (task.status === 'pending') actions.toggleFocus(task); }) },
     { keys: 'd', run: () => onKeyTask(task => { if (task.status === 'pending') setDeferId(task.id); }) },
+    { keys: 'r', run: () => onKeyTask(task => { if (task.status === 'pending') actions.remind(task.id); }) },
     { keys: 'e', run: () => onKeyTask(task => actions.edit(task.id)) },
     { keys: 'o', run: () => onKeyTask(task => openTask(task.id)) },
     { keys: '/', run: () => filterRef.current?.focus() },
@@ -175,6 +181,9 @@ export function TasksView() {
           onChoose={choice => void chooseDefer(deferTask.id, choice)}
           onCancel={() => setDeferId(null)}
         />
+      )}
+      {reminding && remindTask && (
+        <ReminderDialog key={reminding.reminderId ?? 'new'} task={remindTask} reminder={remindReminder} onClose={closeReminder} />
       )}
     </div>
   );

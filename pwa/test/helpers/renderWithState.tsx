@@ -8,6 +8,8 @@ const DEFAULT_STATE: AppState = {
   projects: [],
   links: [],
   duties: [],
+  reminders: [],
+  planningZone: null,
   currentView: 'tasks',
   taskLayout: 'outline',
   outlineScope: 'open',

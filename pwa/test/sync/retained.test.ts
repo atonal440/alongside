@@ -131,4 +131,18 @@ describe('retained reliable commands', () => {
       expect(await kept()).toEqual(['c_end0002', 'c_start3', 'c_end0009', 'c_start9']);
     });
   });
+
+  test('retrying one part of a refused reminder edit brings the held parts along', async () => {
+    const trigger = { kind: 'at', at: '2026-12-25T09:00:00Z' };
+    await idbRetainOp(command({ kind: 'reminder.trigger', id: 'r_first1', trigger }), { kind: 'conflict', status: 409, message: 'conflict', currentRevision: 5 });
+    await idbRetainOp(command({ kind: 'reminder.status', id: 'r_first1', status: 'active' }, 'c_old0002'), { kind: 'dependency', dependsOn: 'r_first1', message: 'dep' });
+    // A separate, later change to the same reminder is not part of that edit.
+    await idbRetainOp({ ...command({ kind: 'reminder.status', id: 'r_first1', status: 'cancelled' }, 'c_old0003'), created_at: '2026-10-02T09:05:00.000Z' as IsoDateTime },
+      { kind: 'dependency', dependsOn: 'r_first1', message: 'dep' });
+    const [moved, , removed] = await idbGetRetainedOps();
+    expect(await retryRetainedOp(removed!.id!, 'http://localhost:8787')).toBe(0);
+    expect(await retryRetainedOp(moved!.id!, 'http://localhost:8787')).toBe(2);
+    expect((await idbGetPendingOps()).map(p => p.intent.kind)).toEqual(['reminder.trigger', 'reminder.status']);
+    expect((await idbGetRetainedOps()).map(r => r.op.commandId)).toEqual(['c_old0003']);
+  });
 });

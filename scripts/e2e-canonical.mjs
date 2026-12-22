@@ -403,6 +403,33 @@ try {
   });
   step('g o opens Routines; start, pause and change a routine schedule');
 
+  // 9. Reminders: an all-day due date needs a workspace time zone first; the worker must accept each edit.
+  const serverReminders = async taskId => (await snapshot()).entities.filter(e => e.entity === 'reminder' && e.row?.task_id === taskId).map(e => e.row);
+  await open();
+  await add(`${name('remind')} tomorrow`);
+  await waitFor('task to remind about', async () => (await serverTasks()).some(t => t.title === name('remind') && t.due_all_day));
+  const remindId = (await serverTasks()).find(t => t.title === name('remind')).id;
+  await open();
+  await page.locator('.task-row', { hasText: name('remind') }).first().click();
+  await page.getByRole('button', { name: 'Remind me', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Remind me about ${name('remind')}` });
+  await dialog.getByLabel(/^When/).selectOption('target');
+  const adoptZone = dialog.getByRole('button', { name: /^Use / });
+  await adoptZone.click();
+  await adoptZone.waitFor({ state: 'detached' });
+  await dialog.getByRole('button', { name: 'Set reminder' }).click();
+  await waitFor('reminder on server', async () => (await serverReminders(remindId)).some(r => r.trigger_json.includes('"role":"target"')));
+  await waitFor('time zone on server', async () => (await v2('GET', '/api/v2/capabilities')).setupRequired === false);
+  await page.getByRole('button', { name: /^Change reminder: Tomorrow at/ }).click();
+  await page.getByLabel(/^Message/).fill('Reworded');
+  await page.getByLabel(/^When/).selectOption('at');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await waitFor('reminder reworded and moved', async () => (await serverReminders(remindId)).some(r => r.title === 'Reworded' && r.trigger_json.startsWith('{"kind":"at"')));
+  await page.getByRole('button', { name: /^Change reminder: / }).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await waitFor('reminder removed', async () => (await serverReminders(remindId)).every(r => r.status === 'cancelled'));
+  step('Remind me sets, changes and removes a reminder on the server');
+
   const noisy = warnings.filter(w => /diverge|canonical|Sync error|could not apply/i.test(w));
   assert.deepEqual(noisy, [], `unexpected sync warnings: ${noisy.join(' | ')}`);
   step('no sync warnings');

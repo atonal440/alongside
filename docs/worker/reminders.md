@@ -28,6 +28,15 @@ Every reminder belongs to a `task_id` (`t_…`) and stores:
 - When the DO alarm or the 15-minute cron backstop (`scheduled.ts`) fires (and `MAINTENANCE_READ_ONLY !== 'true'`), `dispatchDueRemindersSync` evaluates active reminders against task dates and planning timezone (`shared/reminders.ts`), recording due rows in `reminder_firings`.
 - Old `reminder_firings` rows age out periodically via `pruneRetentionSync`.
 
+## Setting reminders in the PWA
+
+"Remind me" in a task's details (or `r`) opens `task/ReminderDialog.tsx`: one-tap times, a set time, or an offset from the task's due date, deadline or start date. The task's details list its reminders with when each rings, worked out by the same shared `resolveReminder` the worker uses. Rules that are easy to miss:
+
+- The PWA only sets reminders. They ring in the Android app.
+- New ones use `past_due: 'send_now'`, so a reminder that syncs late still rings. Edits keep whatever policy, expiry and notes a reminder already has.
+- Removing is `cancelled`, which is final. Dismissing one whose time has passed is `acknowledged`; giving it a new time re-arms it.
+- An all-day due date is read in the workspace's planning zone. Until one is set, a reminder on such a date waits (`no_planning_zone`), so the dialog offers to set the browser's zone. That sends `planning.set` with no expected revision, so it can create planning settings but never replace them.
+
 ## Android Alarm Endpoints
 
 - **`GET /api/v2/reminders/upcoming?hours=168`** (`hours` `1..744`): returns `{ generatedAt, items }` for active reminders firing in the requested window, used by Android (`ReminderAlarms.kt`) to schedule exact `AlarmManager` notifications on device.
