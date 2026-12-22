@@ -6,7 +6,7 @@ import type { AppState } from '../context/reducer';
 import { loadView } from '../sync/view';
 
 const HistoryStateSchema = v.object({
-  view: v.picklist(['suggest', 'all', 'routines', 'settings']),
+  view: v.picklist(['tasks', 'routines', 'settings']),
   detailId: v.nullable(v.string()),
   editId: v.nullable(v.string()),
 });

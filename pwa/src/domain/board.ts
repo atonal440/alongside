@@ -1,0 +1,293 @@
+import { parseDueDateTime } from '@shared/parse';
+import { createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
+import type { Project, Task, TaskLink } from '../types';
+import {
+  datePointDay,
+  isBlocked,
+  isDeferred,
+  isFocused,
+  isSomeday,
+  localDateOf,
+  localTimeOf,
+  projectTitle,
+  sortTasksIndexed,
+} from '../utils/design';
+import { stepsOf } from '../utils/steps';
+import type { TaskUpdatePatch } from './taskMutations';
+
+/**
+ * The shared model behind the three task layouts (outline, columns, timeline). Each layout is a
+ * different arrangement of the same `BoardItem`s, so bucketing, ordering and date moves live here,
+ * pure and testable, and the components only draw.
+ */
+
+/** Where an open task sits in time. Order is the order layouts list them in. */
+export const BUCKETS = ['overdue', 'today', 'week', 'later', 'undated', 'deferred', 'someday'] as const;
+export type Bucket = (typeof BUCKETS)[number];
+
+/** Days after today still counted as "this week". */
+export const WEEK_DAYS = 6;
+
+export interface BoardItem {
+  task: Task;
+  /** The task's direct steps, in order. Empty for a single-step task. */
+  steps: Task[];
+  /** Set when this is a step listed in its own right because it has its own date or is in focus. */
+  parent?: Task;
+  bucket: Bucket;
+  focused: boolean;
+  blocked: boolean;
+}
+
+export interface BoardFilter {
+  projectId: string | null;
+  /** Matched against the title and project name. */
+  query: string;
+  projects: readonly Project[];
+}
+
+/** A local calendar day as `YYYY-MM-DD`. */
+export type DayKey = string;
+
+export function todayKey(nowIso: string): DayKey {
+  return localDateOf(nowIso);
+}
+
+/** The day `offset` days from `day`, by the calendar (not by 24-hour steps, so DST can't skip a day). */
+export function shiftDay(day: DayKey, offset: number): DayKey {
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  const shifted = new Date(y, m - 1, d + offset);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}`;
+}
+
+/** The day a task belongs on: its due day, or its hard deadline's when it has no due date. */
+export function dayOf(task: Pick<Task, 'due_date' | 'deadline'>): DayKey | null {
+  if (task.due_date) return localDateOf(task.due_date);
+  return task.deadline ? datePointDay(task.deadline) : null;
+}
+
+function bucketOf(task: Task, index: ReadinessIndex, nowIso: string): Bucket {
+  if (isSomeday(task)) return 'someday';
+  if (isDeferred(task, nowIso) || !isAvailable(task, nowIso, index)) return 'deferred';
+  const day = dayOf(task);
+  const today = todayKey(nowIso);
+  if (day === null) return 'undated';
+  if (day < today) return 'overdue';
+  if (day === today) return 'today';
+  return day <= shiftDay(today, WEEK_DAYS) ? 'week' : 'later';
+}
+
+const FAR = '9999-99-99';
+const byDay = (a: Task, b: Task) =>
+  (dayOf(a) ?? FAR).localeCompare(dayOf(b) ?? FAR) || (a.due_date ?? FAR).localeCompare(b.due_date ?? FAR);
+
+function matcher({ projectId, query, projects }: BoardFilter): (task: Task) => boolean {
+  const needle = query.trim().toLowerCase();
+  return task => (!projectId || task.project_id === projectId)
+    && (!needle || `${task.title} ${projectTitle(task, projects)}`.toLowerCase().includes(needle));
+}
+
+/**
+ * Open tasks, bucketed and in reading order. Steps appear under their parent; one with its own date
+ * or in focus is listed as well, or it would be missing from the day it is due.
+ */
+export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
+  const index = createReadinessIndex(tasks, links);
+  const matches = matcher(filter);
+  const open = tasks.filter(t => t.status === 'pending' && matches(t)
+    && (!t.parent_id || ((dayOf(t) !== null || isFocused(t, nowIso)) && !hasDoneAncestor(t, index))));
+  return sortTasksIndexed(open, index, nowIso, byDay).map(task => {
+    const parent = task.parent_id ? index.byId.get(task.parent_id) : undefined;
+    return {
+      task,
+      steps: stepsOf(task, tasks),
+      ...(parent ? { parent } : {}),
+      bucket: bucketOf(task, index, nowIso),
+      focused: isFocused(task, nowIso),
+      blocked: isBlocked(task, index),
+    };
+  });
+}
+
+const DONE_LIMIT = 200;
+
+/** Finished top-level tasks, most recently finished first. Layouts list them flat, so their bucket is never read. */
+export function buildDone(tasks: readonly Task[], filter: BoardFilter): BoardItem[] {
+  const matches = matcher(filter);
+  return tasks
+    .filter(t => t.status === 'done' && !t.parent_id && matches(t))
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .slice(0, DONE_LIMIT)
+    .map(task => ({ task, steps: stepsOf(task, tasks), bucket: 'undated', focused: false, blocked: false }));
+}
+
+export function stepProgress(steps: readonly Task[]): { done: number; total: number } {
+  return { done: steps.filter(s => s.status === 'done').length, total: steps.length };
+}
+
+// ---------- due chips ----------
+
+export interface DueChip {
+  text: string;
+  /** Past its day, or already past its time today. */
+  late: boolean;
+}
+
+// Calendar days are formatted as UTC midnights, so these cached formatters stay right if the system zone changes.
+const DAY_FORMATS = {
+  weekday: new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }),
+  weekdayDate: new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', timeZone: 'UTC' }),
+  monthDate: new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+};
+const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+
+const dayMs = (day: DayKey) => Date.parse(`${day}T00:00:00Z`);
+
+export function formatDay(day: DayKey, style: keyof typeof DAY_FORMATS): string {
+  return DAY_FORMATS[style].format(dayMs(day));
+}
+
+/** A minute of the day (0 to 1440) as a clock time. */
+export function formatMinute(minute: number): string {
+  return CLOCK.format(minute * 60_000);
+}
+
+/** "Today 14:00", "Tomorrow", "Thu", "Dec 30", or "3d late". Null when the task has no due date. */
+export function dueChip(task: Pick<Task, 'due_date' | 'due_all_day'>, nowIso: string): DueChip | null {
+  if (!task.due_date) return null;
+  const day = localDateOf(task.due_date);
+  const today = todayKey(nowIso);
+  const timed = task.due_all_day === false;
+  const clock = timed ? ` ${localTimeOf(task.due_date)}` : '';
+  if (day < today) {
+    const days = Math.round((dayMs(today) - dayMs(day)) / 86_400_000);
+    return { text: `${days}d late`, late: true };
+  }
+  if (day === today) return { text: `Today${clock}`, late: timed && task.due_date < nowIso };
+  if (day === shiftDay(today, 1)) return { text: `Tomorrow${clock}`, late: false };
+  return { text: `${formatDay(day, day <= shiftDay(today, WEEK_DAYS) ? 'weekday' : 'monthDate')}${clock}`, late: false };
+}
+
+// ---------- moving a task to another day ----------
+
+/**
+ * The patch that moves a task to `day`, keeping its time of day when it has one; `null` clears the date.
+ * Putting a deferred or someday task somewhere is a decision to bring it back, so it also ends the deferral.
+ */
+export function dueMove(task: Pick<Task, 'due_date' | 'due_all_day' | 'defer_kind'>, day: DayKey | null): TaskUpdatePatch | null {
+  const undefer: TaskUpdatePatch = task.defer_kind === 'none' ? {} : { defer_kind: 'none', defer_until: null };
+  if (day === null) return { due_date: null, due_all_day: true, ...undefer };
+  const timed = task.due_date !== null && task.due_all_day === false;
+  let target: string = day;
+  if (timed) {
+    const at = new Date(task.due_date!);
+    const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+    at.setFullYear(y, m - 1, d);
+    target = at.toISOString();
+  }
+  const parsed = parseDueDateTime(target);
+  return parsed.ok ? { due_date: parsed.value, due_all_day: !timed, ...undefer } : null;
+}
+
+// ---------- timeline ----------
+
+export const DEFAULT_EVENT_MINUTES = 30;
+const DAY_MINUTES = 24 * 60;
+
+export interface TimelineEvent {
+  item: BoardItem;
+  startMin: number;
+  endMin: number;
+  /** Side-by-side column among events that overlap, and how many columns that cluster has. */
+  lane: number;
+  lanes: number;
+}
+
+export interface DayPlan {
+  day: DayKey;
+  /** Tasks with a time of day, laid out on the timeline. */
+  timeline: TimelineEvent[];
+  /** Tasks due that day with no time. Today's list also carries everything overdue. */
+  anytime: BoardItem[];
+  /** Tasks with no date at all. */
+  undated: BoardItem[];
+}
+
+export function minuteOfDay(iso: string): number {
+  const at = new Date(iso);
+  return at.getHours() * 60 + at.getMinutes();
+}
+
+/** Assign overlapping events to side-by-side lanes. `events` must be sorted by start. */
+function assignLanes(events: Omit<TimelineEvent, 'lane' | 'lanes'>[]): TimelineEvent[] {
+  const placed: TimelineEvent[] = [];
+  let cluster: TimelineEvent[] = [];
+  let laneEnds: number[] = [];
+  let clusterEnd = 0;
+  const closeCluster = () => {
+    const lanes = Math.max(1, ...cluster.map(e => e.lane + 1));
+    for (const e of cluster) e.lanes = lanes;
+    cluster = [];
+    laneEnds = [];
+  };
+  for (const base of events) {
+    if (cluster.length > 0 && base.startMin >= clusterEnd) closeCluster();
+    let lane = laneEnds.findIndex(end => end <= base.startMin);
+    if (lane < 0) lane = laneEnds.length;
+    laneEnds[lane] = base.endMin;
+    const event: TimelineEvent = { ...base, lane, lanes: 1 };
+    cluster.push(event);
+    placed.push(event);
+    clusterEnd = Math.max(clusterEnd, base.endMin);
+  }
+  closeCluster();
+  return placed;
+}
+
+/** One day of the agenda. Deferred and someday tasks stay out: they aren't on the calendar yet. */
+export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string): DayPlan {
+  const isToday = day === todayKey(nowIso);
+  const onDay: BoardItem[] = [];
+  const anytime: BoardItem[] = [];
+  for (const item of items) {
+    const { task, bucket } = item;
+    if (bucket === 'deferred' || bucket === 'someday' || bucket === 'undated') continue;
+    const due = dayOf(task);
+    if (due === day && task.due_date && task.due_all_day === false) onDay.push(item);
+    else if (due === day || (isToday && bucket === 'overdue')) anytime.push(item);
+  }
+  const events = onDay
+    .map(item => {
+      const startMin = minuteOfDay(item.task.due_date!);
+      return { item, startMin, endMin: Math.min(DAY_MINUTES, startMin + DEFAULT_EVENT_MINUTES) };
+    })
+    .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  return {
+    day,
+    timeline: assignLanes(events),
+    anytime,
+    undated: items.filter(item => item.bucket === 'undated'),
+  };
+}
+
+/** The visible hours: at least 07:00 to 22:00, widened to fit any event outside it. */
+export function hourRange(events: readonly TimelineEvent[]): { from: number; to: number } {
+  let from = 7;
+  let to = 22;
+  for (const e of events) {
+    from = Math.min(from, Math.floor(e.startMin / 60));
+    to = Math.max(to, Math.ceil(e.endMin / 60));
+  }
+  return { from, to };
+}
+
+/** The seven days the agenda picks from, with how many open tasks fall on each. */
+export function agendaDays(items: readonly BoardItem[], nowIso: string): { day: DayKey; count: number }[] {
+  const today = todayKey(nowIso);
+  return Array.from({ length: WEEK_DAYS + 1 }, (_, offset) => {
+    const day = shiftDay(today, offset);
+    const plan = planDay(items, day, nowIso);
+    return { day, count: plan.timeline.length + plan.anytime.length };
+  });
+}

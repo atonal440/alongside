@@ -1,0 +1,195 @@
+import { describe, expect, test } from 'vitest';
+import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, planDay, shiftDay, todayKey } from '../../src/domain/board';
+import { makeLink, makeProject, makeTask } from '../helpers/fixtures';
+
+// Monday 21 December 2026, 11:05 local. Dates below are built in local time so the tests hold in any zone.
+const NOW = new Date(2026, 11, 21, 11, 5).toISOString();
+const TODAY = todayKey(NOW);
+const at = (dayOffset: number, hour = 12, minute = 0) => new Date(2026, 11, 21 + dayOffset, hour, minute).toISOString();
+const allDay = (dayOffset: number) => ({ due_date: `${shiftDay(TODAY, dayOffset)}T12:00:00Z`, due_all_day: true });
+const timed = (dayOffset: number, hour: number, minute = 0) => ({ due_date: at(dayOffset, hour, minute), due_all_day: false });
+const board = (tasks: ReturnType<typeof makeTask>[], links: ReturnType<typeof makeLink>[] = [], projectId: string | null = null) =>
+  buildBoard(tasks, links, NOW, { projectId, query: '', projects: [] });
+const bucketOf = (task: ReturnType<typeof makeTask>) => board([task])[0]?.bucket;
+
+describe('shiftDay', () => {
+  test('moves by calendar days across month and year ends', () => {
+    expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
+  });
+});
+
+describe('buildBoard buckets', () => {
+  test('places an open task by its due day', () => {
+    expect(bucketOf(makeTask({ ...allDay(-1) }))).toBe('overdue');
+    expect(bucketOf(makeTask({ ...allDay(0) }))).toBe('today');
+    expect(bucketOf(makeTask({ ...timed(0, 9) }))).toBe('today');
+    expect(bucketOf(makeTask({ ...allDay(1) }))).toBe('week');
+    expect(bucketOf(makeTask({ ...allDay(6) }))).toBe('week');
+    expect(bucketOf(makeTask({ ...allDay(7) }))).toBe('later');
+    expect(bucketOf(makeTask())).toBe('undated');
+  });
+
+  test('deferred and someday tasks leave the date buckets', () => {
+    expect(bucketOf(makeTask({ ...allDay(0), defer_kind: 'until', defer_until: '2099-01-01T00:00:00.000Z' }))).toBe('deferred');
+    expect(bucketOf(makeTask({ ...allDay(0), available_from: '{"kind":"instant","at":"2099-01-01T09:00:00Z","timezone":"UTC"}' }))).toBe('deferred');
+    expect(bucketOf(makeTask({ ...allDay(0), defer_kind: 'someday' }))).toBe('someday');
+  });
+
+  test('keeps steps under their parent instead of listing them', () => {
+    const items = board([
+      makeTask({ id: 't_parent', title: 'Parent' }),
+      makeTask({ id: 't_b', title: 'B', parent_id: 't_parent', position: 2 }),
+      makeTask({ id: 't_a', title: 'A', parent_id: 't_parent', position: 1 }),
+    ]);
+    expect(items.map(i => i.task.id)).toEqual(['t_parent']);
+    expect(items[0]?.steps.map(s => s.id)).toEqual(['t_a', 't_b']);
+  });
+
+  test('also lists a step that has its own date, with its parent', () => {
+    const items = board([
+      makeTask({ id: 't_parent', title: 'Parent' }),
+      makeTask({ id: 't_step', parent_id: 't_parent', ...allDay(0) }),
+    ]);
+    expect(items.map(i => [i.task.id, i.bucket, i.parent?.id])).toEqual([['t_step', 'today', 't_parent'], ['t_parent', 'undated', undefined]]);
+  });
+
+  test('a task with only a deadline sits on its deadline day', () => {
+    expect(bucketOf(makeTask({ deadline: JSON.stringify({ kind: 'date', date: shiftDay(TODAY, -1), timezone: 'UTC' }) }))).toBe('overdue');
+  });
+
+  test('the filter matches titles and project names', () => {
+    const tasks = [makeTask({ id: 't_a', title: 'Call dentist' }), makeTask({ id: 't_b', title: 'Mow', project_id: 'p_home' })];
+    const found = (query: string) => buildBoard(tasks, [], NOW, { projectId: null, query, projects: [makeProject({ id: 'p_home', title: 'Home' })] }).map(i => i.task.id);
+    expect(found('DENT')).toEqual(['t_a']);
+    expect(found('home')).toEqual(['t_b']);
+  });
+
+  test('leaves out done tasks and other projects', () => {
+    const items = board([
+      makeTask({ id: 't_done', status: 'done' }),
+      makeTask({ id: 't_other', project_id: 'p_other' }),
+      makeTask({ id: 't_mine', project_id: 'p_mine' }),
+    ], [], 'p_mine');
+    expect(items.map(i => i.task.id)).toEqual(['t_mine']);
+  });
+
+  test('flags blocked and focused tasks', () => {
+    const items = board([
+      makeTask({ id: 't_blocker' }),
+      makeTask({ id: 't_blocked' }),
+      makeTask({ id: 't_focus', focused_until: '2099-01-01T00:00:00.000Z' }),
+    ], [makeLink({ from_task_id: 't_blocker', to_task_id: 't_blocked' })]);
+    const byId = Object.fromEntries(items.map(i => [i.task.id, i]));
+    expect(byId.t_blocked?.blocked).toBe(true);
+    expect(byId.t_blocker?.blocked).toBe(false);
+    expect(byId.t_focus?.focused).toBe(true);
+  });
+
+  test('orders by due date within the board', () => {
+    const items = board([
+      makeTask({ id: 't_late', ...allDay(3) }),
+      makeTask({ id: 't_soon', ...allDay(1) }),
+    ]);
+    expect(items.map(i => i.task.id)).toEqual(['t_soon', 't_late']);
+  });
+});
+
+describe('buildDone', () => {
+  test('lists finished top-level tasks, newest first', () => {
+    const done = buildDone([
+      makeTask({ id: 't_old', status: 'done', updated_at: '2026-01-01T00:00:00.000Z' }),
+      makeTask({ id: 't_new', status: 'done', updated_at: '2026-06-01T00:00:00.000Z' }),
+      makeTask({ id: 't_step', status: 'done', parent_id: 't_new' }),
+      makeTask({ id: 't_open' }),
+    ], { projectId: null, query: '', projects: [] });
+    expect(done.map(i => i.task.id)).toEqual(['t_new', 't_old']);
+  });
+});
+
+describe('dueChip', () => {
+  test('says how far away the day is', () => {
+    expect(dueChip(makeTask(), NOW)).toBeNull();
+    expect(dueChip(makeTask({ ...allDay(-3) }), NOW)).toEqual({ text: '3d late', late: true });
+    expect(dueChip(makeTask({ ...allDay(0) }), NOW)).toEqual({ text: 'Today', late: false });
+    expect(dueChip(makeTask({ ...allDay(1) }), NOW)?.text).toBe('Tomorrow');
+  });
+
+  test('marks a time already passed today as late, and shows the time', () => {
+    const earlier = dueChip(makeTask({ ...timed(0, 10) }), NOW);
+    expect(earlier?.late).toBe(true);
+    expect(earlier?.text).toMatch(/^Today .*10/);
+    expect(dueChip(makeTask({ ...timed(0, 14) }), NOW)?.late).toBe(false);
+  });
+});
+
+describe('dueMove', () => {
+  test('moves an all-day task to the day', () => {
+    const patch = dueMove(makeTask({ ...allDay(0) }), shiftDay(TODAY, 3));
+    expect(patch?.due_all_day).toBe(true);
+    expect(patch?.due_date && todayKey(patch.due_date)).toBe(shiftDay(TODAY, 3));
+  });
+
+  test('keeps the time of day of a timed task', () => {
+    const patch = dueMove(makeTask({ ...timed(0, 14, 30) }), shiftDay(TODAY, 2));
+    expect(patch?.due_all_day).toBe(false);
+    const moved = new Date(patch!.due_date!);
+    expect([moved.getHours(), moved.getMinutes()]).toEqual([14, 30]);
+    expect(todayKey(patch!.due_date!)).toBe(shiftDay(TODAY, 2));
+  });
+
+  test('brings a deferred task back', () => {
+    const patch = dueMove(makeTask({ defer_kind: 'someday' }), TODAY);
+    expect(patch).toMatchObject({ defer_kind: 'none', defer_until: null });
+  });
+
+  test('clears the date', () => {
+    expect(dueMove(makeTask({ ...allDay(0) }), null)).toEqual({ due_date: null, due_all_day: true });
+  });
+});
+
+describe('planDay', () => {
+  const items = board([
+    makeTask({ id: 't_nine', ...timed(0, 9) }),
+    makeTask({ id: 't_nine_b', ...timed(0, 9, 15) }),
+    makeTask({ id: 't_two', ...timed(0, 14) }),
+    makeTask({ id: 't_any', ...allDay(0) }),
+    makeTask({ id: 't_over', ...allDay(-2) }),
+    makeTask({ id: 't_tomorrow', ...timed(1, 8) }),
+    makeTask({ id: 't_none' }),
+    makeTask({ id: 't_someday', ...allDay(0), defer_kind: 'someday' }),
+  ]);
+
+  test("today's plan carries overdue tasks and undated ones", () => {
+    const plan = planDay(items, TODAY, NOW);
+    expect(plan.timeline.map(e => e.item.task.id)).toEqual(['t_nine', 't_nine_b', 't_two']);
+    expect(plan.anytime.map(i => i.task.id).sort()).toEqual(['t_any', 't_over']);
+    expect(plan.undated.map(i => i.task.id)).toEqual(['t_none']);
+  });
+
+  test('overlapping tasks share the hour side by side', () => {
+    const [first, second, third] = planDay(items, TODAY, NOW).timeline;
+    expect([first?.lane, first?.lanes]).toEqual([0, 2]);
+    expect([second?.lane, second?.lanes]).toEqual([1, 2]);
+    expect([third?.lane, third?.lanes]).toEqual([0, 1]);
+  });
+
+  test('another day lists only what is due then', () => {
+    const plan = planDay(items, shiftDay(TODAY, 1), NOW);
+    expect(plan.timeline.map(e => e.item.task.id)).toEqual(['t_tomorrow']);
+    expect(plan.anytime).toEqual([]);
+  });
+
+  test('the hour range widens for early and late tasks', () => {
+    expect(hourRange([])).toEqual({ from: 7, to: 22 });
+    const early = planDay(board([makeTask({ ...timed(0, 5) }), makeTask({ id: 't_late', ...timed(0, 23, 45) })]), TODAY, NOW).timeline;
+    expect(hourRange(early)).toEqual({ from: 5, to: 24 });
+  });
+
+  test('agendaDays counts a week of days starting today', () => {
+    const days = agendaDays(items, NOW);
+    expect(days).toHaveLength(7);
+    expect(days[0]).toEqual({ day: TODAY, count: 5 });
+    expect(days[1]).toEqual({ day: shiftDay(TODAY, 1), count: 1 });
+  });
+});

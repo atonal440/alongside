@@ -1,15 +1,8 @@
 import { describe, test, expect } from 'vitest';
 import { genId } from '../../src/utils/genId';
 import { buildBlocksMap, buildBlockedByMap } from '../../src/utils/linkMaps';
-import { suggestQueue } from '../../src/utils/suggestQueue';
-import { makeTask, makeLink } from '../helpers/fixtures';
+import { makeLink } from '../helpers/fixtures';
 
-// Time isolation strategy: use OLD for updated_at (> 14 days ago → no recent-update bonus,
-// stable scores regardless of when tests run), and FAR_FUTURE for defer_until / focused_until
-// so those states are always active. This avoids injectable-time refactoring suggestQueue
-// while still exercising its filtering and ordering contracts reliably.
-const OLD = '2025-01-01T00:00:00.000Z';
-const FAR_FUTURE = '2099-12-31T00:00:00.000Z';
 
 describe('genId', () => {
   test('default prefix produces t_xxxxx format', () => {
@@ -62,49 +55,5 @@ describe('buildBlockedByMap', () => {
     const link = makeLink({ from_task_id: 't_a', to_task_id: 't_b', link_type: 'related' });
     const map = buildBlockedByMap([link]);
     expect(map['t_b']).toBeUndefined();
-  });
-});
-
-describe('suggestQueue', () => {
-  test('excludes done tasks', () => {
-    const done = makeTask({ id: 't_done', status: 'done', updated_at: OLD });
-    const pending = makeTask({ id: 't_pending', updated_at: OLD });
-    const queue = suggestQueue([done, pending]);
-    expect(queue.map(t => t.id)).not.toContain('t_done');
-    expect(queue.map(t => t.id)).toContain('t_pending');
-  });
-
-  test('excludes someday tasks', () => {
-    const someday = makeTask({ id: 't_someday', defer_kind: 'someday', updated_at: OLD });
-    const pending = makeTask({ id: 't_pending', updated_at: OLD });
-    const queue = suggestQueue([someday, pending]);
-    expect(queue.map(t => t.id)).not.toContain('t_someday');
-  });
-
-  test('excludes tasks deferred to future', () => {
-    const deferred = makeTask({ id: 't_deferred', defer_kind: 'until', defer_until: FAR_FUTURE, updated_at: OLD });
-    const pending = makeTask({ id: 't_pending', updated_at: OLD });
-    const queue = suggestQueue([deferred, pending]);
-    expect(queue.map(t => t.id)).not.toContain('t_deferred');
-  });
-
-  test('excludes tasks with active blockers', () => {
-    const blocked = makeTask({ id: 't_blocked', updated_at: OLD });
-    const blocker = makeTask({ id: 't_blocker', status: 'pending', updated_at: OLD });
-    const link = makeLink({ from_task_id: 't_blocker', to_task_id: 't_blocked', link_type: 'blocks' });
-    const queue = suggestQueue([blocked, blocker], [link]);
-    expect(queue.map(t => t.id)).not.toContain('t_blocked');
-  });
-
-  test('higher-scoring task sorts first', () => {
-    const high = makeTask({ id: 't_high', kickoff_note: 'kick', updated_at: OLD });
-    const low = makeTask({ id: 't_low', kickoff_note: null, updated_at: OLD });
-    const queue = suggestQueue([low, high]);
-    expect(queue[0]?.id).toBe('t_high');
-  });
-
-  test('returns empty array when all tasks are filtered', () => {
-    const done = makeTask({ status: 'done', updated_at: OLD });
-    expect(suggestQueue([done])).toHaveLength(0);
   });
 });

@@ -4,11 +4,20 @@ import { screen } from '@testing-library/react';
 import { renderWithState } from '../helpers/renderWithState';
 import { makeLink, makeTask } from '../helpers/fixtures';
 import { Toast } from '../../src/components/common/Toast';
-import { SuggestView } from '../../src/components/views/SuggestView';
-import { AllView } from '../../src/components/views/AllView';
-import { DetailView } from '../../src/components/views/DetailView';
+import { TaskDetail } from '../../src/components/task/TaskDetail';
+import type { TaskActions } from '../../src/components/tasks/types';
 import { EditView } from '../../src/components/views/EditView';
 import { parseHistoryState } from '../../src/hooks/useHistory';
+
+const noActions: TaskActions = {
+  open: () => undefined,
+  toggle: () => undefined,
+  completeStep: () => undefined,
+  edit: () => undefined,
+  toggleFocus: () => undefined,
+  defer: () => undefined,
+  moveToDay: () => undefined,
+};
 
 describe('Toast XSS safety', () => {
   test('renders HTML-like toast messages as plain text, never injected markup', () => {
@@ -19,26 +28,9 @@ describe('Toast XSS safety', () => {
 });
 
 describe('live PWA views', () => {
-  test('SuggestView renders quick-add bar and top ready task', () => {
-    renderWithState(<SuggestView />, { tasks: [makeTask({ id: 't_1', title: 'Top priority' })] });
-    expect(screen.getByPlaceholderText('Add a task...')).toBeTruthy();
-    expect(screen.getByText('Top priority')).toBeTruthy();
-  });
-
-  test('AllView renders filter counts and task rows', () => {
-    renderWithState(<AllView />, {
-      tasks: [
-        makeTask({ id: 't_1', title: 'Active task' }),
-        makeTask({ id: 't_2', title: 'Done task', status: 'done' }),
-      ],
-    });
-    expect(screen.getByText('Active task')).toBeTruthy();
-    expect(screen.getByText('All Tasks')).toBeTruthy();
-  });
-
-  test('DetailView does not duplicate the due date when a task is overdue', () => {
+  test('TaskDetail does not duplicate the due date when a task is overdue', () => {
     const overdue = makeTask({ id: 't_1', title: 'Late task', due_date: '2020-01-01T12:00:00Z', due_all_day: true });
-    renderWithState(<DetailView />, { tasks: [overdue], detailTaskId: 't_1' });
+    renderWithState(<TaskDetail task={overdue} actions={noActions} />, { tasks: [overdue] });
     expect(screen.getByText(/Overdue ·/)).toBeTruthy();
     expect(screen.queryByText(/- Due /)).toBeNull();
   });
@@ -55,9 +47,10 @@ describe('live PWA views', () => {
 
 describe('parseHistoryState', () => {
   test('accepts valid navigation state and rejects malformed or retired view names', () => {
-    expect(parseHistoryState({ view: 'suggest', detailId: null, editId: null })).toEqual({ view: 'suggest', detailId: null, editId: null });
+    expect(parseHistoryState({ view: 'tasks', detailId: null, editId: null })).toEqual({ view: 'tasks', detailId: null, editId: null });
+    expect(parseHistoryState({ view: 'suggest', detailId: null, editId: null })).toBeNull();
     expect(parseHistoryState({ view: 'review', detailId: null, editId: null })).toBeNull();
-    expect(parseHistoryState({ view: 'suggest', detailId: 123, editId: null })).toBeNull();
+    expect(parseHistoryState({ view: 'tasks', detailId: 123, editId: null })).toBeNull();
     expect(parseHistoryState(null)).toBeNull();
   });
 });

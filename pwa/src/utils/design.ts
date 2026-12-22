@@ -39,7 +39,7 @@ export function isSomeday(task: Pick<Task, 'defer_kind'>): boolean {
   return task.defer_kind === 'someday';
 }
 
-export function projectTitle(task: Task, projects: Project[]): string {
+export function projectTitle(task: Task, projects: readonly Project[]): string {
   if (!task.project_id) return 'No project';
   return projects.find(p => p.id === task.project_id)?.title ?? 'No project';
 }
@@ -77,6 +77,11 @@ export function datePointLabel(text: string): string {
   if (point.value.kind === 'date') return point.value.date;
   const { date, time } = localParts(Date.parse(point.value.at), point.value.timezone);
   return `${date} at ${time}`;
+}
+
+/** The calendar day of a date-role point, in the zone it was entered in. Null when unreadable. */
+export function datePointDay(text: string): string | null {
+  return datePointLabel(text).slice(0, 10) || null;
 }
 
 export function formatDue(task: Pick<Task, 'due_date' | 'due_all_day'>, nowIso: string): string {

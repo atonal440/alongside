@@ -9,12 +9,14 @@ function baseState(): AppState {
     projects: [],
     links: [],
     duties: [],
-    currentView: 'suggest',
+    currentView: 'tasks',
+    taskLayout: 'outline',
+    outlineScope: 'open',
+    timelineDay: null,
     selectedProjectId: null,
     editingTaskId: null,
     detailTaskId: null,
     selectedRoutineId: null,
-    statusFilter: 'ready',
     syncStatus: 'idle',
     toastMessage: null,
     apiBase: 'http://localhost:8787',
@@ -24,15 +26,23 @@ function baseState(): AppState {
 
 describe('SET_VIEW', () => {
   test('standard view names pass through', () => {
-    const state = reducer(baseState(), { type: 'SET_VIEW', view: 'all' });
-    expect(state.currentView).toBe('all');
+    const state = reducer(baseState(), { type: 'SET_VIEW', view: 'routines' });
+    expect(state.currentView).toBe('routines');
   });
 
   test('clears editingTaskId and detailTaskId', () => {
     const start = { ...baseState(), editingTaskId: 't_1', detailTaskId: 't_2' };
-    const state = reducer(start, { type: 'SET_VIEW', view: 'suggest' });
+    const state = reducer(start, { type: 'SET_VIEW', view: 'tasks' });
     expect(state.editingTaskId).toBeNull();
     expect(state.detailTaskId).toBeNull();
+  });
+});
+
+describe('SET_LAYOUT', () => {
+  test('switches the task layout and leaves the view alone', () => {
+    const state = reducer(baseState(), { type: 'SET_LAYOUT', layout: 'timeline' });
+    expect(state.taskLayout).toBe('timeline');
+    expect(state.currentView).toBe('tasks');
   });
 });
 
@@ -68,9 +78,9 @@ describe('LOG_OUT', () => {
     expect(state.toastMessage).toBe('Logged out');
   });
 
-  test('resets view to suggest', () => {
-    const start = { ...baseState(), currentView: 'all' as const };
+  test('resets view to tasks', () => {
+    const start = { ...baseState(), currentView: 'routines' as const };
     const state = reducer(start, { type: 'LOG_OUT' });
-    expect(state.currentView).toBe('suggest');
+    expect(state.currentView).toBe('tasks');
   });
 });

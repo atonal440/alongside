@@ -23,8 +23,8 @@ export function RetainedOps() {
   };
 
   return (
-    <div className="sidebar-section retained-ops">
-      <div className="sidebar-label">Needs attention ({items.length + unreadable.length})</div>
+    <div className="retained-ops">
+      <div className="retained-ops-label">Needs attention ({items.length + unreadable.length})</div>
       {items.map(item => (
         <div className="retained-op" key={item.id}>
           <div className="retained-op-title">{describeRetainedOp(item)}</div>

@@ -1,0 +1,173 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TaskId } from '@shared/parse';
+import { useAppState } from '../../hooks/useAppState';
+import { useNow } from '../../hooks/useNow';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { pushNav, replaceNav } from '../../hooks/useHistory';
+import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
+import { deferTaskAction } from '../../context/actions';
+import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
+import type { TaskLayout } from '../../domain/layout';
+import type { DeferInput } from '../../domain/taskMutations';
+import { currentStep, stepsOf } from '../../utils/steps';
+import { DeferMenu } from '../task/DeferMenu';
+import { ColumnsLayout } from './ColumnsLayout';
+import { Details } from './Details';
+import { OutlineLayout, ScopeTabs } from './OutlineLayout';
+import { TimelineLayout } from './TimelineLayout';
+import { useTaskActions } from './useTaskActions';
+import type { LayoutProps } from './types';
+import type { Task } from '../../types';
+
+/** At this width the outline keeps the details beside the list; below it they are a sheet. */
+const DOCK_QUERY = '(min-width: 1000px)';
+
+const LAYOUTS: Record<TaskLayout, (props: LayoutProps) => JSX.Element> = {
+  outline: OutlineLayout,
+  columns: ColumnsLayout,
+  timeline: TimelineLayout,
+};
+
+/** The tasks screen. It owns what the three layouts share: the filtered tasks, the keyboard cursor, and the details. */
+export function TasksView() {
+  const { state, dispatch } = useAppState();
+  const { tasks, links, projects, taskLayout, detailTaskId, selectedProjectId } = state;
+  const nowIso = useNow();
+  const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
+  const [query, setQuery] = useState('');
+  const [cursorId, setCursorId] = useState<string | null>(detailTaskId);
+  const [deferId, setDeferId] = useState<TaskId | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  /** Where the cursor last was in the list, so j and k carry on from there after its task leaves the list. */
+  const cursorIndex = useRef(0);
+
+  const filter: BoardFilter = useMemo(() => ({ projectId: selectedProjectId, query, projects }), [selectedProjectId, query, projects]);
+  const items = useMemo(() => buildBoard(tasks, links, nowIso, filter), [tasks, links, nowIso, filter]);
+  const done = useMemo(() => buildDone(tasks, filter), [tasks, filter]);
+
+  const taskById = (id: string | null) => (id ? tasks.find(t => t.id === id) : undefined);
+  const deferTask = taskById(deferId);
+  const project = projects.find(p => p.id === selectedProjectId);
+
+  function openTask(id: string) {
+    setCursorId(id);
+    // While the pane follows the cursor, the back button should not collect every task it passed.
+    const nav = docked && detailTaskId ? replaceNav : pushNav;
+    dispatch({ type: 'SET_DETAIL', id });
+    nav({ view: 'tasks', detailId: id, editId: null });
+  }
+
+  function closeDetail() {
+    dispatch({ type: 'SET_DETAIL', id: null });
+    pushNav({ view: 'tasks', detailId: null, editId: null });
+  }
+
+  const actions = useTaskActions({ open: openTask, defer: setDeferId });
+
+  /** Task ids in the order drawn, read from the page so the keys work the same in every layout. */
+  function listedIds(): string[] {
+    const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-task-id]') ?? [];
+    return [...rows].map(row => row.dataset.taskId ?? '');
+  }
+
+  function moveCursor(delta: 1 | -1) {
+    const ids = listedIds();
+    if (ids.length === 0) return;
+    const at = cursorId ? ids.indexOf(cursorId) : -1;
+    let next = at + delta;
+    // Not in the list: start at the top, or, if its task has left, take the row that moved into its place.
+    if (at < 0) next = cursorId && delta < 0 ? cursorIndex.current - 1 : cursorId ? cursorIndex.current : 0;
+    next = Math.min(ids.length - 1, Math.max(0, next));
+    cursorIndex.current = next;
+    const id = ids[next]!;
+    if (docked) openTask(id);
+    else setCursorId(id);
+  }
+
+  /** Run a key on the task it visibly points at: the open one, or the cursor's while it is still listed. */
+  function onKeyTask(run: (task: Task) => void) {
+    const task = taskById(detailTaskId) ?? (cursorId && listedIds().includes(cursorId) ? taskById(cursorId) : undefined);
+    if (task) run(task);
+  }
+
+  /** An open task's current step owns the check, so x finishes that first. */
+  function check(task: Task) {
+    const step = task.status === 'pending' ? currentStep(stepsOf(task, tasks)) : undefined;
+    if (step) actions.completeStep(step.id);
+    else actions.toggle(task);
+  }
+
+  useShortcuts([
+    { keys: 'j', run: () => moveCursor(1) },
+    { keys: 'k', run: () => moveCursor(-1) },
+    { keys: 'x', run: () => onKeyTask(check) },
+    { keys: 'f', run: () => onKeyTask(task => { if (task.status === 'pending') actions.toggleFocus(task); }) },
+    { keys: 'd', run: () => onKeyTask(task => { if (task.status === 'pending') setDeferId(task.id); }) },
+    { keys: 'e', run: () => onKeyTask(task => actions.edit(task.id)) },
+    { keys: 'o', run: () => onKeyTask(task => openTask(task.id)) },
+    { keys: '/', run: () => filterRef.current?.focus() },
+  ]);
+
+  useEffect(() => {
+    if (!cursorId) return;
+    const at = listedIds().indexOf(cursorId);
+    if (at < 0) return;
+    cursorIndex.current = at;
+    listRef.current?.querySelectorAll('[data-task-id]')[at]?.scrollIntoView?.({ block: 'nearest' });
+  }, [cursorId]);
+
+  useEffect(() => {
+    if (!detailTaskId) return undefined;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || isTypingTarget(event.target)) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      dispatch({ type: 'SET_DETAIL', id: null });
+      pushNav({ view: 'tasks', detailId: null, editId: null });
+    }
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [detailTaskId, dispatch]);
+
+  async function chooseDefer(id: TaskId, choice: DeferInput) {
+    setDeferId(null);
+    await deferTaskAction(id, choice, { apiBase: state.apiBase, authToken: state.authToken }, dispatch);
+  }
+
+  const Layout = LAYOUTS[taskLayout];
+  return (
+    <div className="tasks-view">
+      <div className="tasks-main">
+        <div className="tasks-toolbar">
+          {taskLayout === 'outline' && <ScopeTabs items={items} done={done} />}
+          {project && (
+            <button className="project-filter" onClick={() => dispatch({ type: 'SET_PROJECT_FILTER', id: null })} aria-label={`Stop filtering by ${project.title}`}>
+              {project.title}<span aria-hidden="true">×</span>
+            </button>
+          )}
+          <input
+            ref={filterRef}
+            className="filter-input"
+            type="search"
+            placeholder="Filter tasks"
+            aria-label="Filter tasks"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Escape') { setQuery(''); event.currentTarget.blur(); } }}
+          />
+        </div>
+        <div className="tasks-list" ref={listRef}>
+          <Layout items={items} done={done} nowIso={nowIso} cursorId={cursorId} actions={actions} />
+        </div>
+      </div>
+      <Details task={taskById(detailTaskId)} docked={docked} actions={actions} onClose={closeDetail} />
+      {deferTask && (
+        <DeferMenu
+          taskTitle={deferTask.title}
+          onChoose={choice => void chooseDefer(deferTask.id, choice)}
+          onCancel={() => setDeferId(null)}
+        />
+      )}
+    </div>
+  );
+}

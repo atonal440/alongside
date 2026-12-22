@@ -1,19 +1,20 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { AppProvider } from './context/AppContext';
 import { SettingsBanner } from './components/common/SettingsBanner';
 import { Toast } from './components/common/Toast';
-import { CompactNavigation, Sidebar } from './components/layout/Sidebar';
-import { SuggestView } from './components/views/SuggestView';
-import { AllView } from './components/views/AllView';
+import { TopBar } from './components/layout/TopBar';
+import { MenuDrawer } from './components/layout/MenuDrawer';
+import { TasksView } from './components/tasks/TasksView';
 import { SettingsView } from './components/views/SettingsView';
-import { DetailView } from './components/views/DetailView';
 import { EditView } from './components/views/EditView';
 import { useAppState } from './hooks/useAppState';
 import { useSync } from './hooks/useSync';
-import { useHistory, pushNav } from './hooks/useHistory';
-import { useShortcuts, isTypingTarget } from './hooks/useShortcuts';
+import { useHistory } from './hooks/useHistory';
+import { useNavigate } from './hooks/useNavigate';
+import { useShortcuts } from './hooks/useShortcuts';
 import { ShortcutHelp } from './components/common/ShortcutHelp';
-import type { AppState } from './context/reducer';
+import { nextLayout } from './domain/layout';
+import { RetainedOps } from './components/layout/RetainedOps';
 
 // Lazy-loaded so the rrule library is only fetched when the Routines view is opened.
 const RoutinesView = lazy(() => import('./components/views/RoutinesView').then(m => ({ default: m.RoutinesView })));
@@ -21,56 +22,45 @@ const RoutinesView = lazy(() => import('./components/views/RoutinesView').then(m
 function AppShell() {
   useSync();
   useHistory();
-  const { state, dispatch } = useAppState();
-  const { currentView, editingTaskId, detailTaskId } = state;
+  const { state } = useAppState();
+  const { goTo, showLayout } = useNavigate();
+  const { currentView, editingTaskId, taskLayout } = state;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  function goTo(view: AppState['currentView']) {
-    dispatch({ type: 'SET_PROJECT_FILTER', id: null });
-    dispatch({ type: 'SET_VIEW', view });
-    pushNav({ view, detailId: null, editId: null });
+  function focusCapture() {
+    document.querySelector<HTMLInputElement>('.capture-input')?.focus();
   }
 
-  // Global keys. Bare keys never fire while typing; the help sheet owns the keyboard while open.
+  // Global keys. Bare keys never fire while typing; an open dialog (menu, help) owns the keyboard.
   useShortcuts([
-    { keys: 'g t', run: () => goTo('suggest') },
-    { keys: 'g a', run: () => goTo('all') },
+    { keys: 'g t', run: () => goTo('tasks') },
     { keys: 'g o', run: () => goTo('routines') },
+    { keys: 'v', run: () => showLayout(nextLayout(taskLayout)) },
+    { keys: 'm', run: () => setMenuOpen(true) },
+    { keys: 'c', run: focusCapture },
     { keys: '?', run: () => setHelpOpen(true) },
   ], !helpOpen && !editingTaskId);
 
-  // Escape backs out of a task opened full-width.
-  useEffect(() => {
-    function onEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || isTypingTarget(event.target)) return;
-      if (helpOpen || editingTaskId || !detailTaskId) return;
-      dispatch({ type: 'SET_DETAIL', id: null });
-      pushNav({ view: currentView, detailId: null, editId: null });
-    }
-    window.addEventListener('keydown', onEscape);
-    return () => window.removeEventListener('keydown', onEscape);
-  }, [helpOpen, editingTaskId, detailTaskId, currentView, dispatch]);
-
   function renderMain() {
     if (editingTaskId) return <EditView />;
-    if (detailTaskId) return <DetailView />;
     switch (currentView) {
-      case 'suggest': return <SuggestView />;
-      case 'all': return <AllView />;
+      case 'tasks': return <TasksView />;
       case 'routines': return <Suspense fallback={null}><RoutinesView /></Suspense>;
       case 'settings': return <SettingsView />;
     }
   }
 
   return (
-    <div className={`app-shell app-shell-${currentView}`}>
-      <Sidebar onShowHelp={() => setHelpOpen(true)} />
-      <CompactNavigation />
+    <div className="app-shell">
+      <TopBar onMenu={() => setMenuOpen(true)} menuOpen={menuOpen} />
       <main id="app">
         <SettingsBanner />
+        <RetainedOps />
         {renderMain()}
       </main>
       <Toast />
+      {menuOpen && <MenuDrawer onClose={() => setMenuOpen(false)} onShowHelp={() => setHelpOpen(true)} />}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );
