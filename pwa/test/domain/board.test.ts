@@ -54,6 +54,20 @@ describe('buildBoard buckets', () => {
     expect(items.map(i => [i.task.id, i.bucket, i.parent?.id])).toEqual([['t_step', 'today', 't_parent'], ['t_parent', 'undated', undefined]]);
   });
 
+  test('lists a step that a search matches, or that is deferred itself', () => {
+    const tasks = [
+      makeTask({ id: 't_trip', title: 'Plan trip' }),
+      makeTask({ id: 't_passport', title: 'Renew passport', parent_id: 't_trip', position: 1 }),
+      makeTask({ id: 't_hotel', title: 'Book hotel', parent_id: 't_trip', position: 2, defer_kind: 'someday' }),
+      makeTask({ id: 't_visa', title: 'Passport photos', parent_id: 't_trip', status: 'done' }),
+    ];
+    const filter = { projectId: null, query: 'passport', projects: [] };
+    expect(buildBoard(tasks, [], NOW, filter).map(i => i.task.id)).toEqual(['t_passport']);
+    expect(buildDone(tasks, filter).map(i => i.task.id)).toEqual(['t_visa']);
+    expect(board(tasks).map(i => [i.task.id, i.bucket])).toEqual(expect.arrayContaining([['t_trip', 'undated'], ['t_hotel', 'someday']]));
+    expect(board(tasks)).toHaveLength(2);
+  });
+
   test('a task with only a deadline sits on its deadline day', () => {
     expect(bucketOf(makeTask({ deadline: JSON.stringify({ kind: 'date', date: shiftDay(TODAY, -1), timezone: 'UTC' }) }))).toBe('overdue');
   });

@@ -40,6 +40,7 @@ export function EditView() {
       onSave={async (patch) => {
         await updateTaskAction(task.id, patch, config, dispatch);
         dispatch({ type: 'SET_EDITING', id: null });
+        history.back();
       }}
       onCancel={() => history.back()}
       onDelete={async () => {
@@ -47,6 +48,7 @@ export function EditView() {
           await deleteTaskAction(task.id, config, dispatch);
           dispatch({ type: 'SET_EDITING', id: null });
           dispatch({ type: 'SET_DETAIL', id: null });
+          history.back();
         }
       }}
       onAddLink={async (toId, linkType) => {

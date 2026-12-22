@@ -26,6 +26,19 @@ export function replaceNav(state: HistoryState) {
   history.replaceState(state, '');
 }
 
+/**
+ * Record open details. Moving from one task to another reuses the entry, so there is never more than
+ * one between the list and the details, and `closeDetailNav` can step back over it.
+ */
+export function openDetailNav(id: string) {
+  const nav = parseHistoryState(history.state)?.detailId ? replaceNav : pushNav;
+  nav({ view: 'tasks', detailId: id, editId: null });
+}
+
+export function closeDetailNav() {
+  if (parseHistoryState(history.state)?.detailId) history.back();
+}
+
 export function useHistory() {
   const { state, dispatch } = useAppState();
 

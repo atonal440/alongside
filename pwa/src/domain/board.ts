@@ -89,14 +89,17 @@ function matcher({ projectId, query, projects }: BoardFilter): (task: Task) => b
 }
 
 /**
- * Open tasks, bucketed and in reading order. Steps appear under their parent; one with its own date
- * or in focus is listed as well, or it would be missing from the day it is due.
+ * Open tasks, bucketed and in reading order. Steps appear under their parent. One is listed as well
+ * when it has its own date, deferral or focus, or it would be missing from where that puts it, and
+ * when a search matches it.
  */
 export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
   const index = createReadinessIndex(tasks, links);
   const matches = matcher(filter);
+  const searching = filter.query.trim() !== '';
+  const standsAlone = (t: Task) => searching || dayOf(t) !== null || isFocused(t, nowIso) || isDeferred(t, nowIso) || isSomeday(t);
   const open = tasks.filter(t => t.status === 'pending' && matches(t)
-    && (!t.parent_id || ((dayOf(t) !== null || isFocused(t, nowIso)) && !hasDoneAncestor(t, index))));
+    && (!t.parent_id || (standsAlone(t) && !hasDoneAncestor(t, index))));
   return sortTasksIndexed(open, index, nowIso, byDay).map(task => {
     const parent = task.parent_id ? index.byId.get(task.parent_id) : undefined;
     return {
@@ -112,11 +115,12 @@ export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], n
 
 const DONE_LIMIT = 200;
 
-/** Finished top-level tasks, most recently finished first. Layouts list them flat, so their bucket is never read. */
+/** Finished tasks, most recently finished first; steps only when searching. Layouts list them flat, so their bucket is never read. */
 export function buildDone(tasks: readonly Task[], filter: BoardFilter): BoardItem[] {
   const matches = matcher(filter);
+  const searching = filter.query.trim() !== '';
   return tasks
-    .filter(t => t.status === 'done' && !t.parent_id && matches(t))
+    .filter(t => t.status === 'done' && (!t.parent_id || searching) && matches(t))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .slice(0, DONE_LIMIT)
     .map(task => ({ task, steps: stepsOf(task, tasks), bucket: 'undated', focused: false, blocked: false }));

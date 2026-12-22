@@ -116,7 +116,7 @@
   padding: 6px 14px;
 }
 .menu-section { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; }
-.menu-projects { flex: 1; min-height: 0; }
+.menu-projects { flex: 1 0 auto; }
 .menu-label { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; padding: 0 10px 4px; text-transform: uppercase; }
 .menu-item {
   align-items: center;
@@ -196,7 +196,8 @@
 .row-title {
   background: transparent;
   border: 0;
-  flex: 1;
+  /* With less room than this beside its chips, the chips wrap below. */
+  flex: 1 1 150px;
   font-weight: 600;
   min-width: 0;
   overflow: hidden;
@@ -223,7 +224,7 @@ button.row-caret::before {
 }
 button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
 
-.row-meta { align-items: center; display: flex; flex-shrink: 0; gap: 5px; }
+.row-meta { align-items: center; display: flex; flex-shrink: 0; gap: 5px; margin-left: auto; }
 .chip {
   align-items: center;
   background: var(--soft);
@@ -428,8 +429,6 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
 .event.cursor { outline: 2px solid var(--focus-accent); }
 .anytime .task-row { padding-left: 14px; }
 .anytime .chip-project { display: none; }
-/* Too narrow for a long title and its chips on one line: the chips drop below. */
-.anytime .task-row > .row-title { flex: 1 1 150px; }
 .anytime .row-meta { margin-left: 48px; }
 
 /* ---------- Narrow screens ---------- */

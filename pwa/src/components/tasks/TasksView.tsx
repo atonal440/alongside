@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskId } from '@shared/parse';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { pushNav, replaceNav } from '../../hooks/useHistory';
+import { closeDetailNav, openDetailNav } from '../../hooks/useHistory';
 import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
 import { deferTaskAction } from '../../context/actions';
 import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
@@ -16,7 +16,7 @@ import { Details } from './Details';
 import { OutlineLayout, ScopeTabs } from './OutlineLayout';
 import { TimelineLayout } from './TimelineLayout';
 import { useTaskActions } from './useTaskActions';
-import type { LayoutProps } from './types';
+import type { LayoutProps, TaskActions } from './types';
 import type { Task } from '../../types';
 
 /** At this width the outline keeps the details beside the list; below it they are a sheet. */
@@ -52,18 +52,24 @@ export function TasksView() {
 
   function openTask(id: string) {
     setCursorId(id);
-    // While the pane follows the cursor, the back button should not collect every task it passed.
-    const nav = docked && detailTaskId ? replaceNav : pushNav;
     dispatch({ type: 'SET_DETAIL', id });
-    nav({ view: 'tasks', detailId: id, editId: null });
+    openDetailNav(id);
   }
 
-  function closeDetail() {
+  const closeDetail = useCallback(() => {
     dispatch({ type: 'SET_DETAIL', id: null });
-    pushNav({ view: 'tasks', detailId: null, editId: null });
-  }
+    closeDetailNav();
+  }, [dispatch]);
 
-  const actions = useTaskActions({ open: openTask, defer: setDeferId });
+  const taskActions = useTaskActions({ open: openTask, defer: setDeferId });
+  const actions: TaskActions = {
+    ...taskActions,
+    toggle(task) {
+      // Finishing the open task closes it, so a second tap or key press can't reopen it.
+      if (task.status === 'pending' && task.id === detailTaskId) closeDetail();
+      taskActions.toggle(task);
+    },
+  };
 
   /** Task ids in the order drawn, read from the page so the keys work the same in every layout. */
   function listedIds(): string[] {
@@ -81,7 +87,8 @@ export function TasksView() {
     next = Math.min(ids.length - 1, Math.max(0, next));
     cursorIndex.current = next;
     const id = ids[next]!;
-    if (docked) openTask(id);
+    // Open details follow the cursor, so the keys always act on the task on show.
+    if (docked || detailTaskId) openTask(id);
     else setCursorId(id);
   }
 
@@ -93,7 +100,8 @@ export function TasksView() {
 
   /** An open task's current step owns the check, so x finishes that first. */
   function check(task: Task) {
-    const step = task.status === 'pending' ? currentStep(stepsOf(task, tasks)) : undefined;
+    if (task.status !== 'pending') return;
+    const step = currentStep(stepsOf(task, tasks));
     if (step) actions.completeStep(step.id);
     else actions.toggle(task);
   }
@@ -122,12 +130,11 @@ export function TasksView() {
     function onEscape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || isTypingTarget(event.target)) return;
       if (document.querySelector('[aria-modal="true"]')) return;
-      dispatch({ type: 'SET_DETAIL', id: null });
-      pushNav({ view: 'tasks', detailId: null, editId: null });
+      closeDetail();
     }
     window.addEventListener('keydown', onEscape);
     return () => window.removeEventListener('keydown', onEscape);
-  }, [detailTaskId, dispatch]);
+  }, [detailTaskId, closeDetail]);
 
   async function chooseDefer(id: TaskId, choice: DeferInput) {
     setDeferId(null);

@@ -5,7 +5,7 @@ import { renderWithState } from '../helpers/renderWithState';
 import { makeProject, makeTask } from '../helpers/fixtures';
 import { TasksView } from '../../src/components/tasks/TasksView';
 import { MenuDrawer } from '../../src/components/layout/MenuDrawer';
-import { completeTaskAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
+import { completeTaskAction, deferTaskAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
 import { shiftDay, todayKey } from '../../src/domain/board';
 import { LAYOUT_STORAGE_KEY } from '../../src/domain/layout';
 
@@ -60,7 +60,7 @@ describe('outline', () => {
     expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull();
   });
 
-  test('x completes the current step of a task with steps, and reopens a done task', () => {
+  test('x completes the current step of a task with steps, and leaves a done task alone', () => {
     renderWithState(<TasksView />, {
       tasks: [
         makeTask({ id: 't_parent', title: 'Parent', ...dueOn(0) }),
@@ -76,6 +76,8 @@ describe('outline', () => {
     press('j');
     expect(cursorId()).toBe('t_done');
     press('x');
+    expect(reopenTaskAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen Done one' }));
     expect(reopenTaskAction).toHaveBeenCalledWith('t_done', expect.anything(), expect.anything());
   });
 });
@@ -96,6 +98,21 @@ describe('cursor', () => {
     expect(completeTaskAction).toHaveBeenCalledWith('t_b', expect.anything(), expect.anything());
   });
 
+  test('with details open, j moves them along with the cursor, and x finishes and closes them', () => {
+    renderWithState(<TasksView />, { tasks: three, taskLayout: 'columns' });
+    press('j');
+    press('o');
+    const entries = history.length;
+    press('j');
+    expect(cursorId()).toBe('t_b');
+    expect(history.length).toBe(entries);
+    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 't_b' })).toBeTruthy();
+    press('x');
+    expect(completeTaskAction).toHaveBeenCalledWith('t_b', expect.anything(), expect.anything());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(history.length).toBe(entries);
+  });
+
   test('d opens the defer dialog, which owns the keys until Escape', () => {
     renderWithState(<TasksView />, { tasks: three });
     press('j');
@@ -109,21 +126,42 @@ describe('cursor', () => {
 });
 
 describe('columns', () => {
-  test('dropping a card on another column moves its due date', () => {
-    renderWithState(<TasksView />, {
-      taskLayout: 'columns',
-      tasks: [makeTask({ id: 't_a', title: 'Movable', ...dueOn(0) }), makeTask({ id: 't_b', title: 'Undated' })],
-    });
-    const today = screen.getByRole('region', { name: 'Today' });
-    const none = screen.getByRole('region', { name: 'No date' });
-    expect(within(today).getByText('Movable')).toBeTruthy();
+  function drag(id: string, section: string) {
     const data = new Map<string, string>();
     const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '', effectAllowed: '', types: ['application/x-alongside-task'] };
-    fireEvent.dragStart(document.querySelector('[data-task-id="t_a"]')!, { dataTransfer });
-    fireEvent.drop(within(today).getByRole('group', { name: 'Due today' }), { dataTransfer });
+    fireEvent.dragStart(document.querySelector(`[data-task-id="${id}"]`)!, { dataTransfer });
+    fireEvent.drop(screen.getByRole('group', { name: section }), { dataTransfer });
+  }
+
+  test('dropping a card on another column moves its due date, and back in place does nothing', () => {
+    renderWithState(<TasksView />, { taskLayout: 'columns', tasks: [makeTask({ id: 't_a', ...dueOn(0) })] });
+    drag('t_a', 'Due today');
     expect(updateTaskAction).not.toHaveBeenCalled();
-    fireEvent.drop(none.querySelector('.column-section')!, { dataTransfer });
+    drag('t_a', 'Open');
     expect(updateTaskAction).toHaveBeenCalledWith('t_a', { due_date: null, due_all_day: true }, expect.anything(), expect.anything());
+  });
+
+  test('Someday and Deferred defer a card and leave its date alone', () => {
+    renderWithState(<TasksView />, {
+      taskLayout: 'columns',
+      tasks: [
+        makeTask({ id: 't_a', title: 'Movable', ...dueOn(0) }),
+        makeTask({ id: 't_some', defer_kind: 'someday' }),
+        makeTask({ id: 't_until', defer_kind: 'until', defer_until: `${shiftDay(TODAY, 30)}T12:00:00Z` }),
+      ],
+    });
+    drag('t_a', 'Someday');
+    expect(deferTaskAction).toHaveBeenCalledWith('t_a', { kind: 'someday' }, expect.anything(), expect.anything());
+    drag('t_a', 'Deferred');
+    expect(screen.getByRole('dialog', { name: 'Defer Movable' })).toBeTruthy();
+    expect(updateTaskAction).not.toHaveBeenCalled();
+  });
+
+  test('a task that has not opened yet does not take a new day', () => {
+    const available_from = JSON.stringify({ kind: 'date', date: shiftDay(TODAY, 30), timezone: 'UTC' });
+    renderWithState(<TasksView />, { taskLayout: 'columns', tasks: [makeTask({ id: 't_a', available_from })] });
+    drag('t_a', 'Tomorrow');
+    expect(updateTaskAction).not.toHaveBeenCalled();
   });
 });
 

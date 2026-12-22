@@ -11,7 +11,9 @@ export interface TaskActions {
   completeStep: (id: TaskId) => void;
   edit: (id: string) => void;
   toggleFocus: (task: Task) => void;
+  /** Ask when to bring a task back. */
   defer: (id: TaskId) => void;
+  putInSomeday: (id: TaskId) => void;
   /** Move a task's due date to a calendar day (`null` clears it). */
   moveToDay: (task: Task, day: string | null) => void;
 }
