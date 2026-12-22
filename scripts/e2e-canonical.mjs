@@ -287,12 +287,14 @@ try {
     const due = (await getTask(keyed.id)).due_date;
     return due && new Date(due).toDateString() === tomorrow.toDateString();
   });
+  await page.locator('.task-row', { hasText: name('keyed') }).dragTo(page.getByRole('group', { name: 'Open' }));
+  await waitFor('dropping a card on No date clears it', async () => (await getTask(keyed.id)).due_date === null);
   await page.keyboard.press('v');
   await page.locator('.timeline').waitFor();
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Outline/ }).click();
   await page.locator('.outline').getByText(name('keyed')).first().waitFor();
-  step('v and the menu switch layouts; a card dragged to a day gets that date');
+  step('v and the menu switch layouts; a card dragged to a day gets that date, and to No date loses it');
 
   await page.getByText(name('keyed')).first().click();
   await page.keyboard.press('?');

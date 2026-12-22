@@ -1,5 +1,5 @@
 import { useState, type DragEvent } from 'react';
-import { dayOf, formatDay, shiftDay, todayKey, WEEK_DAYS, type BoardItem, type Bucket, type DayKey } from '../../domain/board';
+import { formatDay, shiftDay, todayKey, WEEK_DAYS, type BoardItem, type Bucket, type DayKey } from '../../domain/board';
 import { DRAG_TYPE, TaskRow } from './TaskRow';
 import type { LayoutProps, TaskActions } from './types';
 import type { Task } from '../../types';
@@ -36,7 +36,7 @@ function buildColumns(items: BoardItem[], nowIso: string, actions: TaskActions):
       // Every day shows, even an empty one, so a card can be dropped on it.
       sections: Array.from({ length: WEEK_DAYS }, (_, i) => {
         const day = shiftDay(today, i + 1);
-        return { label: i === 0 ? 'Tomorrow' : formatDay(day, 'weekdayDate'), place: onDay(day), items: week.filter(item => dayOf(item.task) === day) };
+        return { label: i === 0 ? 'Tomorrow' : formatDay(day, 'weekdayDate'), place: onDay(day), items: week.filter(item => item.day === day) };
       }),
     },
     { title: 'Later', sections: [{ label: 'After this week', place: onDay(shiftDay(today, WEEK_DAYS + 1)), items: inBucket('later') }] },

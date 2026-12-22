@@ -42,14 +42,8 @@ export function closeDetailNav() {
 export function useHistory() {
   const { state, dispatch } = useAppState();
 
-  useEffect(() => {
-    if (!parseHistoryState(history.state)) {
-      history.replaceState(
-        { view: state.currentView, detailId: state.detailTaskId, editId: state.editingTaskId } satisfies HistoryState,
-        '',
-      );
-    }
-  }, [state.currentView, state.detailTaskId, state.editingTaskId]);
+  // A reload keeps the browser's entry but starts the app on the task list, so make the entry say so.
+  useEffect(() => replaceNav({ view: 'tasks', detailId: null, editId: null }), []);
 
   useEffect(() => {
     async function handlePopState(e: PopStateEvent) {

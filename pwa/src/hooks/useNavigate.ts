@@ -1,5 +1,5 @@
 import { useAppState } from './useAppState';
-import { pushNav } from './useHistory';
+import { closeDetailNav, pushNav } from './useHistory';
 import { saveLayout, type TaskLayout } from '../domain/layout';
 import type { AppState } from '../context/reducer';
 
@@ -17,7 +17,11 @@ export function useNavigate() {
   function showLayout(layout: TaskLayout) {
     saveLayout(layout);
     dispatch({ type: 'SET_LAYOUT', layout });
-    goTo('tasks', state.selectedProjectId);
+    // The layout is a way of looking at the tasks, not a place, so switching it is not a step for the back button.
+    if (state.currentView === 'tasks') {
+      dispatch({ type: 'SET_DETAIL', id: null });
+      closeDetailNav();
+    } else goTo('tasks', state.selectedProjectId);
   }
 
   return { goTo, showLayout };

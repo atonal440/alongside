@@ -12,6 +12,8 @@ const DEFAULT_STATE: AppState = {
   taskLayout: 'outline',
   outlineScope: 'open',
   timelineDay: null,
+  taskQuery: '',
+  cursorTaskId: null,
   selectedProjectId: null,
   editingTaskId: null,
   detailTaskId: null,

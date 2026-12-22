@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, planDay, shiftDay, todayKey } from '../../src/domain/board';
+import { agendaDays, buildBoard, buildDone, dueChip, dueMove, hourRange, moveRefusal, planDay, shiftDay, todayKey } from '../../src/domain/board';
 import { makeLink, makeProject, makeTask } from '../helpers/fixtures';
 
 // Monday 21 December 2026, 11:05 local. Dates below are built in local time so the tests hold in any zone.
@@ -66,6 +66,14 @@ describe('buildBoard buckets', () => {
     expect(buildDone(tasks, filter).map(i => i.task.id)).toEqual(['t_visa']);
     expect(board(tasks).map(i => [i.task.id, i.bucket])).toEqual(expect.arrayContaining([['t_trip', 'undated'], ['t_hotel', 'someday']]));
     expect(board(tasks)).toHaveLength(2);
+  });
+
+  test('an open step of a finished task is listed as deferred, not lost', () => {
+    const items = board([
+      makeTask({ id: 't_parent', status: 'done' }),
+      makeTask({ id: 't_step', parent_id: 't_parent', ...allDay(0) }),
+    ]);
+    expect(items.map(i => [i.task.id, i.bucket])).toEqual([['t_step', 'deferred']]);
   });
 
   test('a task with only a deadline sits on its deadline day', () => {
@@ -137,6 +145,21 @@ describe('dueChip', () => {
   });
 });
 
+describe('moveRefusal', () => {
+  test('explains a move that could not take effect', () => {
+    const task = makeTask({ ...allDay(0) });
+    expect(moveRefusal(task, null, [task], NOW)).toBeNull();
+    const unopened = makeTask({ available_from: JSON.stringify({ kind: 'date', date: shiftDay(TODAY, 9), timezone: 'UTC' }) });
+    expect(moveRefusal(unopened, TODAY, [unopened], NOW)).toMatch(/hasn't opened/);
+    const deadline = makeTask({ deadline: JSON.stringify({ kind: 'date', date: TODAY, timezone: 'UTC' }) });
+    expect(moveRefusal(deadline, null, [deadline], NOW)).toMatch(/deadline/);
+    expect(moveRefusal(deadline, shiftDay(TODAY, 1), [deadline], NOW)).toBeNull();
+    const parent = makeTask({ id: 't_parent', status: 'done' });
+    const step = makeTask({ id: 't_step', parent_id: 't_parent' });
+    expect(moveRefusal(step, TODAY, [parent, step], NOW)).toMatch(/finished task/);
+  });
+});
+
 describe('dueMove', () => {
   test('moves an all-day task to the day', () => {
     const patch = dueMove(makeTask({ ...allDay(0) }), shiftDay(TODAY, 3));
@@ -158,7 +181,7 @@ describe('dueMove', () => {
   });
 
   test('clears the date', () => {
-    expect(dueMove(makeTask({ ...allDay(0) }), null)).toEqual({ due_date: null, due_all_day: true });
+    expect(dueMove(makeTask({ ...allDay(0) }), null)).toEqual({ due_date: null, due_all_day: null });
   });
 });
 

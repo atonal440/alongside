@@ -35,6 +35,8 @@ export interface BoardItem {
   /** Set when this is a step listed in its own right because it has its own date or is in focus. */
   parent?: Task;
   bucket: Bucket;
+  /** The day it belongs on (`dayOf`), worked out once because time zone lookups are slow. */
+  day: DayKey | null;
   focused: boolean;
   blocked: boolean;
 }
@@ -67,11 +69,10 @@ export function dayOf(task: Pick<Task, 'due_date' | 'deadline'>): DayKey | null 
   return task.deadline ? datePointDay(task.deadline) : null;
 }
 
-function bucketOf(task: Task, index: ReadinessIndex, nowIso: string): Bucket {
+function bucketOf(task: Task, day: DayKey | null, today: DayKey, index: ReadinessIndex, nowIso: string): Bucket {
   if (isSomeday(task)) return 'someday';
-  if (isDeferred(task, nowIso) || !isAvailable(task, nowIso, index)) return 'deferred';
-  const day = dayOf(task);
-  const today = todayKey(nowIso);
+  // An open step of a finished task can't be worked on until that task is reopened.
+  if (isDeferred(task, nowIso) || !isAvailable(task, nowIso, index) || hasDoneAncestor(task, index)) return 'deferred';
   if (day === null) return 'undated';
   if (day < today) return 'overdue';
   if (day === today) return 'today';
@@ -79,8 +80,6 @@ function bucketOf(task: Task, index: ReadinessIndex, nowIso: string): Bucket {
 }
 
 const FAR = '9999-99-99';
-const byDay = (a: Task, b: Task) =>
-  (dayOf(a) ?? FAR).localeCompare(dayOf(b) ?? FAR) || (a.due_date ?? FAR).localeCompare(b.due_date ?? FAR);
 
 function matcher({ projectId, query, projects }: BoardFilter): (task: Task) => boolean {
   const needle = query.trim().toLowerCase();
@@ -90,23 +89,29 @@ function matcher({ projectId, query, projects }: BoardFilter): (task: Task) => b
 
 /**
  * Open tasks, bucketed and in reading order. Steps appear under their parent. One is listed as well
- * when it has its own date, deferral or focus, or it would be missing from where that puts it, and
- * when a search matches it.
+ * when it has its own date, deferral or focus, or it would be missing from where that puts it; when
+ * its parent is finished, so nothing else shows it; and when a search matches it.
  */
 export function buildBoard(tasks: readonly Task[], links: readonly TaskLink[], nowIso: string, filter: BoardFilter): BoardItem[] {
   const index = createReadinessIndex(tasks, links);
   const matches = matcher(filter);
   const searching = filter.query.trim() !== '';
-  const standsAlone = (t: Task) => searching || dayOf(t) !== null || isFocused(t, nowIso) || isDeferred(t, nowIso) || isSomeday(t);
+  const today = todayKey(nowIso);
+  const days = new Map(tasks.map(t => [t.id, dayOf(t)]));
+  const day = (t: Task) => days.get(t.id) ?? null;
+  const byDay = (a: Task, b: Task) =>
+    (day(a) ?? FAR).localeCompare(day(b) ?? FAR) || (a.due_date ?? FAR).localeCompare(b.due_date ?? FAR);
+  const standsAlone = (t: Task) => searching || day(t) !== null || isFocused(t, nowIso) || isDeferred(t, nowIso) || isSomeday(t) || hasDoneAncestor(t, index);
   const open = tasks.filter(t => t.status === 'pending' && matches(t)
-    && (!t.parent_id || (standsAlone(t) && !hasDoneAncestor(t, index))));
+    && (!t.parent_id || standsAlone(t)));
   return sortTasksIndexed(open, index, nowIso, byDay).map(task => {
     const parent = task.parent_id ? index.byId.get(task.parent_id) : undefined;
     return {
       task,
       steps: stepsOf(task, tasks),
       ...(parent ? { parent } : {}),
-      bucket: bucketOf(task, index, nowIso),
+      bucket: bucketOf(task, day(task), today, index, nowIso),
+      day: day(task),
       focused: isFocused(task, nowIso),
       blocked: isBlocked(task, index),
     };
@@ -123,7 +128,7 @@ export function buildDone(tasks: readonly Task[], filter: BoardFilter): BoardIte
     .filter(t => t.status === 'done' && (!t.parent_id || searching) && matches(t))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .slice(0, DONE_LIMIT)
-    .map(task => ({ task, steps: stepsOf(task, tasks), bucket: 'undated', focused: false, blocked: false }));
+    .map(task => ({ task, steps: stepsOf(task, tasks), bucket: 'undated', day: null, focused: false, blocked: false }));
 }
 
 export function stepProgress(steps: readonly Task[]): { done: number; total: number } {
@@ -181,7 +186,7 @@ export function dueChip(task: Pick<Task, 'due_date' | 'due_all_day'>, nowIso: st
  */
 export function dueMove(task: Pick<Task, 'due_date' | 'due_all_day' | 'defer_kind'>, day: DayKey | null): TaskUpdatePatch | null {
   const undefer: TaskUpdatePatch = task.defer_kind === 'none' ? {} : { defer_kind: 'none', defer_until: null };
-  if (day === null) return { due_date: null, due_all_day: true, ...undefer };
+  if (day === null) return { due_date: null, due_all_day: null, ...undefer };
   const timed = task.due_date !== null && task.due_all_day === false;
   let target: string = day;
   if (timed) {
@@ -192,6 +197,14 @@ export function dueMove(task: Pick<Task, 'due_date' | 'due_all_day' | 'defer_kin
   }
   const parsed = parseDueDateTime(target);
   return parsed.ok ? { due_date: parsed.value, due_all_day: !timed, ...undefer } : null;
+}
+
+/** Why moving a task's due date to `day` could not put it there, as a message for the user. Null when it can. */
+export function moveRefusal(task: Task, day: DayKey | null, tasks: readonly Task[], nowIso: string): string | null {
+  if (!isAvailable(task, nowIso, tasks)) return `"${task.title}" hasn't opened yet, so it stays deferred.`;
+  if (hasDoneAncestor(task, tasks)) return `"${task.title}" is a step of a finished task. Reopen that task first.`;
+  if (day === null && !task.due_date && task.deadline) return `"${task.title}" is here because of its deadline.`;
+  return null;
 }
 
 // ---------- timeline ----------
@@ -257,9 +270,8 @@ export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string
   for (const item of items) {
     const { task, bucket } = item;
     if (bucket === 'deferred' || bucket === 'someday' || bucket === 'undated') continue;
-    const due = dayOf(task);
-    if (due === day && task.due_date && task.due_all_day === false) onDay.push(item);
-    else if (due === day || (isToday && bucket === 'overdue')) anytime.push(item);
+    if (item.day === day && task.due_date && task.due_all_day === false) onDay.push(item);
+    else if (item.day === day || (isToday && bucket === 'overdue')) anytime.push(item);
   }
   const events = onDay
     .map(item => {

@@ -16,7 +16,7 @@ export type TaskUpdateBody = Partial<{
   title: string;
   notes: string | null;
   due_date: string | null;
-  due_all_day: boolean;
+  due_all_day: boolean | null;
   task_type: string;
   project_id: string | null;
   kickoff_note: string | null;
@@ -47,7 +47,8 @@ export interface TaskUpdatePatch {
   title?: NonEmptyString<200>;
   notes?: BoundedString<10000> | null;
   due_date?: IsoDateTime | null;
-  due_all_day?: boolean;
+  /** Null exactly when the due date is. */
+  due_all_day?: boolean | null;
   task_type?: TaskType;
   project_id?: ProjectId | null;
   kickoff_note?: BoundedString<2000> | null;

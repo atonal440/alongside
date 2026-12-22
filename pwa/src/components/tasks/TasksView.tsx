@@ -31,11 +31,9 @@ const LAYOUTS: Record<TaskLayout, (props: LayoutProps) => JSX.Element> = {
 /** The tasks screen. It owns what the three layouts share: the filtered tasks, the keyboard cursor, and the details. */
 export function TasksView() {
   const { state, dispatch } = useAppState();
-  const { tasks, links, projects, taskLayout, detailTaskId, selectedProjectId } = state;
+  const { tasks, links, projects, taskLayout, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
   const nowIso = useNow();
   const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
-  const [query, setQuery] = useState('');
-  const [cursorId, setCursorId] = useState<string | null>(detailTaskId);
   const [deferId, setDeferId] = useState<TaskId | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
@@ -51,7 +49,6 @@ export function TasksView() {
   const project = projects.find(p => p.id === selectedProjectId);
 
   function openTask(id: string) {
-    setCursorId(id);
     dispatch({ type: 'SET_DETAIL', id });
     openDetailNav(id);
   }
@@ -89,7 +86,7 @@ export function TasksView() {
     const id = ids[next]!;
     // Open details follow the cursor, so the keys always act on the task on show.
     if (docked || detailTaskId) openTask(id);
-    else setCursorId(id);
+    else dispatch({ type: 'SET_CURSOR', id });
   }
 
   /** Run a key on the task it visibly points at: the open one, or the cursor's while it is still listed. */
@@ -159,8 +156,8 @@ export function TasksView() {
             placeholder="Filter tasks"
             aria-label="Filter tasks"
             value={query}
-            onChange={event => setQuery(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Escape') { setQuery(''); event.currentTarget.blur(); } }}
+            onChange={event => dispatch({ type: 'SET_TASK_QUERY', query: event.target.value })}
+            onKeyDown={event => { if (event.key === 'Escape') { dispatch({ type: 'SET_TASK_QUERY', query: '' }); event.currentTarget.blur(); } }}
           />
         </div>
         <div className="tasks-list" ref={listRef}>

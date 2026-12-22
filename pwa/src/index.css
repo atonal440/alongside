@@ -380,7 +380,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .empty { color: var(--muted); font-size: 17px; font-weight: 600; padding: 48px 28px; text-align: center; }
 
-.settings-banner { background: var(--surface); border-radius: var(--r-lg); margin: 24px auto 0; max-width: 520px; padding: 22px 26px; }
+.settings-banner { background: var(--surface); border-radius: var(--r-lg); margin: 24px auto 0; max-width: 520px; min-height: 0; overflow-y: auto; padding: 22px 26px; }
 .settings-banner summary { font-family: var(--display); font-size: 22px; font-weight: 800; }
 .settings-banner .fields { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .settings-banner label { color: var(--muted); font-size: 14px; font-weight: 700; }

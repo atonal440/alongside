@@ -138,7 +138,7 @@ describe('columns', () => {
     drag('t_a', 'Due today');
     expect(updateTaskAction).not.toHaveBeenCalled();
     drag('t_a', 'Open');
-    expect(updateTaskAction).toHaveBeenCalledWith('t_a', { due_date: null, due_all_day: true }, expect.anything(), expect.anything());
+    expect(updateTaskAction).toHaveBeenCalledWith('t_a', { due_date: null, due_all_day: null }, expect.anything(), expect.anything());
   });
 
   test('Someday and Deferred defer a card and leave its date alone', () => {

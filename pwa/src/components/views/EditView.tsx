@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction } from '../../context/actions';
 import { parseTaskForm, type FieldErrors } from '../../domain/taskForm';
@@ -9,6 +9,8 @@ import type { TaskLink } from '../../types';
 
 export function EditView() {
   const { state, dispatch } = useAppState();
+  /** One save or delete leaves the editor; a second click on the way out must not step back again. */
+  const leaving = useRef(false);
   const config = { apiBase: state.apiBase, authToken: state.authToken };
 
   const task = state.tasks.find(t => t.id === state.editingTaskId);
@@ -38,13 +40,16 @@ export function EditView() {
       otherTasks={otherTasks}
       taskMap={taskMap}
       onSave={async (patch) => {
+        if (leaving.current) return;
+        leaving.current = true;
         await updateTaskAction(task.id, patch, config, dispatch);
         dispatch({ type: 'SET_EDITING', id: null });
         history.back();
       }}
       onCancel={() => history.back()}
       onDelete={async () => {
-        if (confirm('Delete this task?')) {
+        if (!leaving.current && confirm('Delete this task?')) {
+          leaving.current = true;
           await deleteTaskAction(task.id, config, dispatch);
           dispatch({ type: 'SET_EDITING', id: null });
           dispatch({ type: 'SET_DETAIL', id: null });
