@@ -42,18 +42,19 @@ export interface RoutinePlan {
 }
 
 /**
- * Words that limit a repeat, looked for in the typed text because the parser reads "until 5pm" as a plain time. It has
- * no way to say when a repeat ends or what it skips, so a routine made from such text would run too often or for ever.
- * A match only costs a routine: the text becomes a task and the person is told.
+ * The clear ways of saying when a repeat stops or what it skips, which the parser can't express: a routine made from
+ * "take pills daily until November 1" would never end. Only unmistakable wordings belong here, because a match turns
+ * down a routine; for the rest there is the preview, which says what will be made before it is.
  */
-const A_DAY = '(?:the )?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*|next|end|tomorrow|christmas|\\d+(?:st|nd|rd|th)|\\d+[/-]\\d+)';
-const LIMITS_REPEAT = new RegExp(
-  "\\b(?:until|till|except|excluding|besides|unless|ending|ends|up to|but not|not (?:on|in|at|during)"
-  + `|(?:through|thru|before|by|to) ${A_DAY}`
-  + '|for (?!the (?:day|week|month|year))(?:the next |next )?(?:a (?:few |couple (?:of )?)?|[a-z]+ |\\d+ )?(?:more )?(?:days?|weeks?|months?|years?)'
-  + "|(?:\\d+|[a-z]+) times$)\\b|'til\\b", 'i');
-/** Left in the title, these mean the text held a second repeat or a start the parser didn't read. */
-const SECOND_REPEAT = /\b(?:every|starting|beginning)\b|\b(?:daily|weekly|monthly|yearly|and)$/i;
+const COUNT = '(?:\\d+|an?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|a few|a couple of|a couple)';
+const DAY_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
+  + '|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)';
+const LIMIT = new RegExp(
+  '\\b(?:until|till|except|excluding|besides|unless|ending|but not|not on'
+  + `|(?:through|thru) (?:the )?(?:${DAY_NAME}|\\d+\\S*|end|next)`
+  + `|for (?:the )?(?:next )?${COUNT} (?:more )?(?:days?|weeks?|months?|years?|times))\\b`, 'i');
+/** A title left like this held a second repeat, or a range ("from 6 to 8pm") that was only half read. */
+const LEFTOVER = /\bevery\b|\bfrom \d|\b(?:and|to|daily|weekly|monthly|yearly)$/i;
 
 /** Whether the text says to repeat, and the routine it stands for; `unusable` when no routine can hold that repeat. */
 export function readRepeat(text: string, parse: CaptureDeps['parse'] = parseQuickAdd, now: Date = new Date()): { kind: 'none' } | { kind: 'unusable' } | { kind: 'routine'; routine: RoutinePlan } {
@@ -61,7 +62,9 @@ export function readRepeat(text: string, parse: CaptureDeps['parse'] = parseQuic
   try { parsed = parse(text, localClock(now)); } catch { return { kind: 'none' }; }
   if (!parsed.recurrence) return { kind: 'none' };
   const title = parseQuickAddTitle(parsed.rest);
-  if (!title.ok || LIMITS_REPEAT.test(text.trim()) || SECOND_REPEAT.test(title.value)) return { kind: 'unusable' };
+  // The repeat itself can hold such a word ("every monday through friday"), and "until 5pm" is read as a plain time.
+  const around = parsed.spans.filter(span => span.kind === 'rec').reduce((left, span) => left.replace(span.text, ' '), text);
+  if (!title.ok || LIMIT.test(around) || LEFTOVER.test(title.value)) return { kind: 'unusable' };
   const schedule = scheduleFor(parsed.recurrence, parsed.date ?? localClock(now).slice(0, 10), parsed.time, browserZone());
   const first = schedule.ok ? firstOccurrence(schedule.value) : null;
   if (!schedule.ok || first === null) return { kind: 'unusable' };

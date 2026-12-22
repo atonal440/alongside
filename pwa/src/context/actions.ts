@@ -149,14 +149,20 @@ export async function refineTaskAction(
   });
 }
 
-/** False when the edit was refused (the person is told why) or the task is gone. */
-export function updateTaskAction(
+/** False when nothing was saved, because the edit was refused or the task is gone; the person is told which. */
+export async function updateTaskAction(
   id: TaskId,
   updates: TaskUpdatePatch,
   config: ApiConfig,
   dispatch: Dispatch<AppAction>,
 ): Promise<boolean> {
-  return mutate(id, config, dispatch, task => applyUpdate(task, updates, nowIso()));
+  let found = false;
+  const saved = await mutate(id, config, dispatch, task => {
+    found = true;
+    return applyUpdate(task, updates, nowIso());
+  });
+  if (!found) dispatch({ type: 'SET_TOAST', message: 'That task no longer exists.' });
+  return saved;
 }
 
 export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {

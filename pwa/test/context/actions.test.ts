@@ -93,13 +93,13 @@ describe('actions queue commands and show canonical + queue', () => {
     expect(await idbGetPendingOps()).toHaveLength(0);
   });
 
-  test('unknown task ids are ignored', async () => {
+  test('an unknown task changes nothing, and an edit to one says so', async () => {
     const stub = await seed([]);
     const { actions, dispatch } = makeDispatch();
     await updateTaskAction(tid('t_missing'), { title: 'x' as NonEmptyString<200> }, config, dispatch);
     expect(await completeTaskAction(tid('t_missing'), config, dispatch)).toBeNull();
     stub.restore();
-    expect(actions).toEqual([]);
+    expect(actions).toEqual([{ type: 'SET_TOAST', message: 'That task no longer exists.' }]);
     expect(await idbGetPendingOps()).toHaveLength(0);
   });
 

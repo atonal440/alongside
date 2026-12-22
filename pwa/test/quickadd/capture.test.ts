@@ -133,10 +133,12 @@ describe('readRepeat', () => {
   });
 
   it('is unusable when the text limits the repeat in a way the parser does not read', () => {
-    const limits = ['until November 1', 'until 5pm', 'through November 1', 'thru friday', 'through the 15th', 'through 12/31', 'before november 1', 'by november 1', 'except weekends',
-      'not on weekends', 'besides sunday', 'ending friday', '10 times', 'for two weeks', 'for a few weeks', 'for eleven days', 'for 3 months', 'and every other friday'];
+    const limits = ['until November 1', 'until 5pm', 'through November 1', 'thru friday', 'through the 15th', 'through 5 january', 'except weekends', 'not on weekends', 'besides sunday',
+      'ending friday', 'for 10 times at 9am', 'for two weeks', 'for the next 10 days', 'for a few weeks', 'from 6 to 8pm', 'and every other friday'];
     for (const limit of limits) expect([limit, readRepeat(`take pills daily ${limit}`, undefined, NOW).kind]).toEqual([limit, 'unusable']);
-    for (const text of ['work through the inbox every monday', 'take out the bins every day by 9am', 'drive to school every monday', 'cook for the week every sunday', 'pay rent every month starting november 1', 'plan the week every friday']) {
+    const fine = ['work through the inbox every monday', 'take out the bins every day by 9am', 'walk the dog every monday to friday', 'take vitamins every monday through friday', 'go to the market every saturday',
+      'pay rent every month by the 5th', 'cook for next week every sunday', 'buy flowers for valentines day every year', 'bring the tracker up to date every friday', 'send the weekly report every friday', 'pay rent every month starting november 1'];
+    for (const text of fine) {
       expect([text, readRepeat(text, undefined, NOW).kind]).toEqual([text, 'routine']);
     }
   });
