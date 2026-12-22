@@ -125,6 +125,14 @@
         { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
       ], "ends": "idle" }
     ] },
+    { "name": "changing one hard date sends the other as the server has it", "start": [{ "$like": "task", "row": { "available_from": "{\"kind\":\"date\",\"date\":\"2026-10-03\",\"timezone\":\"UTC\"}", "deadline": "{\"kind\":\"date\",\"date\":\"2026-10-20\",\"timezone\":\"UTC\"}" } }], "steps": [
+      { "commit": [{ "kind": "task.dates", "id": "t_aaaaa1", "deadline": "{\"kind\":\"date\",\"date\":\"2026-10-25\",\"timezone\":\"UTC\"}" }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "available_from": "{\"kind\":\"date\",\"date\":\"2026-10-03\",\"timezone\":\"UTC\"}", "deadline": "{\"kind\":\"date\",\"date\":\"2026-10-25\",\"timezone\":\"UTC\"}" } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.dates.set", "id": "t_aaaaa1", "expectedRevision": 1, "values": { "availableFrom": { "kind": "date", "date": "2026-10-03", "timezone": "UTC" }, "deadline": { "kind": "date", "date": "2026-10-25", "timezone": "UTC" } } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
+    ] },
     { "name": "completing and deleting read the structural revision first", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "revision": 4, "row": { "id": "t_bbbbb1" } }], "steps": [
       { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }, { "kind": "task.delete", "id": "t_bbbbb1" }] },
       { "expect": { "tasks": { "t_aaaaa1": { "status": "done" } } } },

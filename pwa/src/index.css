@@ -376,7 +376,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   padding: 26px 32px 28px;
 }
 .edit-form label { color: var(--muted); font-size: var(--text-md); font-weight: 700; margin-top: 6px; }
-.edit-form input[type='text'], .edit-form input[type='date'], .edit-form input[type='datetime-local'], .edit-form input:not([type]), .edit-form textarea, .edit-form select,
+.edit-form input[type='text'], .edit-form input[type='date'], .edit-form input[type='time'], .edit-form input:not([type]), .edit-form textarea, .edit-form select,
 .settings-banner input, .link-add-row select, .link-add-row input {
   background: var(--card);
   border: 2px solid transparent;
@@ -514,6 +514,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .schedule-row input[type='number'] { background: var(--card); border: 2px solid transparent; border-radius: var(--r-md); min-height: 46px; padding: 10px 12px; width: 84px; }
 .schedule-field { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 150px; }
 .schedule-field input { background: var(--card); border: 2px solid transparent; border-radius: var(--r-md); min-height: 46px; padding: 10px 16px; }
+.schedule-field input:disabled { opacity: 0.5; }
 .weekday-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
 .weekday-toggle { background: var(--card); border: 2px solid var(--line); border-radius: var(--r-pill); font-weight: 700; min-height: 38px; min-width: 52px; }
 .weekday-toggle.on { background: var(--focus-accent); border-color: var(--focus-accent); color: var(--card); }

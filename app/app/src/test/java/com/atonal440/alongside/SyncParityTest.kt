@@ -238,6 +238,7 @@ class SyncParityTest {
                 raw.getValue("dueDate")
                 Intent.SetDue(id, text("dueDate"), raw.getValue("dueAllDay").jsonPrimitive.booleanOrNull)
             }
+            "task.dates" -> Intent.SetDates(id, "availableFrom" in raw, text("availableFrom"), "deadline" in raw, text("deadline"))
             "task.defer" -> raw.getValue("defer").jsonObject.let { Intent.Defer(id, json.decodeFromJsonElement<DeferKind>(it.getValue("kind")), it.str("until")) }
             "task.focus" -> Intent.Focus(id, text("focusedUntil"))
             "task.reopen" -> Intent.Reopen(id)

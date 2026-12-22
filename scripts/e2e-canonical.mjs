@@ -416,7 +416,7 @@ try {
   step('x completes the current step, then the task once every step is done');
 
   // 7. Quick-add reads the date and time out of what is typed (the shared TypeScript parser in shared/quickadd/parser.ts).
-  //    The local worker has no AI binding, so the parser's reading is the whole result. A repeat is not created yet and stays in the title.
+  //    The local worker has no AI binding, so the parser's reading is the whole result. A repeat makes a routine unless it is kept as a task.
   await open();
   await add(`${name('capture')} tomorrow at 5pm`);
   await waitFor('captured task with its due time on the server', async () => (await serverTasks()).some(t => t.title === name('capture') && t.due_date));
@@ -424,10 +424,29 @@ try {
   const tomorrowFivePm = new Date(); tomorrowFivePm.setDate(tomorrowFivePm.getDate() + 1); tomorrowFivePm.setHours(17, 0, 0, 0);
   assert.equal(captured.due_all_day, false);
   assert.equal(new Date(captured.due_date).getTime(), tomorrowFivePm.getTime());
-  await add(`${name('repeater')} every sunday`);
+  await add(`${name('watering')} every sunday`);
+  await waitFor('routine from the capture box', async () => (await serverDuties()).some(d => d.title === name('watering') && d.rrule === 'FREQ=WEEKLY;BYDAY=SU' && d.timezone === null));
+  await page.getByPlaceholder('Add a task...').first().fill(`${name('repeater')} every sunday`);
+  await page.getByRole('button', { name: 'Keep as a task' }).click();
+  await page.getByPlaceholder('Add a task...').first().press('Enter');
   await waitFor('repeat kept in the title', async () => (await serverTasks()).some(t => t.title === `${name('repeater')} every sunday`));
   assert.equal((await serverTasks()).find(t => t.title === `${name('repeater')} every sunday`).due_date, null);
-  step('quick-add lifts the date and time out of the title; a repeat stays in it');
+  step('quick-add lifts the date and time out of the title; a repeat makes a routine, or stays in the title of a task');
+
+  // The editor's fields that are not text: a deadline with a time, a start date and the kind.
+  await page.locator('.task-row', { hasText: name('capture') }).first().click();
+  await page.keyboard.press('e');
+  await page.getByLabel('Kind').selectOption('plan');
+  await page.locator('#edit-start').fill('2027-03-01');
+  await page.locator('#edit-deadline').fill('2027-03-05');
+  await page.locator('#edit-deadline-time').fill('09:30');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await waitFor('dates and kind on the server', async () => { const t = await getTask(captured.id); return t.deadline && t.available_from && t.task_type === 'plan'; });
+  const dated = await getTask(captured.id);
+  assert.equal(JSON.parse(dated.available_from).date, '2027-03-01');
+  assert.equal(new Date(JSON.parse(dated.deadline).at).getTime(), new Date(2027, 2, 5, 9, 30).getTime());
+  assert.equal(dated.due_date, captured.due_date);
+  step('the editor sets the kind, a start date and a timed deadline, and leaves the due date alone');
 
   // 8. Routines: start one from the PWA, pause it, then change its schedule (ends it and starts a new one).
   //    Reload first: the capture box keeps focus after step 7, and typing in it fires no shortcuts.

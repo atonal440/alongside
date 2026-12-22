@@ -32,6 +32,17 @@ describe('intentsFromPatch', () => {
     expect(intentsFromPatch(task, patch({ focused_until: '2026-10-05T12:00:59.999Z' }))).toEqual([{ kind: 'task.focus', id: 't_abc001', focusedUntil: '2026-10-05T12:00:00Z' }]);
   });
 
+  it('puts only the hard dates that changed in one command, and says which', () => {
+    const deadline = '{"kind":"date","date":"2026-10-05","timezone":"UTC"}';
+    const dated = makeTask({ id: 't_abc001', deadline });
+    expect(intentsFromPatch(dated, patch({ available_from: null, deadline }))).toEqual([]);
+    const [only] = intentsFromPatch(dated, patch({ available_from: null, deadline: null }));
+    expect(only).toEqual({ kind: 'task.dates', id: 't_abc001', deadline: null });
+    expect(describeIntent(only!)).toBe('Change deadline');
+    expect(applyIntentToTask(dated, only!, '2026-10-02T10:00:00.000Z' as IsoDateTime)).toMatchObject({ available_from: null, deadline: null });
+    expect(intentsFromPatch(task, patch({ available_from: deadline, deadline }))).toEqual([{ kind: 'task.dates', id: 't_abc001', availableFrom: deadline, deadline }]);
+  });
+
   it('a defer change is one command (the server clears focus), focus alone is one command', () => {
     const focused = makeTask({ id: 't_abc001', focused_until: '2026-10-06T00:00:00Z' });
     expect(intentsFromPatch(focused, patch({ defer_kind: 'someday', defer_until: null, focused_until: null }))).toHaveLength(1);

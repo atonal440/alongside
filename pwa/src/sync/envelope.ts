@@ -1,6 +1,7 @@
 import type { Duty, Reminder, Task } from '../types';
 import type { Result } from '@shared/result';
-import { err } from '@shared/result';
+import { err, ok } from '@shared/result';
+import { parseTemporalPointText } from '@shared/temporal';
 import type { ValidationError } from '@shared/parse';
 import { parseCommandEnvelope, type CommandEnvelope } from '@shared/wire/commands';
 import type { PendingOp } from '../api/pendingOps';
@@ -116,6 +117,19 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     case 'task.parent':
       return wrap({ kind: 'task.parent.set', id, expectedRevision: base, expectedStructuralRevision: S,
         parent: parent(intent.parentId), position: intent.parentId === null ? null : intent.position });
+    case 'task.dates': {
+      // The command replaces both dates, so the one not being changed goes along as the server has it.
+      const point = (text: string | null) => {
+        if (text === null) return ok(null);
+        const parsed = parseTemporalPointText(text);
+        return parsed.ok ? parsed : err([{ path: ['intent'], code: 'unreadable_date', message: "One of the task's dates couldn't be read, so its dates weren't changed." }]);
+      };
+      const availableFrom = point(intent.availableFrom === undefined ? row.available_from : intent.availableFrom);
+      if (!availableFrom.ok) return availableFrom;
+      const deadline = point(intent.deadline === undefined ? row.deadline : intent.deadline);
+      if (!deadline.ok) return deadline;
+      return wrap({ kind: 'task.dates.set', id, expectedRevision: base, values: { availableFrom: availableFrom.value, deadline: deadline.value } });
+    }
     case 'task.schedule':
       // An op queued by an older build may still carry a recurrence edit. It can no longer be sent, and
       // dropping it would acknowledge a different edit, so refuse it and let it be retained for review.
