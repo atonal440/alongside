@@ -235,7 +235,6 @@ describe('legacy over-long text', () => {
    sql.exec(`${taskInsert()}; ${projectInsert}`);
    const long='x'.repeat(9_954);
    sql.prepare('UPDATE tasks SET kickoff_note=?,notes=? WHERE id=?').run(long,long,'t_first1');
-   sql.prepare('UPDATE projects SET kickoff_note=? WHERE id=?').run(long,'p_first1');
    const snapshot=await engine.getWorkspaceSnapshot();
    const task=snapshot.entities.find(e=>e.entity==='task'&&e.key==='t_first1');
    expect(task?.row).toMatchObject({kickoff_note:long,notes:long});

@@ -18,6 +18,6 @@ Thin re-export layer consumed by both the worker and the PWA via the `@shared/ty
 
 **`TaskUpdate`** — Input shape for updating a task. All fields optional. Includes `focused_until`, `defer_until`, and `defer_kind`.
 
-**`ProjectCreate`** — Input shape for creating a project. `title` required; `kickoff_note` and `notes` optional.
+**`ProjectCreate`** — Input shape for creating a project. `title` required.
 
-**`ProjectUpdate`** — Input shape for updating a project. All fields optional (`title`, `notes`, `kickoff_note`, `status`).
+**`ProjectUpdate`** — Input shape for updating a project. All fields optional (`title`, `status`).

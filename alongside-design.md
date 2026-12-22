@@ -286,7 +286,6 @@ ALTER TABLE tasks ADD COLUMN session_log TEXT;
 CREATE TABLE projects (
   id           TEXT PRIMARY KEY,     -- nanoid
   title        TEXT NOT NULL,
-  kickoff_note TEXT,                 -- where to start and why
   status       TEXT NOT NULL DEFAULT 'active',
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL
@@ -327,21 +326,18 @@ Preferences are updated conversationally ("stop showing me due dates") — Claud
 
 ## Projects
 
-A project is a named container for related tasks, with a single piece of attached reasoning: a **kickoff note**.
+A project is a named container for related tasks. It holds no text of its own: reasoning lives on its tasks, in each task's **kickoff note**.
 
 The kickoff note is not a summary. It is a re-entry ramp — written for someone who needs to start working within 30 seconds and has no context from previous sessions. The difference:
 
 - Summary: "We discussed the lease terms and decided to push back on clause 4.2."
 - Kickoff note: "Open the Steinberg draft, search for clause 4.2. That's the ambiguous exclusivity language. The goal is to narrow its scope without reopening price."
 
-Kickoff notes live on projects (for overall project re-entry) and on individual tasks (for task-level re-entry). The project-level note answers "where does this start?" The task-level note answers "what do I do first?"
-
-Both are written and updated by Claude during conversation — not manually maintained. The user never needs to open a form to fill them in.
+A kickoff note answers "what do I do first?" It is written and updated by Claude during conversation — not manually maintained. The user never needs to open a form to fill them in.
 
 **Projects are lightweight by design.** No members, no status boards, no timeline views. They exist to:
 1. Group related tasks so `get_ready_tasks` can surface them together
-2. Hold the kickoff note that makes project re-entry fast
-3. Give task links a common frame of reference
+2. Give task links a common frame of reference
 
 ---
 
@@ -399,11 +395,11 @@ Returns tasks with no unresolved `blocks` dependencies, sorted by readiness scor
 
 ### `get_project_context`
 
-Returns a project's kickoff note, status, and all its ready tasks in one call. Used at session start when the user references a project by name.
+Returns a project's status and all its ready tasks in one call. Used at session start when the user references a project by name.
 
 ### `update_kickoff_note`
 
-Rewrites the kickoff note on a task or project. Called by Claude at session close, or mid-session when a planning conversation produces a clear starting point. Written prospectively ("next time, start by...") not retrospectively ("this session we...").
+Rewrites the kickoff note on a task. Called by Claude at session close, or mid-session when a planning conversation produces a clear starting point. Written prospectively ("next time, start by...") not retrospectively ("this session we...").
 
 ### `update_preference`
 
@@ -414,7 +410,7 @@ Writes a key/value pair to `user_preferences`. Called conversationally when the 
 Behavior now varies by `task_type`:
 
 - **`action`**: Normal activation. If `kickoff_note` is empty, Claude asks one orienting question ("where does this one start?") and writes the answer as the kickoff note before proceeding.
-- **`plan`**: Does not add to the active checklist. Instead triggers a planning conversation. Output of the conversation is new `action` tasks, links, and a project kickoff note. The plan task completes when a project exists with at least one ready action task.
+- **`plan`**: Does not add to the active checklist. Instead triggers a planning conversation. Output of the conversation is new `action` tasks with kickoff notes, and links. The plan task completes when a project exists with at least one ready action task.
 - **`recurring`**: Activates normally. If a previous session log exists, reads it aloud as context before asking how to start. On completion, copies the session log as the kickoff note for the next recurrence.
 
 ---

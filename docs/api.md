@@ -13,10 +13,10 @@ All JSON responses set `Content-Type: application/json`, and CORS allows `GET`, 
 
 ## Client Protocol Gates
 
-Browser clients identify themselves with `X-Alongside-Client: <name>/<protocol>` (currently `pwa/9` for the PWA, defined in [shared/wire/clientVersion.ts](../shared/wire/clientVersion.ts)).
+Browser clients identify themselves with `X-Alongside-Client: <name>/<protocol>` (currently `pwa/10` for the PWA, defined in [shared/wire/clientVersion.ts](../shared/wire/clientVersion.ts)).
 
-- **Write gate (`MIN_WRITE_PROTOCOL = 9`):** Any cross-origin mutation carrying an `Origin` header without a valid client protocol ≥ 9 receives `426 Upgrade Required` (`upgrade_required`). Non-browser scripts/tools without `Origin` are not gated.
-- **Sync read gate (`MIN_SYNC_READ_PROTOCOL = 9`):** `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` require a PWA client protocol ≥ 9 (when identifying as `pwa/*` or carrying `Origin`). Stale tabs keep queued work intact and prompt the user to reload.
+- **Write gate (`MIN_WRITE_PROTOCOL = 10`):** Any cross-origin mutation carrying an `Origin` header without a valid client protocol ≥ 10 receives `426 Upgrade Required` (`upgrade_required`). Non-browser scripts/tools without `Origin` are not gated.
+- **Sync read gate (`MIN_SYNC_READ_PROTOCOL = 10`):** `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` require a PWA client protocol ≥ 10 (when identifying as `pwa/*` or carrying `Origin`). Stale tabs keep queued work intact and prompt the user to reload.
 
 ## Maintenance Read-Only Mode
 
@@ -89,7 +89,7 @@ Commands sent to `POST /api/v2/changes` use contract v2:
 | Family | Kinds | Notes |
 | --- | --- | --- |
 | Task | `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set`, `task.dates.set`, `task.priority.set`, `task.estimate.set`, `task.tags.set`, `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete` | `task.due.set` manages target `dueDate`/`dueAllDay`; `task.dates.set` manages explicit `availableFrom`/`deadline` `TemporalPoint` values. Tasks never hold recurrence or mint recurring successors. |
-| Project | `project.create`, `project.content.set`, `project.parent.set`, `project.archive`, `project.reopen`, `project.delete` | Projects nest up to 5 levels. `project.delete` keeps the project's tasks and routines and must list them in `affected`; see [reliable-deletion.md](shared/reliable-deletion.md). |
+| Project | `project.create`, `project.content.set`, `project.parent.set`, `project.archive`, `project.reopen`, `project.delete` | Projects nest up to 5 levels and have a title but no notes. `project.delete` keeps the project's tasks and routines and must list them in `affected`; see [reliable-deletion.md](shared/reliable-deletion.md). |
 | Saved filter | `filter.set`, `filter.delete` | `filter.set` creates (`expectedRevision: null`) or replaces a named question over all tasks. Standalone only. See [task-query.md](shared/task-query.md). |
 | Tag | `tag.create`, `tag.content.set`, `tag.delete` | Names are unique without regard to case. `tag.delete` is standalone and must list what carries the tag in `affected`. See [Tags, priority and estimates](shared/tags-priority-estimates.md). |
 | Duty | `duty.create`, `duty.content.set`, `duty.status.set` | Timed `SeriesRrule` + `dtstart` + optional `timezone` + `catchUp` (`next`\|`all`). Status: `active`, `paused`, `ended`. |

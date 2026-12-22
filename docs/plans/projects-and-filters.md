@@ -96,6 +96,11 @@ detaching use the existing `task.parent.set`, which both apps' queues need to le
 
 ### Project text goes away
 
+*Superseded on 2026-12-22: Vee asked that project notes can never be added or read anywhere. Commands now
+refuse them, and rows and exports no longer carry them. See
+[Projects have no notes](../shared/projects.md#projects-have-no-notes). Dropping the columns is still Vee's
+decision.*
+
 - The apps never show or offer project notes or a kickoff note, and MCP stops advertising them.
   `project.create` and `project.content.set` treat both as optional: leaving one out means none on create, and
   keeps what is stored on edit. This needs a schema of their own, since the task schemas share today's.

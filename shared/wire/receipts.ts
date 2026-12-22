@@ -11,7 +11,7 @@ import * as v from 'valibot';
 import { parseSchema, type ValidationError } from '../parse';
 import type { Result } from '../result';
 import { ChangesResultSchema, type ChangesResult } from './commands';
-import { ProjectRowSchema, TaskRowSchema, projectRowEntries, taskRowEntries } from './rows';
+import { ProjectRowSchema, TaskRowSchema, strictProjectRowSchema, taskRowEntries } from './rows';
 
 /** Tools whose adapters write receipts, in the order of the parity matrix. */
 export const RECEIPT_TOOLS = [
@@ -26,7 +26,7 @@ export const ActionLogEntrySchema = v.strictObject({
 });
 const entry = { action_log_entry: v.optional(ActionLogEntrySchema) };
 const taskWithEntry = v.strictObject({ ...taskRowEntries, ...entry });
-const projectWithEntry = v.strictObject({ ...projectRowEntries, ...entry });
+const projectWithEntry = strictProjectRowSchema(entry);
 
 /** Response codec per tool: exactly what the legacy handler returns today (see the parity matrix). */
 export const TOOL_RESPONSE_SCHEMAS = {
@@ -75,6 +75,9 @@ export function parseStoredResult(json: string): Result<StoredResult, Validation
   }
   const parsed = parseSchema(ReceiptV2Schema, value);
   if (!parsed.ok) return parsed;
-  const { tool, result } = parsed.value;
-  return { ok: true, value: { receiptVersion: 2, tool, result, response: (value as { response: unknown }).response } };
+  const { tool, result, response } = parsed.value;
+  // Replayed exactly as stored, except that a project's response may hold notes from when projects had them.
+  if (tool !== 'create_project' && tool !== 'update_project') return { ok: true, value: { receiptVersion: 2, tool, result, response } };
+  const project = parseSchema(TOOL_RESPONSE_SCHEMAS[tool], response);
+  return project.ok ? { ok: true, value: { receiptVersion: 2, tool, result, response: project.value } } : project;
 }

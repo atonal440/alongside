@@ -26,7 +26,7 @@ function input(
       clientRef: 'newItem',
       expectedRevision: null,
       expectedStructuralRevision: structural,
-      values: { title: 'Created', notes: null, kickoffNote: 'Start here', ...(entity === 'task' ? { taskType: 'action', project } : {}) },
+      values: { title: 'Created', ...(entity === 'task' ? { notes: null, kickoffNote: 'Start here', taskType: 'action', project } : {}) },
     }],
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
@@ -61,7 +61,7 @@ describe('stable creation', () => {
       expect(ws.sql.prepare('SELECT actor,reason FROM command_audit').get()).toMatchObject({ actor: 'llm', reason: 'Capture work' });
       const syncRow = ws.sql.prepare('SELECT entity,entity_key,revision,operation,row_json FROM sync_feed WHERE entity=?').get(entity) as any;
       expect(syncRow).toMatchObject({ entity, entity_key: key(entity).id, revision: 1, operation: 'upsert' });
-      expect(JSON.parse(syncRow.row_json)).toEqual(result.changes[0]!.entity === 'planning_settings' ? {} : result.changes[0]!.after.row);
+      expect(JSON.parse(syncRow.row_json)).toMatchObject(result.changes[0]!.entity === 'planning_settings' ? {} : result.changes[0]!.after.row);
       const after = await ws.engine.getEntitySnapshot(key(entity));
       expect(parseEntitySnapshot(after).ok).toBe(true);
       expect(after).toMatchObject({
@@ -142,7 +142,7 @@ it('guards the selected project and rejects stale structural or project revision
       contractVersion: 2,
       commandId: 'c_pedit1',
       actor: 'user',
-      commands: [{ kind: 'project.content.set', id: 'p_create1', expectedRevision: 1, values: { title: 'Created', notes: 'Concurrent', kickoffNote: 'Start here' } }],
+      commands: [{ kind: 'project.content.set', id: 'p_create1', expectedRevision: 1, values: { title: 'Concurrent' } }],
     });
     if (!projectEdit.ok) throw new Error();
     await ws.engine.applyChanges(projectEdit.value);

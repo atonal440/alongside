@@ -131,7 +131,7 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
   const values = command.values;
   const parent = values.parent ?? null;
   if (parent !== null) assertions.push(...placementAssertions(current, parent, placement, ['commands', '0', 'values', 'parent']));
-  const common = { title: values.title, notes: values.notes ?? null, kickoff_note: values.kickoffNote ?? null, position: values.position ?? null, created_at: now, updated_at: now };
+  const common = { title: values.title, position: values.position ?? null, created_at: now, updated_at: now };
   let mutation: Plan['ops'][number];
   let change: ChangesResult['changes'][number];
   if (command.kind === 'project.create') {
@@ -148,7 +148,7 @@ export function planCreateCommand(input: CommandEnvelope, current: EntitySnapsho
       });
       assertions.push({ kind: 'entity.revision', key: { entity: 'project', id: selected.id }, expected: selected.expectedRevision }, { kind: 'project.exists', id: selected.id });
     }
-    const row = { ...common, id: command.id, task_type: command.values.taskType, project_id: placement?.parent.entity === 'task' ? placement.parent.row?.project_id ?? null : command.values.project?.id ?? null,
+    const row = { ...common, notes: command.values.notes, kickoff_note: command.values.kickoffNote, id: command.id, task_type: command.values.taskType, project_id: placement?.parent.entity === 'task' ? placement.parent.row?.project_id ?? null : command.values.project?.id ?? null,
       status: 'pending' as const, due_date: null, due_all_day: null, recurrence: null, defer_until: null, defer_kind: 'none' as const,
       session_log: null, focused_until: null, duty_id: null, occurrence_at: null, available_from: null, deadline: null, parent_id: command.values.parent?.id ?? null, ...EMPTY_PLANNING_FIELDS,
     };
@@ -194,8 +194,7 @@ export function planContentCommand(input: CommandEnvelope, current: EntitySnapsh
     return planEntityUpdate(input, current, { entity: 'task', row: { ...current.row, title: command.values.title, notes: command.values.notes, kickoff_note: command.values.kickoffNote, session_log: command.values.sessionLog, updated_at: now } }, hash, now);
   }
   if (current.entity !== 'project' || current.row === null) throw new Error('Update snapshot identity mismatch.');
-  const { title, notes = current.row.notes, kickoffNote = current.row.kickoff_note } = command.values;
-  return planEntityUpdate(input, current, { entity: 'project', row: { ...current.row, title, notes, kickoff_note: kickoffNote, updated_at: now } }, hash, now);
+  return planEntityUpdate(input, current, { entity: 'project', row: { ...current.row, title: command.values.title, updated_at: now } }, hash, now);
 }
 
 type EntityUpdate = { entity: 'task'; row: TaskRow } | { entity: 'project'; row: ProjectRow };

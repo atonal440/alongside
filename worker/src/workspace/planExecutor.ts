@@ -37,7 +37,7 @@ const TASK_UPDATE_COLUMNS = [
   'defer_kind', 'task_type', 'project_id', 'kickoff_note', 'session_log', 'focused_until', 'available_from',
   'deadline', 'parent_id', 'position', 'priority', 'estimate_minutes', 'tag_ids',
 ] as const satisfies readonly (keyof Omit<TaskRow, 'id' | 'created_at'>)[];
-const PROJECT_UPDATE_COLUMNS = ['title', 'notes', 'kickoff_note', 'status', 'updated_at', 'parent_id', 'position'] as const satisfies readonly (keyof Omit<ProjectRow, 'id' | 'created_at'>)[];
+const PROJECT_UPDATE_COLUMNS = ['title', 'status', 'updated_at', 'parent_id', 'position'] as const satisfies readonly (keyof Omit<ProjectRow, 'id' | 'created_at'>)[];
 const TAG_UPDATE_COLUMNS = ['title', 'position', 'updated_at'] as const satisfies readonly (keyof Omit<Tag, 'id' | 'created_at'>)[];
 const FILTER_UPDATE_COLUMNS = ['title', 'position', 'query_json', 'updated_at'] as const satisfies readonly (keyof Omit<SavedFilter, 'id' | 'created_at'>)[];
 

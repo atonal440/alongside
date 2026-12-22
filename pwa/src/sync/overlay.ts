@@ -152,7 +152,7 @@ function applyFilterIntent(filters: Map<string, SavedFilter>, intent: FilterInte
 function applyProjectIntent(projects: Map<string, Project>, tasks: Map<string, Task>, duties: Map<string, Duty>, intent: ProjectIntent, at: IsoDateTime): OverlayOutcome {
   if (intent.kind === 'project.create') {
     if (projects.has(intent.id)) return skipped('project_exists', `Project ${intent.id} already exists.`);
-    projects.set(intent.id, { id: intent.id, title: intent.title, notes: null, kickoff_note: null, status: 'active',
+    projects.set(intent.id, { id: intent.id, title: intent.title, status: 'active',
       parent_id: projects.get(intent.parentId ?? '')?.id ?? null, position: intent.position, created_at: at, updated_at: at });
     return { kind: 'applied' };
   }
