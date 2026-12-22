@@ -42,6 +42,15 @@ enum class ProjectStatus(val wireValue: String) {
 }
 
 @Serializable
+enum class Priority(val wireValue: String) {
+    @SerialName("none") NONE("none"),
+    @SerialName("low") LOW("low"),
+    @SerialName("normal") NORMAL("normal"),
+    @SerialName("high") HIGH("high"),
+    @SerialName("urgent") URGENT("urgent"),
+}
+
+@Serializable
 enum class DutyStatus(val wireValue: String) {
     @SerialName("active") ACTIVE("active"),
     @SerialName("paused") PAUSED("paused"),
@@ -91,6 +100,10 @@ data class Task(
     val created_at: String = "",
     val updated_at: String = "",
     val occurrence_at: String? = null,
+    val priority: Priority = Priority.NONE,
+    val estimate_minutes: Int? = null,
+    /** JSON array of tag ids, ascending, as stored. */
+    val tag_ids: String = "[]",
 ) {
     val isDone get() = status == TaskStatus.DONE
     val isPlan get() = task_type == TaskType.PLAN
@@ -106,6 +119,9 @@ data class Project(
     val status: ProjectStatus = ProjectStatus.ACTIVE,
     val created_at: String = "",
     val updated_at: String = "",
+    val parent_id: String? = null,
+    @Serializable(with = FiniteDoubleSerializer::class)
+    val position: Double? = null,
 ) {
     val isActive get() = status == ProjectStatus.ACTIVE
 }
@@ -132,6 +148,10 @@ data class Duty(
     val next_occurrence_at: String? = null,
     val created_at: String = "",
     val updated_at: String = "",
+    val priority: Priority = Priority.NONE,
+    val estimate_minutes: Int? = null,
+    /** JSON array of tag ids, ascending, as stored. */
+    val tag_ids: String = "[]",
 ) {
     /** The worker's test for an all-day occurrence (`allDay` in ops/duty.ts): no zone and noon UTC. Other occurrences of a zoneless series are timed. */
     val isAllDay get() = timezone == null && (next_occurrence_at ?: dtstart).endsWith("T12:00:00Z")

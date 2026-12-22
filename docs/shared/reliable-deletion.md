@@ -32,7 +32,8 @@ command's `serverNow`. The project deletion comes first in the diff, followed
 by every detached task's complete before/after image. Other task fields and
 terminal states are preserved. Projects that still own duties return a durable
 `invalid_transition`; reliable duty reassignment belongs to the duty rollout.
-The command does not erase or silently reassign duty ownership.
+The command does not erase or silently reassign duty ownership. A project that has
+subprojects is refused the same way.
 
 ## Coherent effects and bounds
 

@@ -37,6 +37,19 @@ async function setup(project = false, count = 2) {
 }
 
 describe('reliable deletion', () => {
+  it('refuses to delete a project that has subprojects', async () => {
+    const { ws, input } = await setup(true);
+    try {
+      ws.sql.exec(`INSERT INTO projects(id,title,parent_id,created_at,updated_at) VALUES('p_child1','Child','p_first1','${instant}','${instant}')`);
+      const { structuralRevision } = await ws.engine.getEntitySnapshot({ entity: 'project', id: 'p_first1' as never });
+      const fresh = { ...input, commands: [{ ...input.commands[0]!, expectedStructuralRevision: structuralRevision }] } as typeof input;
+      await expect(ws.engine.applyChanges(fresh)).rejects.toMatchObject({ detail: { code: 'invalid_transition', message: 'This project has subprojects.' } });
+      ws.sql.exec("UPDATE projects SET parent_id=NULL WHERE id='p_child1'");
+      const after = await ws.engine.getEntitySnapshot({ entity: 'project', id: 'p_first1' as never });
+      expect(await ws.engine.applyChanges({ ...input, commands: [{ ...input.commands[0]!, expectedStructuralRevision: after.structuralRevision }] } as typeof input)).toMatchObject({ applied: true });
+    } finally { ws.close(); }
+  });
+
   it.each([false, true])('returns all derived effects and commits once (project=%s)', async project => {
     const { ws, input } = await setup(project);
     try {

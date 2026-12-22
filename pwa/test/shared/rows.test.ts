@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
-import { parseTaskRow, parseProjectRow, parseTaskLinkRow } from '@shared/wire/rows';
+import { parseSchema, type TagId } from '@shared/parse';
+import { FilterRowSchema, parseTaskRow, parseProjectRow, parseTaskLinkRow, TagRowSchema, tagIdsText } from '@shared/wire/rows';
 import { makeTask, makeProject, makeLink } from '../helpers/fixtures';
 
 // Helper: assert a parse result is ok
@@ -137,5 +138,44 @@ describe('DutyRowSchema & ReminderRowSchema', () => {
     expect(parseSchema(ReminderRowSchema, { ...reminder, title: null }).ok).toBe(false);
     expect(parseSchema(ReminderRowSchema, { ...reminder, snoozed_until: '2026-10-04T10:00:00Z' }).ok).toBe(false);
     expect(parseSchema(ReminderRowSchema, { ...reminder, snoozed_until: '2026-10-04T10:00:00Z', snoozed_fire_at: '2026-10-04T09:00:00Z' }).ok).toBe(true);
+  });
+});
+
+describe('planning fields', () => {
+  test('reads a row written before they existed as empty', () => {
+    const { priority: _p, estimate_minutes: _e, tag_ids: _t, ...old } = makeTask();
+    expect(assertOk(parseTaskRow(old))).toMatchObject({ priority: 'none', estimate_minutes: null, tag_ids: '[]' });
+  });
+
+  test('accepts only the canonical tag list spelling', () => {
+    const tags = (tag_ids: string) => parseTaskRow({ ...makeTask(), tag_ids }).ok;
+    expect(tagIdsText(['g_bbbbb', 'g_aaaaa', 'g_bbbbb'] as TagId[])).toBe('["g_aaaaa","g_bbbbb"]');
+    expect(tags('["g_aaaaa","g_bbbbb"]')).toBe(true);
+    const many = (count: number) => JSON.stringify(Array.from({ length: count }, (_, i) => `g_tag${String(i).padStart(2, '0')}`));
+    expect(tags(many(20))).toBe(true);
+    for (const bad of ['["g_bbbbb","g_aaaaa"]', '["g_aaaaa","g_aaaaa"]', '["g_aaaaa", "g_bbbbb"]', '["t_aaaaa"]', '{}', 'null', '', many(21)]) expect(tags(bad), bad).toBe(false);
+  });
+
+  test('bounds estimates to whole minutes', () => {
+    const estimate = (estimate_minutes: unknown) => parseTaskRow({ ...makeTask(), estimate_minutes }).ok;
+    expect([null, 1, 60_000].map(estimate)).toEqual([true, true, true]);
+    expect([0, 1.5, 60_001, '30'].map(estimate)).toEqual([false, false, false, false]);
+  });
+});
+
+describe('tags and saved filters', () => {
+  const stamps = { position: null, created_at: '2026-06-09T10:00:00.000Z', updated_at: '2026-06-09T10:00:00.000Z' };
+
+  test('caps a tag title', () => {
+    const tag = (title: string) => parseSchema(TagRowSchema, { id: 'g_aaaaa', title, ...stamps }).ok;
+    expect(tag('x'.repeat(50))).toBe(true);
+    expect(tag('x'.repeat(51))).toBe(false);
+    expect(tag(' ')).toBe(false);
+  });
+
+  test('accepts a query of an unknown version, but not one without a version', () => {
+    const filter = (query_json: string) => parseSchema(FilterRowSchema, { id: 'f_aaaaa', title: 'Calls', query_json, ...stamps }).ok;
+    expect(filter('{"version":99,"unknown":[1]}')).toBe(true);
+    for (const bad of ['{}', '[]', 'null', '{"version":"1"}', 'nope']) expect(filter(bad), bad).toBe(false);
   });
 });

@@ -76,7 +76,7 @@ function revisionsWritten(result: ChangesResult): Record<string, number> {
   const out: Record<string, number> = {};
   for (const change of result.changes) {
     if (change.entity === 'task' || change.entity === 'project' || change.entity === 'link' || change.entity === 'duty'
-      || change.entity === 'reminder' || change.entity === 'planning_settings') {
+      || change.entity === 'reminder' || change.entity === 'tag' || change.entity === 'filter' || change.entity === 'planning_settings') {
       out[`${change.entity}:${change.id}`] = change.after.revision;
     }
   }

@@ -18,6 +18,8 @@ import {
   PREFERENCES_TABLE,
   PROJECTS_TABLE,
   REMINDERS_TABLE_DEF,
+  SAVED_FILTERS_TABLE,
+  TAGS_TABLE,
   TASKS_TABLE,
   TASK_LINKS_TABLE,
 } from './tables';
@@ -112,6 +114,12 @@ export function readWorkspaceSnapshotSync(driver: SqlDriver): WorkspaceSnapshot 
     }
     for (const row of driver.exec(`SELECT ${REMINDERS_TABLE_DEF.selectSql} FROM reminders`)) {
       put('reminder', String(row.id), REMINDERS_TABLE_DEF.fromSqlRow(row));
+    }
+    for (const row of driver.exec(`SELECT ${TAGS_TABLE.selectSql} FROM tags`)) {
+      put('tag', String(row.id), TAGS_TABLE.fromSqlRow(row));
+    }
+    for (const row of driver.exec(`SELECT ${SAVED_FILTERS_TABLE.selectSql} FROM saved_filters`)) {
+      put('filter', String(row.id), SAVED_FILTERS_TABLE.fromSqlRow(row));
     }
     for (const row of driver.exec(`SELECT ${PREFERENCES_TABLE.selectSql} FROM user_preferences`)) {
       put('preference', String(row.key), PREFERENCES_TABLE.fromSqlRow(row));

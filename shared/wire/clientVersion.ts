@@ -13,16 +13,18 @@ export const CLIENT_HEADER = 'X-Alongside-Client';
  * 6 = parses the duty.* action names (duty commands record them in the feed).
  * 7 = parses the task.due.set action name.
  * 8 = parses reminder sync entities and the reminder.* action names.
+ * 9 = parses tag and filter sync entities, project parents, task and duty priority, estimate and tags, and
+ *     the action names project.parent.set, task.priority.set, task.estimate.set, task.tags.set, tag.* and filter.*.
  */
-export const CLIENT_PROTOCOL = 8;
+export const CLIENT_PROTOCOL = 9;
 /** Oldest browser-client protocol still allowed to write. Raise it to lock out old builds. */
 export const MIN_WRITE_PROTOCOL = 2;
 /**
  * Oldest browser-client protocol allowed to read the sync feed (snapshot and delta). Protocol 3
- * parses command-kind action-log names, and protocol 4 the task.dates.set name, protocol 5 the task.parent.set name, protocol 6 the duty.* names, protocol 7 the task.due.set name, protocol 8 reminder rows and the reminder.* names; older builds would reject a feed page that contains one
+ * parses command-kind action-log names, and protocol 4 the task.dates.set name, protocol 5 the task.parent.set name, protocol 6 the duty.* names, protocol 7 the task.due.set name, protocol 8 reminder rows and the reminder.* names, protocol 9 tag and filter rows and duty rows with priority, estimate and tags; older builds would reject a feed page that contains one
  * and fail every pull, so they are told to reload before the worker writes such a row.
  */
-export const MIN_SYNC_READ_PROTOCOL = 8;
+export const MIN_SYNC_READ_PROTOCOL = 9;
 export const UPGRADE_REQUIRED_STATUS = 426;
 
 export interface ClientAnnouncement { name: string; protocol: number }

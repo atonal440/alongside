@@ -13,10 +13,10 @@ All JSON responses set `Content-Type: application/json`, and CORS allows `GET`, 
 
 ## Client Protocol Gates
 
-Browser clients identify themselves with `X-Alongside-Client: <name>/<protocol>` (currently `pwa/8` for the PWA, defined in [shared/wire/clientVersion.ts](../shared/wire/clientVersion.ts)).
+Browser clients identify themselves with `X-Alongside-Client: <name>/<protocol>` (currently `pwa/9` for the PWA, defined in [shared/wire/clientVersion.ts](../shared/wire/clientVersion.ts)).
 
 - **Write gate (`MIN_WRITE_PROTOCOL = 2`):** Any cross-origin mutation carrying an `Origin` header without a valid client protocol ≥ 2 receives `426 Upgrade Required` (`upgrade_required`). Non-browser scripts/tools without `Origin` are not gated.
-- **Sync read gate (`MIN_SYNC_READ_PROTOCOL = 8`):** `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` require a PWA client protocol ≥ 8 (when identifying as `pwa/*` or carrying `Origin`). Stale tabs keep queued work intact and prompt the user to reload.
+- **Sync read gate (`MIN_SYNC_READ_PROTOCOL = 9`):** `GET /api/v2/sync/snapshot` and `POST /api/v2/sync/delta` require a PWA client protocol ≥ 9 (when identifying as `pwa/*` or carrying `Origin`). Stale tabs keep queued work intact and prompt the user to reload.
 
 ## Maintenance Read-Only Mode
 
@@ -34,10 +34,10 @@ When `MAINTENANCE_READ_ONLY="true"` is configured on the Worker:
 | `POST` | `/api/v2/quick-add/interpret` | — | Interpret remaining quick-add text into `{ title, notes, task_type, model, millis }` via Workers AI |
 | `GET` | `/api/v2/reminders/upcoming` | `hours` (`1..744`, default `168`) | Resolved upcoming reminders for Android alarm scheduling |
 | `POST` | `/api/v2/reminders/actions` | — | Handle reminder notification action (`done` or `snooze`) |
-| `GET` | `/api/v2/sync/snapshot` | — | Bootstrap full canonical workspace (`tasks`, `projects`, `taskLinks`, `duties`, `reminders`, preferences, planning settings, versions, `cursor`) |
+| `GET` | `/api/v2/sync/snapshot` | — | Bootstrap full canonical workspace (`tasks`, `projects`, `taskLinks`, `duties`, `reminders`, `tags`, saved `filters`, preferences, planning settings, versions, `cursor`) |
 | `POST` | `/api/v2/sync/delta` | — | Incremental watermark-paged changes (`cursor`, optional `watermark`, `limit` `1..500`) |
 | `POST` | `/api/v2/entity` | — | Read a task or project row plus its entity and structural revisions |
-| `POST` | `/api/v2/entity-version` | — | Read entity/structural revisions for a task, project, duty, reminder, or link |
+| `POST` | `/api/v2/entity-version` | — | Read entity/structural revisions for a task, project, duty, reminder, tag, saved filter, or link |
 | `POST` | `/api/v2/link` | — | Read exact link orientation snapshot plus revisions |
 | `GET` | `/api/v2/planning-settings` | — | Read current planning settings and revision (`null` before initial setup) |
 | `GET` | `/api/v2/planning-settings/export` | — | Export planning preferences cleanly without revision metadata |
@@ -108,7 +108,7 @@ Commands sent to `POST /api/v2/changes` use contract v2:
 
 ## Backup & Atomic Restore
 
-- `GET /api/v2/export`: returns a complete portable v2 JSON export of tasks, projects, links, duties, reminders, preferences, planning settings, and historical provenance (excluding OAuth credentials, sync cursors, receipts, and revisions).
+- `GET /api/v2/export`: returns a complete portable v2 JSON export of tasks, projects, links, duties, reminders, tags, saved filters, preferences, planning settings, and historical provenance (excluding OAuth credentials, sync cursors, receipts, and revisions).
 - `POST /api/v2/restore`: takes `{ contractVersion: 2, mode: "preflight" | "apply", expectedCursor, document }`.
   - Always run `"preflight"` first to verify schema and counts without writing.
   - `"apply"` replaces all user data in a single `WorkspaceDO` SQLite transaction and increments the sync `epoch` so connected clients discard cached images and re-bootstrap.

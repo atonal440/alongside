@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { hierarchyProblems, MAX_TASK_DEPTH } from '@shared/hierarchy';
+import { hierarchyProblems, MAX_PROJECT_DEPTH, MAX_TASK_DEPTH, projectHierarchyProblems } from '@shared/hierarchy';
 
 describe('hierarchyProblems', () => {
   test('accepts valid multi-level tree within the same project', () => {
@@ -46,5 +46,21 @@ describe('hierarchyProblems', () => {
     expect(problems).toHaveLength(1);
     expect(problems[0]!.index).toBe(MAX_TASK_DEPTH);
     expect(problems[0]!.message).toContain(String(MAX_TASK_DEPTH));
+  });
+});
+
+describe('projectHierarchyProblems', () => {
+  const chain = (length: number) => Array.from({ length }, (_, i) => ({ id: `p_${i}`, parent_id: i === 0 ? null : `p_${i - 1}` }));
+
+  test('allows a full-depth chain and reports one level more', () => {
+    expect(projectHierarchyProblems(chain(MAX_PROJECT_DEPTH))).toEqual([]);
+    expect(projectHierarchyProblems(chain(MAX_PROJECT_DEPTH + 1))).toEqual([{ index: MAX_PROJECT_DEPTH, message: `Projects nest at most ${MAX_PROJECT_DEPTH} levels deep.` }]);
+  });
+
+  test('reports a missing parent and a loop', () => {
+    expect(projectHierarchyProblems([{ id: 'p_a', parent_id: 'p_gone' }])[0]!.message).toMatch(/not a project/);
+    expect(projectHierarchyProblems([{ id: 'p_a', parent_id: 'p_b' }, { id: 'p_b', parent_id: 'p_a' }]).map(p => p.message)).toEqual([
+      'The parent chain loops back to this project.', 'The parent chain loops back to this project.',
+    ]);
   });
 });

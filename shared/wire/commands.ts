@@ -1,12 +1,12 @@
 import * as v from 'valibot';
-import { PREFERENCE_KEYS, DutyIdSchema, ReminderIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
+import { PREFERENCE_KEYS, DutyIdSchema, FilterIdSchema, ReminderIdSchema, TagIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
 import { TemporalPointSchema } from '../temporal';
 import { PlanningSettingsSchema } from './planning';
 import {
-  DUTY_CATCH_UP, DUTY_STATUSES, DutyRowSchema, ProjectRowSchema,
+  DUTY_CATCH_UP, DUTY_STATUSES, DutyRowSchema, FilterRowSchema, ProjectRowSchema,
   REMINDER_NOTES_MAX, REMINDER_TITLE_MAX, ReminderRowSchema,
   TASK_KICKOFF_MAX, TASK_NOTES_MAX, TASK_SESSION_LOG_MAX, TASK_TITLE_MAX,
-  TaskRowSchema, TaskLinkRowSchema,
+  TagRowSchema, TaskRowSchema, TaskLinkRowSchema,
 } from './rows';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, ReminderTriggerSchema } from '../reminders';
 
@@ -204,7 +204,17 @@ export const LinkChangeDiffSchema = v.strictObject({
   before: v.nullable(v.strictObject({ revision: RevisionSchema, row: v.nullable(TaskLinkRowSchema) })),
   after: v.union([v.strictObject({ revision: RevisionSchema, row: TaskLinkRowSchema }), v.strictObject({ revision: RevisionSchema, deleted: v.literal(true) })]),
 });
-export const ChangeDiffSchema = v.variant('entity', [PlanningDiffSchema, PreferenceDiffSchema, ProjectChangeDiffSchema, TaskChangeDiffSchema, DutyChangeDiffSchema, ReminderChangeDiffSchema, LinkChangeDiffSchema]);
+export const TagChangeDiffSchema = v.strictObject({
+  entity: v.literal('tag'), id: TagIdSchema,
+  before: v.nullable(v.strictObject({ revision: RevisionSchema, row: TagRowSchema })),
+  after: v.union([v.strictObject({ revision: RevisionSchema, row: TagRowSchema }), v.strictObject({ revision: RevisionSchema, deleted: v.literal(true) })]),
+});
+export const FilterChangeDiffSchema = v.strictObject({
+  entity: v.literal('filter'), id: FilterIdSchema,
+  before: v.nullable(v.strictObject({ revision: RevisionSchema, row: FilterRowSchema })),
+  after: v.union([v.strictObject({ revision: RevisionSchema, row: FilterRowSchema }), v.strictObject({ revision: RevisionSchema, deleted: v.literal(true) })]),
+});
+export const ChangeDiffSchema = v.variant('entity', [PlanningDiffSchema, PreferenceDiffSchema, ProjectChangeDiffSchema, TaskChangeDiffSchema, DutyChangeDiffSchema, ReminderChangeDiffSchema, LinkChangeDiffSchema, TagChangeDiffSchema, FilterChangeDiffSchema]);
 type ChangeDiff = v.InferOutput<typeof ChangeDiffSchema>;
 
 function validCompletion(changes: ChangeDiff[], serverNow: string): boolean {
@@ -300,7 +310,7 @@ function validDiffIdentity(value: { serverNow: string; batch?: true | undefined;
 const RefsSchema = v.pipe(v.custom<Record<string, string>>(input => input !== null && typeof input === 'object' && !Array.isArray(input)
   && Object.entries(input).every(([key, value]) => /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key)
     && !['constructor', 'prototype', '__proto__'].includes(key) && typeof value === 'string'), 'Expected valid client reference keys and IDs.'),
-v.record(ClientRefSchema, v.union([TaskIdSchema, ProjectIdSchema, DutyIdSchema, ReminderIdSchema])));
+v.record(ClientRefSchema, v.union([TaskIdSchema, ProjectIdSchema, DutyIdSchema, ReminderIdSchema, TagIdSchema, FilterIdSchema])));
 const resultEntries = {
   contractVersion: v.literal(2), commandId: CommandIdSchema, payloadHash: PayloadHashSchema,
   serverNow: EventInstantSchema, batch: v.optional(v.literal(true)), changeGroups: v.optional(v.pipe(v.array(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10_000))), v.minLength(2), v.maxLength(MAX_BATCH_COMMANDS))), commandChanges: v.optional(v.pipe(v.array(v.pipe(v.array(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(9_999))), v.minLength(1), v.maxLength(10_000))), v.minLength(2), v.maxLength(MAX_BATCH_COMMANDS))), changes: v.pipe(v.array(ChangeDiffSchema), v.minLength(1), v.maxLength(10_000)),

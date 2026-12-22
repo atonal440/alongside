@@ -1,12 +1,14 @@
 import * as v from 'valibot';
-import { DutyIdSchema, ReminderIdSchema, EventInstantSchema, LinkTypeSchema, ProjectIdSchema, RevisionSchema, TaskIdSchema, parseSchema } from '../parse';
-import { DutyRowSchema, ProjectRowSchema, ReminderRowSchema, TaskRowSchema, TaskLinkRowSchema } from './rows';
+import { DutyIdSchema, FilterIdSchema, ReminderIdSchema, TagIdSchema, EventInstantSchema, LinkTypeSchema, ProjectIdSchema, RevisionSchema, TaskIdSchema, parseSchema } from '../parse';
+import { DutyRowSchema, FilterRowSchema, ProjectRowSchema, ReminderRowSchema, TagRowSchema, TaskRowSchema, TaskLinkRowSchema } from './rows';
 
 export const EntityKeySchema = v.variant('entity', [
   v.strictObject({ entity: v.literal('task'), id: TaskIdSchema }),
   v.strictObject({ entity: v.literal('project'), id: ProjectIdSchema }),
   v.strictObject({ entity: v.literal('duty'), id: DutyIdSchema }),
   v.strictObject({ entity: v.literal('reminder'), id: ReminderIdSchema }),
+  v.strictObject({ entity: v.literal('tag'), id: TagIdSchema }),
+  v.strictObject({ entity: v.literal('filter'), id: FilterIdSchema }),
   v.strictObject({ entity: v.literal('link'), from: TaskIdSchema, to: TaskIdSchema, linkType: LinkTypeSchema }),
 ]);
 export type EntityKey = v.InferOutput<typeof EntityKeySchema>;
@@ -29,6 +31,8 @@ export const EntityReadKeySchema = v.variant('entity', [
   v.strictObject({ entity: v.literal('project'), id: ProjectIdSchema }),
   v.strictObject({ entity: v.literal('duty'), id: DutyIdSchema }),
   v.strictObject({ entity: v.literal('reminder'), id: ReminderIdSchema }),
+  v.strictObject({ entity: v.literal('tag'), id: TagIdSchema }),
+  v.strictObject({ entity: v.literal('filter'), id: FilterIdSchema }),
 ]);
 export type EntityReadKey = v.InferOutput<typeof EntityReadKeySchema>;
 const snapshotEntries = { contractVersion: v.literal(2), structuralRevision: RevisionSchema, version: v.nullable(EntityVersionSchema) };
@@ -37,6 +41,8 @@ export const EntitySnapshotSchema = v.pipe(v.variant('entity', [
   v.strictObject({ ...snapshotEntries, entity: v.literal('project'), id: ProjectIdSchema, row: v.nullable(ProjectRowSchema) }),
   v.strictObject({ ...snapshotEntries, entity: v.literal('duty'), id: DutyIdSchema, row: v.nullable(DutyRowSchema) }),
   v.strictObject({ ...snapshotEntries, entity: v.literal('reminder'), id: ReminderIdSchema, row: v.nullable(ReminderRowSchema) }),
+  v.strictObject({ ...snapshotEntries, entity: v.literal('tag'), id: TagIdSchema, row: v.nullable(TagRowSchema) }),
+  v.strictObject({ ...snapshotEntries, entity: v.literal('filter'), id: FilterIdSchema, row: v.nullable(FilterRowSchema) }),
 ]), v.check(value => value.row === null
   ? value.version === null || value.version.deletedAt !== null
   : value.row.id === value.id && value.version !== null && value.version.deletedAt === null,

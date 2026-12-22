@@ -8,4 +8,6 @@ export type {
   ParsedTaskLinkRow as TaskLink,
   ParsedActionLogRow as ActionLog,
   ParsedReminderRow as Reminder,
+  ParsedTagRow as Tag,
+  ParsedFilterRow as SavedFilter,
 } from './wire/rows';
