@@ -4,6 +4,8 @@
 
 **`EditView`** — Edit form for a single task. Fields: title (text), notes (textarea), due date (date input), recurrence (select), defer state (`None` / `Until…` / `Someday`, with a required date input for `Until…`), kickoff note (textarea), session note (textarea), and relationship management. Parses the entire form with `parseTaskForm` at submit time; renders per-field `role="alert"` error spans for validation failures and does not call `updateTaskAction` unless parsing succeeds. On success passes a fully typed `TaskUpdatePatch` to `updateTaskAction` and steps back to where the editor was opened; a failed write keeps the editor open.
 
+**Changes that sync in while it is open.** The form keeps what the user is typing, and saving sends only the fields that differ from the task as it was when the form opened (`changedTaskFields`), so an edit made on another device is not written over. If the task disappears in a sync (deleted elsewhere), the form stays up with an alert so its text can be copied; Save and Delete are disabled.
+
 ## Validation (three-layer contract)
 
 | Layer | Where | What |
