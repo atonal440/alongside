@@ -56,9 +56,9 @@ Three gaps are in the worker, not only in the apps:
    does not finish work. The archive dialog counts both, and a blocked task names its hidden blocker.
 7. Deleting a project that has subprojects is refused, like deleting a task with steps. Otherwise its tasks
    are kept, with no project, as today. Its routines are detached the same way; today they block the
-   deletion, even ended ones. Deleting an **archived** project makes its open tasks visible again, so the
-   dialog says how many will reappear, and its active routines are paused in the same change so they do not
-   restart unasked.
+   deletion, even ended ones. Deleting a **hidden** project (archived itself or under an archived one) makes
+   its open tasks visible again, so the dialog says how many will reappear, and its active routines are
+   paused in the same change so they do not restart unasked.
 
 ### Moving a task that has steps
 
@@ -75,7 +75,9 @@ worker.
 Three commands in this round change more than the row they name: this one, deleting a project (tasks and
 routines) and deleting a tag (tasks and routines). For each, `validDiffIdentity` and the batch check in
 `batchCommands.ts` must accept the extra changes, or the client reads a successful reply as broken, and the
-queued intent must record the extra ids.
+queued intent must record the extra ids. These extra changes keep each task's `updated_at`, which project
+deletion does not do today: both apps read it as the time a task was finished, so a bulk change would
+otherwise make old finished tasks look like today's.
 
 ### Adding steps from the apps
 
@@ -168,8 +170,12 @@ interface TaskQuery {              // stored as versioned JSON, parsed strictly
    `find` gain the project path. "Due soon" and "this week" need one definition each, because Android and the
    PWA count days differently today; the shared cases fix them.
 5. A filter that names a deleted project or tag keeps the reference, matches nothing for it, and says so.
-   Quietly dropping the condition would make the list wider than what was saved.
+   Quietly dropping the condition would make the list wider than what was saved. If the filter **excludes**
+   the deleted project or tag, matching nothing would widen it too, so the filter shows no tasks and asks to
+   be edited. The delete dialogs name the filters that use the project or tag.
 6. A client that meets a newer `version` lists the filter by name and asks for an update. It never guesses.
+   For this to work, the sync, change-diff and export schemas check only that `query_json` is a JSON object
+   with a `version`. Only the evaluator parses the rest, because one row that fails its schema stops all syncing.
 7. **One meaning everywhere.** `shared/taskQuery.ts` evaluates a query for the worker and the PWA. Android
    ports it, and both run `shared/task-query-cases.json`, as with the parser and the sync engine.
 
@@ -220,18 +226,22 @@ Tags, priority and estimates are the other half of this round and need the same 
 | PR | Contents | Merge |
 | --- | --- | --- |
 | 1. Foundation | Migration, row and change-diff schemas, command names, export/import/restore, protocol bump. No visible change | Vee |
-| 2. Projects in the worker | `project.parent.set`, archive rules, moving tasks with steps, steps in `task.create`, `find` and `get_context`; both apps' queue support for the move, and Android's archive rule, because the apps share those test cases | automatic |
-| 3. PWA projects | Tree, project header, group by project, create and edit, add and order steps | automatic |
-| 4. PWA task fields | Project, deadline, start date, time, kind; routines from capture | automatic |
-| 5. Android projects | Tree, grouped project view, create and edit, add and order steps | automatic |
-| 6. Saved filters, shared and worker | `taskQuery.ts`, its cases, commands, `find` | automatic |
-| 7. Saved filters in both apps | Save, edit, reorder; existing filters move onto `TaskQuery` | automatic |
+| 2. Projects in the worker | `project.parent.set`, `project.create` with a parent, title-only edits, detaching routines on delete, steps in `task.create`, `find` and `get_context` | automatic |
+| 3. Both sync engines | Queue support in the PWA and Android for creating, renaming, moving, archiving and deleting projects, and for adding, ordering and detaching steps; moving a task with its steps, in the worker too; shared cases for all of it | automatic |
+| 4. Archive rule | Hidden tasks and stopped routines, in the worker and both apps at once, with a simple archived list in each app to open and reopen projects | automatic |
+| 5. PWA projects | Tree, project header, group by project, create and edit, add and order steps | automatic |
+| 6. PWA task fields | Project, deadline, start date, time, kind; routines from capture | automatic |
+| 7. Android projects | Tree, grouped project view, create and edit, add and order steps | automatic |
+| 8. Saved filters, shared and worker | `taskQuery.ts`, its cases on both platforms, commands, `find` | automatic |
+| 9. Saved filters in both apps | Queue support, save, edit, reorder; existing filters move onto `TaskQuery` | automatic |
 
-- PR 1 comes first for both halves. After it, tags, priority and estimates run beside PRs 2 to 5.
-- PRs 6 and 7 come last because the query reads tags, priority and estimates.
-- Worker PRs deploy before the app PRs that use them. Sync changes start in `shared/sync-parity-cases.json`.
+- PR 1 comes first for both halves. After it, tags, priority and estimates run beside PRs 2 to 7.
+- PRs 8 and 9 come last because the query reads tags, priority and estimates.
+- Shared test cases run on both platforms, so a PR that adds one changes both. That is why PRs 3 and 4 are not
+  split by app, and why the archive rule ships with a way to find what it hides.
+- Worker PRs deploy before the app PRs that use them.
 - "Automatic" means the holiday-push terms: clean code review and green checks.
-- PRs 3 and 4 touch the menu, the task details and the PWA queue, which the reminders work and the bug hunt
+- PRs 3 to 6 touch the menu, the task details and the PWA queue, which the reminders work and the bug hunt
   are changing now. Start them after those merge.
 
 ## Done when
