@@ -181,9 +181,11 @@ const isPutOff = (item: BoardItem) => item.bucket === 'deferred' || item.bucket 
 /**
  * The items as one column for each project directly under the chosen one (or at the top level), with a section for each
  * project below that. The chosen project's own tasks come first and tasks in no project last. Each item appears exactly
- * once, deferred ones at the end of their section. Empty projects are included, so that a task can be dropped there.
+ * once, deferred ones at the end of their section; a step stays under its parent, except in a search. Empty projects are
+ * included, so that a task can be dropped there.
  */
-export function projectColumns(items: readonly BoardItem[], tasks: readonly Task[], { projectId, projects }: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectColumn[] {
+export function projectColumns(items: readonly BoardItem[], tasks: readonly Task[], filter: BoardFilter): ProjectColumn[] {
+  const { projectId, projects } = filter;
   const inside = projectId ? subtreeIds(projects, projectId) : null;
   const shows = shown({ projectId, projects });
   // A filter can name an archived project, which then has items although it is hidden.
@@ -191,7 +193,7 @@ export function projectColumns(items: readonly BoardItem[], tasks: readonly Task
   const roots = projectTree(projects.filter(p => (!inside || inside.has(p.id)) && (used.has(p.id) || shows({ project_id: p.id }))));
   const drawn = new Set<string>(flattenTree(roots).map(node => node.project.id));
   const byProject = new Map<string | null, BoardItem[]>();
-  for (const item of withoutNestedSteps(items, tasks)) {
+  for (const item of isSearching(filter) ? items : withoutNestedSteps(items, tasks)) {
     const id = item.task.project_id !== null && drawn.has(item.task.project_id) ? item.task.project_id : null;
     byProject.set(id, [...(byProject.get(id) ?? []), item]);
   }
@@ -211,7 +213,7 @@ export function projectColumns(items: readonly BoardItem[], tasks: readonly Task
 }
 
 /** The same as one list of sections, without the empty ones, each titled with its path. */
-export function projectSections(items: readonly BoardItem[], tasks: readonly Task[], filter: Pick<BoardFilter, 'projectId' | 'projects'>): ProjectSection[] {
+export function projectSections(items: readonly BoardItem[], tasks: readonly Task[], filter: BoardFilter): ProjectSection[] {
   return projectColumns(items, tasks, filter)
     .flatMap(column => column.sections.map((section, i) => (i === 0 ? section : { ...section, title: `${column.title} / ${section.title}` })))
     .filter(section => section.items.length > 0);

@@ -239,13 +239,14 @@ async function effortFilter(filter: Record<string, unknown>, db: ReadStore): Pro
     && (max === undefined || (row.estimate_minutes !== null && row.estimate_minutes <= (max as number)));
 }
 
-/** Adds `tags`, the names of the tag IDs anywhere in the result, when there are any. */
+/** Adds `tags`, the names of the tag IDs anywhere in the result, a filter's question included, when there are any. */
 async function withTagNames<T extends object>(result: T, db: ReadStore): Promise<T & { tags?: Record<string, string> }> {
   const used = new Set<string>();
   const collect = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(collect);
     else if (value !== null && typeof value === 'object') for (const [key, field] of Object.entries(value)) {
       if (key === 'tag_ids' && typeof field === 'string') tagIdsOf({ tag_ids: field }).forEach(id => used.add(id));
+      else if (key === 'query' && field) Object.values((field as TaskQuery).tags ?? {}).flat().forEach(id => used.add(id));
       else collect(field);
     }
   };
@@ -340,9 +341,9 @@ async function findByQuery(args: Record<string, unknown>, db: ReadStore) {
   const sort = query.sort ?? 'date';
   const tag = `query:${sort}`;
   const page = pageKeyed(found.map(item => ({ item, key: [tag, ...queryOrderKey(item, sort, clock)] })), limit, args.cursor, 1, tag, compareOrderKeys);
-  return { entity: 'task', ...page,
+  return withTagNames({ entity: 'task', ...page,
     ...(missing.projects.length + missing.tags.length === 0 ? {} : { missing }),
-    ...(needsEdit ? { problem: 'The filter leaves out something that was deleted, so it finds nothing until it is changed.' } : {}) };
+    ...(needsEdit ? { problem: 'The filter leaves out something that was deleted, so it finds nothing until it is changed.' } : {}) }, db);
 }
 
 async function find(args: Record<string, unknown>, db: ReadStore) {
@@ -412,7 +413,7 @@ async function find(args: Record<string, unknown>, db: ReadStore) {
   if (args.entity === 'filter') {
     for (const key of ['preset', 'filter', 'sort', 'order']) if (args[key] !== undefined) throw bad([key], `${key} does not apply to saved filters; they come in the apps' order.`);
     const entries = (await db.listFilters()).sort(compareSiblings).map(row => ({ item: presentFilter(row), key: ['filter', row.position === null ? 1 : 0, row.position ?? 0, row.created_at, row.id] }));
-    return { entity: 'filter', ...pageKeyed(entries, limit, args.cursor, 1, 'filter') };
+    return withTagNames({ entity: 'filter', ...pageKeyed(entries, limit, args.cursor, 1, 'filter') }, db);
   }
 
   if (args.entity === 'project') {

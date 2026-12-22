@@ -177,7 +177,8 @@ class SyncEngine(
         val at = STAMP.format(now())
         return intents.fold(this) { s, made ->
             val ahead = s.landed + s.queue
-            val intent = withAffected(made, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }
+            val live = withoutDeletedTags(made, canonical) ?: return@fold s
+            val intent = withAffected(live, { overlay(canonical?.view, ahead, null).workspace }) { predictBase(canonical, ahead, it) }
             val base = if (intent.creates) null else predictBase(canonical, ahead, intent.writes[0])
             s.copy(nextId = s.nextId + 1, queue = s.queue + QueuedOp(s.nextId, mintId("c"), intent, base, at))
         }
