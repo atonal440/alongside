@@ -127,7 +127,7 @@ class ProjectScreensTest {
     }
 
     @Test
-    fun `steps of a task in an archived project cannot be changed`() {
+    fun `a task in an archived project takes no new subtasks, but keeps its order editable`() {
         val archived = workspace.copy(projects = workspace.projects.map { if (it.id == "p_alongside") it.copy(status = ProjectStatus.ARCHIVED) else it })
         show {
             DetailScreen(
@@ -135,7 +135,7 @@ class ProjectScreensTest {
                 onNap = {}, onWake = {}, onSomeday = {}, onDelete = {},
             )
         }
-        rule.onAllNodesWithText("Reorder").assertCountEquals(0)
+        rule.onAllNodesWithText("Reorder").assertCountEquals(1)
         rule.onAllNodesWithText("Add").assertCountEquals(0)
     }
 

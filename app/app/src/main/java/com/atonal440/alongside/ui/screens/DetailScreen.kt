@@ -128,8 +128,8 @@ fun DetailScreen(
     val blocking = remember(board, taskId) { board.ws.blockingFrom(taskId) }
     val related = remember(board, taskId) { board.ws.relatedTo(taskId) }
     var menu by remember { mutableStateOf(false) }
-    // The worker refuses changes to the steps of a task in an archived project.
-    val canEditSteps = !facts.isDone && !board.ws.isHidden(task.project_id)
+    // The worker refuses new tasks in an archived project; what is already there can still be ordered or detached.
+    val canAddSteps = !facts.isDone && !board.ws.isHidden(task.project_id)
     var reordering by remember(taskId) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(c.ground).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -168,7 +168,7 @@ fun DetailScreen(
                             onClick = { menu = false; onSomeday() },
                         )
                     }
-                    if (parent != null && canEditSteps) {
+                    if (parent != null) {
                         DropdownMenuItem(
                             text = { Text("Make it its own task", style = Type.label) },
                             leadingIcon = { Icon(AppIcons.ExternalLink, null, Modifier.size(18.dp)) },
@@ -335,7 +335,7 @@ fun DetailScreen(
                 SectionHeaderWithAction(
                     title = "Subtasks",
                     count = facts.subtasks.size,
-                    actionLabel = if (facts.subtasks.size < 2 || !canEditSteps) null else if (reordering) "Done" else "Reorder",
+                    actionLabel = if (facts.subtasks.size < 2) null else if (reordering) "Done" else "Reorder",
                     onAction = { reordering = !reordering },
                 )
                 val subtaskProgress by animateFloatAsState(
@@ -379,7 +379,7 @@ fun DetailScreen(
                         leadingContent = {
                             PebbleCheck(sub.title, done = sub.isDone, onComplete = { onComplete(sub.id) })
                         },
-                        trailingContent = if (reordering && canEditSteps && facts.subtasks.size > 1) {
+                        trailingContent = if (reordering && facts.subtasks.size > 1) {
                             {
                                 Row {
                                     if (index > 0) IconBtn(AppIcons.ArrowUp, "Move ${sub.title} up", { onMoveSubtask(sub.id, -1) }, size = 18.dp)
@@ -402,7 +402,7 @@ fun DetailScreen(
                     if (index < facts.subtasks.lastIndex) Spacer(Modifier.height(3.dp))
                 }
             }
-            if (canEditSteps) {
+            if (canAddSteps) {
                 if (facts.subtasks.isEmpty()) SectionLabel("Subtasks")
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (facts.subtasks.isEmpty()) 0.dp else 8.dp)) {
                     NameField("Add a subtask", "Add", onAddSubtask)
