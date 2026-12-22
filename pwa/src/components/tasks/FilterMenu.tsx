@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppState } from '../../hooks/useAppState';
+import type { ProjectId } from '@shared/parse';
 import { archivedBy } from '@shared/readiness';
 import { compareTags } from '@shared/tags';
 import { QUERY_KINDS, QUERY_SHOW, QUERY_SORTS, QUERY_WHEN, type TaskQuery } from '@shared/taskQuery';
@@ -59,6 +60,10 @@ export function FilterMenu({ query, inProject, onChange }: Props) {
   );
 
   const within = query.projects;
+  // While this is open, how the projects are meant outlasts taking the last one out, so that another can go in its place.
+  const meaning = useRef(within);
+  if (within) meaning.current = within;
+  const toggleProject = (id: ProjectId | null) => onChange(projectsToggled(query, id, meaning.current));
   const hidden = archivedBy(projects);
   // An archived one is on offer only while it is chosen, so that it can be taken out.
   const offered = flattenTree(projectTree(projects.filter(project => !hidden.has(project.id) || within?.ids.some(id => id === project.id))));
@@ -66,7 +71,7 @@ export function FilterMenu({ query, inProject, onChange }: Props) {
 
   return (
     <div className="filter-menu" ref={rootRef}>
-      <button ref={buttonRef} className={`scope-chip filter-button${inUse ? ' active' : ''}`} aria-expanded={open} aria-label={inUse ? `Filters: ${summary}` : 'Filters'} onClick={() => setOpen(shown => !shown)}>
+      <button ref={buttonRef} className={`scope-chip filter-button${inUse ? ' active' : ''}`} aria-expanded={open} aria-label={inUse ? `Filters: ${summary}` : 'Filters'} onClick={() => { meaning.current = within; setOpen(shown => !shown); }}>
         {inUse ? summary : 'Filters'}
       </button>
       {open && (
@@ -78,13 +83,13 @@ export function FilterMenu({ query, inProject, onChange }: Props) {
           {choices('Any of these tags', tags.length === 0
             ? [<span key="none" className="menu-empty">No tags yet. Type @name when you add a task.</span>]
             : [...tags].sort(compareTags).map(tag => choice(`@${tag.title}`, query.tags?.any?.includes(tag.id) === true, () => change({ tags: tagsWith(query.tags, { any: toggledIn(query.tags?.any, tag.id) }) }), tag.id)))}
-          {!inProject && projects.length > 0 && choices(within?.exclude ? 'Not in these projects' : 'Projects', [
-            ...offered.map(({ project }) => choice(project.title, within?.ids.some(id => id === project.id) === true, () => onChange(projectsToggled(query, project.id)), project.id)),
-            choice('No project', within?.ids.includes(null) === true, () => onChange(projectsToggled(query, null)), 'none'),
+          {!inProject && projects.length > 0 && choices((within ?? meaning.current)?.exclude ? 'Not in these projects' : 'Projects', [
+            ...offered.map(({ project }) => choice(project.title, within?.ids.some(id => id === project.id) === true, () => toggleProject(project.id), project.id)),
+            choice('No project', within?.ids.includes(null) === true, () => toggleProject(null), 'none'),
           ])}
           {choices('Kind', QUERY_KINDS.map(kind => choice(KIND_LABELS[kind], query.kinds?.includes(kind) === true, () => change({ kinds: toggledIn(query.kinds, kind) }))))}
           {choices('Sort by', QUERY_SORTS.map(by => choice(SORT_LABELS[by], sort === by, () => change({ sort: by === 'date' ? undefined : by }))))}
-          {inUse && <button className="btn-cancel filter-clear" onClick={() => onChange(changedQuery(EMPTY_QUERY, { text: query.text, group: query.group }))}>Clear filters</button>}
+          {inUse && <button className="btn-cancel filter-clear" onClick={() => { meaning.current = undefined; onChange(changedQuery(EMPTY_QUERY, { text: query.text, group: query.group })); }}>Clear filters</button>}
         </div>
       )}
     </div>

@@ -80,6 +80,11 @@ describe('opening a saved filter', () => {
     expect(screen.getByText(/newer version of Alongside/)).toBeTruthy();
     expect(rowIds()).toEqual([]);
     expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull();
+    fireEvent.click(button('Delete filter Quick ones'));
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+    expect(button('Delete')).toBeTruthy();
+    fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
@@ -118,6 +123,20 @@ describe('changing a saved filter', () => {
     fireEvent.click(button('Remove it from the filter'));
     expect(rowIds()).toEqual(['t_short', 't_long', 't_later']);
     expect(button('Save changes')).toBeTruthy();
+  });
+
+  test('swapping the only project it leaves out still leaves one out', () => {
+    const projects = { ids: ['p_yard1' as ProjectId], includeSubprojects: true, exclude: true } as TaskQuery['projects'];
+    renderWithState(<TasksView />, {
+      ...state, tasks: [makeTask({ id: 't_yard1', title: 'Rake', project_id: 'p_yard1' }), makeTask({ id: 't_shed1', title: 'Lock up', project_id: 'p_shed1' })],
+      projects: [makeProject({ id: 'p_yard1', title: 'Yard' }), makeProject({ id: 'p_shed1', title: 'Shed' })], filters: [saved({ projects: projects! })],
+    });
+    expect(rowIds()).toEqual(['t_shed1']);
+    fireEvent.click(button(/^Filters/));
+    const group = within(screen.getByRole('group', { name: 'Not in these projects' }));
+    fireEvent.click(group.getByRole('button', { name: 'Yard' }));
+    fireEvent.click(group.getByRole('button', { name: 'Shed' }));
+    expect(rowIds()).toEqual(['t_yard1']);
   });
 
   test('it can be renamed, moved and deleted', async () => {
