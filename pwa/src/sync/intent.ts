@@ -208,11 +208,17 @@ export function intentHeldBy(intent: Intent): string[] {
 
 /**
  * The same change with one tag's id in place of another's, for a tag that turned out to exist already, or without the
- * tag when `to` is null. A rename or deletion keeps its id: it was meant for this device's new tag, not for the other
+ * tag when `to` is null, except in a saved filter: that would find more without it, so it goes on naming what is gone. A rename or deletion keeps its id: it was meant for this device's new tag, not for the other
  * device's, so it is refused and shown for review.
  */
 export function withTagReplaced(intent: Intent, from: TagId, to: TagId | null): Intent {
   const swap = (ids: readonly TagId[]) => [...new Set(ids.flatMap(id => (id !== from ? [id] : to === null ? [] : [to])))];
+  if (intent.kind === 'filter.create' || intent.kind === 'filter.edit') {
+    const tags = intent.query?.tags;
+    if (!intent.query || !tags || to === null) return intent;
+    const swapped = Object.fromEntries(Object.entries(tags).map(([list, ids = []]) => [list, swap(ids)])) as typeof tags;
+    return { ...intent, query: { ...intent.query, tags: swapped } };
+  }
   if (!intentTags(intent).includes(from) && !(intent.kind === 'task.tags' && intent.remove.includes(from))) return intent;
   if (intent.kind === 'task.tags') return { ...intent, add: swap(intent.add), remove: swap(intent.remove) };
   if ((intent.kind === 'duty.create' || intent.kind === 'duty.content') && intent.tagIds) return { ...intent, tagIds: swap(intent.tagIds) };

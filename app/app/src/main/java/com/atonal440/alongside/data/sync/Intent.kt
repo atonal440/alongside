@@ -10,6 +10,7 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskStatus
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.writeTagIds
+import com.atonal440.alongside.domain.QueryTags
 import com.atonal440.alongside.domain.TaskQuery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -457,12 +458,15 @@ private fun Task.annotatedAt(at: String) = if (isDone) updated_at else at
 
 /**
  * The same change with one tag's id in place of another's, for a tag that turned out to exist already, or without the
- * tag when [to] is null. A rename or deletion keeps its id: it was meant for this phone's new tag, not for the other
+ * tag when [to] is null, except in a saved filter: that would find more without it, so it goes on naming what is gone. A rename or deletion keeps its id: it was meant for this phone's new tag, not for the other
  * device's, so it is refused and shown for review.
  */
 fun Intent.withTagReplaced(from: String, to: String?): Intent {
     fun List<String>.swap() = mapNotNull { if (it == from) to else it }.distinct()
+    fun TaskQuery.swapped() = if (to == null) this else copy(tags = tags?.run { QueryTags(any?.swap(), all?.swap(), none?.swap()) })
     return when (this) {
+        is Intent.CreateFilter -> copy(query = query.swapped())
+        is Intent.EditFilter -> copy(query = query?.swapped())
         is Intent.SetTags -> copy(add = add.swap(), remove = remove.swap())
         is Intent.CreateDuty -> copy(tagIds = tagIds?.swap())
         is Intent.SetDutyContent -> copy(tagIds = tagIds?.swap())

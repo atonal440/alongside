@@ -119,8 +119,8 @@ export function describeQuery(query: TaskQuery, projects: readonly Project[], ta
 
 export const sortedFilters = (filters: readonly SavedFilter[]): SavedFilter[] => [...filters].sort(compareSiblings);
 
-/** The position that puts a new filter last. */
-export const nextPosition = (filters: readonly SavedFilter[]): number =>
+/** The position that puts a new filter last. Without one it follows the others that have none, which come after the rest. */
+export const nextPosition = (filters: readonly SavedFilter[]): number | null => filters.some(filter => filter.position === null) ? null :
   filters.reduce((top, filter) => Math.max(top, filter.position ?? 0), 0) + 1;
 
 /** The saved filters whose query names this project or tag, so that deleting it changes what they find. */

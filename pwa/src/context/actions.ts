@@ -33,7 +33,7 @@ import {
 } from '../domain/taskMutations';
 import { err, ok, type Result } from '@shared/result';
 import type { FILTER_TITLE_MAX, PROJECT_TITLE_MAX } from '@shared/wire/rows';
-import type { TaskQuery } from '@shared/taskQuery';
+import { readStoredQuery, type TaskQuery } from '@shared/taskQuery';
 import type { ReminderTrigger } from '@shared/reminders';
 
 export type ProjectTitle = NonEmptyString<typeof PROJECT_TITLE_MAX>;
@@ -493,7 +493,11 @@ export function updateFilterAction(id: FilterId, { beforeId, ...values }: Filter
     if (beforeId !== undefined) {
       const others = sortedFilters(filters).filter(filter => filter.id !== id);
       const index = beforeId === null ? -1 : others.findIndex(filter => filter.id === beforeId);
-      intents.push(...placeAt(others, id, index < 0 ? others.length : index).map((write): Intent => ({ kind: 'filter.edit', ...write })));
+      const places = placeAt(others, id, index < 0 ? others.length : index);
+      // A place is sent with the query, so a filter that can't be read can't be moved to make room.
+      const stuck = places.some(({ id: moved }) => filters.some(filter => filter.id === moved && !readStoredQuery(filter.query_json).ok));
+      if (stuck) dispatch({ type: 'SET_TOAST', message: "Not moved: a filter this version of the app can't read is in the way." });
+      else intents.push(...places.map((write): Intent => ({ kind: 'filter.edit', ...write })));
     }
     await commit(intents, config, dispatch);
     return true;

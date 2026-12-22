@@ -96,8 +96,8 @@ describe('saved filters', () => {
   const newer = makeFilter({ id: 'f_newer', query_json: '{"version":2}' });
   const filters = [home, byPhone, newer];
 
-  test('a new one goes after those with a place', () => {
-    expect([nextPosition([]), nextPosition(filters)]).toEqual([1, 3]);
+  test('a new one goes last', () => {
+    expect([nextPosition([]), nextPosition([byPhone]), nextPosition(filters)]).toEqual([1, 3, null]);
   });
 
   test('the ones that name a project or tag are named before it is deleted', () => {
