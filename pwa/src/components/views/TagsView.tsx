@@ -23,7 +23,7 @@ const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? 
 
 /** Every tag, with what carries it. The place to rename and delete them. */
 export function TagsView() {
-  const { state: { tags, tasks, links, duties, apiBase, authToken }, dispatch } = useAppState();
+  const { state: { tags, tasks, links, duties, projects, apiBase, authToken }, dispatch } = useAppState();
   const { goTo } = useNavigate();
   const nowIso = useNow();
   const config = { apiBase, authToken };
@@ -39,12 +39,12 @@ export function TagsView() {
     for (const duty of duties) count(duty, 'routines');
     const planning = { ...NO_PLANNING_FILTER, tagIds: tags.map(tag => tag.id) };
     if (tags.length > 0) {
-      for (const { task, bucket } of buildBoard(tasks, links, nowIso, { projectId: null, query: '', projects: [], tags, planning })) {
+      for (const { task, bucket } of buildBoard(tasks, links, nowIso, { projectId: null, query: '', projects, tags, planning })) {
         count(task, bucket === 'deferred' || bucket === 'someday' ? 'deferred' : 'open');
       }
     }
     return counts;
-  }, [tags, tasks, links, duties, nowIso]);
+  }, [tags, tasks, links, duties, projects, nowIso]);
 
   function show(tag: Tag, { open, deferred }: Carried) {
     dispatch({ type: 'SET_PLANNING_FILTER', filter: { ...NO_PLANNING_FILTER, tagIds: [tag.id] } });

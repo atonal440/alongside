@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithState } from '../helpers/renderWithState';
-import { makeTask } from '../helpers/fixtures';
+import { makeProject, makeTask } from '../helpers/fixtures';
 import { dutyRow, tagRow } from '../helpers/syncFixtures';
 import { TagsView } from '../../src/components/views/TagsView';
 import { useAppState } from '../../src/hooks/useAppState';
@@ -47,6 +47,13 @@ describe('TagsView', () => {
     expect(screen.getByRole('status').textContent).toBe('tasks deferred g_homee');
     fireEvent.click(screen.getByText('1 open task, 1 routine'));
     expect(screen.getByRole('status').textContent).toBe('tasks open g_phone');
+  });
+
+  test('leaves out tasks that an archived project hides, as the list it opens does', () => {
+    const garden = makeProject({ id: 'p_old', status: 'archived' });
+    const hidden = makeTask({ id: 't_c', tag_ids: '["g_homee"]', project_id: 'p_old' });
+    renderWithState(<TagsView />, { ...STATE, projects: [garden], tasks: [...STATE.tasks, hidden] });
+    expect(screen.getByRole('button', { name: 'Show tasks tagged home' }).textContent).toBe('@home0 open tasks');
   });
 
   test('adds and renames, refusing a name that can’t be one', async () => {
