@@ -41,7 +41,7 @@ export const ContractErrorSchema = v.strictObject({
 /** Bump when the set of default-endpoint tools changes shape. */
 export const TOOL_SURFACE_VERSION = 12;
 /** Bump when command kinds or their schemas change. */
-export const COMMAND_CATALOG_VERSION = 7;
+export const COMMAND_CATALOG_VERSION = 8;
 export const CapabilitiesSchema = v.strictObject({
   contractVersion: v.literal(2), serverNow: EventInstantSchema, timezone: TimezoneSchema,
   timezoneSource: TimezoneSourceSchema, setupRequired: v.boolean(),

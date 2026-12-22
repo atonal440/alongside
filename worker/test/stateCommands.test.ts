@@ -77,7 +77,7 @@ describe('guarded state', () => {
       const links = await ws.engine.listAllLinks();
       await ws.engine.applyChanges(input('project.archive', project.id));
       const archived = await ws.engine.getEntitySnapshot(key('project', project.id));
-      expect(archived).toMatchObject({ version: { revision: 2 }, row: { status: 'archived', title: project.title, notes: project.notes, kickoff_note: project.kickoff_note } });
+      expect(archived).toMatchObject({ version: { revision: 2 }, row: { status: 'archived', title: project.title } });
       await ws.engine.applyChanges(input('project.reopen', project.id, 2, {}, 'c_project2'));
       expect((await ws.engine.getEntitySnapshot(key('project', project.id))).row?.status).toBe('active');
       const afterTask = await ws.engine.getEntitySnapshot(key('task', task.id));

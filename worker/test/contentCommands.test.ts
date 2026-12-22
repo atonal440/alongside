@@ -17,7 +17,7 @@ function input(entity: 'task' | 'project', id: string, rev = 1, commandId = 'c_c
       kind: `${entity}.content.set`,
       id,
       expectedRevision: rev,
-      values: { title: 'Edited', notes: null, kickoffNote: 'Next start', ...(entity === 'task' ? { sessionLog: 'Session notes' } : {}) },
+      values: { title: 'Edited', ...(entity === 'task' ? { notes: null, kickoffNote: 'Next start', sessionLog: 'Session notes' } : {}) },
     }],
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
@@ -56,7 +56,7 @@ describe('content commands', () => {
         dryRun: true,
         requiredStatements: 4,
         refs: {},
-        changes: [{ before: { revision: 1 }, after: { revision: 2, row: { title: 'Edited', notes: null } } }],
+        changes: [{ before: { revision: 1 }, after: { revision: 2, row: { title: 'Edited' } } }],
       });
       expect(parseChangesPreview(preview).ok).toBe(true);
       expect(await ws.engine.getEntitySnapshot(key(entity, row.id))).toEqual(before);
@@ -66,7 +66,7 @@ describe('content commands', () => {
       expect(result).toMatchObject({
         changes: [{
           before: { row: { title: 'Original' }, revision: 1 },
-          after: { row: { title: 'Edited', notes: null, kickoff_note: 'Next start', created_at: before.row!.created_at }, revision: 2 },
+          after: { row: { title: 'Edited', ...(entity === 'task' ? { notes: null, kickoff_note: 'Next start' } : {}), created_at: before.row!.created_at }, revision: 2 },
         }],
       });
       const after = await ws.engine.getEntitySnapshot(key(entity, row.id));

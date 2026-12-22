@@ -128,8 +128,6 @@ fun writeTagIds(ids: Iterable<String>): String = JsonArray(ids.toSortedSet().map
 data class Project(
     val id: String,
     val title: String,
-    val notes: String? = null,
-    val kickoff_note: String? = null,
     val status: ProjectStatus = ProjectStatus.ACTIVE,
     val created_at: String = "",
     val updated_at: String = "",

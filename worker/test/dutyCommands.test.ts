@@ -14,7 +14,7 @@ async function create(engine: WorkspaceEngine, id: string, over: object = {}) {
   return apply(engine, { contractVersion: 2, commandId: cid(), actor: 'user', commands: [{ kind: 'duty.create', id, expectedRevision: null, expectedStructuralRevision: await structural(engine), values: values(over) }] });
 }
 async function createProject(engine: WorkspaceEngine, id: string, title: string) {
-  await apply(engine, { contractVersion: 2, commandId: cid(), actor: 'user', commands: [{ kind: 'project.create', id, expectedRevision: null, expectedStructuralRevision: await structural(engine), values: { title, notes: null, kickoffNote: null } }] });
+  await apply(engine, { contractVersion: 2, commandId: cid(), actor: 'user', commands: [{ kind: 'project.create', id, expectedRevision: null, expectedStructuralRevision: await structural(engine), values: { title } }] });
   return { id };
 }
 const revision = async (engine: WorkspaceEngine, id: string) => (await engine.getEntitySnapshot({ entity: 'duty', id } as never)).version!.revision;

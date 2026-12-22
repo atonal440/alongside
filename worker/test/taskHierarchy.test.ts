@@ -21,7 +21,7 @@ async function createProject(ws: TestWorkspace, title: string): Promise<Project>
     contractVersion: 2,
     commandId: cid(),
     actor: 'user',
-    commands: [{ kind: 'project.create', id, expectedRevision: null, expectedStructuralRevision: structural, values: { title, notes: null, kickoffNote: null } }],
+    commands: [{ kind: 'project.create', id, expectedRevision: null, expectedStructuralRevision: structural, values: { title } }],
   });
   if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
   await ws.engine.applyChanges(envelope.value);

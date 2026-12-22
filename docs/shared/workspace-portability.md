@@ -35,12 +35,13 @@ receipts/hashes, sync metadata/cursors, entity revision ledgers and tombstones
 remain outside the document. Audit before/after images are user provenance;
 they do not contain the receipt's replay result or authorize replay on restore.
 Portable planning values omit managed revisions. User-authored contents are
-preserved as stored; this export does not redact text.
+preserved as stored; this export does not redact text. The one exception is the notes
+projects used to hold: they are [never read back](projects.md#projects-have-no-notes).
 
 Both Worker and PWA parse the complete portable document. Identity uniqueness,
 row types, planning intervals and live references must agree. Unknown document
 or portable row fields are rejected instead of silently discarding future user
-data. `reminders`, `tags` and `filters` may be missing, as may the row fields added with them, so older exports
+data. An older export's project `notes` and `kickoff_note` are accepted and dropped. `reminders`, `tags` and `filters` may be missing, as may the row fields added with them, so older exports
 still restore. A tag id on a task need not name a tag in the document. The source snapshot returns separate D1 rows, so aggregate workspace size
 does not hit D1's individual-row/value limit.
 

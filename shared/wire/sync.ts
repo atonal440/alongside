@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import { hierarchyProblems, projectHierarchyProblems } from '../hierarchy';
 import { CommandIdSchema, DutyIdSchema, FilterIdSchema, PREFERENCE_KEYS, ReminderIdSchema, TagIdSchema, EventInstantSchema, IsoDateTimeSchema, LinkTypeSchema,
   ProjectIdSchema, RevisionSchema, TaskIdSchema, TimezoneSchema, parseSchema } from '../parse';
-import { ActionLogRowSchema as SyncActionLogRowSchema, DutyRowSchema, FilterRowSchema, ProjectRowSchema, ReminderRowSchema, TagRowSchema, TaskLinkRowSchema, TaskRowSchema } from './rows';
+import { ActionLogRowSchema as SyncActionLogRowSchema, DutyRowSchema, FilterRowSchema, ProjectRowSchema, ReminderRowSchema, TagRowSchema, TaskLinkRowSchema, TaskRowSchema, withoutProjectNotes } from './rows';
 export { DutyRowSchema, ReminderRowSchema, SyncActionLogRowSchema };
 import { PlanningSettingsSchema, WorkingHoursSchema } from './planning';
 import { ChangeDiffSchema } from './commands';
@@ -30,7 +30,7 @@ export const SyncAuditRowSchema = v.strictObject({
   command_id: CommandIdSchema, actor: v.picklist(['user', 'llm', 'import', 'system']), reason: v.nullable(v.string()),
   changes_json: v.pipe(v.string(), v.check(value => {
     try { return v.safeParse(v.array(ChangeDiffSchema), JSON.parse(value)).success; } catch { return false; }
-  }, 'Expected a validated command change array.')), created_at: IsoDateTimeSchema,
+  }, 'Expected a validated command change array.'), v.transform(withoutProjectNotes)), created_at: IsoDateTimeSchema,
 });
 export type SyncAuditRow = v.InferOutput<typeof SyncAuditRowSchema>;
 export const SyncPlanningRowSchema = v.strictObject({

@@ -16,7 +16,7 @@ async function addProject(engine: WorkspaceEngine, title: string, id = `p_${Math
     contractVersion: 2,
     commandId: `c_p${Math.random().toString(36).slice(2, 12)}`,
     actor: 'user',
-    commands: [{ kind: 'project.create', id, expectedRevision: null, expectedStructuralRevision: s, values: { title, notes: null, kickoffNote: null } }],
+    commands: [{ kind: 'project.create', id, expectedRevision: null, expectedStructuralRevision: s, values: { title } }],
   })) as { changes: Array<{ after: { row: { id: string; title: string } } }> };
   return res.changes[0]!.after.row;
 }

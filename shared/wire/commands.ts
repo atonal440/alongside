@@ -33,11 +33,10 @@ const ProjectPinSchema = v.strictObject({ id: ProjectIdSchema, expectedRevision:
 const TaskPinSchema = v.strictObject({ id: TaskIdSchema, expectedRevision: RevisionSchema });
 /** Sort key among siblings, ascending; null sorts last. */
 const PositionSchema = v.nullable(v.pipe(v.number(), v.finite()));
-/** Projects keep notes only for older callers. Left out, they are empty on creation and unchanged on edit. */
-const projectTextEntries = { title: textEntries.title, notes: v.optional(textEntries.notes), kickoffNote: v.optional(textEntries.kickoffNote) };
-export const ProjectContentValuesSchema = v.strictObject(projectTextEntries);
+/** A project is a name and a place in the tree. It has no text of its own, so notes are refused like any unknown field. */
+export const ProjectContentValuesSchema = v.strictObject({ title: textEntries.title });
 export const ProjectCreateValuesSchema = v.strictObject({
-  ...projectTextEntries, parent: v.optional(v.nullable(ProjectPinSchema)), position: v.optional(PositionSchema),
+  title: textEntries.title, parent: v.optional(v.nullable(ProjectPinSchema)), position: v.optional(PositionSchema),
 });
 /** What a task and a routine's template share. */
 const taskTemplateEntries = { ...textEntries, taskType: TaskTypeSchema, project: v.nullable(ProjectPinSchema) };

@@ -39,8 +39,6 @@ export function makeProject(overrides: FixtureOverrides<Project> = {}): Project 
   return {
     id: 'p_test1',
     title: 'Test project',
-    notes: null,
-    kickoff_note: null,
     status: 'active',
     parent_id: null,
     position: null,

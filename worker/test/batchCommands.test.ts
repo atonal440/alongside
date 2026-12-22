@@ -25,7 +25,7 @@ describe('mixed batch', () => {
     const ws = createTestWorkspace();
     try {
       const envelope = input([
-        { kind: 'project.create', id: 'p_first1', clientRef: 'project', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Project', notes: null, kickoffNote: null } },
+        { kind: 'project.create', id: 'p_first1', clientRef: 'project', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Project' } },
         create('t_first1', 0, { clientRef: 'first', values: { ...values, project: { id: 'p_first1', expectedRevision: 1 } } }),
         create('t_second', 0, { clientRef: 'second' }),
         link('t_first1', 't_second'),
@@ -104,10 +104,10 @@ it('guards edited project references against their initial ledger version', asyn
   try {
     await ws.engine.callCommandTool('apply_changes', {
       contractVersion: 2, commandId: 'c_proj01', actor: 'user',
-      commands: [{ kind: 'project.create', id: 'p_old001', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Old', notes: null, kickoffNote: null } }],
+      commands: [{ kind: 'project.create', id: 'p_old001', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Old' } }],
     });
     const envelope = input([
-      { kind: 'project.content.set', id: 'p_old001', expectedRevision: 1, values: { title: 'New', notes: null, kickoffNote: null } },
+      { kind: 'project.content.set', id: 'p_old001', expectedRevision: 1, values: { title: 'New' } },
       create('t_first1', 1, { values: { ...values, project: { id: 'p_old001', expectedRevision: 2 } } }),
     ], 1);
     const result = await ws.engine.applyChanges(envelope);
@@ -122,10 +122,10 @@ it('returns stored conflict values rather than uncommitted virtual images', asyn
   try {
     await ws.engine.callCommandTool('apply_changes', {
       contractVersion: 2, commandId: 'c_proj02', actor: 'user',
-      commands: [{ kind: 'project.create', id: 'p_stored', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Stored', notes: null, kickoffNote: null } }],
+      commands: [{ kind: 'project.create', id: 'p_stored', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'Stored' } }],
     });
     const envelope = input([
-      { kind: 'project.content.set', id: 'p_stored', expectedRevision: 1, values: { title: 'Proposed', notes: null, kickoffNote: null } },
+      { kind: 'project.content.set', id: 'p_stored', expectedRevision: 1, values: { title: 'Proposed' } },
       create('t_first1', 1, { values: { ...values, project: { id: 'p_stored', expectedRevision: 99 } } }),
     ], 1);
     await expect(ws.engine.applyChanges(envelope)).rejects.toMatchObject({ detail: { code: 'revision_conflict', path: ['commands', '1', 'values', 'project'], currentEntity: { structuralRevision: 1, version: { revision: 1 }, row: { title: 'Stored' } } } });

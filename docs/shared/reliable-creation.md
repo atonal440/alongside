@@ -58,7 +58,7 @@ creates in pending status with no dates, recurrence, deferral, focus or duty
 identity. Those fields are not arbitrary creation patches. Explicit date roles
 remain Slice 3 work; legacy date/recurrence creation stays available through
 legacy adapters. A project needs only a title and is created active. `notes` and
-`kickoffNote` are still accepted for older callers and default to empty.
+`kickoffNote` are refused, because projects hold no text of their own.
 
 `values.parent` (`{id, expectedRevision}`, optional) places the new row in its
 tree, with an optional `position` among its siblings. A task with a parent is a

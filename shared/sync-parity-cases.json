@@ -6,7 +6,7 @@
       "due_date": null, "due_all_day": null, "recurrence": null, "available_from": null, "deadline": null, "defer_kind": "none", "defer_until": null, "focused_until": null,
       "duty_id": null, "occurrence_at": null, "parent_id": null, "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
     "project": { "entity": "project", "key": "p_home01", "revision": 1, "deletedAt": null, "row": {
-      "id": "p_home01", "title": "Home", "notes": null, "kickoff_note": null, "status": "active", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
+      "id": "p_home01", "title": "Home", "status": "active", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
     "duty": { "entity": "duty", "key": "d_water1", "revision": 1, "deletedAt": null, "row": {
       "id": "d_water1", "title": "Water", "notes": null, "kickoff_note": "Fill the can", "task_type": "action", "project_id": null, "rrule": "FREQ=DAILY", "dtstart": "2026-10-01T12:00:00Z",
       "timezone": null, "status": "active", "catch_up": "next", "last_spawned_at": null, "next_occurrence_at": "2026-10-02T12:00:00Z", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },

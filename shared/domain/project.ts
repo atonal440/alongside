@@ -1,5 +1,4 @@
 import type {
-  BoundedString,
   IsoDateTime,
   NonEmptyString,
   ProjectId,
@@ -7,7 +6,6 @@ import type {
   ValidationError,
 } from '../parse';
 import {
-  parseBounded,
   parseIsoDateTime,
   parseNonEmpty,
   parseProjectId,
@@ -19,8 +17,6 @@ import type { Project } from '../types';
 export interface ProjectDomain {
   id: ProjectId;
   title: NonEmptyString<200>;
-  notes: BoundedString<10_000> | null;
-  kickoffNote: BoundedString<2_000> | null;
   status: ProjectStatus;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
@@ -33,16 +29,6 @@ function withPath(path: string, errors: ValidationError[]): ValidationError[] {
   }));
 }
 
-function nullableBounded<const Max extends number>(
-  path: string,
-  max: Max,
-  input: string | null,
-): Result<BoundedString<Max> | null, ValidationError[]> {
-  if (input === null) return ok(null);
-  const parsed = parseBounded(max, input);
-  return parsed.ok ? ok(parsed.value) : err(withPath(path, parsed.error));
-}
-
 export function projectFromRow(row: Project): Result<ProjectDomain, ValidationError[]> {
   const errors: ValidationError[] = [];
 
@@ -51,12 +37,6 @@ export function projectFromRow(row: Project): Result<ProjectDomain, ValidationEr
 
   const title = parseNonEmpty(200, row.title);
   if (!title.ok) errors.push(...withPath('title', title.error));
-
-  const notes = nullableBounded('notes', 10_000, row.notes);
-  if (!notes.ok) errors.push(...notes.error);
-
-  const kickoffNote = nullableBounded('kickoff_note', 2_000, row.kickoff_note);
-  if (!kickoffNote.ok) errors.push(...kickoffNote.error);
 
   const status = parseProjectStatus(row.status);
   if (!status.ok) errors.push(...withPath('status', status.error));
@@ -70,8 +50,6 @@ export function projectFromRow(row: Project): Result<ProjectDomain, ValidationEr
   if (
     !id.ok ||
     !title.ok ||
-    !notes.ok ||
-    !kickoffNote.ok ||
     !status.ok ||
     !createdAt.ok ||
     !updatedAt.ok ||
@@ -83,8 +61,6 @@ export function projectFromRow(row: Project): Result<ProjectDomain, ValidationEr
   return ok({
     id: id.value,
     title: title.value,
-    notes: notes.value,
-    kickoffNote: kickoffNote.value,
     status: status.value,
     createdAt: createdAt.value,
     updatedAt: updatedAt.value,

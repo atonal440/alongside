@@ -185,16 +185,6 @@ describe('archiving a project', () => {
   });
 });
 
-describe('project text', () => {
-  it('renames without touching stored notes, and still accepts them from older callers', async () => {
-    const id = await createProject('Old');
-    expect(await project(id)).toMatchObject({ notes: null, kickoff_note: null });
-    await run({ kind: 'project.content.set', id, values: { notes: 'Kept', kickoffNote: 'Also kept' } });
-    await run({ kind: 'project.content.set', id, values: { title: 'New' } });
-    expect(await project(id)).toMatchObject({ title: 'New', notes: 'Kept', kickoff_note: 'Also kept' });
-  });
-});
-
 describe('steps in task.create', () => {
   it('puts a step in its parent\'s project and refuses a project of its own', async () => {
     const home = await createProject('Home');

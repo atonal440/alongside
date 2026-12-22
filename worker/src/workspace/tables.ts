@@ -168,14 +168,13 @@ export function defineTable<
   };
 }
 
+/** The table also has `notes` and `kickoff_note`, from when projects held text. Nothing reads or writes them. */
 export const PROJECTS_TABLE = defineTable({
   name: 'projects',
   schema: ProjectRowSchema,
   columns: {
     id: sqlIdentity,
     title: sqlIdentity,
-    notes: sqlIdentity,
-    kickoff_note: sqlIdentity,
     status: sqlIdentity,
     created_at: sqlIdentity,
     updated_at: sqlIdentity,
@@ -381,7 +380,7 @@ export const ENTITY_TABLES = {
  * listed explicitly so `PRAGMA table_info` parity tests cover every table.
  */
 export const WORKSPACE_TABLE_COLUMN_SPEC: Record<WorkspaceTableName, readonly string[]> = {
-  projects: PROJECTS_TABLE.columns,
+  projects: ['id', 'title', 'notes', 'kickoff_note', 'status', 'created_at', 'updated_at', 'parent_id', 'position'],
   duties: DUTIES_TABLE.columns,
   tasks: TASKS_TABLE.columns,
   task_links: TASK_LINKS_TABLE.columns,

@@ -39,8 +39,6 @@ export const TASK_NOTES_MAX = 10_000;
 export const TASK_KICKOFF_MAX = 2_000;
 export const TASK_SESSION_LOG_MAX = 10_000;
 export const PROJECT_TITLE_MAX = 200;
-export const PROJECT_NOTES_MAX = 10_000;
-export const PROJECT_KICKOFF_MAX = 2_000;
 
 export const TAG_TITLE_MAX = 50;
 export const FILTER_TITLE_MAX = 200;
@@ -145,8 +143,6 @@ export const TaskRowSchema = v.object(taskRowEntries);
 export const projectRowEntries = {
   id: RowProjectIdSchema,
   title: rowTitleSchema(PROJECT_TITLE_MAX),
-  notes: v.nullable(RowTextSchema),
-  kickoff_note: v.nullable(RowTextSchema),
   status: ProjectStatusSchema,
   created_at: IsoDateTimeSchema,
   updated_at: IsoDateTimeSchema,
@@ -155,7 +151,43 @@ export const projectRowEntries = {
   position: v.optional(RowPositionSchema, null),
 };
 
+/** Unknown fields are dropped, which is also what keeps retired project notes in old rows from being read. */
 export const ProjectRowSchema = v.object(projectRowEntries);
+
+/**
+ * Projects used to hold text of their own. Rows written then are still in receipts, the audit log and older
+ * exports. Reading one accepts these fields, whatever they hold, and drops them.
+ */
+const RETIRED_PROJECT_FIELDS = ['notes', 'kickoff_note'] as const;
+
+function withoutRetiredFields<T extends object>(row: T): Omit<T, (typeof RETIRED_PROJECT_FIELDS)[number]> {
+  const kept = { ...row } as Record<string, unknown>;
+  for (const field of RETIRED_PROJECT_FIELDS) delete kept[field];
+  return kept as Omit<T, (typeof RETIRED_PROJECT_FIELDS)[number]>;
+}
+
+/** A project row that refuses unknown fields, apart from the retired ones, which it drops. */
+export function strictProjectRowSchema<const Extra extends v.ObjectEntries>(extra: Extra) {
+  return v.pipe(
+    v.strictObject({ ...projectRowEntries, ...extra, notes: v.optional(v.unknown()), kickoff_note: v.optional(v.unknown()) }),
+    v.transform(withoutRetiredFields),
+  );
+}
+
+/** The text of a recorded change list, without retired project fields. Any other text comes back untouched. */
+export function withoutProjectNotes(changesJson: string): string {
+  let found = false;
+  const changes = JSON.parse(changesJson) as { entity: string; before: { row?: object } | null; after: { row?: object } | null }[];
+  for (const change of changes) {
+    if (change.entity !== 'project') continue;
+    for (const side of [change.before, change.after]) {
+      if (!side?.row || !RETIRED_PROJECT_FIELDS.some(field => field in side.row!)) continue;
+      side.row = withoutRetiredFields(side.row);
+      found = true;
+    }
+  }
+  return found ? JSON.stringify(changes) : changesJson;
+}
 
 export const taskLinkRowEntries = {
   from_task_id: RowTaskIdSchema,

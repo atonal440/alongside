@@ -106,7 +106,7 @@ describe('same-identity composition', () => {
   it('lets a task be created before the project that a later command assigns it to', async () => {
     const ws = createTestWorkspace();
     try {
-      const project = { kind: 'project.create', id: 'p_late01', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'P', notes: null, kickoffNote: null } };
+      const project = { kind: 'project.create', id: 'p_late01', expectedRevision: null, expectedStructuralRevision: 0, values: { title: 'P' } };
       const assign = { kind: 'task.project.set', id: 't_early1', expectedRevision: 1, expectedStructuralRevision: 0, project: { id: 'p_late01', expectedRevision: 1 } };
       const result = await ws.engine.applyChanges(await env(ws, [create('t_early1'), project, assign], 'c_order001'));
       expect(result.changes.map(c => c.id).sort()).toEqual(['p_late01', 't_early1']);
