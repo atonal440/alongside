@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, screen } from '@testing-library/react';
 import type { Timezone } from '@shared/parse';
 import { TasksView } from '../../src/components/tasks/TasksView';
-import { createReminderAction, dismissReminderAction, removeReminderAction, setWorkspaceZoneAction, updateReminderAction } from '../../src/context/actions';
+import { createReminderAction, dismissReminderAction, removeReminderAction, resumeReminderAction, setWorkspaceZoneAction, updateReminderAction } from '../../src/context/actions';
 import { shiftDay, todayKey } from '../../src/domain/board';
 import type { AppState } from '../../src/context/reducer';
 import type { Reminder } from '../../src/types';
@@ -16,6 +16,7 @@ vi.mock('../../src/context/actions', async (importOriginal) => ({
   createReminderAction: vi.fn(async () => 'r_new001'),
   updateReminderAction: vi.fn(async () => undefined),
   removeReminderAction: vi.fn(async () => undefined),
+  resumeReminderAction: vi.fn(async () => undefined),
   dismissReminderAction: vi.fn(async () => undefined),
   setWorkspaceZoneAction: vi.fn(async () => undefined),
 }));
@@ -70,6 +71,17 @@ describe('Remind me', () => {
   });
 });
 
+describe('a time zone', () => {
+  test('is also asked for when a day offset follows a timed due date', async () => {
+    show({ planningZone: null, tasks: [{ ...task, due_all_day: false }] });
+    await click('Remind me');
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Exactly when'), { target: { value: 'd:-1' } });
+    expect(screen.getByRole('button', { name: /^Use / })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set reminder' })).toHaveProperty('disabled', true);
+  });
+});
+
 describe('a reminder on the details', () => {
   test('rewording one whose time has passed is allowed, and it can be removed', async () => {
     const past = reminder({ trigger_json: at(shiftDay(TODAY, -1)) });
@@ -78,7 +90,7 @@ describe('a reminder on the details', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
     fireEvent.change(screen.getByLabelText(/^Message/), { target: { value: 'New words' } });
     await click('Save');
-    expect(updateReminderAction).toHaveBeenCalledWith(past, expect.objectContaining({ title: 'New words' }), expect.anything(), expect.anything());
+    expect(updateReminderAction).toHaveBeenCalledWith(past, { title: 'New words' }, expect.anything(), expect.anything());
     await click(/^Change reminder: Was due/);
     await click('Remove');
     expect(removeReminderAction).toHaveBeenCalledWith('r_first1', expect.anything(), expect.anything());
@@ -91,5 +103,24 @@ describe('a reminder on the details', () => {
     show({ reminders: [reminder({ trigger_json: at(shiftDay(TODAY, -1)) })] });
     await click('Dismiss');
     expect(dismissReminderAction).toHaveBeenCalledWith('r_first1', expect.anything(), expect.anything());
+  });
+
+  test('a snoozed one opens on the time it will ring', async () => {
+    const day = shiftDay(TODAY, 2);
+    show({ reminders: [reminder({ trigger_json: at(day), snoozed_fire_at: `${day}T09:00:00Z`, snoozed_until: `${day}T18:30:00Z` })] });
+    await click(/^Change reminder: Snoozed until/);
+    const rings = screen.getByText(/^Rings in the Android app/).textContent;
+    expect(rings).toContain(new Date(`${day}T18:30:00Z`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }));
+  });
+
+  test('a paused one can be reworded without resuming it, or resumed from the list', async () => {
+    const paused = reminder({ status: 'paused', trigger_json: at(shiftDay(TODAY, -1)) });
+    show({ reminders: [paused] });
+    await click('Resume');
+    expect(resumeReminderAction).toHaveBeenCalledWith('r_first1', expect.anything(), expect.anything());
+    await click('Change reminder: Paused');
+    fireEvent.change(screen.getByLabelText(/^Message/), { target: { value: 'Later' } });
+    await click('Save');
+    expect(updateReminderAction).toHaveBeenCalledWith(paused, { title: 'Later' }, expect.anything(), expect.anything());
   });
 });

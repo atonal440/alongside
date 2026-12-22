@@ -117,7 +117,7 @@ export function TaskDetail({ task, actions, onClose }: Props) {
 
         <StepList steps={steps} onComplete={actions.completeStep} onOpen={actions.open} />
 
-        <ReminderList items={reminders} nowIso={nowIso} onAdd={open ? () => actions.remind(task.id) : undefined} onEdit={id => actions.remind(task.id, id)} onDismiss={actions.dismissReminder} />
+        <ReminderList items={reminders} nowIso={nowIso} onAdd={open ? () => actions.remind(task.id) : undefined} onEdit={id => actions.remind(task.id, id)} onDismiss={actions.dismissReminder} onResume={actions.resumeReminder} />
 
         {blocking.length > 0 && <TaskLinks label="Unlocks" tasks={blocking} onOpen={actions.open} />}
         {related.length > 0 && <TaskLinks label="Related" tasks={related} onOpen={actions.open} />}

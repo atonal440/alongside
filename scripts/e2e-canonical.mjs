@@ -413,7 +413,7 @@ try {
   await page.locator('.task-row', { hasText: name('remind') }).first().click();
   await page.getByRole('button', { name: 'Remind me', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `Remind me about ${name('remind')}` });
-  await dialog.getByLabel('When').selectOption('target');
+  await dialog.getByLabel(/^When/).selectOption('target');
   const adoptZone = dialog.getByRole('button', { name: /^Use / });
   await adoptZone.click();
   await adoptZone.waitFor({ state: 'detached' });
@@ -422,7 +422,7 @@ try {
   await waitFor('time zone on server', async () => (await v2('GET', '/api/v2/capabilities')).setupRequired === false);
   await page.getByRole('button', { name: /^Change reminder: Tomorrow at/ }).click();
   await page.getByLabel(/^Message/).fill('Reworded');
-  await page.getByLabel('When').selectOption('at');
+  await page.getByLabel(/^When/).selectOption('at');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await waitFor('reminder reworded and moved', async () => (await serverReminders(remindId)).some(r => r.title === 'Reworded' && r.trigger_json.startsWith('{"kind":"at"')));
   await page.getByRole('button', { name: /^Change reminder: / }).click();

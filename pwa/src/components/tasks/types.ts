@@ -16,6 +16,7 @@ export interface TaskActions {
   /** Set a reminder on a task, or change the one named. */
   remind: (id: TaskId, reminderId?: ReminderId) => void;
   dismissReminder: (id: ReminderId) => void;
+  resumeReminder: (id: ReminderId) => void;
   putInSomeday: (id: TaskId) => void;
   /** Move a task's due date to a calendar day (`null` clears it). */
   moveToDay: (task: Task, day: string | null) => void;

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { nonEmptyStringSchema, parseSchema } from '@shared/parse';
-import { parseReminderTriggerText, reminderTriggerText, type ReminderTrigger } from '@shared/reminders';
+import { parseReminderTriggerText, resolveReminder, type ReminderTrigger } from '@shared/reminders';
 import { REMINDER_TITLE_MAX } from '@shared/wire/rows';
 import {
-  createReminderAction, removeReminderAction, setWorkspaceZoneAction, updateReminderAction, type ReminderDraft,
+  createReminderAction, removeReminderAction, setWorkspaceZoneAction, updateReminderAction,
 } from '../../context/actions';
 import {
   anchorsOf, defaultForm, formFromTrigger, isDayOffset, momentLabel, offsetLabel, offsetsFor, previewTrigger, quickTimes, resolutionLabel, roleLabel,
@@ -27,11 +27,14 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
   const { tasks, planningZone } = state;
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const nowIso = useNow();
-  const [form, setForm] = useState<ReminderForm>(() => {
+  /** What the dialog opened on. Changes are measured from here, not from the live reminder, which a sync can move meanwhile. */
+  const [opened] = useState(() => {
     const saved = reminder ? parseReminderTriggerText(reminder.trigger_json) : null;
-    return saved?.ok ? formFromTrigger(saved.value, nowIso) : defaultForm(task, tasks, planningZone, nowIso);
+    const trigger = saved?.ok ? saved.value : null;
+    return { trigger, form: trigger ? formFromTrigger(trigger, nowIso) : defaultForm(task, tasks, planningZone, nowIso), words: reminder?.title ?? '' };
   });
-  const [words, setWords] = useState(reminder?.title ?? '');
+  const [form, setForm] = useState<ReminderForm>(opened.form);
+  const [words, setWords] = useState(opened.words);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -53,16 +56,20 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
   const timed = anchors.find(a => a.role === anchor)?.timed ?? false;
 
   const trigger = triggerFromForm(form);
-  const resolution = trigger.ok ? previewTrigger(trigger.value, task, tasks, planningZone) : null;
+  // An untouched form keeps its trigger as stored: a clock time can't say which side of a clock change it meant.
+  const moved = opened.trigger === null || (['anchor', 'day', 'time', 'offset'] as const).some(key => form[key] !== opened.form[key]);
+  const resolution = !moved && reminder ? resolveReminder(reminder, tasks, planningZone)
+    : trigger.ok ? previewTrigger(trigger.value, task, tasks, planningZone) : null;
   const trimmed = words.trim();
   const title = trimmed ? parseSchema(nonEmptyStringSchema(REMINDER_TITLE_MAX), trimmed) : null;
-  const moved = trigger.ok && reminderTriggerText(trigger.value) !== reminder?.trigger_json;
-  const changed = moved || reminder?.status === 'paused' || (title?.ok ? title.value : null) !== (reminder?.title ?? null);
+  const reworded = trimmed !== opened.words;
   const past = resolution?.state === 'scheduled' && resolution.dueAt <= nowIso;
-  // Rewording leaves the time alone, so only a new or resumed time has to be one that will ring.
-  const willRing = resolution?.state === 'scheduled' && !past;
-  const timeOk = willRing || (reminder?.status === 'active' && !moved);
-  const canSave = !busy && trigger.ok && title?.ok !== false && changed && timeOk;
+  // An all-day due date has no zone of its own. A timed one does fire without a workspace zone, but reads "09:00" as UTC.
+  const needsZone = planningZone === null && anchor === 'target'
+    && (isDayOffset(form.offset) || (resolution?.state === 'waiting' && resolution.reason === 'no_planning_zone'));
+  const willRing = resolution?.state === 'scheduled' && !past && !needsZone;
+  // Rewording leaves the time alone, so only a new time has to be one that will ring.
+  const canSave = !busy && title?.ok !== false && (moved ? trigger.ok && willRing : reworded);
 
   function choose(patch: Partial<ReminderForm>) {
     setForm(current => ({ ...current, ...patch }));
@@ -86,10 +93,19 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
     onClose();
   }
 
-  function save(chosen: ReminderTrigger, message: string) {
+  function create(chosen: ReminderTrigger, message: string) {
     if (title?.ok === false) return;
-    const draft: ReminderDraft = { trigger: chosen, title: title?.value ?? null };
-    void run(() => (reminder ? updateReminderAction(reminder, draft, config, dispatch) : createReminderAction(task.id, draft, config, dispatch)), message);
+    void run(() => createReminderAction(task.id, { trigger: chosen, title: title?.value ?? null }, config, dispatch), message);
+  }
+
+  function save() {
+    if (!canSave) return;
+    if (!reminder) {
+      if (trigger.ok) create(trigger.value, 'Reminder set');
+      return;
+    }
+    const changes = { ...(reworded ? { title: title?.value ?? null } : {}), ...(moved && trigger.ok ? { trigger: trigger.value } : {}) };
+    void run(() => updateReminderAction(reminder, changes, config, dispatch), 'Reminder changed');
   }
 
   async function adoptBrowserZone() {
@@ -120,14 +136,14 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
           <div className="defer-menu-options">
             {quickTimes(nowIso).map(quick => (
               <button key={quick.label} className="defer-option" disabled={busy || title?.ok === false}
-                onClick={() => save(quick.trigger, `Reminder set: ${quick.label.toLowerCase()}`)}>
+                onClick={() => create(quick.trigger, `Reminder set: ${quick.label.toLowerCase()}`)}>
                 {quick.label}
               </button>
             ))}
           </div>
         )}
 
-        <form className="reminder-form" onSubmit={event => { event.preventDefault(); if (canSave && trigger.ok) save(trigger.value, reminder ? 'Reminder changed' : 'Reminder set'); }}>
+        <form className="reminder-form" onSubmit={event => { event.preventDefault(); save(); }}>
           <label>
             When
             <select value={anchor} onChange={event => chooseAnchor(event.target.value as ReminderForm['anchor'])}>
@@ -161,12 +177,12 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
 
           {!trigger.ok && <p className="field-error" role="alert">{trigger.error}</p>}
           {past && moved && <p className="field-error" role="alert">That time has already passed.</p>}
-          {resolution?.state === 'waiting' && resolution.reason === 'no_planning_zone' ? (
+          {needsZone ? (
             <div className="reminder-zone">
-              <p>An all-day date needs a time zone to ring in, and this workspace doesn't have one yet.</p>
+              <p>This needs a time zone to ring in, and the workspace doesn't have one yet.</p>
               <button type="button" className="btn-skip" disabled={busy} onClick={() => void adoptBrowserZone()}>Use {browserZone()}</button>
             </div>
-          ) : resolution?.state === 'waiting' && <p className="field-hint">{resolutionLabel(resolution, nowIso)}</p>}
+          ) : resolution !== null && resolution.state !== 'scheduled' && <p className="field-hint">{resolutionLabel(resolution, nowIso)}</p>}
           {willRing && resolution.state === 'scheduled' && (
             <p className="reminder-preview">Rings in the Android app: {momentLabel(resolution.dueAt, nowIso)}</p>
           )}

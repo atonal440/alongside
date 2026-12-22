@@ -8,10 +8,11 @@ interface Props {
   onAdd: (() => void) | undefined;
   onEdit: (id: ReminderId) => void;
   onDismiss: (id: ReminderId) => void;
+  onResume: (id: ReminderId) => void;
 }
 
 /** A task's reminders, each with when it rings. One whose time has passed stays until it is dismissed or moved. */
-export function ReminderList({ items, nowIso, onAdd, onEdit, onDismiss }: Props) {
+export function ReminderList({ items, nowIso, onAdd, onEdit, onDismiss, onResume }: Props) {
   if (items.length === 0 && !onAdd) return null;
   return (
     <div className="dependency-section">
@@ -27,6 +28,7 @@ export function ReminderList({ items, nowIso, onAdd, onEdit, onDismiss }: Props)
               {detail && <span className="reminder-detail">{detail}</span>}
             </button>
             {past && <button className="btn-skip" onClick={() => onDismiss(reminder.id)}>Dismiss</button>}
+            {resolution.state === 'paused' && <button className="btn-skip" onClick={() => onResume(reminder.id)}>Resume</button>}
           </div>
         );
       })}

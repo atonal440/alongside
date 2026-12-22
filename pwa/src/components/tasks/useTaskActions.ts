@@ -7,6 +7,7 @@ import {
   dismissReminderAction,
   focusTaskAction,
   reopenTaskAction,
+  resumeReminderAction,
   unfocusTaskAction,
   updateTaskAction,
 } from '../../context/actions';
@@ -34,6 +35,7 @@ export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer' | 'rem
       pushNav({ view: state.currentView, projectId: state.selectedProjectId, detailId: state.detailTaskId, editId: id });
     },
     dismissReminder: id => void dismissReminderAction(id, config, dispatch),
+    resumeReminder: id => void resumeReminderAction(id, config, dispatch),
     putInSomeday: id => void deferTaskAction(id, { kind: 'someday' }, config, dispatch),
     moveToDay(task, day) {
       const refusal = moveRefusal(task, day, state.tasks, new Date().toISOString());

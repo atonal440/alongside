@@ -27,7 +27,7 @@ import {
   type TaskWrite,
 } from '../domain/taskMutations';
 import type { Result } from '@shared/result';
-import { reminderTriggerText, type ReminderTrigger } from '@shared/reminders';
+import type { ReminderTrigger } from '@shared/reminders';
 
 // Registered by useSync so that actions can ask for a prompt sync after queueing a command.
 let _requestSync: (() => void) | null = null;
@@ -289,13 +289,22 @@ export async function createReminderAction(taskId: TaskId, draft: ReminderDraft,
   return id;
 }
 
-/** Save an edited reminder. Only what changed is sent; a paused one is resumed, since setting a time asks for it to ring. */
-export async function updateReminderAction(reminder: Reminder, draft: ReminderDraft, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+/**
+ * Save an edited reminder. `changes` holds only what the user changed, so an edit made elsewhere to the rest survives.
+ * A paused one given a new time is resumed, since that asks for it to ring.
+ */
+export async function updateReminderAction(reminder: Reminder, changes: Partial<ReminderDraft>, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   const intents: Intent[] = [];
-  if (draft.title !== reminder.title) intents.push({ kind: 'reminder.title', id: reminder.id, title: draft.title });
-  if (reminderTriggerText(draft.trigger) !== reminder.trigger_json) intents.push({ kind: 'reminder.trigger', id: reminder.id, trigger: draft.trigger });
-  if (reminder.status === 'paused') intents.push({ kind: 'reminder.status', id: reminder.id, status: 'active' });
+  if (changes.title !== undefined) intents.push({ kind: 'reminder.title', id: reminder.id, title: changes.title });
+  if (changes.trigger !== undefined) {
+    intents.push({ kind: 'reminder.trigger', id: reminder.id, trigger: changes.trigger });
+    if (reminder.status === 'paused') intents.push({ kind: 'reminder.status', id: reminder.id, status: 'active' });
+  }
   await serialized(() => commit(intents, config, dispatch));
+}
+
+export async function resumeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  await serialized(() => commit([{ kind: 'reminder.status', id, status: 'active' }], config, dispatch));
 }
 
 /** Stop a reminder for good. A removed reminder can't come back; set a new one instead. */

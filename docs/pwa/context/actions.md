@@ -37,7 +37,7 @@ Called by `useSync` after defining `doSync`. This allows action creators to trig
 
 ## Reminders
 
-**`createReminderAction`**, **`updateReminderAction`**, **`removeReminderAction`**, **`dismissReminderAction`** — Queue `reminder.*` intents. An edit sends only what changed, and resumes a paused reminder. **`setWorkspaceZoneAction`** gives a workspace without planning settings its time zone. See `docs/worker/reminders.md`.
+**`createReminderAction`**, **`updateReminderAction`**, **`removeReminderAction`**, **`dismissReminderAction`** — Queue `reminder.*` intents. An edit sends only what the user changed, so an edit made elsewhere to the rest survives; giving a paused reminder a new time resumes it, as does **`resumeReminderAction`**. **`setWorkspaceZoneAction`** gives a workspace without planning settings its time zone. See `docs/worker/reminders.md`.
 
 ## See Also
 
