@@ -121,8 +121,3 @@ export function sortTasksIndexed(
     || (a.due_date ?? '9999-99-99').localeCompare(b.due_date ?? '9999-99-99')
     || a.title.localeCompare(b.title));
 }
-
-export function firstNoteEntry(notes: string | null): string {
-  if (!notes) return '';
-  return notes.split(/\n{2,}/)[0]?.trim() ?? '';
-}

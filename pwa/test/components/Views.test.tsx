@@ -47,10 +47,10 @@ describe('live PWA views', () => {
 
 describe('parseHistoryState', () => {
   test('accepts valid navigation state and rejects malformed or retired view names', () => {
-    expect(parseHistoryState({ view: 'tasks', detailId: null, editId: null })).toEqual({ view: 'tasks', detailId: null, editId: null });
-    expect(parseHistoryState({ view: 'suggest', detailId: null, editId: null })).toBeNull();
-    expect(parseHistoryState({ view: 'review', detailId: null, editId: null })).toBeNull();
-    expect(parseHistoryState({ view: 'tasks', detailId: 123, editId: null })).toBeNull();
+    expect(parseHistoryState({ view: 'tasks', projectId: null, detailId: null, editId: null })).toEqual({ view: 'tasks', projectId: null, detailId: null, editId: null });
+    expect(parseHistoryState({ view: 'suggest', projectId: null, detailId: null, editId: null })).toBeNull();
+    expect(parseHistoryState({ view: 'review', projectId: null, detailId: null, editId: null })).toBeNull();
+    expect(parseHistoryState({ view: 'tasks', projectId: null, detailId: 123, editId: null })).toBeNull();
     expect(parseHistoryState(null)).toBeNull();
   });
 });

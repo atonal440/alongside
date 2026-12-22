@@ -239,7 +239,7 @@ button.row-caret.open::before { transform: rotate(45deg); top: 4px; }
   padding: 4px 8px;
   white-space: nowrap;
 }
-.task-row.cursor .chip { background: var(--card); }
+.task-row.cursor .chip:not(.chip-focus) { background: var(--card); }
 .chip-due { background: var(--plan-bg); color: var(--plan-fg); }
 .chip-late { background: var(--urgent-bg); color: var(--urgent-fg); }
 .chip-routine { background: var(--lime-container); color: var(--on-lime-container); }

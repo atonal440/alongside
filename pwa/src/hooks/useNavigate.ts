@@ -10,7 +10,7 @@ export function useNavigate() {
   function goTo(view: AppState['currentView'], projectId: string | null = null) {
     dispatch({ type: 'SET_PROJECT_FILTER', id: projectId });
     dispatch({ type: 'SET_VIEW', view });
-    pushNav({ view, detailId: null, editId: null });
+    pushNav({ view, projectId, detailId: null, editId: null });
   }
 
   /** Show tasks in this layout and remember it on this device. The project filter carries over. */
@@ -18,7 +18,7 @@ export function useNavigate() {
     saveLayout(layout);
     dispatch({ type: 'SET_LAYOUT', layout });
     // The layout is a way of looking at the tasks, not a place, so switching it is not a step for the back button.
-    if (state.currentView === 'tasks') {
+    if (state.currentView === 'tasks' && !state.editingTaskId) {
       dispatch({ type: 'SET_DETAIL', id: null });
       closeDetailNav();
     } else goTo('tasks', state.selectedProjectId);

@@ -30,7 +30,7 @@ export function useTaskActions(screen: Pick<TaskActions, 'open' | 'defer'>): Tas
     toggleFocus: task => void (isFocused(task) ? unfocusTaskAction : focusTaskAction)(task.id, config, dispatch),
     edit(id) {
       dispatch({ type: 'SET_EDITING', id });
-      pushNav({ view: state.currentView, detailId: state.detailTaskId, editId: id });
+      pushNav({ view: state.currentView, projectId: state.selectedProjectId, detailId: state.detailTaskId, editId: id });
     },
     putInSomeday: id => void deferTaskAction(id, { kind: 'someday' }, config, dispatch),
     moveToDay(task, day) {

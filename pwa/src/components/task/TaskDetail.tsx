@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
-import { pushNav } from '../../hooks/useHistory';
+import { useNavigate } from '../../hooks/useNavigate';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, isFocused, localDateOf, projectColor } from '../../utils/design';
 import { ruleLabel } from '../../domain/routines';
@@ -20,6 +20,7 @@ interface Props {
 /** Everything about one task, at pane width: where it sits, its notes, steps and links, and what can be done to it. */
 export function TaskDetail({ task, actions, onClose }: Props) {
   const { state, dispatch } = useAppState();
+  const { goTo } = useNavigate();
   const nowIso = useNow();
 
   const { blockedBy, blocking, related, steps, parent } = useMemo(() => {
@@ -54,9 +55,7 @@ export function TaskDetail({ task, actions, onClose }: Props) {
 
   function openRoutine() {
     dispatch({ type: 'SET_ROUTINE', id: task.duty_id });
-    dispatch({ type: 'SET_PROJECT_FILTER', id: null });
-    dispatch({ type: 'SET_VIEW', view: 'routines' });
-    pushNav({ view: 'routines', detailId: null, editId: null });
+    goTo('routines');
   }
 
   let statusLabel = '';

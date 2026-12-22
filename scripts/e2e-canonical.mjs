@@ -294,6 +294,21 @@ try {
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Outline/ }).click();
   await page.locator('.outline').getByText(name('keyed')).first().waitFor();
+  // Back undoes one visible step at a time, and choosing a layout leaves the editor.
+  await page.locator('.outline').getByText(name('keyed')).first().click();
+  await page.keyboard.press('Escape');
+  await page.locator('.task-row.cursor', { hasText: name('keyed') }).waitFor();
+  await page.keyboard.press('e');
+  await page.locator('.edit-form').waitFor();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Outline/ }).click();
+  await page.locator('.outline').waitFor();
+  await page.goBack();
+  await page.locator('.edit-form').waitFor();
+  await page.goBack();
+  await page.locator('.outline').waitFor();
+  step('Back retraces the editor and the list one step at a time');
+
   step('v and the menu switch layouts; a card dragged to a day gets that date, and to No date loses it');
 
   await page.getByText(name('keyed')).first().click();

@@ -4,6 +4,7 @@ import { useAppState } from '../../hooks/useAppState';
 import { useNow } from '../../hooks/useNow';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { closeDetailNav, openDetailNav } from '../../hooks/useHistory';
+import { useNavigate } from '../../hooks/useNavigate';
 import { isTypingTarget, useShortcuts } from '../../hooks/useShortcuts';
 import { deferTaskAction } from '../../context/actions';
 import { buildBoard, buildDone, type BoardFilter } from '../../domain/board';
@@ -32,6 +33,7 @@ const LAYOUTS: Record<TaskLayout, (props: LayoutProps) => JSX.Element> = {
 export function TasksView() {
   const { state, dispatch } = useAppState();
   const { tasks, links, projects, taskLayout, detailTaskId, selectedProjectId, taskQuery: query, cursorTaskId: cursorId } = state;
+  const { goTo } = useNavigate();
   const nowIso = useNow();
   const docked = useMediaQuery(DOCK_QUERY) && taskLayout === 'outline';
   const [deferId, setDeferId] = useState<TaskId | null>(null);
@@ -50,7 +52,7 @@ export function TasksView() {
 
   function openTask(id: string) {
     dispatch({ type: 'SET_DETAIL', id });
-    openDetailNav(id);
+    openDetailNav(id, selectedProjectId);
   }
 
   const closeDetail = useCallback(() => {
@@ -145,7 +147,7 @@ export function TasksView() {
         <div className="tasks-toolbar">
           {taskLayout === 'outline' && <ScopeTabs items={items} done={done} />}
           {project && (
-            <button className="project-filter" onClick={() => dispatch({ type: 'SET_PROJECT_FILTER', id: null })} aria-label={`Stop filtering by ${project.title}`}>
+            <button className="project-filter" onClick={() => goTo('tasks')} aria-label={`Stop filtering by ${project.title}`}>
               {project.title}<span aria-hidden="true">×</span>
             </button>
           )}
