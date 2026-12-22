@@ -48,11 +48,15 @@ Three gaps are in the worker, not only in the apps:
    `ready`. It is computed from the nearest archived ancestor, not copied onto rows, so reopening
    restores exactly what was there. The rule lives in `shared/readiness.ts` with cases in
    `shared/readiness-parity-cases.json`. `find` returns such tasks only when asked for that project.
-5. Archiving is refused while an active routine points into the tree, because it would keep creating
-   hidden tasks. The apps offer to pause those routines first. Reminders on hidden tasks still ring; the
-   archive dialog says how many there are.
-6. Deleting a project that has subprojects is refused, like deleting a task with steps. Otherwise
-   deletion works as today: tasks are kept, with no project.
+5. A routine in an archived tree creates nothing while it is hidden. This too is computed from the ancestor,
+   in the scheduler and its alarm, so the routine's own status never changes. It therefore holds however the
+   routine got there, and also for projects archived before this ships. After reopening, the routine's
+   catch-up setting decides what the next run creates, as it does after a pause.
+6. Reminders on hidden tasks still ring; the archive dialog says how many there are.
+7. Deleting a project that has subprojects is refused, like deleting a task with steps. Otherwise its tasks
+   are kept, with no project, as today. Its routines are detached the same way; today they block the
+   deletion, even ended ones. Deleting an **archived** project makes its open tasks visible again, so the
+   dialog says how many will reappear.
 
 ### Moving a task that has steps
 
@@ -92,7 +96,8 @@ and its routines.
   the subprojects as chips, the facts above, and rename, add subproject, move, archive and delete.
 - **Group by: date or project.** By project, Outline shows a section per project in tree order, and
   Columns shows one column per project; dragging a card there changes its project. Inside a project the
-  sections are its subprojects, with its own tasks first. This is the main answer to "more useful as an
+  sections are its subprojects, with its own tasks first. A step appears only under its parent here, even
+  when it has its own date, so each task is listed once and nothing undraggable is shown. This is the main answer to "more useful as an
   organizational view". Timeline is always by time.
 - Capturing a task inside a project files it there.
 - The grouping is a pure function in `domain/board.ts`; layouts only draw it.
@@ -127,15 +132,14 @@ interface SavedFilter { id: `f_${string}`; title: string; position: number | nul
 
 interface TaskQuery {              // stored as versioned JSON, parsed strictly
   version: 1;
-  show?: ('ready' | 'focused' | 'waiting' | 'deferred' | 'someday' | 'done')[];   // default: every open task
-  when?: ('overdue' | 'today' | 'week' | 'later' | 'none')[];
-  hasDeadline?: boolean;
+  show?: ('ready' | 'focused' | 'due_soon' | 'waiting' | 'deferred' | 'someday' | 'done')[];  // default: every open task
+  when?: ('overdue' | 'today' | 'week' | 'later' | 'none' | 'has_deadline')[];
   projects?: { ids: (ProjectId | null)[]; includeSubprojects: boolean; exclude?: boolean };  // null: no project
   kinds?: ('action' | 'plan' | 'routine' | 'has_steps')[];
   tags?: { any?: TagId[]; all?: TagId[]; none?: TagId[] };
   priority?: Priority[];
   maxEstimateMinutes?: number;     // tasks with no estimate do not match
-  text?: string;
+  text?: string;                   // title, notes and project path
   sort?: 'date' | 'priority' | 'created' | 'updated' | 'title';
   group?: 'date' | 'project';
 }
@@ -146,10 +150,17 @@ interface TaskQuery {              // stored as versioned JSON, parsed strictly
    It is deliberately simpler than the general query trees §8 describes.
 2. Dates are always relative ("this week"), so a filter does not go stale. The apps use the device's time
    zone and the worker uses the workspace's.
-3. A filter that names a deleted project or tag keeps the reference, matches nothing for it, and says so.
+3. **Steps** match like any other task, and a match is shown with its parent's name. A step is not repeated
+   when its parent is in the list too: the parent row already shows it. `find` returns the same rows. This
+   settles a difference today, where Android lists only top-level tasks, the PWA adds dated steps and
+   `find` returns every step.
+4. `text` searches the title, notes and project path. The PWA gains notes and loses nothing; Android and
+   `find` gain the project path. "Due soon" and "this week" need one definition each, because Android and the
+   PWA count days differently today; the shared cases fix them.
+5. A filter that names a deleted project or tag keeps the reference, matches nothing for it, and says so.
    Quietly dropping the condition would make the list wider than what was saved.
-4. A client that meets a newer `version` lists the filter by name and asks for an update. It never guesses.
-5. **One meaning everywhere.** `shared/taskQuery.ts` evaluates a query for the worker and the PWA. Android
+6. A client that meets a newer `version` lists the filter by name and asks for an update. It never guesses.
+7. **One meaning everywhere.** `shared/taskQuery.ts` evaluates a query for the worker and the PWA. Android
    ports it, and both run `shared/task-query-cases.json`, as with the parser and the sync engine.
 
 In the apps, the current filter gets a "Save as view" action. Saved filters sit above projects in the PWA
@@ -178,8 +189,9 @@ Tags, priority and estimates are the other half of this round and need the same 
   Doing it once is the reason to share the migration. It copies existing rows, so **Vee merges it**. All new
   columns are nullable or have a default, and nothing is dropped.
 - `tag_ids` is a JSON list on the task, a change from the `task_tags` table in §8. Tagging is then an
-  ordinary guarded task edit that both sync engines already know how to queue, show and rebase. Deleting a
-  tag removes it from its tasks in the same change, as deleting a project does today.
+  ordinary guarded task edit. The queue holds "add tag" and "remove tag", and the full list is built from the
+  current row when it is sent, so retrying a refused edit cannot erase a tag added on another device.
+  Deleting a tag removes it from its tasks and routines in the same change.
 - The three ideas stay distinct: a **project** is where a task lives (exactly one), a **tag** is what it is
   like (any number, across projects), and a **filter** is a question over both. Projects have no tags,
   priority or estimate of their own. A project may show the sum of its open tasks' estimates and how many
@@ -187,14 +199,18 @@ Tags, priority and estimates are the other half of this round and need the same 
 - In capture, `#` is reserved for projects and `@` for tags. Both land with the tags work, in the shared
   parser and its cases.
 - Old PWA builds cannot parse the new sync entities, so the read protocol floor rises with the migration,
-  as it did for reminders. Android ignores entity kinds it does not know, but needs the new build to show them.
+  as it did for reminders. One bump is enough only if PR 1 also teaches the parsers everything later PRs will
+  send: the `tag` and `filter` rows, their change diffs (the feed's audit rows carry them) and the new command
+  names.
+- Old Android builds skip entity kinds they do not know but still move their sync position past them. The first
+  build that keeps tags and filters must discard its stored copy once and fetch a full snapshot.
 
 ## Build order
 
 | PR | Contents | Merge |
 | --- | --- | --- |
-| 1. Foundation | Migration, row schemas, export/import/restore, protocol bump. No visible change | Vee |
-| 2. Projects in the worker | `project.parent.set`, archive rules, moving tasks with steps, steps in `task.create`, `find` and `get_context` | automatic |
+| 1. Foundation | Migration, row and change-diff schemas, command names, export/import/restore, protocol bump. No visible change | Vee |
+| 2. Projects in the worker | `project.parent.set`, archive rules, moving tasks with steps, steps in `task.create`, `find` and `get_context`; Android's port of the archive rule, since both run the shared readiness cases | automatic |
 | 3. PWA projects | Tree, project header, group by project, create and edit, add and order steps | automatic |
 | 4. PWA task fields | Project, deadline, start date, time, kind; routines from capture | automatic |
 | 5. Android projects | Tree, grouped project view, create and edit, add and order steps | automatic |
@@ -212,8 +228,9 @@ Tags, priority and estimates are the other half of this round and need the same 
 
 - In either app, offline: create a project, add a subproject, move a task with three steps into it, add a
   fourth step, and see the same tree on the other device after sync.
-- Grouping by project shows every open task exactly once, in tree order, with "No project" last.
-- Archiving a parent hides its subtree's tasks from Today and from `ready`; reopening brings back the same set.
+- Grouping by project shows every visible open task exactly once, in tree order, with "No project" last.
+- Archiving a parent hides its subtree's tasks from Today and from `ready` and stops its routines; reopening
+  brings back the same tasks and running routines.
 - An export with subprojects and filters restores to an identical workspace, and an export made before this
   work still restores.
 - A saved filter lists the same tasks in the PWA, on Android and through `find` for the same clock and zone.
