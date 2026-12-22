@@ -60,8 +60,9 @@ class ReviewActions(
     /** Sends a change again: all of it, or only the given parts. */
     val onRetry: (id: Long, parts: Set<EditPart>?) -> Unit,
     val onDiscard: (id: Long) -> Unit,
-    /** Both get the changes that were on show, so one refused since then stays. The parts are those of the edits not to be sent whole. */
+    /** Gets the changes on show that have something left to send, so one refused since then stays. The parts are those of the edits not to be sent whole. */
     val onRetryAll: (List<RetainedOp>, parts: Map<Long, Set<EditPart>>) -> Unit,
+    /** Gets the changes that were on show. */
     val onDiscardAll: (List<RetainedOp>) -> Unit,
     val onClose: () -> Unit,
 )
@@ -85,6 +86,8 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
     // Kept here, not in the cards: a card that scrolls away would forget it.
     var leftOut by rememberSaveable(stateSaver = leftOutSaver) { mutableStateOf(emptyMap<Long, Set<EditPart>>()) }
     fun Refusal.chosen() = choices - leftOut[id].orEmpty()
+    // All but what was left out, not just what differs now: when all are sent, an earlier one can change the rest first.
+    fun Refusal.partsToSend() = leftOut[id].orEmpty().intersect(choices).takeIf { it.isNotEmpty() }?.let { EditPart.entries.toSet() - it }
     var discarding by remember { mutableStateOf<Refusal?>(null) }
     var discardingAll by remember { mutableStateOf<List<RetainedOp>?>(null) }
 
@@ -107,14 +110,18 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
             RefusalCard(
                 refusal, refusal.chosen(), settled,
                 onChoose = { part, on -> leftOut = leftOut + (refusal.id to leftOut[refusal.id].orEmpty().let { if (on) it - part else it + part }) },
-                onRetry = { actions.onRetry(refusal.id, it) },
+                onRetry = { actions.onRetry(refusal.id, refusal.partsToSend()) },
                 onDiscard = { if (refusal.discardedAlong > 0 || refusal.creates) discarding = refusal else actions.onDiscard(refusal.id) },
             )
         }
         if (refused.size > 1) item(key = "all") {
-            val choosing = refused.filter { it.canRetry && it.choices.isNotEmpty() }
+            val sent = refused.filter { it.inRetryAll }
+            val undecided = sent.any { it.canRetry && it.choices.isNotEmpty() && it.chosen().isEmpty() }
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlineButton("Try all again", onClick = { actions.onRetryAll(ops, choosing.associate { it.id to it.chosen() }) }, modifier = Modifier.weight(1f), enabled = settled && choosing.all { it.chosen().isNotEmpty() })
+                OutlineButton("Try all again", onClick = {
+                    val ids = sent.mapTo(HashSet()) { it.id }
+                    actions.onRetryAll(ops.filter { it.id in ids }, sent.mapNotNull { r -> r.partsToSend()?.let { r.id to it } }.toMap())
+                }, modifier = Modifier.weight(1f), enabled = settled && sent.isNotEmpty() && !undecided)
                 OutlineButton("Discard all", onClick = { discardingAll = ops }, modifier = Modifier.weight(1f), enabled = settled, destructive = true)
             }
         }
@@ -142,7 +149,7 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
 @Composable
 private fun RefusalCard(
     refusal: Refusal, chosen: Set<EditPart>, enabled: Boolean,
-    onChoose: (EditPart, Boolean) -> Unit, onRetry: (Set<EditPart>?) -> Unit, onDiscard: () -> Unit,
+    onChoose: (EditPart, Boolean) -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit,
 ) {
     val c = LocalColors.current
     val choices = refusal.choices
@@ -181,13 +188,13 @@ private fun RefusalCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton(
                         if (compared) "Use mine" else "Try again",
-                        onClick = { onRetry(chosen.takeIf { choices.isNotEmpty() }) },
+                        onClick = onRetry,
                         modifier = Modifier.weight(1f), enabled = enabled && (choices.isEmpty() || chosen.isNotEmpty()),
                     )
                     OutlineButton(if (compared) "Keep current" else "Discard", onClick = onDiscard, modifier = Modifier.weight(1f), enabled = enabled, destructive = !compared)
                 }
             } else {
-                OutlineButton(if (refusal.waiting && !refusal.gone && !refusal.alreadyDone) "Discard" else "Dismiss", onClick = onDiscard, enabled = enabled, destructive = refusal.waiting && !refusal.gone && !refusal.alreadyDone)
+                OutlineButton(if (refusal.waiting && !refusal.gone) "Discard" else "Dismiss", onClick = onDiscard, enabled = enabled, destructive = refusal.waiting && !refusal.gone)
             }
         }
     }

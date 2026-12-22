@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.LinkType
@@ -119,6 +120,21 @@ class ReviewTest {
         assertTrue(add.canRetry)
     }
 
+    @Test fun `an undo held behind a refused change is not taken for done`() {
+        val (_, unfocus) = refusals(ops(Intent.Focus("t_fern", "2099-01-01T00:00:00Z") to conflict, Intent.Focus("t_fern", null) to behind("t_fern")), ws)
+        assertFalse(unfocus.alreadyDone)
+        assertTrue(unfocus.waiting && unfocus.inRetryAll)
+    }
+
+    @Test fun `focusing shows the nap it would end, and napping the focus`() {
+        val asleep = ws.copy(tasks = listOf(Task("t_fern", "Fern", defer_kind = DeferKind.SOMEDAY)))
+        val focus = refusals(ops(Intent.Focus("t_fern", "2099-01-01T00:00:00Z") to conflict), asleep).single()
+        assertEquals("Someday" to "Awake", focus.fields.last().let { it.now to it.yours })
+        val focused = ws.copy(tasks = listOf(Task("t_fern", "Fern", focused_until = "2099-01-01T00:00:00Z")))
+        val nap = refusals(ops(Intent.Defer("t_fern", DeferKind.SOMEDAY) to conflict), focused).single()
+        assertEquals("Not focused", nap.fields.last().yours)
+    }
+
     // ---- The screen ----
 
     private var shown by mutableStateOf(emptyList<RetainedOp>())
@@ -139,7 +155,7 @@ class ReviewTest {
         show(Intent.SetContent("t_fern", title = "Ferns", setNotes = true, notes = "Mine") to conflict)
         rule.onNode(isToggleable() and hasText("Title")).performClick()
         rule.onNodeWithText("Use mine").performClick()
-        assertEquals(listOf(1L to setOf(EditPart.NOTES)), retried.toList())
+        assertEquals(listOf(1L to EditPart.entries.toSet() - EditPart.TITLE), retried.toList())
         rule.onNode(isToggleable() and hasText("Notes")).performClick()
         rule.onNodeWithText("Use mine").assertIsNotEnabled()
         rule.onNodeWithText("Keep current").performClick()
@@ -147,16 +163,17 @@ class ReviewTest {
     }
 
     @Test fun `what is left out stays out when the screen is rebuilt and when all are sent`() {
+        var sent = emptyMap<Long, Set<EditPart>>()
         shown = ops(Intent.SetContent("t_fern", title = "Ferns", setNotes = true, notes = "Mine") to conflict, Intent.Delete("t_fern") to behind("t_fern"))
         val restoration = StateRestorationTester(rule)
         restoration.setContent {
-            AlongsideTheme(darkTheme = false, expressive = true) { ReviewScreen(shown, ws, ReviewActions({ _, _ -> }, {}, { _, parts -> all += parts }, {}, {})) }
+            AlongsideTheme(darkTheme = false, expressive = true) { ReviewScreen(shown, ws, ReviewActions({ _, _ -> }, {}, { _, parts -> sent = parts }, {}, {})) }
         }
         rule.onNode(isToggleable() and hasText("Title")).performClick()
         restoration.emulateSavedInstanceStateRestore()
         rule.onNode(isToggleable() and hasText("Title")).assertIsOff()
         rule.onNodeWithText("Try all again").performScrollTo().performClick()
-        assertEquals("{1=[NOTES]}", all)
+        assertEquals(mapOf(1L to EditPart.entries.toSet() - EditPart.TITLE), sent)
     }
 
     @Test fun `a change that waits cannot be sent, and a discard that takes others asks first`() {
@@ -179,6 +196,16 @@ class ReviewTest {
         rule.mainClock.advanceTimeBy(700)
         rule.onNodeWithText("Try again").performClick()
         assertEquals(listOf(2L to null), retried.toList())
+    }
+
+    @Test fun `sending all leaves the ones with nothing to send`() {
+        show(Intent.SetPriority("t_none", Priority.LOW) to conflict, Intent.SetPriority("t_fern", Priority.HIGH) to conflict)
+        rule.onNodeWithText("Try all again").performScrollTo().assertIsNotEnabled()
+        // An earlier change to the same task is sent too, and could undo it.
+        rule.runOnIdle { shown = ops(Intent.SetPriority("t_fern", Priority.LOW) to conflict, Intent.SetPriority("t_fern", Priority.HIGH) to conflict, Intent.Delete("t_none") to conflict) }
+        rule.mainClock.advanceTimeBy(700)
+        rule.onNodeWithText("Try all again").performScrollTo().performClick()
+        assertEquals("retry 2 {}", all)
     }
 
     @Test fun `all of them can be decided at once`() {

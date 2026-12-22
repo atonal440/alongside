@@ -41,6 +41,8 @@ data class Refusal(
     val gone: Boolean,
     /** Another refused change has to be decided first. */
     val waiting: Boolean,
+    /** An earlier change to the same thing is still undecided, so sending that one could change what this one finds. */
+    val follows: Boolean,
     /** How many other refused changes are sent, or discarded, along with it. */
     val sentAlong: Int,
     val discardedAlong: Int,
@@ -53,16 +55,21 @@ data class Refusal(
     val choices: Set<EditPart>
         get() = fields.filter { it.differs }.mapNotNull { it.part }.toSet().takeIf { it.size > 1 }.orEmpty()
 
-    /** Everything already is as the person wanted it. */
-    val alreadyDone: Boolean get() = fields.isNotEmpty() && fields.all { it.now != null && !it.differs }
+    /** Everything already is as the person wanted it. Not said while an earlier change waits: that one could still undo it. */
+    val alreadyDone: Boolean get() = !waiting && fields.isNotEmpty() && fields.all { it.now != null && !it.differs }
     val canRetry: Boolean get() = !gone && !waiting && !alreadyDone
+    /** Whether it is sent when all are: also after the ones it waits for or follows. */
+    val inRetryAll: Boolean get() = !gone && (!alreadyDone || follows)
 }
 
 /** The refused changes in the order they were made, each against what [ws] holds now. */
 fun refusals(ops: List<RetainedOp>, ws: Workspace): List<Refusal> {
     val names = Names(ops, ws)
+    val written = HashSet<String>()
     return ops.sortedWith(byWhenMade).map { r ->
         val intent = r.op.intent
+        val follows = intent.writes.any { it in written }
+        written += intent.writes
         Refusal(
             id = r.id,
             subject = names.subject(intent),
@@ -72,6 +79,7 @@ fun refusals(ops: List<RetainedOp>, ws: Workspace): List<Refusal> {
             fields = names.fields(intent),
             gone = isGone(intent, ws) && !names.willExist(intent),
             waiting = isWaitingBehindRefusal(r, ops),
+            follows = follows,
             sentAlong = retainedGroup(ops, r, Decision.RETRY).size - 1,
             discardedAlong = retainedGroup(ops, r, Decision.DISCARD).size - 1,
             sendsEverything = intent is Intent.SetDutyContent,
@@ -240,17 +248,22 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                     // A step that only changes places has nothing to compare.
                     .filter { it.differs || intent.parentId == null }
             }
-            is Intent.Defer -> listOf(
+            is Intent.Defer -> listOfNotNull(
                 field(
                     "Nap", shownDefer(task.defer_kind, task.defer_until), shownDefer(intent.kind, intent.until),
                     differs = task.defer_kind != intent.kind || (intent.kind == DeferKind.UNTIL && parseInstant(task.defer_until) != parseInstant(intent.until)),
                 ),
+                // Napping ends a focus.
+                parseInstant(task.focused_until)?.takeIf { intent.kind != DeferKind.NONE && it > Clock.now() }?.let { field("Focused until", friendlyStamp(it), "Not focused") },
             )
-            is Intent.Focus -> listOf(
+            is Intent.Focus -> listOfNotNull(
                 field(
                     "Focused until", shown(parseInstant(task.focused_until), "Not focused"), shown(parseInstant(intent.focusedUntil), "Not focused"),
                     differs = parseInstant(task.focused_until) != parseInstant(intent.focusedUntil),
                 ),
+                // Focusing ends a nap.
+                if (intent.focusedUntil == null || task.defer_kind == DeferKind.NONE || (task.defer_kind == DeferKind.UNTIL && parseInstant(task.defer_until)?.let { it <= Clock.now() } == true)) null
+                else field("Nap", shownDefer(task.defer_kind, task.defer_until), "Awake"),
             )
             is Intent.Complete, is Intent.Reopen -> {
                 fun shown(status: TaskStatus) = if (status == TaskStatus.DONE) "Done" else "Open"
