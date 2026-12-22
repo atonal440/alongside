@@ -79,7 +79,9 @@ worker.
 Three commands in this round change more than the row they name: this one, deleting a project (tasks and
 routines) and deleting a tag (tasks and routines). For each, `validDiffIdentity` and the batch check in
 `batchCommands.ts` must accept the extra changes, or the client reads a successful reply as broken, and the
-queued intent must record the extra ids. These extra changes keep each task's `updated_at`, which project
+queued intent must record the extra ids. The command sends those ids with the revisions the client expects,
+and the worker refuses it as a conflict if they differ, so an edit queued behind it cannot match a changed
+row by accident. For assistants the worker fills them in, as it does other revisions. These extra changes keep each task's `updated_at`, which project
 deletion does not do today: both apps read it as the time a task was finished, so a bulk change would
 otherwise make old finished tasks look like today's. The check must still accept project deletions in the old
 form, because stored receipts are validated again when a command is replayed.
@@ -115,7 +117,8 @@ and its routines.
   sections are its subprojects, with its own tasks first. This is the main answer to "more useful as an
   organizational view". Timeline is always by time.
 - Grouped by project, a step appears only under its parent, even when it has its own date. If the parent is
-  finished or filtered out, the step gets its own row, which cannot be dragged. Grouped by date, steps are
+  finished or filtered out, the step gets its own row, which cannot be dragged. Steps of steps are drawn nested
+  under theirs, at any depth. Grouped by date, steps are
   listed as they are today.
 - Capturing a task inside a project files it there.
 - The grouping is a pure function in `domain/board.ts`; layouts only draw it.
@@ -167,23 +170,30 @@ interface TaskQuery {              // stored as versioned JSON, parsed strictly
    filter sheet already does. Nested and/or groups wait until someone needs one; `version` leaves room.
    It is deliberately simpler than the general query trees §8 describes.
 2. Dates are always relative ("this week"), so a filter does not go stale. The apps use the device's time
-   zone and the worker uses the workspace's.
+   zone and the worker uses the workspace's. If the workspace has none, `find` refuses a filter that uses dates and
+   asks for one, as `add_task` does.
 3. **Steps** match like any other task, so the set of matches is the same everywhere and `find` returns all
    of them. How a matching step is drawn is up to the view: under its parent when that is enough, or on its
    own row with the parent's name when it has its own date, deferral or focus, or its parent is not listed.
+   Grouping by project follows its own rule, above.
    The PWA does this today; Android, which lists only top-level tasks, gains it.
 4. `text` searches the title, notes and project path. The PWA gains notes and loses nothing; Android and
    `find` gain the project path. Android and the PWA disagree on several terms today, so the shared cases fix one
    meaning for each:
    - **overdue:** the due day, the due time or the deadline has passed.
-   - **due soon:** the earlier of due date and deadline is within 3 calendar days, overdue included.
+   - **due soon:** the earlier of due date and deadline is within 3 calendar days, overdue included. Deferred and
+     someday tasks are left out.
    - **this week:** that same date is within the next 6 calendar days, today included.
    - **waiting:** an unfinished task blocks it.
    - **deferred:** put off until later, or its start date has not come.
+
+   A step uses only its own due date and deadline for these, so one parent's deadline does not fill a list
+   with its steps. Start dates and blockers are inherited, as `shared/readiness.ts` already does.
 5. A filter that names a deleted project or tag keeps the reference, matches nothing for it, and says so.
    Quietly dropping the condition would make the list wider than what was saved. If the filter **excludes**
    the deleted project or tag, matching nothing would widen it too, so the filter shows no tasks and asks to
-   be edited. The delete dialogs name the filters that use the project or tag.
+   be edited. A hidden project behaves the same in every client: its tasks match only if the filter names that
+   project or one inside the hidden tree. The delete dialogs name the filters that use the project or tag.
 6. A client that meets a newer `version` lists the filter by name and asks for an update. It never guesses.
    For this to work, the sync, change-diff and export schemas check only that `query_json` is a JSON object
    with a `version`. Only the evaluator parses the rest, because one row that fails its schema stops all syncing.
@@ -233,7 +243,8 @@ Tags, priority and estimates are the other half of this round and need the same 
   send: the `tag` and `filter` rows, their change diffs (the feed's audit rows carry them) and the new command
   names.
 - Old Android builds skip entity kinds they do not know but still move their sync position past them. The first
-  build that keeps tags and filters must discard its stored copy once and fetch a full snapshot.
+  build that keeps tags and filters must fetch a full snapshot once. It keeps showing and editing the stored copy
+  until that snapshot arrives, so updating while offline loses nothing.
 
 ## Build order
 
