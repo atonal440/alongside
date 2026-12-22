@@ -1,5 +1,5 @@
 import type { Duty, Task } from '../types';
-import type { ApiConfig } from './client';
+import { markUpgradeRequired, type ApiConfig } from './client';
 import type { ApiResult } from './result';
 import { api } from './endpoints';
 import { buildEnvelope, type BuildContext, type CommandOp } from '../sync/envelope';
@@ -96,7 +96,13 @@ function lookupTaskId(op: CommandOp): string {
 
 // An unreadable reply to a read says nothing about the command, which has not been sent: keep it queued and try later.
 // (Only an unreadable reply to the write itself means the server applied it.)
-const failedRead = (result: ApiResult<unknown>): ApiResult<unknown> => (result.kind === 'contract' ? { kind: 'network' } : result);
+// JSON in a shape this build does not know will not fix itself, so also tell the user to reload; a page that is not
+// JSON at all is something in between (a captive portal, a proxy) and passes.
+function failedRead(result: ApiResult<unknown>): ApiResult<unknown> {
+  if (result.kind !== 'contract') return result;
+  if (!result.issues.some(issue => issue.code === 'invalid_json')) markUpgradeRequired();
+  return { kind: 'network' };
+}
 
 const synthetic = (status: number, error: string): ApiResult<unknown> => ({ kind: 'http', status, body: { error } });
 

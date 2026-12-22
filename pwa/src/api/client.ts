@@ -3,10 +3,11 @@ import type { Result } from '@shared/result';
 import type { ApiResult, ApiErrorBody } from './result';
 import { CLIENT_HEADER, CLIENT_PROTOCOL, UPGRADE_REQUIRED_STATUS, formatClientAnnouncement } from '@shared/wire/clientVersion';
 
-// Set when the server refuses this build as too old. The sync loop reads it once per cycle to tell
+// Set when the server refuses this build as too old, or answers with JSON this build cannot parse. The sync loop reads it once per cycle to tell
 // the user to reload; queued work is kept because 426 is treated as a transient failure.
 let upgradeRequired = false;
 export const consumeUpgradeRequired = (): boolean => { const was = upgradeRequired; upgradeRequired = false; return was; };
+export const markUpgradeRequired = (): void => { upgradeRequired = true; };
 
 export interface ApiConfig {
   apiBase: string;

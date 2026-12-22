@@ -9,6 +9,7 @@ import { idbGetPendingOps, idbQueueOp } from '../../src/idb/pendingOps';
 import { idbGetRetainedOps } from '../../src/idb/retainedOps';
 import type { CommandId } from '@shared/parse';
 import type { Intent } from '../../src/sync/intent';
+import { consumeUpgradeRequired } from '../../src/api/client';
 import { idbGetLandedOps } from '../../src/idb/landedOps';
 import { opsAhead } from '../../src/sync/ledger';
 import { predictBase } from '../../src/sync/base';
@@ -102,6 +103,15 @@ describe('flushing reliable commands', () => {
     await flushPendingOps(config);
     expect(bodies('/api/v2/changes')).toHaveLength(0);
     expect(await idbGetRetainedOps()).toMatchObject([{ reason: { kind: 'rejected', status: 422 } }]);
+  });
+
+  it('a read in a shape this build does not know keeps the command queued and asks for a reload', async () => {
+    consumeUpgradeRequired();
+    await queue({ kind: 'task.delete', id: 't_abc001' }, 3);
+    entity(entityBody('t_abc001', 3, { status: 'from_the_future' }));
+    expect(await flushPendingOps(config)).toMatchObject({ flushed: 0, halted: true });
+    expect(await idbGetPendingOps()).toMatchObject([{ attempts: 1 }]);
+    expect(consumeUpgradeRequired()).toBe(true);
   });
 
   it('server errors keep the command queued and halt the flush', async () => {
