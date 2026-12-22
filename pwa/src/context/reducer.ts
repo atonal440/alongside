@@ -1,6 +1,7 @@
 import type { Timezone } from '@shared/parse';
 import type { Task, Project, TaskLink, Duty, Reminder, SavedFilter, Tag } from '../types';
 import type { TaskQuery } from '@shared/taskQuery';
+import { settledDraft } from '../domain/filters';
 import { loadGrouping, loadLayout, type OutlineScope, type TaskGrouping, type TaskLayout } from '../domain/layout';
 
 export interface AppState {
@@ -103,8 +104,10 @@ export function getInitialState(): AppState {
 
 export function reducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
-    case 'SET_DATA':
-      return { ...state, tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, tags: action.tags, filters: action.filters, planningZone: action.planningZone };
+    case 'SET_DATA': {
+      const open = (filters: readonly SavedFilter[]) => filters.find(filter => filter.id === state.openFilterId);
+      return { ...state, filterDraft: settledDraft(state.filterDraft, open(state.filters), open(action.filters)), tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, tags: action.tags, filters: action.filters, planningZone: action.planningZone };
+    }
 
     case 'SET_VIEW':
       return { ...state, currentView: action.view, editingTaskId: null, detailTaskId: null };

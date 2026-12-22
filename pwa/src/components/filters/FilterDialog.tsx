@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { nonEmptyStringSchema, parseSchema, type FilterId } from '@shared/parse';
-import type { TaskQuery } from '@shared/taskQuery';
+import { readStoredQuery, type TaskQuery } from '@shared/taskQuery';
 import { FILTER_TITLE_MAX } from '@shared/wire/rows';
 import { createFilterAction, deleteFilterAction, updateFilterAction } from '../../context/actions';
 import { sortedFilters } from '../../domain/filters';
@@ -23,7 +23,9 @@ export function FilterDialog({ target, onClose }: { target: { save: TaskQuery } 
   });
   const [title, setTitle] = useState<string>(opened.title);
   const [before, setBefore] = useState<FilterId | null>(opened.beforeId);
-  const [deleting, setDeleting] = useState(false);
+  // A change is sent with the query, so one that can't be read can only be deleted.
+  const [readable] = useState(() => !filter || readStoredQuery(filter.query_json).ok);
+  const [deleting, setDeleting] = useState(!readable);
   const [busy, setBusy] = useState(false);
   const close = useCallback(() => { if (!busy) onClose(); }, [busy, onClose]);
 
@@ -60,7 +62,7 @@ export function FilterDialog({ target, onClose }: { target: { save: TaskQuery } 
         <div className="defer-menu-title">Delete "{filter.title}"?</div>
         <ul className="dialog-lines"><li>The tasks it finds stay.</li><li>This can't be undone.</li></ul>
         <div className="edit-actions">
-          <button className="btn-cancel" disabled={busy} onClick={() => setDeleting(false)}>Back</button>
+          <button className="btn-cancel" disabled={busy} onClick={() => (readable ? setDeleting(false) : close())}>{readable ? 'Back' : 'Cancel'}</button>
           <button className="btn-delete" disabled={busy} onClick={() => void run(async () => { await deleteFilterAction(filter.id, config, dispatch); goTo('tasks'); })}>Delete</button>
         </div>
       </Dialog>

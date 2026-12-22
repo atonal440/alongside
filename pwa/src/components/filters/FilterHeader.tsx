@@ -48,7 +48,7 @@ export function FilterHeader({ filter, current, nowIso }: { filter: SavedFilter;
         <div className="project-buttons">
           {changed && <button disabled={saving} onClick={() => dispatch({ type: 'SET_FILTER_DRAFT', query: null })}>Discard changes</button>}
           {changed && <button className="primary" disabled={saving} onClick={() => void save()}>Save changes</button>}
-          <button onClick={() => setEditing(true)} aria-label={`Edit filter ${filter.title}`}>Edit</button>
+          <button onClick={() => setEditing(true)} aria-label={`${problem ? 'Delete' : 'Edit'} filter ${filter.title}`}>{problem ? 'Delete...' : 'Edit'}</button>
         </div>
       </div>
       {query && <p className="project-facts">{describeQuery(query, projects, tags).map((condition, i) => <span key={i}>{condition}</span>)}</p>}

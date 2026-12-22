@@ -40,10 +40,10 @@ export function tagsWith(tags: TaskQuery['tags'], part: { any?: TagId[] | undefi
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
-/** The query with a project (null: tasks in none) put in or taken out. */
-export function projectsToggled(query: TaskQuery, id: ProjectId | null): TaskQuery {
+/** The query with a project (null: tasks in none) put in or taken out. `meaning` says how the first one is meant, such as "not in". */
+export function projectsToggled(query: TaskQuery, id: ProjectId | null, meaning?: TaskQuery['projects']): TaskQuery {
   const ids = toggledIn(query.projects?.ids, id as ParsedProjectId | null);
-  return changedQuery(query, { projects: ids && { includeSubprojects: true, ...query.projects, ids } });
+  return changedQuery(query, { projects: ids && { includeSubprojects: true, ...(query.projects ?? meaning), ids } });
 }
 
 /** The query as it can be run and stored: the text box may hold spaces, alone or around the words. */
@@ -156,6 +156,20 @@ export interface CurrentFilter {
 export function draftFor(query: TaskQuery, { saved }: CurrentFilter): TaskQuery | null {
   const stored = saved && readStoredQuery(saved.query_json);
   return stored?.ok && sameQuery(query, stored.value) ? null : query;
+}
+
+/**
+ * The draft after a change of the open filter, another device's or this one's: none if it asked the same as the filter did
+ * before or does now. Kept, such a draft would hide every later change.
+ */
+export function settledDraft(draft: TaskQuery | null, before: SavedFilter | undefined, now: SavedFilter | undefined): TaskQuery | null {
+  if (!draft || !now || before?.query_json === now.query_json) return draft;
+  const asks = tidyQuery(draft);
+  const same = [before, now].some(filter => {
+    const stored = filter && readStoredQuery(filter.query_json);
+    return stored?.ok && sameQuery(asks, stored.value);
+  });
+  return same ? null : draft;
 }
 
 /**

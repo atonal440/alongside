@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ProjectId, TagId } from '@shared/parse';
 import { parseTaskQuery, taskQueryText, type TaskQuery } from '@shared/taskQuery';
 import {
-  changedQuery, currentFilter, describeQuery, draftFor, EMPTY_QUERY, filtersNaming, isNarrowed, namedByLine, nextPosition, projectsToggled, sameQuery, tagsWith, tidyQuery, toggledIn,
+  changedQuery, currentFilter, describeQuery, draftFor, EMPTY_QUERY, filtersNaming, isNarrowed, namedByLine, nextPosition, projectsToggled, sameQuery, settledDraft, tagsWith, tidyQuery, toggledIn,
   withoutMissing, withProject,
 } from '../../src/domain/filters';
 import type { Tag } from '../../src/types';
@@ -32,6 +32,8 @@ describe('changing a query', () => {
   test('keeps how the chosen projects are meant', () => {
     const excluding = query({ projects: { ids: ['p_home1'], includeSubprojects: false, exclude: true } });
     expect(projectsToggled(excluding, 'p_shed1' as ProjectId).projects).toEqual({ ids: ['p_home1', 'p_shed1'], includeSubprojects: false, exclude: true });
+    const swapped = projectsToggled(projectsToggled(excluding, 'p_home1' as ProjectId), 'p_shed1' as ProjectId, excluding.projects);
+    expect(swapped.projects).toEqual({ ids: ['p_shed1'], includeSubprojects: false, exclude: true });
     expect(projectsToggled(EMPTY_QUERY, null).projects).toEqual({ ids: [null], includeSubprojects: true });
   });
 
@@ -76,6 +78,19 @@ describe('asking about a query', () => {
 });
 
 describe('saved filters', () => {
+  test('a draft gives way once the filter has moved on from what it says', () => {
+    const asking = (text: string) => makeFilter({ id: 'f_open1', query_json: taskQueryText(query({ text })) });
+    const [milk, eggs] = [asking('milk'), asking('eggs')];
+    expect(settledDraft(query({ text: 'eggs' }), milk, eggs)).toBeNull();
+    expect(settledDraft({ version: 1, text: 'milk ' }, milk, eggs)).toBeNull();
+    const own = query({ text: 'flour' });
+    expect(settledDraft(own, milk, eggs)).toBe(own);
+    // Not while nothing happened to it: a space being typed would vanish.
+    const typing = { version: 1, text: 'milk ' } as const;
+    expect(settledDraft(typing, milk, asking('milk'))).toBe(typing);
+    expect(settledDraft(own, milk, undefined)).toBe(own);
+  });
+
   const byPhone = makeFilter({ id: 'f_phone', title: 'Calls', position: 2, query_json: taskQueryText(query({ tags: { none: ['g_phone'] } })) });
   const home = makeFilter({ id: 'f_home1', title: 'House', position: null, query_json: taskQueryText(query({ projects: { ids: ['p_home1'], includeSubprojects: true }, tags: { any: ['g_phone'] } })) });
   const newer = makeFilter({ id: 'f_newer', query_json: '{"version":2}' });
