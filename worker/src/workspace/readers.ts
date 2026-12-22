@@ -31,6 +31,7 @@ import { CommandError, type ChildState, type PreferenceState } from '../domain/c
 import type { Task } from '@shared/types';
 import {
   ExistsFlagRowSchema,
+  IdRowSchema,
   SqlFlagSchema,
   StructuralRevisionRowSchema,
   queryFirst,
@@ -46,8 +47,8 @@ export interface DeleteContext {
   members: EntitySnapshot[];
   links: LinkSnapshot[];
   hasDutyReferences: boolean;
-  /** Another project names this one as its parent. */
-  hasSubprojects: boolean;
+  /** Projects that name this one as their parent. */
+  subprojectIds: readonly string[];
 }
 
 export interface LinkPlanningContext {
@@ -254,7 +255,7 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
       if (!parsed.ok) throw new Error('Invalid cascaded link snapshot.');
       return parsed.value;
     });
-    return { current, affectedCount: rows.length, members: [], links, hasDutyReferences: false, hasSubprojects: false };
+    return { current, affectedCount: rows.length, members: [], links, hasDutyReferences: false, subprojectIds: [] };
   }
 
   const memberTasks = TASKS_TABLE.selectAll(driver, 'WHERE project_id=? ORDER BY id', key.id);
@@ -289,14 +290,8 @@ export function readDeleteContextSync(driver: SqlDriver, key: EntityReadKey): De
     'SELECT EXISTS(SELECT 1 FROM duties WHERE project_id=?) AS n',
     key.id,
   );
-  const childRow = queryOne(
-    driver,
-    ExistsFlagRowSchema,
-    'projects:parent_ref',
-    'SELECT EXISTS(SELECT 1 FROM projects WHERE parent_id=?) AS n',
-    key.id,
-  );
-  return { current, affectedCount: memberTasks.length, members, links: [], hasDutyReferences: dutyRow.n === 1, hasSubprojects: childRow.n === 1 };
+  const subprojectIds = queryRows(driver, IdRowSchema, 'projects:children', 'SELECT id FROM projects WHERE parent_id=? ORDER BY id', key.id).map(row => row.id);
+  return { current, affectedCount: memberTasks.length, members, links: [], hasDutyReferences: dutyRow.n === 1, subprojectIds };
 }
 
 export function readChildrenSync(driver: SqlDriver, ids: readonly string[]): ChildState[] {

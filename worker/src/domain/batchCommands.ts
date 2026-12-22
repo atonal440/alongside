@@ -79,7 +79,14 @@ export function planBatchCommandSync(input: CommandEnvelope, reader: SyncCommand
       }
       const members = key.entity === 'project' ? [...entities.values()].filter(member => member.entity === 'task' && member.row?.project_id === key.id).map(member => ({ ...member, structuralRevision: structural })) : [];
       const incident = key.entity === 'task' ? [...links.values()].map(context => context.current).filter(link => link.row !== null && (link.key.from === key.id || link.key.to === key.id)).map(link => ({ ...link, structuralRevision: structural })) : [];
-      return { ...initial, current, members, links: incident, affectedCount: members.length + incident.length };
+      // Subprojects as this batch leaves them: earlier commands may have deleted, moved or added some.
+      const subprojects = new Set(initial.subprojectIds);
+      for (const project of entities.values()) {
+        if (project.entity !== 'project') continue;
+        if (key.entity === 'project' && project.row !== null && project.row.parent_id === key.id) subprojects.add(project.id);
+        else subprojects.delete(project.id);
+      }
+      return { ...initial, current, members, subprojectIds: [...subprojects], links: incident, affectedCount: members.length + incident.length };
     },
     link(key) {
       const id = identity('link', entityStorageKey(key));
