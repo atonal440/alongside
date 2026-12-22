@@ -30,11 +30,16 @@ export function canRetryRetainedOp(retained: RetainedOp, tasks: readonly Task[])
 /**
  * The retained ops to re-queue or discard together for `target`: the op itself and,
  * for a refused create, the dependents that were retained because of it, in original order.
+ * One edit of a reminder can be several commands, so its held ones go along too.
  */
 export function retryGroup(all: readonly RetainedOp[], target: RetainedOp): RetainedOp[] {
   const ordered = [...all].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
   const localId = createdId(target.op);
-  if (localId === null) return [target];
+  if (localId === null) {
+    const { intent } = target.op;
+    if (!isReminderIntent(intent)) return [target];
+    return ordered.filter(r => r === target || ((r.id ?? 0) > (target.id ?? 0) && r.reason.kind === 'dependency' && r.reason.dependsOn === intent.id));
+  }
   return ordered.filter(r => r === target || (r.reason.kind === 'dependency' && r.reason.dependsOn === localId));
 }
 

@@ -37,6 +37,7 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
   const [words, setWords] = useState(opened.words);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const pressedScrim = useRef(false);
 
   useEffect(() => dialogRef.current?.focus(), []);
   useEffect(() => {
@@ -120,7 +121,12 @@ export function ReminderDialog({ task, reminder, onClose }: Props) {
   }
 
   return (
-    <div className="modal-scrim" onClick={onClose}>
+    <div
+      className="modal-scrim"
+      onPointerDown={event => { pressedScrim.current = event.target === event.currentTarget; }}
+      // A drag that selects text and ends out here also clicks the scrim, so the press has to start here too.
+      onClick={() => { if (pressedScrim.current) onClose(); }}
+    >
       <div
         className="defer-menu reminder-dialog"
         role="dialog"

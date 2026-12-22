@@ -10,7 +10,7 @@ import { opsAhead } from '../sync/ledger';
 import { loadView } from '../sync/view';
 import { currentWorkspace } from '../sync/pull';
 import { predictBase } from '../sync/base';
-import { intentsFromPatch, intentWrites, isCreateIntent, type Intent } from '../sync/intent';
+import { intentsFromPatch, intentWrites, isCreateIntent, type Intent, type ReminderIntent } from '../sync/intent';
 import { genId } from '../utils/genId';
 import {
   applyUpdate,
@@ -61,8 +61,14 @@ async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<A
     }
     await idbQueueOps(payloads);
   }
-  const view = await loadView(config.apiBase);
-  dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
+  try {
+    const view = await loadView(config.apiBase);
+    dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
+  } catch (error) {
+    // The commands are stored, so this write succeeded; reporting a failure would invite doing it twice.
+    if (intents.length === 0) throw error;
+    console.warn('Queued, but the view could not be refreshed:', error);
+  }
   if (intents.length > 0) requestSync();
 }
 
@@ -303,18 +309,26 @@ export async function updateReminderAction(reminder: Reminder, changes: Partial<
   await serialized(() => commit(intents, config, dispatch));
 }
 
-export async function resumeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  await serialized(() => commit([{ kind: 'reminder.status', id, status: 'active' }], config, dispatch));
+/** Queue a change of state unless the reminder is no longer in one of `from`, as after a double tap. */
+function changeReminderState(from: Reminder['status'][], intent: ReminderIntent, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return serialized(async () => {
+    const reminder = (await loadView(config.apiBase)).reminders.find(r => r.id === intent.id);
+    if (reminder && from.includes(reminder.status)) await commit([intent], config, dispatch);
+  });
+}
+
+export function resumeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return changeReminderState(['paused'], { kind: 'reminder.status', id, status: 'active' }, config, dispatch);
 }
 
 /** Stop a reminder for good. A removed reminder can't come back; set a new one instead. */
-export async function removeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  await serialized(() => commit([{ kind: 'reminder.status', id, status: 'cancelled' }], config, dispatch));
+export function removeReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return changeReminderState(['active', 'paused', 'acknowledged'], { kind: 'reminder.status', id, status: 'cancelled' }, config, dispatch);
 }
 
 /** Mark a reminder that has rung as dealt with. */
-export async function dismissReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  await serialized(() => commit([{ kind: 'reminder.acknowledge', id }], config, dispatch));
+export function dismissReminderAction(id: ReminderId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
+  return changeReminderState(['active'], { kind: 'reminder.acknowledge', id }, config, dispatch);
 }
 
 /** Give a workspace without planning settings its time zone, which all-day dates are read in. */

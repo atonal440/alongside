@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString, TaskId } from '@shared/parse';
+import type { BoundedString, NonEmptyString, ReminderId, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import {
   registerSyncCallback,
@@ -13,6 +13,8 @@ import {
   deleteTaskAction,
   focusTaskAction,
   createReminderAction,
+  dismissReminderAction,
+  resumeReminderAction,
   updateReminderAction,
 } from '../../src/context/actions';
 import type { ReminderTrigger } from '@shared/reminders';
@@ -244,5 +246,15 @@ describe('reminder actions', () => {
     await Promise.all(['One', 'Two'].map(title => updateReminderAction(reminder, { title: title as NonEmptyString<200> }, config, dispatch)));
     stub.restore();
     expect((await idbGetPendingOps()).map(op => op.base)).toEqual([null, 1, 2]);
+  });
+
+  test('a second tap on a state change queues nothing', async () => {
+    const stub = await seed([taskImage('t_aaaaa1', 1), reminderImage('r_first1', 1)]);
+    const { dispatch } = makeDispatch();
+    const id = 'r_first1' as ReminderId;
+    await Promise.all([dismissReminderAction(id, config, dispatch), dismissReminderAction(id, config, dispatch)]);
+    await resumeReminderAction(id, config, dispatch);
+    stub.restore();
+    expect((await idbGetPendingOps()).map(op => op.intent.kind)).toEqual(['reminder.acknowledge']);
   });
 });
