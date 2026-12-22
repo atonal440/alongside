@@ -1,13 +1,9 @@
 import type { Task } from '../types';
-import { describeIntent, intentWrites, isCreateIntent, isDutyIntent, isReminderIntent } from './intent';
-import { currentWorkspace } from './pull';
-import { predictBase } from './base';
-import { genId } from '../utils/genId';
+import { describeIntent, isDutyIntent, isReminderIntent } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
 import { idbDeleteRetainedOp, idbGetRetainedOps } from '../idb/retainedOps';
-import { idbQueueOp } from '../idb/pendingOps';
-import { opsAhead } from './ledger';
+import { queueIntents } from './commit';
 
 /** One-line description of the intent a retained op preserves. */
 export function describeRetainedOp(retained: RetainedOp): string {
@@ -43,14 +39,6 @@ export function retryGroup(all: readonly RetainedOp[], target: RetainedOp): Reta
   return ordered.filter(r => r === target || (r.reason.kind === 'dependency' && r.reason.dependsOn === localId));
 }
 
-// Re-queue a retained command with a fresh ID and a base revision predicted from current state.
-async function requeue(op: PendingOp, apiBase: string): Promise<void> {
-  const workspace = (await currentWorkspace(apiBase)) ?? { entities: new Map() };
-  const identity = intentWrites(op.intent)[0]!;
-  const base = isCreateIntent(op.intent) ? null : predictBase(workspace, await opsAhead(workspace), identity);
-  await idbQueueOp({ op: 'command', commandId: genId('c'), intent: op.intent, base });
-}
-
 /** Put the user's intent back in the queue (original order) and forget the retained copies. */
 export async function retryRetainedOp(id: number, apiBase = ''): Promise<number> {
   const all = await idbGetRetainedOps();
@@ -58,7 +46,8 @@ export async function retryRetainedOp(id: number, apiBase = ''): Promise<number>
   if (!target) return 0;
   const group = retryGroup(all, target);
   for (const r of group) {
-    await requeue(r.op, apiBase);
+    // A fresh command ID and a base revision predicted from the workspace as it is now.
+    await queueIntents([r.op.intent], apiBase);
     await idbDeleteRetainedOp(r.id!);
   }
   return group.length;

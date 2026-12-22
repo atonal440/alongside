@@ -82,14 +82,15 @@ describe('overlayPendingOps for routines', () => {
     expect(view.duties.find(d => d.id === 'd_water1')).toMatchObject({ title: 'Water plants', task_type: 'plan', catch_up: 'all', status: 'ended', next_occurrence_at: null });
   });
 
-  it('skips edits to a missing or ended routine and a no-op status change', () => {
+  it('skips status changes the worker refuses, but not a template edit to an ended routine', () => {
     const view = overlayPendingOps(withDuty(), [
       cmd({ kind: 'duty.status', id: 'd_gone01', status: 'paused' }),
       cmd({ kind: 'duty.status', id: 'd_water1', status: 'active' }),
       cmd({ kind: 'duty.status', id: 'd_water1', status: 'ended' }),
+      cmd({ kind: 'duty.status', id: 'd_water1', status: 'active' }),
       cmd({ kind: 'duty.content', id: 'd_water1', title: 'x', notes: null, taskType: 'action', catchUp: 'next' }),
     ]);
-    expect(view.outcomes.map(o => (o.kind === 'skipped' ? o.reason : o.kind))).toEqual(['duty_missing', 'invalid', 'applied', 'invalid']);
+    expect(view.outcomes.map(o => (o.kind === 'skipped' ? o.reason : o.kind))).toEqual(['duty_missing', 'invalid', 'applied', 'invalid', 'applied']);
   });
 });
 

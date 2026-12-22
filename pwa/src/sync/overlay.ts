@@ -4,7 +4,7 @@ import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/re
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
-import { applyIntentToTask, isDutyIntent, isReminderIntent, type DutyIntent, type ReminderIntent } from './intent';
+import { applyIntentToTask, isDutyIntent, isReminderIntent, linkEndpoints, type DutyIntent, type ReminderIntent } from './intent';
 import { firstOccurrence } from '../domain/routines';
 
 /**
@@ -61,9 +61,12 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
       return { kind: 'applied' };
     }
     if (intent.kind === 'link.add') {
-      if (!tasks.has(intent.from) || !tasks.has(intent.to)) return skipped('endpoint_missing', 'A linked task is not in the workspace.');
-      const link: TaskLink = { from_task_id: intent.from, to_task_id: intent.to, link_type: intent.linkType };
-      if (links.has(linkKey(link))) return skipped('link_exists', 'The link already exists.');
+      const [from, to] = linkEndpoints(intent);
+      if (from === to) return skipped('invalid', 'A task cannot link to itself.');
+      if (!tasks.has(from) || !tasks.has(to)) return skipped('endpoint_missing', 'A linked task is not in the workspace.');
+      const link: TaskLink = { from_task_id: from, to_task_id: to, link_type: intent.linkType };
+      const reversed: TaskLink = { from_task_id: to, to_task_id: from, link_type: intent.linkType };
+      if (links.has(linkKey(link)) || (intent.linkType === 'related' && links.has(linkKey(reversed)))) return skipped('link_exists', 'The link already exists.');
       links.set(linkKey(link), link);
       return { kind: 'applied' };
     }
@@ -112,11 +115,11 @@ function applyDutyIntent(duties: Map<string, Duty>, intent: DutyIntent, at: IsoD
   }
   const duty = duties.get(intent.id);
   if (!duty) return skipped('duty_missing', `Routine ${intent.id} is not in the workspace.`);
-  if (duty.status === 'ended') return skipped('invalid', 'That routine has ended.');
   if (intent.kind === 'duty.content') {
     duties.set(intent.id, { ...duty, title: intent.title, notes: intent.notes, task_type: intent.taskType, catch_up: intent.catchUp, updated_at: at });
     return { kind: 'applied' };
   }
+  if (duty.status === 'ended') return skipped('invalid', 'That routine has ended.');
   if (intent.status === duty.status) return skipped('invalid', `That routine is already ${duty.status}.`);
   duties.set(intent.id, { ...duty, status: intent.status, ...(intent.status === 'ended' ? { next_occurrence_at: null } : {}), updated_at: at });
   return { kind: 'applied' };

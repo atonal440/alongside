@@ -16,6 +16,7 @@ import com.atonal440.alongside.data.sync.SyncWire
 import com.atonal440.alongside.data.sync.applyStagedPull
 import com.atonal440.alongside.data.sync.mintId
 import com.atonal440.alongside.data.sync.predictBase
+import com.atonal440.alongside.data.sync.withStoredLinkEnds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
@@ -586,5 +587,16 @@ class SyncEngineTest {
         assertTrue(updated.view.links.isEmpty())
         assertTrue(updated.view.duties.isEmpty())
         assertEquals("Work updated", updated.view.projects.single().title)
+    }
+
+    @Test
+    fun `a related removal queued by an older build finds its link, and an old descending link keeps its own ends`() {
+        val related = com.atonal440.alongside.data.LinkType.RELATED
+        fun state(from: String, to: String) = com.atonal440.alongside.data.sync.SyncState(queue = listOf(QueuedOp(1, "c_unlink", Intent.RemoveLink("t_z", from, to, related), 1, "2026-10-24T12:00:00Z")))
+        fun canonical(from: String, to: String) = SyncImage("link", com.atonal440.alongside.data.sync.linkKey(from, to, related), 1, row = JsonObject(emptyMap()))
+            .let { CanonicalWorkspace(SyncCursor(1, 1), mapOf(it.id to it)) }
+        fun ends(s: com.atonal440.alongside.data.sync.SyncState) = (s.queue.single().intent as Intent.RemoveLink).let { it.fromId to it.toId }
+        assertEquals("t_a" to "t_z", ends(state("t_z", "t_a").withStoredLinkEnds(canonical("t_a", "t_z"))))
+        assertEquals("t_z" to "t_a", ends(state("t_z", "t_a").withStoredLinkEnds(canonical("t_z", "t_a"))))
     }
 }

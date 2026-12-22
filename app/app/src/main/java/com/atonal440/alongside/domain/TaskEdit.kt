@@ -127,6 +127,8 @@ fun buildEditIntents(
     draft: TaskEditDraft,
     zone: ZoneId = Clock.zone,
     now: Instant = Clock.now(),
+    /** The workspace's links, to remove a `related` one in the direction it is stored. */
+    links: List<com.atonal440.alongside.data.TaskLink> = emptyList(),
 ): List<Intent> = buildList {
     val nextTitle = draft.title.trim()
     val titleChanged = nextTitle.isNotEmpty() && nextTitle != initial.title.trim()
@@ -209,7 +211,9 @@ fun buildEditIntents(
     val initialRelated = initial.related.distinct().filter { it != task.id }.toSet()
     val nextRelated = draft.related.distinct().filter { it != task.id }.toSet()
     for (other in initialRelated - nextRelated) {
-        add(Intent.RemoveLink(task.id, fromId = task.id, toId = other, linkType = com.atonal440.alongside.data.LinkType.RELATED))
+        val related = com.atonal440.alongside.data.LinkType.RELATED
+        val stored = links.find { it.link_type == related && setOf(it.from_task_id, it.to_task_id) == setOf(task.id, other) }
+        add(Intent.RemoveLink(task.id, stored?.from_task_id ?: minOf(task.id, other), stored?.to_task_id ?: maxOf(task.id, other), related))
     }
 
     for (other in nextWaiting - initialWaiting) {

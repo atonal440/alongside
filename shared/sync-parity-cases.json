@@ -1,0 +1,394 @@
+{
+  "about": "What the PWA (pwa/src/sync, pwa/src/api/sync.ts) and Android (app/.../data/sync) sync engines must both do. Run by pwa/test/sync/syncParity.test.ts and SyncParityTest.kt. The format is described in docs/shared/sync-parity.md.",
+  "templates": {
+    "task": { "entity": "task", "key": "t_aaaaa1", "revision": 1, "deletedAt": null, "row": {
+      "id": "t_aaaaa1", "title": "Task", "notes": null, "kickoff_note": null, "session_log": null, "status": "pending", "task_type": "action", "project_id": null,
+      "due_date": null, "due_all_day": null, "recurrence": null, "available_from": null, "deadline": null, "defer_kind": "none", "defer_until": null, "focused_until": null,
+      "duty_id": null, "occurrence_at": null, "parent_id": null, "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
+    "project": { "entity": "project", "key": "p_home01", "revision": 1, "deletedAt": null, "row": {
+      "id": "p_home01", "title": "Home", "notes": null, "kickoff_note": null, "status": "active", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
+    "duty": { "entity": "duty", "key": "d_water1", "revision": 1, "deletedAt": null, "row": {
+      "id": "d_water1", "title": "Water", "notes": null, "kickoff_note": "Fill the can", "task_type": "action", "project_id": null, "rrule": "FREQ=DAILY", "dtstart": "2026-10-01T12:00:00Z",
+      "timezone": null, "status": "active", "catch_up": "next", "last_spawned_at": null, "next_occurrence_at": "2026-10-02T12:00:00Z", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } },
+    "blocks": { "entity": "link", "key": "[\"t_aaaaa1\",\"t_bbbbb1\",\"blocks\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_aaaaa1", "to_task_id": "t_bbbbb1", "link_type": "blocks" } },
+    "related": { "entity": "link", "key": "[\"t_aaaaa1\",\"t_bbbbb1\",\"related\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_aaaaa1", "to_task_id": "t_bbbbb1", "link_type": "related" } },
+    "relatedReversed": { "entity": "link", "key": "[\"t_bbbbb1\",\"t_aaaaa1\",\"related\"]", "revision": 1, "deletedAt": null, "row": { "from_task_id": "t_bbbbb1", "to_task_id": "t_aaaaa1", "link_type": "related" } },
+    "gone": { "entity": "task", "key": "t_aaaaa1", "revision": 2, "deletedAt": "2026-10-01T11:00:00.123Z", "row": null },
+    "focus": { "kind": "task.focus", "id": "t_aaaaa1", "focusedUntil": "2026-10-05T12:00:00Z" },
+    "sentFocus": { "kind": "task.focus.set", "id": "t_aaaaa1", "expectedRevision": 1, "focusedUntil": "2026-10-05T12:00:00Z" },
+    "create": { "kind": "task.create", "id": "t_new001", "title": "New", "notes": null, "kickoffNote": null, "taskType": "action" }
+  },
+  "scenarios": [
+    { "name": "the first sync takes a snapshot, later ones read deltas from its cursor", "steps": [
+      { "sync": [
+        { "call": "snapshot", "reply": { "snapshot": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "blocks" }], "at": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Task" }, "t_bbbbb1": {} }, "links": [["t_aaaaa1", "t_bbbbb1", "blocks"]] } },
+      { "sync": [
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "title": "Renamed" } }]], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Renamed" }, "t_bbbbb1": {} } } },
+      { "sync": [{ "call": "delta", "from": 12, "reply": { "delta": [], "to": 12, "watermark": 12 } }], "ends": "idle" }
+    ] },
+    { "name": "a delta in several pages keeps the first watermark and is applied as a whole", "start": [{ "$like": "task" }], "steps": [
+      { "sync": [
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "blocks" }]], "to": 11, "watermark": 13 } },
+        { "call": "delta", "from": 11, "watermark": 13, "reply": { "delta": [[12, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }]], "to": 13, "watermark": 13 } }
+      ], "ends": "idle" },
+      { "expect": { "tasks": { "t_aaaaa1": {}, "t_bbbbb1": {} }, "links": [["t_aaaaa1", "t_bbbbb1", "blocks"]] } }
+    ] },
+    { "name": "a pull that fails on a later page changes nothing and starts over", "start": [{ "$like": "task" }], "steps": [
+      { "sync": [
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "title": "Renamed" } }]], "to": 11, "watermark": 13 } },
+        { "call": "delta", "from": 11, "watermark": 13, "reply": { "status": 503, "body": { "error": "down" } } }
+      ], "ends": "failed" },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Task" } } } },
+      { "sync": [{ "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "title": "Renamed" } }]], "to": 13, "watermark": 13 } }], "ends": "idle" },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Renamed" } } } }
+    ] },
+    { "name": "a sync reset is answered with a fresh snapshot", "start": [{ "$like": "task" }], "steps": [
+      { "sync": [
+        { "call": "delta", "from": 10, "reply": { "status": 409, "error": { "code": "sync_reset_required", "syncReset": { "reason": "history_expired", "currentCursor": { "epoch": 1, "sequence": 40 }, "retentionFloor": 30 } } } },
+        { "call": "snapshot", "reply": { "snapshot": [{ "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "at": 40 } }
+      ], "ends": "idle" },
+      { "expect": { "tasks": { "t_bbbbb1": {} } } }
+    ] },
+    { "name": "a 409 that is not a sync reset does not throw the stored copy away", "start": [{ "$like": "task" }], "steps": [
+      { "sync": [{ "call": "delta", "from": 10, "reply": { "status": 409, "error": { "code": "invalid_input" } } }], "ends": "failed" },
+      { "expect": { "tasks": { "t_aaaaa1": {} } } }
+    ] },
+    { "name": "a delta that takes a revision backwards is replaced by a snapshot", "start": [{ "$like": "task", "revision": 5 }], "steps": [
+      { "sync": [
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 5, "row": { "title": "Stale" } }]], "to": 11, "watermark": 11 } },
+        { "call": "snapshot", "reply": { "snapshot": [{ "$like": "task", "revision": 6, "row": { "title": "Fresh" } }], "at": 12 } }
+      ], "ends": "idle" },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Fresh" } } } }
+    ] },
+    { "name": "a delta that leaves a reference dangling is replaced by a snapshot", "start": [{ "$like": "task" }], "steps": [
+      { "sync": [
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "project_id": "p_home01" } }]], "to": 11, "watermark": 11 } },
+        { "call": "snapshot", "reply": { "snapshot": [{ "$like": "project" }, { "$like": "task", "revision": 2, "row": { "project_id": "p_home01" } }], "at": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "tasks": { "t_aaaaa1": { "project_id": "p_home01" } } } }
+    ] },
+    { "name": "an unreadable delta fails the pull and keeps the stored copy", "start": [{ "$like": "task" }], "steps": [
+      { "sync": [{ "call": "delta", "from": 10, "reply": { "status": 200, "body": { "hello": "world" } } }], "ends": "failed" },
+      { "sync": [{ "call": "delta", "from": 10, "reply": { "status": 200, "text": "<html>captive portal</html>" } }], "ends": "failed" },
+      { "expect": { "tasks": { "t_aaaaa1": {} } } }
+    ] },
+    { "name": "a tombstone removes the row but keeps the revision the next write is guarded by", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "blocks" }], "steps": [
+      { "sync": [{ "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "blocks", "revision": 2, "deletedAt": "2026-10-01T11:00:00.123Z", "row": null }]], "to": 11, "watermark": 11 } }], "ends": "idle" },
+      { "expect": { "links": [] } },
+      { "commit": [{ "kind": "link.add", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "blocks" }] },
+      { "expect": { "queue": [{ "command": 1, "base": 2 }], "links": [["t_aaaaa1", "t_bbbbb1", "blocks"]] } }
+    ] },
+
+    { "name": "a content edit sends the untouched fields as the stored copy has them, without reading the server", "start": [{ "$like": "task", "revision": 3, "row": { "notes": "keep", "session_log": "log" } }], "steps": [
+      { "commit": [{ "kind": "task.content", "id": "t_aaaaa1", "title": "Mine", "kickoffNote": null }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Mine", "notes": "keep" } }, "queue": [{ "command": 1, "base": 3, "attempts": 0 }] } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.content.set", "id": "t_aaaaa1", "expectedRevision": 3, "values": { "title": "Mine", "notes": "keep", "kickoffNote": null, "sessionLog": "log" } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 4, "row": { "title": "Mine", "notes": "keep", "session_log": "log" } }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "tasks": { "t_aaaaa1": { "title": "Mine", "notes": "keep" } } } }
+    ] },
+    { "name": "clearing a field to null is an edit, not an untouched field", "start": [{ "$like": "task", "row": { "notes": "old" } }], "steps": [
+      { "commit": [{ "kind": "task.content", "id": "t_aaaaa1", "notes": null }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "notes": null } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.content.set", "id": "t_aaaaa1", "expectedRevision": 1, "values": { "title": "Task", "notes": null, "kickoffNote": null, "sessionLog": null } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "type, due, defer, focus and reopen are sent from the stored copy", "start": [
+      { "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "task", "key": "t_ccccc1", "row": { "id": "t_ccccc1" } },
+      { "$like": "task", "key": "t_ddddd1", "row": { "id": "t_ddddd1" } }, { "$like": "task", "key": "t_eeeee1", "row": { "id": "t_eeeee1", "status": "done" } }, { "$like": "task", "key": "t_fffff1", "row": { "id": "t_fffff1", "defer_kind": "someday" } }
+    ], "steps": [
+      { "commit": [
+        { "kind": "task.type", "id": "t_aaaaa1", "taskType": "plan" },
+        { "kind": "task.schedule", "id": "t_bbbbb1", "dueDate": "2026-10-09T12:00:00Z", "dueAllDay": true },
+        { "kind": "task.defer", "id": "t_ccccc1", "defer": { "kind": "until", "until": "2026-10-08T15:00:00Z" } },
+        { "kind": "task.focus", "id": "t_ddddd1", "focusedUntil": "2026-10-05T12:00:00Z" },
+        { "kind": "task.reopen", "id": "t_eeeee1" },
+        { "kind": "task.defer", "id": "t_fffff1", "defer": { "kind": "none" } }
+      ] },
+      { "expect": { "tasks": {
+        "t_aaaaa1": { "task_type": "plan" }, "t_bbbbb1": { "due_date": "2026-10-09T12:00:00Z", "due_all_day": true }, "t_ccccc1": { "defer_kind": "until", "defer_until": "2026-10-08T15:00:00Z" },
+        "t_ddddd1": { "focused_until": "2026-10-05T12:00:00Z" }, "t_eeeee1": { "status": "pending" }, "t_fffff1": { "defer_kind": "none", "defer_until": null } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.type.set", "id": "t_aaaaa1", "expectedRevision": 1, "taskType": "plan" }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.due.set", "id": "t_bbbbb1", "expectedRevision": 1, "values": { "dueDate": "2026-10-09T12:00:00Z", "dueAllDay": true } }], "reply": "applied" },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "task.defer.set", "id": "t_ccccc1", "expectedRevision": 1, "defer": { "kind": "until", "until": "2026-10-08T15:00:00Z" } }], "reply": "applied" },
+        { "call": "changes", "command": 4, "commands": [{ "kind": "task.focus.set", "id": "t_ddddd1", "expectedRevision": 1, "focusedUntil": "2026-10-05T12:00:00Z" }], "reply": "applied" },
+        { "call": "changes", "command": 5, "commands": [{ "kind": "task.reopen", "id": "t_eeeee1", "expectedRevision": 1 }], "reply": "applied" },
+        { "call": "changes", "command": 6, "commands": [{ "kind": "task.defer.set", "id": "t_fffff1", "expectedRevision": 1, "defer": { "kind": "none" } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "completing and deleting read the structural revision first", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "revision": 4, "row": { "id": "t_bbbbb1" } }], "steps": [
+      { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }, { "kind": "task.delete", "id": "t_bbbbb1" }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "status": "done" } } } },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.complete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 7, "successor": null }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_bbbbb1", "reply": { "found": { "$like": "task", "key": "t_bbbbb1", "revision": 4, "row": { "id": "t_bbbbb1" } }, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.delete", "id": "t_bbbbb1", "expectedRevision": 4, "expectedStructuralRevision": 8 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "gone", "key": "t_bbbbb1", "revision": 5 }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "moving to a project is guarded by the project's current revision, leaving one is not", "start": [{ "$like": "project" }, { "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1", "project_id": "p_home01" } }], "steps": [
+      { "commit": [{ "kind": "task.project", "id": "t_aaaaa1", "projectId": "p_home01" }, { "kind": "task.project", "id": "t_bbbbb1", "projectId": null }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "project_id": "p_home01" }, "t_bbbbb1": { "project_id": null } } } },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 7 } },
+        { "call": "entity", "entity": "project", "id": "p_home01", "reply": { "found": { "$like": "project", "revision": 6 }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.project.set", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 7, "project": { "id": "p_home01", "expectedRevision": 6 } }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_bbbbb1", "reply": { "found": { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1", "project_id": "p_home01" } }, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.project.set", "id": "t_bbbbb1", "expectedRevision": 1, "expectedStructuralRevision": 8, "project": null }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "links are guarded by their own revision; a new related link is stored in ascending order", "start": [
+      { "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "blocks", "revision": 3 }
+    ], "steps": [
+      { "commit": [{ "kind": "link.add", "from": "t_bbbbb1", "to": "t_aaaaa1", "linkType": "related" }, { "kind": "link.remove", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "blocks" }] },
+      { "expect": { "links": [["t_aaaaa1", "t_bbbbb1", "related"]], "queue": [{ "command": 1, "base": null }, { "command": 2, "base": 3 }] } },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_bbbbb1", "reply": { "found": { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "link.add", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "related", "expectedRevision": null, "expectedStructuralRevision": 7 }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "link.remove", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "blocks", "expectedRevision": 3, "expectedStructuralRevision": 8 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "related" }], [12, { "$like": "blocks", "revision": 4, "deletedAt": "2026-10-01T11:00:00.123Z", "row": null }]], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" },
+      { "expect": { "links": [["t_aaaaa1", "t_bbbbb1", "related"]] } }
+    ] },
+    { "name": "a related link added twice is one identity whichever way it was asked for", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "steps": [
+      { "commit": [
+        { "kind": "link.add", "from": "t_bbbbb1", "to": "t_aaaaa1", "linkType": "related" },
+        { "kind": "link.remove", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "related" },
+        { "kind": "link.add", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "related" }
+      ] },
+      { "expect": { "links": [["t_aaaaa1", "t_bbbbb1", "related"]], "queue": [{ "command": 1, "base": null }, { "command": 2, "base": 1 }, { "command": 3, "base": 2 }] } }
+    ] },
+    { "name": "an old related link stored in descending order is removed by its own identity", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "relatedReversed", "revision": 2 }], "steps": [
+      { "commit": [{ "kind": "link.add", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "related" }] },
+      { "expect": { "links": [["t_bbbbb1", "t_aaaaa1", "related"]] } },
+      { "commit": [{ "kind": "link.remove", "from": "t_bbbbb1", "to": "t_aaaaa1", "linkType": "related" }] },
+      { "expect": { "links": [], "queue": [{ "command": 1, "base": null }, { "command": 2, "base": 2 }] } }
+    ] },
+    { "name": "a routine is created, edited and paused; an edit reads its project's current revision", "start": [
+      { "$like": "project" }, { "$like": "duty", "revision": 2 }, { "$like": "duty", "key": "d_plant1", "row": { "id": "d_plant1", "project_id": "p_home01" } }
+    ], "steps": [
+      { "commit": [
+        { "kind": "duty.create", "id": "d_new001", "title": "Stretch", "notes": null, "kickoffNote": "Mat", "taskType": "action", "projectId": "p_home01", "catchUp": "all", "rrule": "FREQ=WEEKLY;BYDAY=MO", "dtstart": "2026-10-05T12:00:00Z", "timezone": null },
+        { "kind": "duty.content", "id": "d_water1", "title": "Water all", "notes": "n", "taskType": "plan", "catchUp": "all" },
+        { "kind": "duty.content", "id": "d_plant1", "title": "Plants", "notes": null, "taskType": "action", "catchUp": "next" },
+        { "kind": "duty.status", "id": "d_plant1", "status": "paused" }
+      ] },
+      { "expect": { "queue": [{ "command": 1, "base": null }, { "command": 2, "base": 2 }, { "command": 3, "base": 1 }, { "command": 4, "base": 2 }], "duties": {
+        "d_new001": { "title": "Stretch", "kickoff_note": "Mat", "project_id": "p_home01", "status": "active", "catch_up": "all", "next_occurrence_at": "2026-10-05T12:00:00Z" },
+        "d_water1": { "title": "Water all", "notes": "n", "task_type": "plan", "catch_up": "all", "kickoff_note": "Fill the can" },
+        "d_plant1": { "title": "Plants", "status": "paused", "next_occurrence_at": "2026-10-02T12:00:00Z" } } } },
+      { "sync": [
+        { "call": "entity", "entity": "duty", "id": "d_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "entity", "entity": "project", "id": "p_home01", "reply": { "found": { "$like": "project", "revision": 6 }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "duty.create", "id": "d_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Stretch", "notes": null, "kickoffNote": "Mat", "taskType": "action",
+          "project": { "id": "p_home01", "expectedRevision": 6 }, "catchUp": "all", "schedule": { "rrule": "FREQ=WEEKLY;BYDAY=MO", "dtstart": "2026-10-05T12:00:00Z", "timezone": null } } }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "duty.content.set", "id": "d_water1", "expectedRevision": 2, "values": { "title": "Water all", "notes": "n", "kickoffNote": "Fill the can", "taskType": "plan", "project": null, "catchUp": "all" } }], "reply": "applied" },
+        { "call": "entity", "entity": "duty", "id": "d_plant1", "reply": { "found": { "$like": "duty", "key": "d_plant1", "row": { "id": "d_plant1", "project_id": "p_home01" } }, "structural": 8 } },
+        { "call": "entity", "entity": "project", "id": "p_home01", "reply": { "found": { "$like": "project", "revision": 6 }, "structural": 8 } },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "duty.content.set", "id": "d_plant1", "expectedRevision": 1, "values": { "title": "Plants", "notes": null, "kickoffNote": "Fill the can", "taskType": "action", "project": { "id": "p_home01", "expectedRevision": 6 }, "catchUp": "next" } }], "reply": "applied" },
+        { "call": "entity", "entity": "duty", "id": "d_plant1", "reply": { "found": { "$like": "duty", "key": "d_plant1", "revision": 2, "row": { "id": "d_plant1", "project_id": "p_home01", "title": "Plants" } }, "structural": 8 } },
+        { "call": "changes", "command": 4, "commands": [{ "kind": "duty.status.set", "id": "d_plant1", "expectedRevision": 2, "status": "paused" }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "an ended routine keeps its status but still takes a new template", "start": [{ "$like": "duty" }], "steps": [
+      { "commit": [
+        { "kind": "duty.status", "id": "d_water1", "status": "active" },
+        { "kind": "duty.status", "id": "d_water1", "status": "ended" },
+        { "kind": "duty.status", "id": "d_water1", "status": "active" },
+        { "kind": "duty.content", "id": "d_water1", "title": "Watered", "notes": null, "taskType": "action", "catchUp": "next" }
+      ] },
+      { "expect": { "duties": { "d_water1": { "status": "ended", "next_occurrence_at": null, "title": "Watered" } } } }
+    ] },
+
+    { "name": "focus and defer replace each other; clearing one leaves the other alone", "start": [
+      { "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1", "defer_kind": "until", "defer_until": "2026-10-08T15:00:00Z" } },
+      { "$like": "task", "key": "t_ccccc1", "row": { "id": "t_ccccc1", "focused_until": "2026-10-05T12:00:00Z" } }, { "$like": "task", "key": "t_ddddd1", "row": { "id": "t_ddddd1", "defer_kind": "someday" } }
+    ], "steps": [
+      { "commit": [
+        { "$like": "focus" }, { "kind": "task.defer", "id": "t_aaaaa1", "defer": { "kind": "someday" } },
+        { "$like": "focus", "id": "t_bbbbb1" },
+        { "kind": "task.defer", "id": "t_ccccc1", "defer": { "kind": "none" } },
+        { "kind": "task.focus", "id": "t_ddddd1", "focusedUntil": null }
+      ] },
+      { "expect": { "tasks": {
+        "t_aaaaa1": { "defer_kind": "someday", "defer_until": null, "focused_until": null },
+        "t_bbbbb1": { "defer_kind": "none", "defer_until": null, "focused_until": "2026-10-05T12:00:00Z" },
+        "t_ccccc1": { "defer_kind": "none", "focused_until": "2026-10-05T12:00:00Z" },
+        "t_ddddd1": { "defer_kind": "someday", "focused_until": null } } } }
+    ] },
+    { "name": "completing clears focus and defer, and reopening leaves them clear", "start": [
+      { "$like": "task", "row": { "focused_until": "2026-10-05T12:00:00Z" } }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1", "defer_kind": "someday" } }
+    ], "steps": [
+      { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }, { "kind": "task.reopen", "id": "t_bbbbb1" }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "status": "done", "focused_until": null, "defer_kind": "none" }, "t_bbbbb1": { "status": "pending", "defer_kind": "none", "defer_until": null } } } }
+    ] },
+    { "name": "a parent stays while it has subtasks, and open while one is open", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_child1", "row": { "id": "t_child1", "parent_id": "t_aaaaa1" } }], "steps": [
+      { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }, { "kind": "task.delete", "id": "t_aaaaa1" }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "status": "pending" }, "t_child1": {} } } },
+      { "commit": [{ "kind": "task.complete", "id": "t_child1", "successorId": null }, { "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "status": "done" }, "t_child1": { "status": "done" } } } }
+    ] },
+    { "name": "deleting a task takes its links with it, and a link the worker would refuse is not shown", "start": [
+      { "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }, { "$like": "task", "key": "t_ccccc1", "row": { "id": "t_ccccc1" } }, { "$like": "blocks" }
+    ], "steps": [
+      { "commit": [
+        { "kind": "link.add", "from": "t_aaaaa1", "to": "t_bbbbb1", "linkType": "blocks" },
+        { "kind": "link.add", "from": "t_ccccc1", "to": "t_ccccc1", "linkType": "related" },
+        { "kind": "link.add", "from": "t_ccccc1", "to": "t_gone01", "linkType": "blocks" }
+      ] },
+      { "expect": { "links": [["t_aaaaa1", "t_bbbbb1", "blocks"]] } },
+      { "commit": [{ "kind": "task.delete", "id": "t_bbbbb1" }] },
+      { "expect": { "links": [], "tasks": { "t_aaaaa1": {}, "t_ccccc1": {} } } }
+    ] },
+    { "name": "a command for something that is not there is skipped and later ones still show", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.reopen", "id": "t_gone01" }, { "$like": "create", "id": "t_aaaaa1", "title": "Duplicate" }, { "kind": "duty.status", "id": "d_gone01", "status": "paused" }, { "kind": "task.type", "id": "t_aaaaa1", "taskType": "plan" }] },
+      { "expect": { "tasks": { "t_aaaaa1": { "title": "Task", "task_type": "plan" } }, "duties": {} } }
+    ] },
+
+    { "name": "an offline create and its edits survive a failed sync and are sent in order", "start": [], "steps": [
+      { "commit": [{ "$like": "create", "kickoffNote": "k", "taskType": "plan" }, { "kind": "task.content", "id": "t_new001", "notes": "more" }] },
+      { "expect": { "tasks": { "t_new001": { "title": "New", "notes": "more", "kickoff_note": "k", "task_type": "plan", "status": "pending" } }, "queue": [{ "command": 1, "base": null }, { "command": 2, "base": 1 }] } },
+      { "sync": [{ "call": "entity", "entity": "task", "id": "t_new001", "reply": "lost" }], "ends": "failed" },
+      { "expect": { "queue": [{ "command": 1, "base": null, "attempts": 1 }, { "command": 2, "base": 1, "attempts": 0 }], "tasks": { "t_new001": { "notes": "more" } } } },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.create", "id": "t_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "New", "notes": null, "kickoffNote": "k", "taskType": "plan", "project": null } }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_new001", "reply": { "found": { "$like": "task", "key": "t_new001", "row": { "id": "t_new001", "title": "New", "kickoff_note": "k", "task_type": "plan" } }, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.content.set", "id": "t_new001", "expectedRevision": 1, "values": { "title": "New", "notes": "more", "kickoffNote": "k", "sessionLog": null } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[12, { "$like": "task", "key": "t_new001", "revision": 2, "row": { "id": "t_new001", "title": "New", "notes": "more" } }]], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "tasks": { "t_new001": { "notes": "more" } } } }
+    ] },
+    { "name": "a lost reply is retried with the same payload, without a pull in between or a second read", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }] },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.complete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 7, "successor": null }], "reply": "lost" }
+      ], "ends": "failed" },
+      { "commit": [{ "kind": "task.reopen", "id": "t_aaaaa1" }] },
+      { "expect": { "queue": [{ "command": 1, "base": 1, "attempts": 1 }, { "command": 2, "base": 2, "attempts": 0 }] } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.complete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 7, "successor": null }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task", "revision": 2, "row": { "status": "done" } }, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.reopen", "id": "t_aaaaa1", "expectedRevision": 2 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[12, { "$like": "task", "revision": 3 }]], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "an accepted command keeps counting until a pull shows it", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "steps": [
+      { "commit": [{ "$like": "focus" }, { "$like": "focus", "id": "t_bbbbb1" }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "$like": "sentFocus", "id": "t_bbbbb1" }], "reply": { "status": 503, "body": { "error": "down" } } }
+      ], "ends": "failed" },
+      { "expect": { "queue": [{ "command": 2, "attempts": 1 }], "tasks": { "t_aaaaa1": { "focused_until": "2026-10-05T12:00:00Z" }, "t_bbbbb1": { "focused_until": "2026-10-05T12:00:00Z" } } } },
+      { "commit": [{ "kind": "task.type", "id": "t_aaaaa1", "taskType": "plan" }] },
+      { "expect": { "queue": [{ "command": 2, "base": 1 }, { "command": 3, "base": 2 }] } }
+    ] },
+    { "name": "credentials, timeouts, rate limits, an old build and server trouble all leave the queue alone", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "$like": "focus" }] },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 401, "body": { "error": "Unauthorized" } } }], "ends": "failed" },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 403, "body": { "error": "Forbidden" } } }], "ends": "failed" },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 408, "body": { "error": "Timeout" } } }], "ends": "failed" },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 426, "body": { "error": "Upgrade" } } }], "ends": "failed" },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 429, "body": { "error": "Slow down" } } }], "ends": "failed" },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 500, "error": { "code": "internal_error" } } }], "ends": "failed" },
+      { "expect": { "queue": [{ "command": 1, "base": 1, "attempts": 6 }], "retained": [] } }
+    ] },
+    { "name": "a gateway's own error page never counts as applied", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "$like": "focus" }] },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 502, "body": { "message": "Bad gateway", "code": 502 } } }], "ends": "failed" },
+      { "sync": [{ "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 504, "text": "<html>Gateway timeout</html>" } }], "ends": "failed" },
+      { "expect": { "queue": [{ "command": 1, "base": 1, "attempts": 2 }], "retained": [] } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 400, "body": { "message": "Nope" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 400 }], "tasks": { "t_aaaaa1": { "focused_until": null } } } }
+    ] },
+    { "name": "an unreadable reply to the read before a send leaves the command queued and unsent", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.delete", "id": "t_aaaaa1" }] },
+      { "sync": [{ "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "status": 200, "body": { "hello": "world" } } }], "ends": "failed" },
+      { "sync": [{ "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "status": 200, "text": "<html>captive portal</html>" } }], "ends": "failed" },
+      { "expect": { "queue": [{ "command": 1, "base": 1, "attempts": 2 }], "retained": [] } }
+    ] },
+    { "name": "an unreadable reply to an accepted write settles it, and the pull shows the result", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "$like": "focus" }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 200, "body": { "hello": "world" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "task", "revision": 2, "row": { "focused_until": "2026-10-05T12:00:00Z" } }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "tasks": { "t_aaaaa1": { "focused_until": "2026-10-05T12:00:00Z" } } } }
+    ] },
+    { "name": "a structural conflict is rebuilt once from the server", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.delete", "id": "t_aaaaa1" }] },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.delete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 7 }], "reply": { "status": 409, "error": { "code": "structural_conflict" } } },
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 8 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.delete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 8 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "gone" }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [], "tasks": {} } }
+    ] },
+    { "name": "two structural conflicts in a row wait for the next cycle, which reads the server again", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.delete", "id": "t_aaaaa1" }] },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.delete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 7 }], "reply": { "status": 409, "error": { "code": "structural_conflict" } } },
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 8 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.delete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 8 }], "reply": { "status": 409, "error": { "code": "structural_conflict" } } }
+      ], "ends": "failed" },
+      { "expect": { "queue": [{ "command": 1, "base": 1, "attempts": 1 }], "retained": [] } },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "task" }, "structural": 9 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.delete", "id": "t_aaaaa1", "expectedRevision": 1, "expectedStructuralRevision": 9 }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "gone" }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" }
+    ] },
+    { "name": "a revision conflict holds back later writes to the same task only, and a retry is rebased", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "steps": [
+      { "commit": [{ "$like": "focus" }, { "kind": "task.delete", "id": "t_aaaaa1" }, { "$like": "focus", "id": "t_bbbbb1" }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "$like": "sentFocus" }], "reply": { "status": 409, "error": { "code": "revision_conflict", "currentEntity": { "contractVersion": 2, "entity": "task", "id": "t_aaaaa1", "structuralRevision": 7, "version": { "revision": 5, "deletedAt": null },
+          "row": { "id": "t_aaaaa1", "title": "Theirs", "notes": null, "kickoff_note": null, "session_log": null, "status": "pending", "task_type": "action", "project_id": null, "due_date": null, "due_all_day": null, "recurrence": null, "available_from": null, "deadline": null,
+            "defer_kind": "none", "defer_until": null, "focused_until": null, "duty_id": null, "occurrence_at": null, "parent_id": null, "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } } } } },
+        { "call": "changes", "command": 3, "commands": [{ "$like": "sentFocus", "id": "t_bbbbb1" }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [[14, { "$like": "task", "revision": 5, "row": { "title": "Theirs" } }], [15, { "$like": "task", "key": "t_bbbbb1", "revision": 2, "row": { "id": "t_bbbbb1", "focused_until": "2026-10-05T12:00:00Z" } }]], "to": 15, "watermark": 15 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "conflict", "status": 409, "currentRevision": 5 }, { "command": 2, "kind": "dependency", "dependsOn": "t_aaaaa1" }], "tasks": { "t_aaaaa1": { "title": "Theirs", "focused_until": null }, "t_bbbbb1": {} } } },
+      { "retry": 1 },
+      { "expect": { "queue": [{ "command": 4, "base": 5, "attempts": 0 }], "retained": [{ "command": 2, "kind": "dependency" }], "tasks": { "t_aaaaa1": { "focused_until": "2026-10-05T12:00:00Z" }, "t_bbbbb1": {} } } }
+    ] },
+    { "name": "a refused create holds back everything queued on its task, links included", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "$like": "create" }, { "kind": "link.add", "from": "t_aaaaa1", "to": "t_new001", "linkType": "blocks" }, { "$like": "focus" }, { "kind": "task.content", "id": "t_new001", "notes": "more" }] },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.create", "id": "t_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "New", "notes": null, "kickoffNote": null, "taskType": "action", "project": null } }], "reply": { "status": 400, "error": { "code": "invalid_input" } } },
+        { "call": "changes", "command": 3, "commands": [{ "$like": "sentFocus" }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 400 }, { "command": 2, "kind": "dependency", "dependsOn": "t_new001" }, { "command": 4, "kind": "dependency", "dependsOn": "t_new001" }] } }
+    ] },
+    { "name": "a task that is gone from the server is refused without sending anything", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.complete", "id": "t_aaaaa1", "successorId": null }, { "kind": "task.reopen", "id": "t_never1" }] },
+      { "sync": [
+        { "call": "entity", "entity": "task", "id": "t_aaaaa1", "reply": { "found": { "$like": "gone" }, "structural": 7 } },
+        { "call": "entity", "entity": "task", "id": "t_never1", "reply": { "found": null, "structural": 7 } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "gone" }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 422 }, { "command": 2, "kind": "rejected", "status": 422 }], "tasks": {} } }
+    ] }
+  ]
+}

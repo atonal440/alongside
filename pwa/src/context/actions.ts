@@ -4,13 +4,9 @@ import type { Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
 import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, ProjectId, ReminderId, TaskId, TaskStatus, Timezone } from '@shared/parse';
-import { idbQueueOps } from '../idb/pendingOps';
-import type { PendingOpPayload } from '../api/pendingOps';
-import { opsAhead } from '../sync/ledger';
 import { loadView } from '../sync/view';
-import { currentWorkspace } from '../sync/pull';
-import { predictBase } from '../sync/base';
-import { intentsFromPatch, intentWrites, isCreateIntent, type Intent, type ReminderIntent } from '../sync/intent';
+import { queueIntents } from '../sync/commit';
+import { intentsFromPatch, type Intent, type ReminderIntent } from '../sync/intent';
 import { genId } from '../utils/genId';
 import {
   applyUpdate,
@@ -44,23 +40,9 @@ function nowIso(): IsoDateTime {
   return new Date().toISOString() as IsoDateTime;
 }
 
-// Turn intents into reliable commands, queue them in one IDB transaction, replay onto the canonical
-// workspace once, and ask for a sync. Each command's base revision is predicted sequentially against
-// the canonical workspace plus already-queued ops (including earlier intents in this same batch).
+// Queue intents as reliable commands, replay onto the canonical workspace once, and ask for a sync.
 async function commit(intents: Intent[], config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
-  if (intents.length > 0) {
-    const workspace = (await currentWorkspace(config.apiBase)) ?? { entities: new Map() };
-    const ahead = [...await opsAhead(workspace)];
-    const payloads: PendingOpPayload[] = [];
-    const createdAt = nowIso();
-    for (const intent of intents) {
-      const base = isCreateIntent(intent) ? null : predictBase(workspace, ahead, intentWrites(intent)[0]!);
-      const payload: PendingOpPayload = { op: 'command', commandId: genId('c'), intent, base };
-      payloads.push(payload);
-      ahead.push({ ...payload, created_at: createdAt, attempts: 0 });
-    }
-    await idbQueueOps(payloads);
-  }
+  await queueIntents(intents, config.apiBase);
   try {
     const view = await loadView(config.apiBase);
     dispatch({ type: 'SET_DATA', tasks: view.tasks, projects: view.projects, links: view.links, duties: view.duties, reminders: view.reminders, planningZone: view.planningZone });
