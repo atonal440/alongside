@@ -1,5 +1,5 @@
 import { useAppState } from '../../hooks/useAppState';
-import type { BoardItem, Bucket } from '../../domain/board';
+import { isSearching, type BoardItem, type Bucket } from '../../domain/board';
 import type { OutlineScope } from '../../domain/layout';
 import { EmptyState } from '../common/EmptyState';
 import { TaskRow } from './TaskRow';
@@ -75,10 +75,10 @@ export function ScopeTabs({ items, done }: { items: BoardItem[]; done: BoardItem
 }
 
 /** The densest layout: one line per task, grouped by when it is due. Details open in the pane beside it. */
-export function OutlineLayout({ items, done, nowIso, cursorId, actions }: LayoutProps) {
+export function OutlineLayout({ items, done, filter, nowIso, cursorId, actions }: LayoutProps) {
   const { state: { outlineScope } } = useAppState();
   const groups = groupsFor(outlineScope, items, done);
-  if (groups.every(group => group.items.length === 0)) return <EmptyState message={EMPTY[outlineScope]} />;
+  if (groups.every(group => group.items.length === 0)) return <EmptyState message={isSearching(filter) ? 'Nothing here matches the filter.' : EMPTY[outlineScope]} />;
   return (
     <div className="outline">
       {groups.map(group => (

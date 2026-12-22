@@ -1,3 +1,4 @@
+import { NO_PLANNING_FILTER } from '../../src/domain/planning';
 import { describe, test, expect } from 'vitest';
 import { reducer } from '../../src/context/reducer';
 import type { AppState } from '../../src/context/reducer';
@@ -14,6 +15,7 @@ function baseState(): AppState {
     outlineScope: 'open',
     timelineDay: null,
   taskQuery: '',
+  planningFilter: NO_PLANNING_FILTER,
   cursorTaskId: null,
     selectedProjectId: null,
     editingTaskId: null,

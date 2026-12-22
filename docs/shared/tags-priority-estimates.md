@@ -56,6 +56,17 @@ same reason. A delete whose changes pass 800 KB is refused with `capacity_exceed
 and lists the tags themselves with `entity: "tag"`. Priority also nudges the ready order:
 see [[readiness]].
 
+## In the PWA
+
+`domain/planning.ts` holds the labels, parsing, picking and filtering that tasks and routines share.
+
+- A form queues only what changed since it was opened. Tags go in as a `TagChange` (put on, take off, make), so
+  a tag another device added meanwhile stays. `context/actions.ts` turns the names to make into `tag.create`
+  commands queued just ahead, or into the tag that has taken the name since.
+- A name typed in the tag box counts when the form is saved, even if it was never added.
+- The Tags view renames and deletes. Deleting says first how many tasks and routines the tag comes off.
+- Rows leave out a normal priority, as they do an unset one. The details show it.
+
 ## Quick-add marks
 
 `shared/quickadd/marks.ts` and Android's `QuickAddMarks.kt` read the same marks, checked against

@@ -156,7 +156,7 @@ identity it was made against.
   server's current revision; other 4xx are retained as `rejected`; a refused create retains the
   commands queued on its task as dependencies; 5xx/network/426 keep it queued and halt the flush.
 - **After a refusal.** Every later queued command that writes an identity the refused one wrote is
-  retained too, as a `dependency` ("an earlier change to the same task was refused"), and not sent. Its
+  retained too, as a `dependency` ("an earlier change it builds on was refused"), and not sent. Its
   `base` was predicted assuming the refused command would land, so it no longer means anything, and
   another device's write could make it match by coincidence (focus, then delete, a task at rev 1; a
   second device edits it to rev 2; the focus conflicts and the delete's base 2 would match and delete

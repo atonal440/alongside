@@ -1,5 +1,6 @@
 import type { Timezone } from '@shared/parse';
 import type { Task, Project, TaskLink, Duty, Reminder, Tag } from '../types';
+import { NO_PLANNING_FILTER, type PlanningFilter } from '../domain/planning';
 import { loadLayout, type OutlineScope, type TaskLayout } from '../domain/layout';
 
 export interface AppState {
@@ -11,7 +12,7 @@ export interface AppState {
   tags: Tag[];
   /** The workspace's time zone, or null until it is set. */
   planningZone: Timezone | null;
-  currentView: 'tasks' | 'routines' | 'settings';
+  currentView: 'tasks' | 'routines' | 'tags' | 'settings';
   /** How the tasks view is arranged (outline, columns, timeline). */
   taskLayout: TaskLayout;
   outlineScope: OutlineScope;
@@ -19,6 +20,8 @@ export interface AppState {
   timelineDay: string | null;
   /** The text in the task filter. */
   taskQuery: string;
+  /** The tags, priorities and estimate the task list is narrowed to. */
+  planningFilter: PlanningFilter;
   /** The task the keyboard cursor is on. */
   cursorTaskId: string | null;
   selectedProjectId: string | null;
@@ -43,6 +46,7 @@ export type AppAction =
   | { type: 'SET_OUTLINE_SCOPE'; scope: OutlineScope }
   | { type: 'SET_TIMELINE_DAY'; day: string | null }
   | { type: 'SET_TASK_QUERY'; query: string }
+  | { type: 'SET_PLANNING_FILTER'; filter: PlanningFilter }
   | { type: 'SET_CURSOR'; id: string | null }
   | { type: 'SET_SYNC_STATUS'; status: AppState['syncStatus'] }
   | { type: 'SET_TOAST'; message: string | null }
@@ -75,6 +79,7 @@ export function getInitialState(): AppState {
     outlineScope: 'open',
     timelineDay: null,
     taskQuery: '',
+    planningFilter: NO_PLANNING_FILTER,
     cursorTaskId: null,
     selectedProjectId: null,
     editingTaskId: null,
@@ -120,6 +125,9 @@ export function reducer(state: AppState, action: AppAction): AppState {
     case 'SET_TASK_QUERY':
       return { ...state, taskQuery: action.query };
 
+    case 'SET_PLANNING_FILTER':
+      return { ...state, planningFilter: action.filter };
+
     case 'SET_CURSOR':
       return { ...state, cursorTaskId: action.id };
 
@@ -146,6 +154,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
         outlineScope: 'open',
         timelineDay: null,
         taskQuery: '',
+        planningFilter: NO_PLANNING_FILTER,
         cursorTaskId: null,
         selectedProjectId: null,
         editingTaskId: null,

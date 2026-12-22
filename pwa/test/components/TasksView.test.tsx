@@ -5,8 +5,9 @@ import { renderWithState } from '../helpers/renderWithState';
 import { makeProject, makeTask } from '../helpers/fixtures';
 import { TasksView } from '../../src/components/tasks/TasksView';
 import { MenuDrawer } from '../../src/components/layout/MenuDrawer';
-import type { Duty, Reminder } from '../../src/types';
-import { dutyRow, reminderRow } from '../helpers/syncFixtures';
+import type { TagId } from '@shared/parse';
+import type { Duty, Reminder, Tag } from '../../src/types';
+import { dutyRow, reminderRow, tagRow } from '../helpers/syncFixtures';
 import { completeTaskAction, deferTaskAction, reopenTaskAction, updateTaskAction } from '../../src/context/actions';
 import { shiftDay, todayKey } from '../../src/domain/board';
 import { LAYOUT_STORAGE_KEY } from '../../src/domain/layout';
@@ -36,6 +37,51 @@ const rowIds = () => [...document.querySelectorAll('[data-task-id]')].map(row =>
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+});
+
+describe('priority, estimate and tags', () => {
+  const tags = [tagRow('g_phone', 'phone'), tagRow('g_homee', 'home')] as unknown as Tag[];
+  const state = {
+    tags,
+    tasks: [
+      makeTask({ id: 't_call', title: 'Call', priority: 'high', estimate_minutes: 15, tag_ids: '["g_phone"]' }),
+      makeTask({ id: 't_tidy', title: 'Tidy', priority: 'normal', estimate_minutes: 90, tag_ids: '["g_homee"]' }),
+    ],
+  };
+
+  test('show as chips, leaving out a normal priority', () => {
+    renderWithState(<TasksView />, state);
+    const chips = (id: string) => [...document.querySelectorAll(`[data-task-id=${id}] .chip`)].map(chip => chip.textContent);
+    expect(chips('t_call')).toEqual(['High', '15m', '@phone']);
+    expect(chips('t_tidy')).toEqual(['1h 30m', '@home']);
+  });
+
+  test('narrow the list from the filter panel, which Escape closes', () => {
+    renderWithState(<TasksView />, state);
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    fireEvent.click(screen.getByRole('button', { name: '@phone' }));
+    expect(rowIds()).toEqual(['t_call']);
+    fireEvent.click(screen.getByRole('button', { name: '@home' }));
+    expect(rowIds().sort()).toEqual(['t_call', 't_tidy']);
+    fireEvent.click(screen.getByRole('button', { name: '1h' }));
+    expect(rowIds()).toEqual(['t_call']);
+    press('Escape');
+    expect(screen.queryByRole('group', { name: 'Filter by' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Filters: @home, @phone, up to 1h' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(rowIds().sort()).toEqual(['t_call', 't_tidy']);
+  });
+
+  test('a filter by a tag that has been deleted no longer narrows the list', () => {
+    renderWithState(<TasksView />, { ...state, planningFilter: { tagIds: ['g_gonee' as TagId], priorities: [], maxEstimateMinutes: null } });
+    expect(rowIds()).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeTruthy();
+  });
+
+  test('the details spell them out', () => {
+    renderWithState(<TasksView />, { ...state, detailTaskId: 't_tidy' });
+    expect(document.querySelector('.detail-meta')?.textContent).toContain('Normal priority- Takes 1h 30m@home');
+  });
 });
 
 describe('outline', () => {

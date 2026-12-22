@@ -15,16 +15,16 @@
 import type { Priority } from '../parse/enums';
 import { ESTIMATE_MINUTES_MAX, TAG_TITLE_MAX, TASK_TAGS_MAX } from '../wire/rows';
 
-export interface MarkNames {
+export interface MarkNames<P extends string = string, T extends string = string> {
   /** Projects that may be chosen; leave out hidden ones. */
-  projects: readonly { id: string; title: string }[];
-  tags: readonly { id: string; title: string }[];
+  projects: readonly { id: P; title: string }[];
+  tags: readonly { id: T; title: string }[];
 }
 
-export interface QuickAddMarks {
-  projectId: string | null;
+export interface QuickAddMarks<P extends string = string, T extends string = string> {
+  projectId: P | null;
   /** Existing tags, in the order typed. */
-  tagIds: string[];
+  tagIds: T[];
   /** Titles of tags that do not exist yet, as typed. */
   newTags: string[];
   priority: Priority | null;
@@ -40,8 +40,8 @@ const priorityMark = /^!(?:(low|normal|high|urgent)|(!{1,2})(?=\s|$))/iu;
 const estimateMark = /^~(?:(\d{1,4}(?:\.\d{1,2})?)\s?h(?:ours?|rs?)?(?:\s?(\d{1,2})\s?m(?:in(?:ute)?s?)?)?|(\d{1,5})\s?m(?:in(?:ute)?s?)?)(?![^\s\p{L}\p{N}]*[\p{L}\p{M}\p{N}])/iu;
 
 /** The longest known title typed at `at`, in any of its spellings; of equally long ones, the title typed as it is written. */
-function knownName(text: string, at: number, names: MarkNames['tags']): { id: string; length: number } | null {
-  let best: { id: string; length: number; asWritten: boolean } | null = null;
+function knownName<Id extends string>(text: string, at: number, names: readonly { id: Id; title: string }[]): { id: Id; length: number } | null {
+  let best: { id: Id; length: number; asWritten: boolean } | null = null;
   for (const { id, title } of names) {
     const words = title.normalize('NFC').trim().split(/\s+/);
     for (const separator of [' ', '-', '_', '']) {
@@ -55,9 +55,9 @@ function knownName(text: string, at: number, names: MarkNames['tags']): { id: st
   return best;
 }
 
-export function readMarks(typed: string, names: MarkNames): QuickAddMarks {
+export function readMarks<P extends string, T extends string>(typed: string, names: MarkNames<P, T>): QuickAddMarks<P, T> {
   const text = typed.normalize('NFC');
-  const out: QuickAddMarks = { projectId: null, tagIds: [], newTags: [], priority: null, estimateMinutes: null, rest: typed };
+  const out: QuickAddMarks<P, T> = { projectId: null, tagIds: [], newTags: [], priority: null, estimateMinutes: null, rest: typed };
   let rest = '';
   let at = 0;
   /** Length of the mark understood at `at`, or 0. */

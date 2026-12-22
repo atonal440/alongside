@@ -4,7 +4,9 @@ import { parseHistoryState } from '../../hooks/useHistory';
 import { updateTaskAction, deleteTaskAction, createLinkAction, deleteLinkAction } from '../../context/actions';
 import { changedTaskFields, parseTaskForm, type FieldErrors, type TaskFormOrigin } from '../../domain/taskForm';
 import { localDateOf } from '../../utils/design';
-import type { TaskUpdatePatch } from '../../domain/taskMutations';
+import type { TaskEdit } from '../../domain/taskMutations';
+import { changedPlanning, planningInput, type PlanningErrors, type PlanningFields as PlanningValues } from '../../domain/planning';
+import { PlanningFields } from '../common/PlanningFields';
 import { parseTaskId, type TaskId } from '@shared/parse';
 import type { Task, TaskLink } from '../../types';
 
@@ -22,12 +24,15 @@ export function EditView() {
   if (!task) return null;
   const taskGone = !live && !leaving.current;
 
-  /** Finish `write`, then step back to where the editor was opened. A failed write keeps the editor, and its text, open. */
-  async function leaveAfter(write: () => Promise<void>) {
+  /** Finish `write`, then step back to where the editor was opened. A failed or refused (`false`) write keeps the editor, and its text, open. */
+  async function leaveAfter(write: () => Promise<boolean | void>) {
     if (leaving.current) return;
     leaving.current = true;
     try {
-      await write();
+      if (await write() === false) {
+        leaving.current = false;
+        return;
+      }
     } catch {
       leaving.current = false;
       dispatch({ type: 'SET_TOAST', message: "Couldn't save on this device. Try again." });
@@ -58,6 +63,9 @@ export function EditView() {
         session_log: task.session_log,
         defer_kind: task.defer_kind,
         defer_until: task.defer_until,
+        priority: task.priority,
+        estimate_minutes: task.estimate_minutes,
+        tag_ids: task.tag_ids,
       }}
       taskLinks={taskLinks}
       otherTasks={otherTasks}
@@ -82,11 +90,11 @@ export function EditView() {
 interface EditFormProps {
   /** The task is gone, so nothing can be saved; the form stays up so its text can be copied. */
   taskGone: boolean;
-  task: TaskFormOrigin & Pick<Task, 'id' | 'due_all_day'>;
+  task: TaskFormOrigin & Pick<Task, 'id' | 'due_all_day'> & PlanningValues;
   taskLinks: TaskLink[];
   otherTasks: { id: TaskId; title: string }[];
   taskMap: Record<string, { id: TaskId; title: string }>;
-  onSave: (updates: TaskUpdatePatch) => Promise<void>;
+  onSave: (updates: TaskEdit) => Promise<void>;
   onCancel: () => void;
   onDelete: () => Promise<void>;
   onAddLink: (toId: TaskId, linkType: TaskLink['link_type']) => Promise<void>;
@@ -96,7 +104,7 @@ interface EditFormProps {
 type DeferKind = EditFormProps['task']['defer_kind'];
 
 function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCancel, onDelete, onAddLink, onRemoveLink }: EditFormProps) {
-  const { dispatch } = useAppState();
+  const { state: { tags }, dispatch } = useAppState();
   // Saving compares with what the form was opened on, not with `task`, which a sync can change underneath it.
   const [opened] = useState(task);
   const [title, setTitle] = useState<string>(task.title);
@@ -109,6 +117,8 @@ function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCa
   const [sessionLog, setSessionLog] = useState(task.session_log ?? '');
   const [deferKind, setDeferKind] = useState(task.defer_kind);
   const [deferUntil, setDeferUntil] = useState(task.defer_until ? localDateOf(task.defer_until) : '');
+  const [planning, setPlanning] = useState(() => planningInput(task));
+  const [planningErrors, setPlanningErrors] = useState<PlanningErrors>({});
   const [linkToId, setLinkToId] = useState('');
   const [linkType, setLinkType] = useState<TaskLink['link_type']>('blocks');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -126,12 +136,11 @@ function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCa
       ...(opened.due_date !== null ? { existingDueDate: opened.due_date } : {}),
       ...(opened.due_all_day !== null ? { existingDueAllDay: opened.due_all_day } : {}),
     });
-    if (!result.ok) {
-      setFieldErrors(result.error);
-      return;
-    }
-    setFieldErrors({});
-    onSave(changedTaskFields(result.value, opened));
+    const planned = changedPlanning(planning, tags, opened);
+    setFieldErrors(result.ok ? {} : result.error);
+    setPlanningErrors(planned.ok ? {} : planned.error);
+    if (!result.ok || !planned.ok) return;
+    void onSave({ ...changedTaskFields(result.value, opened), ...planned.value });
   }
 
   return (
@@ -211,6 +220,8 @@ function EditForm({ taskGone, task, taskLinks, otherTasks, taskMap, onSave, onCa
           )}
         </>
       )}
+
+      <PlanningFields idPrefix="edit" value={planning} errors={planningErrors} onChange={setPlanning} />
 
       <label htmlFor="edit-session-log">Session note</label>
       <textarea

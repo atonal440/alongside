@@ -9,7 +9,8 @@ import { EditView } from '../../src/components/views/EditView';
 import { resetIdb } from '../helpers/idb';
 import { closeDb } from '../../src/idb/db';
 import { useAppState } from '../../src/hooks/useAppState';
-import type { Task } from '../../src/types';
+import type { Tag, Task } from '../../src/types';
+import { tagRow } from '../helpers/syncFixtures';
 
 vi.mock('../../src/context/actions', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/context/actions')>();
@@ -65,6 +66,39 @@ describe('EditView — valid form', () => {
     expect(updateTaskAction).toHaveBeenCalledOnce();
     const [, patch] = (updateTaskAction as ReturnType<typeof vi.fn>).mock.calls[0] ?? [];
     expect(patch.notes).toBeNull();
+  });
+});
+
+describe('EditView: priority, estimate and tags', () => {
+  const TAGS = [tagRow('g_phone', 'phone'), tagRow('g_homee', 'home')] as unknown as Tag[];
+  const open = () => renderWithState(<EditView />, { tasks: [makeTask({ ...TASK, tag_ids: '["g_homee"]' })], editingTaskId: TASK.id, tags: TAGS });
+
+  test('saves only what changed, with tags picked, typed and taken off', async () => {
+    open();
+    fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'urgent' } });
+    fireEvent.change(screen.getByLabelText('Estimate'), { target: { value: '1.5h' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add tag phone' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove tag home' }));
+    await userEvent.type(screen.getByLabelText('Tags'), 'errand{Enter}quick');
+    expect(screen.getByRole('button', { name: 'Remove new tag errand' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(savedPatch()).toEqual({ priority: 'urgent', estimate_minutes: 90, tags: { add: ['g_phone'], remove: ['g_homee'], create: ['errand', 'quick'] } });
+  });
+
+  test('a refused edit keeps the editor and its text open', async () => {
+    vi.mocked(updateTaskAction).mockResolvedValueOnce(false);
+    open();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Rewritten' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('Rewritten');
+  });
+
+  test('an estimate that can’t be read is reported and nothing is saved', async () => {
+    open();
+    fireEvent.change(screen.getByLabelText('Estimate'), { target: { value: 'a while' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(updateTaskAction).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Write a time such as 45m');
   });
 });
 

@@ -1,4 +1,5 @@
 import type { Task } from '@shared/types';
+import type { TagChange } from './planning';
 import {
   parseIsoDateTime,
   type BoundedString,
@@ -62,6 +63,9 @@ export interface TaskUpdatePatch {
   defer_until?: IsoDateTime | null;
   focused_until?: IsoDateTime | null;
 }
+
+/** An edit to a task: its fields, and which tags to put on or take off. */
+export type TaskEdit = Omit<TaskUpdatePatch, 'tag_ids'> & { tags?: TagChange };
 
 // Max focus window, mirrors worker/src/mcp.ts MAX_FOCUS_HOURS.
 const MAX_FOCUS_HOURS = 24;

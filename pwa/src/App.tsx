@@ -6,6 +6,7 @@ import { TopBar } from './components/layout/TopBar';
 import { MenuDrawer } from './components/layout/MenuDrawer';
 import { TasksView } from './components/tasks/TasksView';
 import { SettingsView } from './components/views/SettingsView';
+import { TagsView } from './components/views/TagsView';
 import { EditView } from './components/views/EditView';
 import { useAppState } from './hooks/useAppState';
 import { useSync } from './hooks/useSync';
@@ -47,6 +48,7 @@ function AppShell() {
     switch (currentView) {
       case 'tasks': return <TasksView />;
       case 'routines': return <Suspense fallback={null}><RoutinesView /></Suspense>;
+      case 'tags': return <TagsView />;
       case 'settings': return <SettingsView />;
     }
   }

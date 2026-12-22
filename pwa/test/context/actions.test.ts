@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString, ReminderId, TaskId } from '@shared/parse';
+import type { BoundedString, NonEmptyString, ReminderId, TagId, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import {
   registerSyncCallback,
@@ -16,15 +16,21 @@ import {
   dismissReminderAction,
   resumeReminderAction,
   updateReminderAction,
+  updateRoutineAction,
+  changeRoutineScheduleAction,
+  saveTagAction,
+  deleteTagAction,
 } from '../../src/context/actions';
 import type { ReminderTrigger } from '@shared/reminders';
-import type { Reminder } from '../../src/types';
+import type { Duty, Reminder } from '../../src/types';
+import type { TagChange, TagTitle } from '../../src/domain/planning';
+import type { Schedule } from '../../src/domain/routines';
 import type { AppAction } from '../../src/context/reducer';
 import type { ApiConfig } from '../../src/api/client';
 import { idbGetPendingOps } from '../../src/idb/pendingOps';
 import { closeDb } from '../../src/idb/db';
 import { resetPullCache, pullWorkspace } from '../../src/sync/pull';
-import { config as syncConfig, reminderImage, snapshot, taskImage } from '../helpers/syncFixtures';
+import { config as syncConfig, dutyImage, dutyRow, reminderImage, snapshot, tagImage, taskImage } from '../helpers/syncFixtures';
 
 const config: ApiConfig = syncConfig;
 const tid = (id: string) => id as TaskId;
@@ -222,6 +228,63 @@ describe('mutations are serialized', () => {
     stub.restore();
     const kinds = (await idbGetPendingOps()).flatMap(o => (o as { intent?: { kind: string } }).intent?.kind ?? []);
     expect(kinds).toEqual(['task.create', 'task.delete']);
+  });
+});
+
+describe('tags', () => {
+  const change = (over: Partial<TagChange>) => ({ tags: { add: [], remove: [], create: [], ...over } });
+  const title = (text: string) => text as TagTitle;
+  const queued = async () => (await idbGetPendingOps()).map(op => op.intent);
+
+  test('an edit makes its new tags first, reuses a name taken meanwhile, and skips a tag that is gone', async () => {
+    const stub = await seed([taskImage('t_aaaaa1', 1, { tag_ids: '["g_homee"]' }), tagImage('g_homee', 1, 'home'), tagImage('g_phone', 1, 'Phone')]);
+    const { actions, dispatch } = makeDispatch();
+    await updateTaskAction(tid('t_aaaaa1'), change({ add: ['g_gonee' as TagId], create: [title('errand'), title('phone')] }), config, dispatch);
+    stub.restore();
+    const [made, tagged, ...rest] = await queued();
+    expect(rest).toEqual([]);
+    expect(made).toMatchObject({ kind: 'tag.create', title: 'errand' });
+    const errand = (made as { id: string }).id;
+    expect(tagged).toMatchObject({ kind: 'task.tags', add: ['g_phone', errand].sort(), remove: [] });
+    expect(lastData(actions)?.tasks[0]?.tag_ids).toBe(JSON.stringify(['g_homee', 'g_phone', errand].sort()));
+  });
+
+  test('an edit that would leave too many tags is refused and makes none', async () => {
+    const full = Array.from({ length: 20 }, (_, i) => `g_${String(i).padStart(5, '0')}`);
+    const stub = await seed([taskImage('t_aaaaa1', 1, { tag_ids: JSON.stringify(full) })]);
+    const { actions, dispatch } = makeDispatch();
+    expect(await updateTaskAction(tid('t_aaaaa1'), change({ create: [title('errand')] }), config, dispatch)).toBe(false);
+    stub.restore();
+    expect(await queued()).toEqual([]);
+    expect(actions).toContainEqual({ type: 'SET_TOAST', message: 'At most 20 tags.' });
+  });
+
+  test('a routine keeps its tags through a new schedule started right after an edit', async () => {
+    const stub = await seed([dutyImage('d_water1', 1, { tag_ids: '["g_homee"]', priority: 'low' }), tagImage('g_homee', 1, 'home')]);
+    const { dispatch } = makeDispatch();
+    const opened = dutyRow('d_water1') as unknown as Duty;
+    const template = { title: 'Water' as NonEmptyString<200>, notes: null, taskType: 'action' as const, catchUp: 'next' as const };
+    await updateRoutineAction(opened.id, { ...template, estimateMinutes: 20, ...change({ create: [title('garden')] }) }, config, dispatch);
+    await changeRoutineScheduleAction(opened, { rrule: 'FREQ=WEEKLY', dtstart: '2026-12-25T12:00:00Z', timezone: null } as Schedule, config, dispatch);
+    stub.restore();
+    const [made, edit, , restart] = await queued();
+    const tagIds = ['g_homee', (made as { id: string }).id].sort();
+    expect(edit).toMatchObject({ kind: 'duty.content', title: 'Water', estimateMinutes: 20, tagIds });
+    expect(restart).toMatchObject({ kind: 'duty.create', title: 'Water', priority: 'low', estimateMinutes: 20, tagIds });
+  });
+
+  test('renaming to a name in use is refused; deleting takes the tag off what carries it', async () => {
+    const stub = await seed([taskImage('t_aaaaa1', 3, { tag_ids: '["g_homee"]' }), tagImage('g_homee', 1, 'home'), tagImage('g_phone', 1, 'phone')]);
+    const { actions, dispatch } = makeDispatch();
+    const id = 'g_homee' as TagId;
+    expect(await saveTagAction(id, title('Phone'), config, dispatch)).toBe(false);
+    expect(await queued()).toEqual([]);
+    expect(await saveTagAction(id, title('Home'), config, dispatch)).toBe(true);
+    await Promise.all([deleteTagAction(id, config, dispatch), deleteTagAction(id, config, dispatch)]);
+    stub.restore();
+    expect(await queued()).toHaveLength(2);
+    expect((await queued())[1]).toMatchObject({ kind: 'tag.delete', affected: [{ entity: 'task', id: 't_aaaaa1', expectedRevision: 3 }] });
+    expect(lastData(actions)).toMatchObject({ tasks: [{ tag_ids: '[]' }], tags: [{ title: 'phone' }] });
   });
 });
 
