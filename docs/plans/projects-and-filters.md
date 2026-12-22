@@ -52,22 +52,30 @@ Three gaps are in the worker, not only in the apps:
    in the scheduler and its alarm, so the routine's own status never changes. It therefore holds however the
    routine got there, and also for projects archived before this ships. After reopening, the routine's
    catch-up setting decides what the next run creates, as it does after a pause.
-6. Reminders on hidden tasks still ring; the archive dialog says how many there are.
+6. Reminders on hidden tasks still ring, and a hidden task still blocks the tasks waiting on it: archiving
+   does not finish work. The archive dialog counts both, and a blocked task names its hidden blocker.
 7. Deleting a project that has subprojects is refused, like deleting a task with steps. Otherwise its tasks
    are kept, with no project, as today. Its routines are detached the same way; today they block the
    deletion, even ended ones. Deleting an **archived** project makes its open tasks visible again, so the
-   dialog says how many will reappear.
+   dialog says how many will reappear, and its active routines are paused in the same change so they do not
+   restart unasked.
 
 ### Moving a task that has steps
 
 `task.project.set` on a top-level task carries its whole step tree in one atomic change. A step on its own
 still cannot leave its parent's project. The one-write-per-command limit that ruled this out in slice 3b
 came from D1's statement cap; the Durable Object has no such cap, and `project.delete` already returns
-derived task changes. `validDiffIdentity` must accept the new derived changes.
+derived task changes.
 
 The queued intent records the step ids it expects to move, as `task.complete` records its successor, so
-both sync engines can show the move offline and predict revisions for later edits. The shared sync cases
-get a scenario for it before either engine changes.
+both sync engines can show the move offline and predict revisions for later edits. Android can already queue
+a project move for a task with steps, so both engines and their shared case change in the same PR as the
+worker.
+
+Three commands in this round change more than the row they name: this one, deleting a project (tasks and
+routines) and deleting a tag (tasks and routines). For each, `validDiffIdentity` and the batch check in
+`batchCommands.ts` must accept the extra changes, or the client reads a successful reply as broken, and the
+queued intent must record the extra ids.
 
 ### Adding steps from the apps
 
@@ -96,9 +104,11 @@ and its routines.
   the subprojects as chips, the facts above, and rename, add subproject, move, archive and delete.
 - **Group by: date or project.** By project, Outline shows a section per project in tree order, and
   Columns shows one column per project; dragging a card there changes its project. Inside a project the
-  sections are its subprojects, with its own tasks first. A step appears only under its parent here, even
-  when it has its own date, so each task is listed once and nothing undraggable is shown. This is the main answer to "more useful as an
+  sections are its subprojects, with its own tasks first. This is the main answer to "more useful as an
   organizational view". Timeline is always by time.
+- Grouped by project, a step appears only under its parent, even when it has its own date. If the parent is
+  finished or filtered out, the step gets its own row, which cannot be dragged. Grouped by date, steps are
+  listed as they are today.
 - Capturing a task inside a project files it there.
 - The grouping is a pure function in `domain/board.ts`; layouts only draw it.
 
@@ -150,10 +160,10 @@ interface TaskQuery {              // stored as versioned JSON, parsed strictly
    It is deliberately simpler than the general query trees §8 describes.
 2. Dates are always relative ("this week"), so a filter does not go stale. The apps use the device's time
    zone and the worker uses the workspace's.
-3. **Steps** match like any other task, and a match is shown with its parent's name. A step is not repeated
-   when its parent is in the list too: the parent row already shows it. `find` returns the same rows. This
-   settles a difference today, where Android lists only top-level tasks, the PWA adds dated steps and
-   `find` returns every step.
+3. **Steps** match like any other task, so the set of matches is the same everywhere and `find` returns all
+   of them. How a matching step is drawn is up to the view: under its parent when that is enough, or on its
+   own row with the parent's name when it has its own date, deferral or focus, or its parent is not listed.
+   The PWA does this today; Android, which lists only top-level tasks, gains it.
 4. `text` searches the title, notes and project path. The PWA gains notes and loses nothing; Android and
    `find` gain the project path. "Due soon" and "this week" need one definition each, because Android and the
    PWA count days differently today; the shared cases fix them.
@@ -210,7 +220,7 @@ Tags, priority and estimates are the other half of this round and need the same 
 | PR | Contents | Merge |
 | --- | --- | --- |
 | 1. Foundation | Migration, row and change-diff schemas, command names, export/import/restore, protocol bump. No visible change | Vee |
-| 2. Projects in the worker | `project.parent.set`, archive rules, moving tasks with steps, steps in `task.create`, `find` and `get_context`; Android's port of the archive rule, since both run the shared readiness cases | automatic |
+| 2. Projects in the worker | `project.parent.set`, archive rules, moving tasks with steps, steps in `task.create`, `find` and `get_context`; both apps' queue support for the move, and Android's archive rule, because the apps share those test cases | automatic |
 | 3. PWA projects | Tree, project header, group by project, create and edit, add and order steps | automatic |
 | 4. PWA task fields | Project, deadline, start date, time, kind; routines from capture | automatic |
 | 5. Android projects | Tree, grouped project view, create and edit, add and order steps | automatic |
@@ -233,7 +243,7 @@ Tags, priority and estimates are the other half of this round and need the same 
   brings back the same tasks and running routines.
 - An export with subprojects and filters restores to an identical workspace, and an export made before this
   work still restores.
-- A saved filter lists the same tasks in the PWA, on Android and through `find` for the same clock and zone.
+- A saved filter matches the same tasks in the PWA, on Android and through `find` for the same clock and zone.
 - No screen or MCP description offers project notes, and no stored note was changed or deleted.
 
 ## Recurring sets
