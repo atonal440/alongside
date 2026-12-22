@@ -126,6 +126,33 @@ fun afterDiscarding(group: List<RetainedOp>, all: List<RetainedOp>): List<Retain
     }
 }
 
+private enum class Aspect { STATUS, NAP, FOCUS, LINK }
+
+/** What a change can alter of the thing it writes: for most, whatever another of its own kind would. */
+private fun Intent.alters(): Set<Any> = when (this) {
+    is Intent.Complete, is Intent.Reopen -> setOf(Aspect.STATUS, Aspect.NAP, Aspect.FOCUS)
+    is Intent.Defer, is Intent.Focus -> setOf(Aspect.NAP, Aspect.FOCUS)
+    is Intent.AddLink, is Intent.RemoveLink -> setOf(Aspect.LINK)
+    // These also take what they delete off other things, and an archived project's routines are paused.
+    is Intent.DeleteProject -> setOf(this::class, Intent.SetProject::class, Intent.SetDutyStatus::class)
+    is Intent.DeleteTag -> setOf(this::class, Intent.SetTags::class, Intent.SetDutyContent::class)
+    else -> setOf(this::class)
+}
+
+/**
+ * Whether [earlier], which is still to be sent, bears on what this change is for. If so, whether this one is needed
+ * can't be told yet: an undo looks done until what it undoes goes through.
+ */
+fun Intent.dependsOnOutcomeOf(earlier: Intent): Boolean {
+    val purpose = when (this) {
+        is Intent.Complete, is Intent.Reopen -> setOf(Aspect.STATUS)
+        is Intent.Defer -> setOf(Aspect.NAP)
+        is Intent.Focus -> setOf(Aspect.FOCUS)
+        else -> alters()
+    }
+    return earlier.writes.any { it in writes } && earlier.alters().any { it in purpose }
+}
+
 /** The parts of an edit that can be kept or left out one by one ([narrowedTo]). */
 enum class EditPart { TITLE, NOTES, KICKOFF, SESSION_LOG, AVAILABLE_FROM, DEADLINE, KIND, CATCH_UP, PRIORITY, ESTIMATE, TAGS, QUERY }
 

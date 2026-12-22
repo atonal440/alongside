@@ -1,6 +1,7 @@
 package com.atonal440.alongside
 
 import com.atonal440.alongside.data.ApiException
+import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.sync.CANONICAL_FORMAT
 import com.atonal440.alongside.data.sync.CanonicalWorkspace
 import com.atonal440.alongside.data.sync.EditPart
@@ -200,8 +201,8 @@ class SyncEngineTest {
         fun queued() = store.state!!.queue.map { it.intent }
         // Finished on the other device too: finishing it twice is refused, and would hold the notes back again.
         val notes = Intent.SetContent("t_aaaaa", setNotes = true, notes = "Mine")
-        refuse(Intent.Complete("t_aaaaa"), notes) { JsonObject(it + ("status" to JsonPrimitive("done"))) }
-        assertEquals(listOf<Intent>(notes), queued())
+        refuse(Intent.SetType("t_aaaaa", TaskType.PLAN), Intent.Complete("t_aaaaa"), notes) { JsonObject(it + ("status" to JsonPrimitive("done"))) }
+        assertEquals(listOf(Intent.SetType("t_aaaaa", TaskType.PLAN), notes), queued())
         e.sync()
         // The last title is what the other device chose as well, but the one before it would replace that.
         val (first, last) = Intent.SetContent("t_aaaaa", title = "A") to Intent.SetContent("t_aaaaa", title = "B")

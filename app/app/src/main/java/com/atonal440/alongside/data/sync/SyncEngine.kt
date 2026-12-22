@@ -189,13 +189,17 @@ class SyncEngine(
             s.copy(nextId = s.nextId + 1, queue = s.queue + QueuedOp(s.nextId, mintId("c"), intent, base, at))
         }
 
+    /** The refused changes as they are shown and decided on: without tags that were deleted since, which are not sent either. */
+    private fun undecided(): List<RetainedOp> =
+        state.retained.map { r -> r.copy(op = r.op.copy(intent = r.op.intent.strippedOfDeletedTags(canonical))) }
+
     /**
      * Put refused commands back at the end of the queue as new commands, rebased on the workspace as it is now. [parts],
      * by id, are the parts of an edit to send when that is not all of it; the rest is given up. One that changes nothing
      * is let go, unless one sent before it is about the same thing and may yet be refused: the server refuses to do some things twice, which would hold back what follows.
      */
     suspend fun retryRetained(ids: Collection<Long>, parts: Map<Long, Set<EditPart>> = emptyMap()) = withContext(io) {
-        synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids }), parts, skipDone = true) }
+        synchronized(lock) { requeue(inSendingOrder(undecided().filter { it.id in ids }), parts, skipDone = true) }
     }
 
     /**
@@ -205,9 +209,10 @@ class SyncEngine(
      */
     suspend fun retryRetained(id: Long, parts: Set<EditPart>? = null) = withContext(io) {
         synchronized(lock) {
-            val target = state.retained.find { it.id == id } ?: return@withContext
-            if (isWaitingBehindRefusal(target, state.retained)) return@withContext
-            requeue(retainedGroup(state.retained, target, Decision.RETRY), if (parts == null) emptyMap() else mapOf(id to parts), skipDone = false)
+            val all = undecided()
+            val target = all.find { it.id == id } ?: return@withContext
+            if (isWaitingBehindRefusal(target, all)) return@withContext
+            requeue(retainedGroup(all, target, Decision.RETRY), if (parts == null) emptyMap() else mapOf(id to parts), skipDone = false)
         }
     }
 
@@ -219,8 +224,8 @@ class SyncEngine(
             // As the ones before it leave things, not as they are now.
             val ws = overlay(canonical?.view, s.landed + s.queue, null).workspace
             val intent = parts[r.id]?.let { r.op.intent.narrowedTo(it, ws) } ?: r.op.intent
-            val settled = s.queue.none { queued -> queued.intent.writes.any { it in intent.writes } }
-            if (skipDone && settled && isAlreadySo(intent.strippedOfDeletedTags(canonical), s.retained, ws)) s else s.enqueueAt(listOf(intent to r.op.createdAt))
+            val settled = s.queue.none { intent.dependsOnOutcomeOf(it.intent) }
+            if (skipDone && settled && isAlreadySo(intent, s.retained, ws)) s else s.enqueueAt(listOf(intent to r.op.createdAt))
         }
         state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
         persistState()
@@ -230,8 +235,9 @@ class SyncEngine(
     /** Forget one refused change and whatever only makes sense with it ([retainedGroup]). */
     suspend fun discardRetained(id: Long) = withContext(io) {
         synchronized(lock) {
-            val target = state.retained.find { it.id == id } ?: return@withContext
-            state = state.copy(retained = afterDiscarding(retainedGroup(state.retained, target, Decision.DISCARD), state.retained))
+            val all = undecided()
+            val target = all.find { it.id == id } ?: return@withContext
+            state = state.copy(retained = afterDiscarding(retainedGroup(all, target, Decision.DISCARD), state.retained))
             persistState()
             publish()
         }
@@ -546,7 +552,7 @@ class SyncEngine(
     private fun publish() {
         val view = canonical?.let { runCatching { it.view }.getOrNull() }
         _workspace.value = overlay(view, state.landed + state.queue, state.syncedAtMillis).workspace
-        _retained.value = state.retained.map { r -> r.copy(op = r.op.copy(intent = r.op.intent.strippedOfDeletedTags(canonical))) }
+        _retained.value = undecided()
         _syncedAtMillis.value = state.syncedAtMillis
     }
 

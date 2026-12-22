@@ -4,6 +4,7 @@ import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.data.sync.AffectedRow
 import com.atonal440.alongside.data.sync.Decision
 import com.atonal440.alongside.data.sync.EditPart
 import com.atonal440.alongside.data.sync.Intent
@@ -12,6 +13,7 @@ import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.sync.RetainedReason
 import com.atonal440.alongside.data.sync.afterDiscarding
 import com.atonal440.alongside.data.sync.byWhenMade
+import com.atonal440.alongside.data.sync.dependsOnOutcomeOf
 import com.atonal440.alongside.data.sync.inSendingOrder
 import com.atonal440.alongside.data.sync.isWaitingBehindRefusal
 import com.atonal440.alongside.data.sync.narrowedTo
@@ -127,6 +129,22 @@ class RetainedTest {
             listOf(Intent.SetTags("t_def", listOf("g_home")), Intent.SetTags("t_ghi", emptyList(), listOf("g_home"))),
             afterDiscarding(group, all).map { it.op.intent },
         )
+    }
+
+    @Test fun `a change depends on an earlier one that could undo what it is for`() {
+        val (complete, reopen) = Intent.Complete("t_a") to Intent.Reopen("t_a")
+        val focus = Intent.Focus("t_a", "2026-10-05T12:00:00Z")
+        val wake = Intent.Defer("t_a", com.atonal440.alongside.data.DeferKind.NONE)
+        assertEquals(listOf(true, true, false, false, false), listOf(
+            reopen.dependsOnOutcomeOf(complete), wake.dependsOnOutcomeOf(focus), complete.dependsOnOutcomeOf(focus),
+            complete.dependsOnOutcomeOf(title("t_a", "A")), reopen.dependsOnOutcomeOf(Intent.Complete("t_b")),
+        ))
+        val row = listOf(AffectedRow("task", "t_a", 1))
+        assertEquals(listOf(true, true, false), listOf(
+            Intent.SetProject("t_a", null).dependsOnOutcomeOf(Intent.DeleteProject("p_a", row)),
+            Intent.SetTags("t_a", emptyList(), listOf("g_a")).dependsOnOutcomeOf(Intent.DeleteTag("g_a", row)),
+            complete.dependsOnOutcomeOf(Intent.DeleteTag("g_a", row)),
+        ))
     }
 
     @Test fun `part of an edit leaves the rest as it is now`() {
