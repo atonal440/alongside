@@ -47,7 +47,9 @@ import com.atonal440.alongside.domain.isWorthSaving
 import com.atonal440.alongside.domain.label
 import com.atonal440.alongside.domain.listed
 import com.atonal440.alongside.domain.pathTitle
+import com.atonal440.alongside.domain.placesFor
 import com.atonal440.alongside.domain.projectToggled
+import com.atonal440.alongside.domain.showing
 import com.atonal440.alongside.domain.projectTreeOf
 import com.atonal440.alongside.domain.tagOrder
 import com.atonal440.alongside.domain.tidied
@@ -121,6 +123,7 @@ fun SavedFilterSheet(filter: SavedFilter, all: List<SavedFilter>, onRename: (Str
     var title by remember(filter.id) { mutableStateOf(opened) }
     var deleting by remember { mutableStateOf(false) }
     val at = all.indexOfFirst { it.id == filter.id }
+    val (up, down) = remember(all, filter.id) { listOf(-1, 1).map { all.placesFor(filter.id, it) != null } }
     AlongsideSheet(onDismiss) {
         Column(
             Modifier.navigationBarsPadding().imePadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
@@ -139,9 +142,10 @@ fun SavedFilterSheet(filter: SavedFilter, all: List<SavedFilter>, onRename: (Str
             if (all.size > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${at + 1} of ${all.size} saved filters", style = Type.body, color = c.muted, modifier = Modifier.weight(1f))
-                    if (at > 0) IconBtn(AppIcons.ArrowUp, "Move earlier", { onMove(-1) })
-                    if (at < all.lastIndex) IconBtn(AppIcons.ArrowDown, "Move later", { onMove(1) })
+                    if (up) IconBtn(AppIcons.ArrowUp, "Move earlier", { onMove(-1) })
+                    if (down) IconBtn(AppIcons.ArrowDown, "Move later", { onMove(1) })
                 }
+                if ((!up && at > 0) || (!down && at < all.lastIndex)) LimitNote("A filter this version of the app can't read is in the way of moving it.")
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TonalButton("Delete", onClick = { deleting = true }, icon = AppIcons.Trash)
@@ -205,7 +209,7 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
                             QueryShow.Waiting -> "Waiting on something"
                             else -> show.label
                         }
-                        choice(label, show in draft.show.orEmpty(), board.showCounts[show]) { draft = draft.copy(show = draft.show.toggled(show)) }
+                        choice(label, show in draft.show.orEmpty(), board.showCounts[show]) { draft = draft.showing(draft.show.toggled(show)) }
                     }
                 }
                 Choices("When") {

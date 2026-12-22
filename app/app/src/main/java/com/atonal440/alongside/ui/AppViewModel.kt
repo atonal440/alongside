@@ -24,7 +24,8 @@ import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.changedTo
 import com.atonal440.alongside.domain.on
 import com.atonal440.alongside.domain.settled
-import com.atonal440.alongside.domain.toStore
+import com.atonal440.alongside.domain.showing
+import com.atonal440.alongside.domain.tidied
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.SeriesDraft
@@ -139,7 +140,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Changes the status alone, unless a saved filter is open: that is left for the plain view. */
     fun quickView(show: QueryShow) = _filter.update {
         val current = it.on(board.value.ws)
-        ChosenFilter(draft = (current.query.takeIf { current.saved == null } ?: READY).copy(show = listOf(show)))
+        ChosenFilter(draft = (current.query.takeIf { current.saved == null } ?: READY).showing(listOf(show)))
     }
 
     /** Opens a saved filter, or closes it when it is the open one. */
@@ -157,7 +158,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Saves [query] as a new filter and opens it. */
     fun createFilter(title: String, query: TaskQuery) = viewModelScope.launch {
         val id = mintId("f")
-        val stored = query.toStore()
+        val stored = query.tidied()
         _filter.value = ChosenFilter(id, stored)
         repo.createFilter(id, title.trim(), stored)
     }
@@ -165,9 +166,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Stores the changes made to the open filter. One deleted elsewhere meanwhile leaves them as a filter of their own. */
     fun saveFilterChanges() = viewModelScope.launch {
         val id = _filter.value.openId ?: return@launch
-        val query = _filter.value.draft?.toStore() ?: return@launch
-        // What is on show is what gets stored, so that it is seen to be the same once it is.
-        _filter.update { it.copy(draft = query) }
+        val query = _filter.value.draft?.tidied() ?: return@launch
         repo.editFilter(id, query = query)
     }
 

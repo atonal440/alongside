@@ -75,11 +75,8 @@ fun TaskQuery.withTags(change: QueryTags.() -> QueryTags) = copy(tags = (tags ?:
 /** The query as it can be run and stored: the search box may hold spaces, alone or around the words. */
 fun TaskQuery.tidied() = copy(text = text?.trim()?.ifEmpty { null })
 
-/**
- * As it is stored. A query that names no order is sorted by date everywhere else, so one that is
- * not here says how it is.
- */
-fun TaskQuery.toStore(): TaskQuery = tidied().let { it.copy(sort = it.sort ?: it.usualSort.takeIf { by -> by != QuerySort.Date }) }
+/** With another status. An order that was only the usual one for the old status goes with it. */
+fun TaskQuery.showing(show: List<QueryShow>?) = copy(show = show, sort = sort.takeIf { it != usualSort })
 
 /** Without the projects and tags that have been deleted. Leaving out something deleted leaves out nothing. */
 fun TaskQuery.withoutMissing(ws: Workspace): TaskQuery {
@@ -181,6 +178,17 @@ private fun Workspace.ancestors(task: Task): List<Task> {
 
 /** Whether this app can tell what it asks. It can only delete one that it can't read. */
 val SavedFilter.isReadable: Boolean get() = readStoredQuery(query_json) is StoredQuery.Read
+
+/**
+ * The writes that move a filter by [by] places in this list, or null if it can't be. A place is sent with the query, so one
+ * that can't be read can't be moved, nor make room for another.
+ */
+fun List<SavedFilter>.placesFor(id: String, by: Int): List<PositionWrite>? {
+    val to = indexOfFirst { it.id == id } + by
+    if (none { it.id == id } || to !in indices) return null
+    val stuck = filterNot { it.isReadable }.map { it.id }
+    return placeAt(filterNot { it.id == id }.map { it.id to it.position }, id, to).takeIf { places -> places.none { it.id in stuck } }
+}
 
 /** What was chosen on this phone: a saved filter to follow, and a query of its own or changes to that filter. */
 @Immutable

@@ -16,7 +16,8 @@ import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.INBOX_QUERY
 import com.atonal440.alongside.domain.QueryGroup
 import com.atonal440.alongside.domain.QueryKind
-import com.atonal440.alongside.domain.toStore
+import com.atonal440.alongside.domain.placesFor
+import com.atonal440.alongside.domain.showing
 import com.atonal440.alongside.domain.QueryProjects
 import com.atonal440.alongside.domain.QueryShow
 import com.atonal440.alongside.domain.QuerySort
@@ -72,8 +73,8 @@ class FiltersTest {
         // What was finished is sorted by its last change anyway, so by date is a choice there.
         val done = all.copy(show = listOf(QueryShow.Done))
         assertFalse(done.sameAs(done.copy(sort = QuerySort.Date)))
-        assertEquals(done.copy(sort = QuerySort.Updated), done.toStore())
-        assertEquals(READY, READY.copy(text = " ").toStore())
+        assertEquals(READY, done.copy(sort = QuerySort.Updated).showing(READY.show))
+        assertEquals(QuerySort.Title, done.copy(sort = QuerySort.Title).showing(READY.show).sort)
         assertFalse(READY.copy(text = "  ").isWorthSaving)
         assertTrue(all.isWorthSaving)
     }
@@ -145,6 +146,15 @@ class FiltersTest {
         val filters = listOf(saved("""{"version":2,"show":["snoozed"]}"""), saved("""{"version":1,"show":[]}""", "f_broken"))
         assertEquals(FilterProblem.Newer to null, ChosenFilter("f_garden").on(ws.copy(filters = filters)).let { it.problem to it.query })
         assertEquals(FilterProblem.Unreadable to null, ChosenFilter("f_broken").on(ws.copy(filters = filters)).let { it.problem to it.query })
+    }
+
+    @Test fun `a filter that cannot be read is not moved, not even to make room`() {
+        val (a, c) = listOf("f_first", "f_third").map { saved(garden.storedText(), it).copy(position = null) }
+        val newer = saved("""{"version":2}""", "f_newer").copy(position = null)
+        assertNull(listOf(a, newer, c).placesFor("f_first", 1))
+        assertNull(listOf(a, newer, c).placesFor("f_newer", -1))
+        assertEquals(listOf("f_third"), listOf(a.copy(position = 1.0), newer.copy(position = 2.0), c).placesFor("f_third", -1)!!.map { it.id })
+        assertNull(listOf(a, c).placesFor("f_first", -1))
     }
 
     @Test fun `what was deleted leaves a list of one's own, and is reported for a saved one`() {

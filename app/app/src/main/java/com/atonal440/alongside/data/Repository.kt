@@ -20,6 +20,7 @@ import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
 import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.placeAt
+import com.atonal440.alongside.domain.placesFor
 import com.atonal440.alongside.domain.projectSiblings
 import com.atonal440.alongside.domain.planningChanges
 import com.atonal440.alongside.domain.tagTitleProblem
@@ -299,14 +300,8 @@ class Repository private constructor(private val context: Context) {
 
     /** Moves a filter one place up (-1) or down (1). */
     suspend fun moveFilter(id: String, by: Int) = moves.withLock {
-        val ws = workspace.value
-        val filters = ws.savedFilters
-        val to = filters.indexOfFirst { it.id == id } + by
-        if (ws.filter(id) == null || to !in filters.indices) return@withLock
-        val places = placeAt(filters.filterNot { it.id == id }.map { it.id to it.position }, id, to)
-        // A place is sent with the query, so a filter that can't be read can't be moved, nor make room for another.
-        if (places.any { ws.filter(it.id)?.isReadable == false }) extraMessages.tryEmit("Not moved: a filter this version of the app can't read is in the way.")
-        else write(*places.map { Intent.EditFilter(it.id, position = it.position, after = it.after) }.toTypedArray())
+        val places = workspace.value.savedFilters.placesFor(id, by) ?: return@withLock
+        write(*places.map { Intent.EditFilter(it.id, position = it.position, after = it.after) }.toTypedArray())
     }
 
     suspend fun deleteFilter(id: String) {
