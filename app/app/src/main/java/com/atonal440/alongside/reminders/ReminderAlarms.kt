@@ -103,6 +103,20 @@ object ReminderAlarms {
         }
     }
 
+    /** After a Done: drop the firing and forget that it rang, so it rings again if the reminder is armed again for the same time. */
+    suspend fun applyDone(context: Context, settings: Settings, item: UpcomingReminder): Unit = withContext(Dispatchers.IO) {
+        val ticket = generation.incrementAndGet()
+        lock.withLock {
+            if (!sameSource(settings, Settings.load(context))) return@withContext
+            applied = ticket
+            save(context, load(context).filter { it.key != item.key })
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_SHOWN, shownEntries(context).filter { it.substringBefore(' ') != item.key }.toSet())
+                .apply()
+            schedule(context)
+        }
+    }
+
     /** Set the alarms again from the kept list (after a reboot, an app update or a clock change). */
     suspend fun reschedule(context: Context): Unit = withContext(Dispatchers.IO) {
         lock.withLock { schedule(context) }
@@ -111,9 +125,10 @@ object ReminderAlarms {
     /** The alarm for this firing went off. True the first time only, so a firing rings once. */
     suspend fun claimShown(context: Context, item: UpcomingReminder): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
-            val shown = shownKeys(context)
-            if (item.key in shown) return@withLock false
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet(KEY_SHOWN, shown + item.key).apply()
+            if (item.key in shownKeys(context)) return@withLock false
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_SHOWN, shownEntries(context) + "${item.key} ${item.expiresAt}")
+                .apply()
             true
         }
     }
@@ -205,16 +220,27 @@ object ReminderAlarms {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_SCHEDULED, emptySet())
             .orEmpty().mapNotNull(String::toIntOrNull).toSet()
 
-    private fun shownKeys(context: Context): Set<String> =
+    /** Rung firings as "key expiresAt" (older versions of the app kept only the key). */
+    private fun shownEntries(context: Context): Set<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_SHOWN, emptySet()).orEmpty().toSet()
 
-    /** Keep the list, and forget rung firings the worker no longer lists. */
+    private fun shownKeys(context: Context): Set<String> = shownEntries(context).map { it.substringBefore(' ') }.toSet()
+
+    /**
+     * Keep the list, and forget rung firings once they are neither listed nor able to come back. A firing
+     * leaves the list when its task is finished and returns when that is undone; it must not ring again then.
+     */
     private fun save(context: Context, items: List<UpcomingReminder>) {
         val keys = items.map { it.key }.toSet()
+        val now = Instant.now()
+        val shown = shownEntries(context).filter { entry ->
+            entry.substringBefore(' ') in keys ||
+                runCatching { now.isBefore(Instant.parse(entry.substringAfter(' ', ""))) }.getOrDefault(false)
+        }.toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_UPCOMING, AlongsideApi.json.encodeToString(listSerializer, items))
             .putBoolean(KEY_HAS_UPCOMING, items.isNotEmpty())
-            .putStringSet(KEY_SHOWN, shownKeys(context).intersect(keys))
+            .putStringSet(KEY_SHOWN, shown)
             .apply()
     }
 

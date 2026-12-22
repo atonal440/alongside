@@ -102,16 +102,23 @@ class Repository private constructor(private val context: Context) {
         // Alarms set for the old server don't belong to the new one.
         ReminderAlarms.clear(context)
         if (saved.isConnected && !saved.sampleMode) {
-            engine.sync()
-            ReminderAlarms.refresh(context, saved)
+            syncAndSetAlarms()
             return true
         }
         return false
     }
 
-    /** Sends queued writes, then pulls, then sets the phone's reminder alarms from the worker's upcoming list. */
     suspend fun refresh() {
         ensureLoaded()
+        syncAndSetAlarms()
+    }
+
+    /**
+     * Sends queued writes, then pulls, then sets the phone's reminder alarms from the worker's upcoming list.
+     * Writes made on the phone go through here too: finishing, deleting or moving a task changes which of its
+     * reminders are still due, and the alarms already set would otherwise ring until the next refresh.
+     */
+    private suspend fun syncAndSetAlarms() {
         engine.sync()
         ReminderAlarms.refresh(context, _settings.value)
     }
@@ -132,7 +139,7 @@ class Repository private constructor(private val context: Context) {
     private suspend fun write(vararg intents: Intent) {
         ensureLoaded()
         engine.commit(intents.toList())
-        scope.launch { engine.sync() }
+        scope.launch { syncAndSetAlarms() }
     }
 
     /** Marks a task done. */
@@ -243,7 +250,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun retryNeedsAttention() {
         ensureLoaded()
         engine.retryRetained(needsAttention.value.map { it.id })
-        engine.sync()
+        syncAndSetAlarms()
     }
 
     /** Forget the refused changes the person was shown ([seen]); anything refused since stays. */

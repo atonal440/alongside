@@ -67,11 +67,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.atonal440.alongside.domain.EditSection
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.screens.DetailScreen
-import com.atonal440.alongside.ui.screens.EditTaskScreen
+import com.atonal440.alongside.ui.screens.EditSession
+import com.atonal440.alongside.ui.screens.EditTaskOverlay
 import com.atonal440.alongside.ui.screens.FiltersSheet
 import com.atonal440.alongside.ui.screens.ListScreen
 import com.atonal440.alongside.ui.screens.NapSheet
@@ -102,7 +102,7 @@ fun AlongsideApp(vm: AppViewModel) {
     var newTaskOpen by remember { mutableStateOf(false) }
     var napFor by remember { mutableStateOf<String?>(null) }
     var seriesFor by remember { mutableStateOf<String?>(null) }
-    var editingTask by remember { mutableStateOf<Pair<String, EditSection?>?>(null) }
+    var editing by remember { mutableStateOf<EditSession?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -194,34 +194,19 @@ fun AlongsideApp(vm: AppViewModel) {
                     onSomeday = { vm.nap(taskId, NapChoice.Someday); vm.back() },
                     onDelete = { vm.delete(taskId) },
                     onEditSeries = { seriesFor = it },
-                    onEdit = { section -> editingTask = taskId to section },
+                    // A new session starts a fresh draft, so one already open is never replaced.
+                    onEdit = { section -> if (editing == null) board.ws.task(taskId)?.let { editing = EditSession(it, section) } },
                     onReopen = { vm.reopen(taskId) },
                 )
             }
         }
 
-        val editingPair = editingTask
-        val editingTarget = editingPair?.first?.let { board.ws.task(it) }
-        LaunchedEffect(editingPair?.first, editingTarget) {
-            if (editingPair != null && editingTarget == null) editingTask = null
-        }
-        AnimatedVisibility(
-            visible = editingPair != null && editingTarget != null,
-            enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
-            exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(fastEffectsSpec),
-        ) {
-            val pair = editingPair
-            val target = pair?.first?.let { board.ws.task(it) }
-            if (pair != null && target != null) {
-                EditTaskScreen(
-                    board = board,
-                    task = target,
-                    initialSection = pair.second,
-                    onSave = { initial, draft -> vm.editTask(target, initial, draft) },
-                    onDismiss = { editingTask = null },
-                )
-            }
-        }
+        EditTaskOverlay(
+            session = editing,
+            board = board,
+            onSave = vm::editTask,
+            onDismiss = { editing = null },
+        )
 
         AnimatedContent(
             targetState = showSettings,

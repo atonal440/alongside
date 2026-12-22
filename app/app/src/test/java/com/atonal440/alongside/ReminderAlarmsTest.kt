@@ -59,4 +59,24 @@ class ReminderAlarmsTest {
         val nextFiring = sample.copy(dueAt = "2099-06-10T12:00:00Z")
         assertTrue(ReminderAlarms.claimShown(context, nextFiring))
     }
+
+    @Test
+    fun `a rung firing stays rung while it is off the list, until it expires`() = runBlocking {
+        val expired = sample.copy(reminderId = "r_old", expiresAt = "2020-01-01T00:00:00Z")
+        assertTrue(ReminderAlarms.claimShown(context, sample))
+        assertTrue(ReminderAlarms.claimShown(context, expired))
+        // The kept list is replaced by one without either firing, as when their tasks are finished.
+        ReminderAlarms.applySnooze(context, connected, sample.copy(reminderId = "r_other"))
+        assertFalse(ReminderAlarms.claimShown(context, sample))
+        assertTrue(ReminderAlarms.claimShown(context, expired))
+    }
+
+    @Test
+    fun `Done forgets the firing, so arming the reminder again for the same time rings`() = runBlocking {
+        ReminderAlarms.applySnooze(context, connected, sample)
+        assertTrue(ReminderAlarms.claimShown(context, sample))
+        ReminderAlarms.applyDone(context, connected, sample)
+        assertFalse(ReminderAlarms.hasUpcoming(context))
+        assertTrue(ReminderAlarms.claimShown(context, sample))
+    }
 }
