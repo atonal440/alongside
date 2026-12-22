@@ -18,6 +18,7 @@ import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.placeAt
 import com.atonal440.alongside.domain.projectSiblings
 import com.atonal440.alongside.domain.planningChanges
@@ -287,13 +288,16 @@ class Repository private constructor(private val context: Context) {
     /** Changes what a filter is called or asks. False when it was deleted on another device meanwhile. */
     suspend fun editFilter(id: String, title: String? = null, query: TaskQuery? = null): Boolean {
         ensureLoaded()
-        if (workspace.value.filter(id) == null) return false
+        val filter = workspace.value.filter(id) ?: return false
+        // The command carries the query too, so one that can't be read can't be sent back.
+        if (query == null && !filter.isReadable) return true
         write(Intent.EditFilter(id, title = title, query = query))
         return true
     }
 
     /** Moves a filter one place up (-1) or down (1). */
     suspend fun moveFilter(id: String, by: Int) = moves.withLock {
+        if (workspace.value.filter(id)?.isReadable != true) return@withLock
         place(workspace.value.savedFilters.map { it.id to it.position }, id, by) { Intent.EditFilter(it.id, position = it.position, after = it.after) }
     }
 

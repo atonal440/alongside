@@ -3,6 +3,7 @@ package com.atonal440.alongside.domain
 import androidx.compose.runtime.Immutable
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.SavedFilter
+import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
 
 // The filter over the task list, and the saved ones. Both are a [TaskQuery], which also decides what matches.
@@ -60,10 +61,10 @@ val INBOX_QUERY = READY.copy(projects = QueryProjects(listOf(null), includeSubpr
 /** The list with [item] taken out if it is there, or added if it is not. Nothing left is null, because a query has no empty lists. */
 fun <T> List<T>?.toggled(item: T): List<T>? = orEmpty().let { if (item in it) it - item else it + item }.ifEmpty { null }
 
-/** With a project (null: tasks in none) put in or taken out. */
-fun TaskQuery.projectToggled(id: String?): TaskQuery {
+/** With a project (null: tasks in none) put in or taken out. [meaning] says how the first one is meant, such as "not in". */
+fun TaskQuery.projectToggled(id: String?, meaning: QueryProjects? = null): TaskQuery {
     val ids = projects?.ids.toggled(id) ?: return copy(projects = null)
-    return copy(projects = projects?.copy(ids = ids) ?: QueryProjects(ids, includeSubprojects = true))
+    return copy(projects = (projects ?: meaning)?.copy(ids = ids) ?: QueryProjects(ids, includeSubprojects = true))
 }
 
 private fun QueryTags.orNone() = takeIf { it.any != null || it.all != null || it.none != null }
@@ -86,15 +87,18 @@ fun TaskQuery.withoutMissing(ws: Workspace): TaskQuery {
 
 // ---------- Asking about a query ----------
 
-/** Whether both ask the same: the order of the values in a list means nothing, and by date is how a list is sorted anyway. */
+/** Whether both ask the same: the order of the values in a list means nothing, and nor does naming the order it has anyway. */
 fun TaskQuery.sameAs(other: TaskQuery) = inOneOrder() == other.inOneOrder()
 
 private fun TaskQuery.inOneOrder() = copy(
     show = show?.sorted(), whens = whens?.sorted(), kinds = kinds?.sorted(), priority = priority?.sorted(),
     projects = projects?.run { copy(ids = ids.sortedBy { it.orEmpty() }, exclude = exclude == true) },
     tags = tags?.run { QueryTags(any?.sorted(), all?.sorted(), none?.sorted()) },
-    sort = sort ?: QuerySort.Date,
+    sort = sort ?: usualSort,
 )
+
+/** The order of a query that names none: what was finished is wanted latest first, and the rest by date. */
+val TaskQuery.usualSort: QuerySort get() = if (show == listOf(QueryShow.Done)) QuerySort.Updated else QuerySort.Date
 
 /** Whether there is anything in it worth a name. */
 val TaskQuery.isWorthSaving: Boolean get() = !tidied().copy(group = null).sameAs(READY)
@@ -102,7 +106,7 @@ val TaskQuery.isWorthSaving: Boolean get() = !tidied().copy(group = null).sameAs
 /** The number on the filter button: what is chosen beyond the chip row and the search box. */
 val TaskQuery.refinementCount: Int
     get() = listOf(whens, projects?.ids, kinds, tags?.any, tags?.all, tags?.none, priority).sumOf { it?.size ?: 0 } +
-        listOf(maxEstimateMinutes != null, (sort ?: QuerySort.Date) != QuerySort.Date, show?.singleOrNull() !in CHIPS).count { it }
+        listOf(maxEstimateMinutes != null, (sort ?: usualSort) != usualSort, show?.singleOrNull() !in CHIPS).count { it }
 
 /** The one project (or [INBOX]) the list is narrowed to, where a new task is then filed. */
 val TaskQuery.onlyProject: String? get() = projects?.takeIf { it.exclude != true && it.ids.size == 1 }?.let { it.ids.single() ?: INBOX }
@@ -129,28 +133,47 @@ fun TaskQuery.describe(ws: Workspace): List<String> {
         priority?.sortedDescending()?.map { if (it == Priority.NONE) "no priority" else it.label }?.either(),
         maxEstimateMinutes?.let { "up to ${formatEstimate(it)}" },
         text?.let { "“$it”" },
-        sort?.takeIf { it != QuerySort.Date }?.let { "sorted by ${it.label.lowercase()}" },
+        sort?.takeIf { it != usualSort }?.let { "sorted by ${it.label.lowercase()}" },
     )
 }
 
 // ---------- What the list shows ----------
 
-/**
- * Whether a subtask that matches is a row of its own. It is when the query asks about what a subtask has for itself, since a
- * short or overdue errand is often a step of something bigger. Otherwise subtasks are only in their task.
- */
+/** Whether the query asks about what a subtask has for itself: a short or overdue errand is often a step of something bigger. */
 private val TaskQuery.findsSubtasks: Boolean
     get() = tags != null || priority != null || maxEstimateMinutes != null || text != null || whens?.any { it != QueryWhen.None } == true
 
-/** The rows of the task list for a query. */
+/**
+ * The rows of the task list for a query. A subtask is one of its own when the query asks about what it has for itself, when
+ * its task is finished, or when it was asked for by kind or status and its task was not found. That it is ready or done is
+ * no reason: its task shows that.
+ */
 fun Board.listed(query: TaskQuery): QueryResult {
     val tidy = query.tidied()
-    // What was finished is wanted latest first, unless another order was chosen.
-    val found = find(if (tidy.sort == null && tidy.show == listOf(QueryShow.Done)) tidy.copy(sort = QuerySort.Updated) else tidy)
-    return if (tidy.findsSubtasks) found else found.copy(tasks = found.tasks.filter { it.task.parent_id == null || ws.task(it.task.parent_id) == null })
+    val found = find(tidy.copy(sort = tidy.sort ?: tidy.usualSort))
+    if (tidy.findsSubtasks) return found
+    val ids = found.tasks.mapTo(HashSet()) { it.task.id }
+    val asked = tidy.show.orEmpty() - QueryShow.Ready - QueryShow.Done
+    fun isRow(facts: TaskFacts): Boolean {
+        val above = ws.ancestors(facts.task)
+        if (above.isEmpty() || (!facts.isDone && facts.hasDoneAncestor)) return true
+        return (tidy.kinds != null || asked.any { shows(facts, it) }) && above.none { it.id in ids }
+    }
+    return found.copy(tasks = found.tasks.filter(::isRow))
+}
+
+/** The tasks a subtask is under, nearest first. */
+private fun Workspace.ancestors(task: Task): List<Task> {
+    val above = LinkedHashMap<String, Task>()
+    var at = task.parent_id?.let(::task)
+    while (at != null && at.id != task.id && above.put(at.id, at) == null) at = at.parent_id?.let(::task)
+    return above.values.toList()
 }
 
 // ---------- Saved filters ----------
+
+/** Whether this app can tell what it asks. It can only delete one that it can't read. */
+val SavedFilter.isReadable: Boolean get() = readStoredQuery(query_json) is StoredQuery.Read
 
 /** What was chosen on this phone: a saved filter to follow, and a query of its own or changes to that filter. */
 @Immutable
@@ -186,6 +209,18 @@ fun ChosenFilter.on(ws: Workspace): CurrentFilter {
         StoredQuery.Unreadable -> CurrentFilter(saved, null, FilterProblem.Unreadable)
         is StoredQuery.Read -> CurrentFilter(saved, draft ?: stored.query, changed = draft?.tidied()?.sameAs(stored.query) == false)
     }
+}
+
+/**
+ * After a change of the open filter from [before], another device's or this one's: follows it again if the draft asked the same
+ * as it did then or does now. Kept, such a draft would hide every later change.
+ */
+fun ChosenFilter.settled(before: Workspace?, now: Workspace): ChosenFilter {
+    val asks = draft?.tidied() ?: return this
+    val stored = listOf(before, now).map { ws -> openId?.let { ws?.filter(it) }?.query_json }
+    if (stored[1] == null || stored[0] == stored[1]) return this
+    val same = stored.filterNotNull().any { json -> (readStoredQuery(json) as? StoredQuery.Read)?.query?.sameAs(asks) == true }
+    return if (same) copy(draft = null) else this
 }
 
 /** With [query] as the draft, or none when it is what the open filter already asks, so that the filter is followed again. */

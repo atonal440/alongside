@@ -31,6 +31,7 @@ import com.atonal440.alongside.domain.onlyProject
 import com.atonal440.alongside.domain.projectToggled
 import com.atonal440.alongside.domain.refinementCount
 import com.atonal440.alongside.domain.sameAs
+import com.atonal440.alongside.domain.settled
 import com.atonal440.alongside.domain.storedText
 import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.withTags
@@ -58,12 +59,17 @@ class FiltersTest {
         // How the projects are meant is kept.
         val without = all.copy(projects = QueryProjects(listOf("p_house"), includeSubprojects = false, exclude = true))
         assertEquals(QueryProjects(listOf("p_house", null), includeSubprojects = false, exclude = true), without.projectToggled(null).projects)
+        assertEquals(without.projects!!.copy(ids = listOf("p_attic")), without.projectToggled("p_house").projectToggled("p_attic", without.projects).projects)
     }
 
     @Test fun `order means nothing, and the usual sorting is no change`() {
         val query = all.copy(show = listOf(QueryShow.Done, QueryShow.Ready), projects = QueryProjects(listOf(null, "p_house"), true))
         assertTrue(query.sameAs(query.copy(show = query.show!!.reversed(), projects = QueryProjects(listOf("p_house", null), true, exclude = false), sort = QuerySort.Date)))
         assertFalse(query.sameAs(query.copy(sort = QuerySort.Title)))
+        // What was finished is sorted by its last change anyway, so by date is a choice there.
+        val done = all.copy(show = listOf(QueryShow.Done))
+        assertTrue(done.sameAs(done.copy(sort = QuerySort.Updated)))
+        assertFalse(done.sameAs(done.copy(sort = QuerySort.Date)))
         assertFalse(READY.copy(text = "  ").isWorthSaving)
         assertTrue(all.isWorthSaving)
     }
@@ -109,6 +115,19 @@ class FiltersTest {
         assertEquals("  ", open.changedTo(garden.copy(text = "  "), ws).on(ws).also { assertFalse(it.changed) }.query!!.text)
     }
 
+    @Test fun `a draft gives way once the filter has moved on from what it says`() {
+        fun asking(query: TaskQuery) = ws.copy(filters = listOf(saved(query.storedText())))
+        val open = ChosenFilter("f_garden")
+        val quick = garden.copy(maxEstimateMinutes = 15)
+        assertEquals(open, open.copy(draft = quick).settled(ws, asking(quick)))
+        assertEquals(open, open.copy(draft = garden.copy(text = " ")).settled(ws, asking(quick)))
+        val kept = open.copy(draft = garden.copy(text = "fig"))
+        assertEquals(kept, kept.settled(ws, asking(quick)))
+        // Not while nothing happened to it: a space being typed would vanish.
+        val typing = open.copy(draft = garden.copy(text = " "))
+        assertEquals(typing, typing.settled(ws, ws.copy(tags = emptyList())))
+    }
+
     @Test fun `changes outlive the filter they were made to`() {
         val gone = ws.copy(filters = emptyList())
         val changed = ChosenFilter("f_garden", garden.copy(maxEstimateMinutes = 15)).on(gone)
@@ -151,5 +170,27 @@ class FiltersTest {
         assertEquals(listOf("t_step"), ids(all.copy(whens = listOf(QueryWhen.Overdue))))
         assertEquals(listOf("t_step"), ids(all.copy(text = " step ")))
         assertEquals(listOf("t_new", "t_old"), ids(all.copy(show = listOf(QueryShow.Done))))
+    }
+
+    @Test fun `a subtask asked for by status is a row unless its task is one`() {
+        val soon = "2999-01-01T00:00:00.000Z"
+        val tasks = Workspace(
+            listOf(
+                Task(id = "t_big", title = "Big"),
+                Task(id = "t_focus", title = "Focus", parent_id = "t_big", focused_until = soon),
+                Task(id = "t_held", title = "Held", focused_until = soon),
+                Task(id = "t_part", title = "Part", parent_id = "t_held", focused_until = soon),
+                Task(id = "t_over", title = "Over", status = TaskStatus.DONE),
+                Task(id = "t_left", title = "Left", parent_id = "t_over"),
+                Task(id = "t_did", title = "Did", parent_id = "t_over", status = TaskStatus.DONE),
+            ),
+        )
+        val board = Board(tasks)
+        fun ids(query: TaskQuery) = board.listed(query).tasks.map { it.task.id }.toSet()
+        assertEquals(setOf("t_focus", "t_held"), ids(all.copy(show = listOf(QueryShow.Focused))))
+        assertEquals(2, board.showCounts[QueryShow.Focused])
+        assertEquals(setOf("t_big", "t_held"), ids(READY))
+        assertEquals(setOf("t_big", "t_held", "t_left"), ids(all))
+        assertEquals(setOf("t_over"), ids(all.copy(show = listOf(QueryShow.Done))))
     }
 }

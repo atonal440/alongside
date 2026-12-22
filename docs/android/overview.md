@@ -42,7 +42,8 @@ and device transfer.
   The filter sheet (`FilterScreens.kt`) edits every field of one that has a control: Show me, When, Project, Kind, Priority, an
   upper limit on the estimate, any of some tags and Order by. The rest (leaving out projects or tags, asking for all of some
   tags, grouping) are kept as they are. The list opens on Ready; with nothing chosen under Show me it is everything unfinished.
-  Subtasks are rows of their own only when the query asks about a date, tag, priority, estimate or text.
+  A subtask is a row of its own when the query asks about a date, tag, priority, estimate or text, when its task is finished, or when
+  its status or kind was asked for and its task was not found.
   The menu opens **Tags** (`TagsScreen.kt`), where tags are made, renamed and deleted.
 - **Saved filters**: "Save as…" in the filter sheet names what is chosen. Saved filters follow the quick views in the chip row and
   sync with the web app. An open one has a card saying what it asks. Searching or picking something else changes it on this phone

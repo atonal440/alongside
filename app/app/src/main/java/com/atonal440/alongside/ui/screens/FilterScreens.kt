@@ -51,7 +51,9 @@ import com.atonal440.alongside.domain.projectToggled
 import com.atonal440.alongside.domain.projectTreeOf
 import com.atonal440.alongside.domain.tagOrder
 import com.atonal440.alongside.domain.tidied
+import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.toggled
+import com.atonal440.alongside.domain.usualSort
 import com.atonal440.alongside.domain.withTags
 import com.atonal440.alongside.domain.withoutMissing
 import com.atonal440.alongside.ui.components.AppIcons
@@ -125,6 +127,11 @@ fun SavedFilterSheet(filter: SavedFilter, all: List<SavedFilter>, onRename: (Str
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Edit filter", style = Type.sheetTitle, color = c.ink)
+            if (!filter.isReadable) {
+                Text("This version of the app can't read ${filter.title}, so it can only delete it.", style = Type.body, color = c.muted)
+                TonalButton("Delete", onClick = { deleting = true }, icon = AppIcons.Trash)
+                return@Column
+            }
             Column {
                 Field(title, { title = it }, "Name", Type.body)
                 if (title.length > TaskLimits.TITLE_MAX) LimitNote("Names can be ${TaskLimits.TITLE_MAX} characters at most.")
@@ -161,6 +168,8 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
     val c = LocalColors.current
     var draft by remember { mutableStateOf(current) }
     var naming by remember { mutableStateOf(false) }
+    // How the projects are meant outlasts taking the last one out, so that another can go in its place.
+    var meaning by remember { mutableStateOf(current.projects) }
     val matching = remember(draft, board) { board.listed(draft).tasks.size }
 
     @Composable
@@ -175,7 +184,7 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
             ) {
                 Text("Narrow it down", style = Type.sheetTitle, color = c.ink, modifier = Modifier.weight(1f))
                 Surface(
-                    onClick = { draft = READY.copy(text = draft.text, group = draft.group) },
+                    onClick = { draft = READY.copy(text = draft.text, group = draft.group); meaning = null },
                     shape = CircleShape,
                     color = c.soft,
                 ) {
@@ -202,7 +211,7 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
                 Choices("When") {
                     QueryWhen.entries.forEach { choice(it.label, it in draft.whens.orEmpty()) { draft = draft.copy(whens = draft.whens.toggled(it)) } }
                 }
-                Choices(if (draft.projects?.exclude == true) "Not in these projects" else "Project") {
+                Choices(if ((draft.projects ?: meaning)?.exclude == true) "Not in these projects" else "Project") {
                     val chosen = draft.projects?.ids.orEmpty()
                     // An archived project is only here while it is picked, so that it can be let go.
                     val archived = board.ws.projects.filter { it.id in current.projects?.ids.orEmpty() && board.ws.isHidden(it.id) }
@@ -210,9 +219,9 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
                         choice(
                             if (p in archived) "${board.ws.pathTitle(p.id)} (Archived)" else board.ws.pathTitle(p.id),
                             p.id in chosen, leading = { ProjectDot(p.id, 10.dp) },
-                        ) { draft = draft.projectToggled(p.id) }
+                        ) { draft = draft.projectToggled(p.id, meaning) }
                     }
-                    choice("Inbox", null in chosen) { draft = draft.projectToggled(null) }
+                    choice("Inbox", null in chosen) { draft = draft.projectToggled(null, meaning) }
                 }
                 Choices("Kind") {
                     QueryKind.entries.forEach { k ->
@@ -253,7 +262,7 @@ fun FiltersSheet(board: Board, current: TaskQuery, onApply: (TaskQuery) -> Unit,
                 }
                 Choices("Order by") {
                     QuerySort.entries.forEach { by ->
-                        choice(by.label, by == (draft.sort ?: QuerySort.Date)) { draft = draft.copy(sort = by.takeIf { it != QuerySort.Date }) }
+                        choice(by.label, by == (draft.sort ?: draft.usualSort)) { draft = draft.copy(sort = by.takeIf { it != draft.usualSort }) }
                     }
                 }
                 Spacer(Modifier.height(4.dp))

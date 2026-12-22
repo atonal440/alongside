@@ -208,8 +208,11 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId 
         .map { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
     val facts: List<TaskFacts> = allFacts.filterNot { it.isHidden }
     private val byId = allFacts.associateBy { it.task.id }
+    private val subtasksById: Map<String, TaskFacts> by lazy {
+        ws.tasks.filter { it.id !in byId }.associate { it.id to TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
+    }
 
-    fun facts(id: String): TaskFacts? = byId[id] ?: ws.task(id)?.let { TaskFacts(it, ws, now, zone, today, directlyBlockedIds) }
+    fun facts(id: String): TaskFacts? = byId[id] ?: subtasksById[id]
 
     val counts = Counts(
         ready = facts.count { it.isReady },
@@ -220,8 +223,8 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId 
         pending = facts.count { !it.isDone },
     )
 
-    /** The numbers on the chips. They count tasks as [listed] shows them, which [counts] does not quite: something blocked can nap too. */
-    val showCounts: Map<QueryShow, Int> = QueryShow.entries.associateWith { show -> facts.count { shows(it, show) } }
+    /** The numbers on the chips. They count rows as [listed] has them, some of which are subtasks; [counts] is of top-level tasks. */
+    val showCounts: Map<QueryShow, Int> by lazy { QueryShow.entries.associateWith { listed(READY.copy(show = listOf(it))).tasks.size } }
 
     private val cachedTodayProgress: Pair<Int, Int> by lazy {
         fun dueToday(f: TaskFacts) = f.isOverdue || f.targetDay?.let { it <= today } == true ||
@@ -247,14 +250,16 @@ class Board(val ws: Workspace, val now: Instant = Clock.now(), val zone: ZoneId 
 }
 
 /** Header line under the greeting: "6 ready, 2 napping, nothing on fire." */
-fun Counts.summary(): String {
-    val parts = mutableListOf("$ready ready")
+fun Board.summary(): String {
+    val napping = showCounts.getValue(QueryShow.Deferred)
+    val waiting = showCounts.getValue(QueryShow.Waiting)
+    val parts = mutableListOf("${counts.ready} ready")
     if (napping > 0) parts += "$napping napping"
     if (waiting > 0) parts += "$waiting waiting"
-    val fire = when (overdue) {
+    val fire = when (counts.overdue) {
         0 -> "nothing on fire."
         1 -> "1 thing overdue."
-        else -> "$overdue things overdue."
+        else -> "${counts.overdue} things overdue."
     }
     return parts.joinToString(", ") + ", " + fire
 }

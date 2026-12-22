@@ -70,8 +70,9 @@ import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.label
 import com.atonal440.alongside.domain.listed
 import com.atonal440.alongside.domain.refinementCount
-import com.atonal440.alongside.domain.shows
+import com.atonal440.alongside.domain.READY
 import com.atonal440.alongside.domain.TaskFacts
+import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.greeting
 import com.atonal440.alongside.domain.longDate
 import com.atonal440.alongside.domain.summary
@@ -86,6 +87,7 @@ import com.atonal440.alongside.ui.components.SectionLabel
 import com.atonal440.alongside.ui.components.TaskRow
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Type
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -111,7 +113,7 @@ fun ListScreen(
     val (focus, rest) = remember(visible, plain) { if (plain) visible.partition { it.isFocused } else emptyList<TaskFacts>() to emptyList() }
     val folds = remember(board, plain) {
         if (!plain) emptyList() else {
-            val napping = board.facts.filter { board.shows(it, QueryShow.Deferred) }
+            val napping = board.listed(READY.copy(show = listOf(QueryShow.Deferred))).tasks
             val waiting = board.showCounts.getValue(QueryShow.Waiting)
             buildList {
                 if (napping.isNotEmpty()) add(Triple(AppIcons.Moon, nappingLabel(napping), QueryShow.Deferred to napping.size))
@@ -233,7 +235,12 @@ fun ListScreen(
 private fun nappingLabel(napping: List<TaskFacts>): String {
     val days = napping.mapNotNull { listOfNotNull(it.deferUntil.takeIf { _ -> it.isNapping }, it.opensAt).maxOrNull()?.atZone(Clock.zone)?.toLocalDate() }.distinct().sorted()
     val first = days.firstOrNull() ?: return "Napping"
-    val day = if (first == Clock.today().plusDays(1)) "tomorrow" else weekdayLong(first)
+    val day = when (ChronoUnit.DAYS.between(Clock.today(), first)) {
+        0L -> "later today"
+        1L -> "tomorrow"
+        in 2..6 -> weekdayLong(first)
+        else -> friendlyDay(first)
+    }
     return if (days.size == 1) "Napping until $day" else "Napping, first back $day"
 }
 
@@ -325,7 +332,7 @@ private fun Header(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = if (sync is SyncStatus.Failed) sync.message else board.counts.summary(),
+                        text = if (sync is SyncStatus.Failed) sync.message else board.summary(),
                         style = Type.body.copy(fontSize = 14.sp, lineHeight = 19.sp),
                         color = if (isFailed) c.urgentFg else c.muted,
                         modifier = Modifier.weight(1f),

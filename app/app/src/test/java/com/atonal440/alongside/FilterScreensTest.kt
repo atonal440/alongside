@@ -97,6 +97,18 @@ class FilterScreensTest {
         rule.onAllNodesWithContentDescription("Filters").assertCountEquals(0)
     }
 
+    @Test fun `a filter that cannot be read can only be deleted`() {
+        val newer = workspace.savedFilters[0].copy(query_json = """{"version":2}""")
+        rule.setContent {
+            AlongsideTheme(darkTheme = false, expressive = true) {
+                SavedFilterSheet(newer, listOf(newer, workspace.savedFilters[1]), onRename = {}, onMove = {}, onDelete = {}, onDismiss = {})
+            }
+        }
+        rule.onNodeWithText("Delete").assertExists()
+        rule.onAllNodesWithText("Save").assertCountEquals(0)
+        rule.onAllNodesWithContentDescription("Move later").assertCountEquals(0)
+    }
+
     @Test fun `what is picked in the sheet is applied, and what it does not offer is kept`() {
         val query = READY.copy(tags = QueryTags(all = listOf("g_errand", "g_message")))
         showSheet(query)

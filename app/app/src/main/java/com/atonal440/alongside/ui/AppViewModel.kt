@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.atonal440.alongside.appearance.LauncherIcon
 import com.atonal440.alongside.appearance.ThemePrefs
 import com.atonal440.alongside.appearance.ThemeStore
+import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.Repository
 import com.atonal440.alongside.data.Settings
@@ -22,7 +23,7 @@ import com.atonal440.alongside.domain.READY
 import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.changedTo
 import com.atonal440.alongside.domain.on
-import com.atonal440.alongside.domain.sameAs
+import com.atonal440.alongside.domain.settled
 import com.atonal440.alongside.domain.tidied
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.PlanningDraft
@@ -78,7 +79,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val board: StateFlow<Board> = combine(repo.board, minuteTicks) { b, _ ->
         // Rebuild only when the board is a minute old (a tick); a board just built for a data change is used as is.
-        if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
+        val fresh = if (Clock.now().epochSecond - b.now.epochSecond < 30) b else Board(b.ws)
+        // Worked out here, off the main thread; the list needs it at once.
+        fresh.also { it.showCounts }
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), repo.board.value)
@@ -143,11 +146,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openFilter(id: String) = _filter.update { if (it.openId == id) ChosenFilter() else ChosenFilter(id) }
     fun discardFilterChanges() = _filter.update { it.copy(draft = null) }
 
-    /** Follows the open filter again if [saved] is still what is on show. */
-    private suspend fun followAgain(id: String, saved: TaskQuery) {
-        // Not before the board has it, or the list would show what the filter asked until now.
-        withTimeoutOrNull(1_000) { board.first { ChosenFilter(id).on(it.ws).query?.sameAs(saved) == true } }
-        _filter.update { if (it.openId == id && it.draft?.tidied() == saved) ChosenFilter(id) else it }
+    private var followed: Workspace? = null
+
+    /** The list now shows [ws]. A draft that has become what the open filter asks, by saving it say, has done its work. */
+    fun follow(ws: Workspace) {
+        _filter.update { it.settled(followed, ws) }
+        followed = ws
     }
 
     /** Saves [query] as a new filter and opens it. */
@@ -156,14 +160,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val tidy = query.tidied()
         _filter.value = ChosenFilter(id, tidy)
         repo.createFilter(id, title.trim(), tidy)
-        followAgain(id, tidy)
     }
 
     /** Stores the changes made to the open filter. One deleted elsewhere meanwhile leaves them as a filter of their own. */
     fun saveFilterChanges() = viewModelScope.launch {
         val id = _filter.value.openId ?: return@launch
         val query = _filter.value.draft?.tidied() ?: return@launch
-        if (repo.editFilter(id, query = query)) followAgain(id, query)
+        repo.editFilter(id, query = query)
     }
 
     fun renameFilter(id: String, title: String) = viewModelScope.launch { repo.editFilter(id, title = title.trim()) }

@@ -105,6 +105,7 @@ fun AlongsideApp(vm: AppViewModel) {
     val board by vm.board.collectAsStateWithLifecycle()
     val chosenFilter by vm.filter.collectAsStateWithLifecycle()
     val filter = remember(chosenFilter, board) { chosenFilter.on(board.ws) }
+    LaunchedEffect(board.ws) { vm.follow(board.ws) }
     val tab by vm.tab.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
     val openProjects by vm.project.collectAsStateWithLifecycle()

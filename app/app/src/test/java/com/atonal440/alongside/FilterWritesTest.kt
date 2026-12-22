@@ -66,13 +66,13 @@ class FilterWritesTest {
         vm.search("reed ")
         assertEquals("reed ", current.query!!.text)
         vm.createFilter(" Reeds ", current.query!!)
-        waitFor("the new filter to be followed") { vm.filter.value.openId != null && vm.filter.value.draft == null }
+        waitFor("the new filter to be followed") { vm.follow(ws); vm.filter.value.openId != null && vm.filter.value.draft == null }
         assertEquals("Reeds" to "reed", current.saved!!.title to current.query!!.text)
 
         vm.search("cane")
         assertTrue(current.changed)
         vm.saveFilterChanges()
-        waitFor("the change to be saved") { vm.filter.value.draft == null }
+        waitFor("the change to be saved") { vm.follow(ws); vm.filter.value.draft == null }
         assertEquals("cane" to false, current.query!!.text to current.changed)
 
         // A quick view leaves the filter as it is.
