@@ -87,6 +87,8 @@ describe('grouping by project', () => {
 
   test('a step gets its own row when what it is under is filtered out', () => {
     expect(sections(null, 'deep')).toEqual([['Home', 't_deep']]);
+    // Both match, so both are listed, as they are by date.
+    expect(sections('p_home', 'home')[0]).toEqual(['Home', 't_step', 't_deep', 't_home', 't_later']);
     expect(sections(null, '', item => item.bucket === 'today')).toEqual([['Home', 't_step'], ['Home / Garden / Beds', 't_beds']]);
   });
 
@@ -94,7 +96,7 @@ describe('grouping by project', () => {
     const { filter, items } = by(null);
     const shape = (columns: ReturnType<typeof projectColumns>) => columns.map(c => [c.title, ...c.sections.map(s => s.title)]);
     expect(shape(projectColumns(items, tasks, filter))).toEqual([['Work', 'Work'], ['Home', 'Home', 'Garden', 'Garden / Beds'], ['No project', 'No project']]);
-    expect(shape(projectColumns([], tasks, { projectId: 'p_home', projects }))).toEqual([['Home', 'Home'], ['Garden', 'Garden', 'Beds']]);
+    expect(shape(projectColumns([], tasks, by('p_home').filter))).toEqual([['Home', 'Home'], ['Garden', 'Garden', 'Beds']]);
   });
 });
 

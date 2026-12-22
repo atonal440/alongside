@@ -48,6 +48,8 @@ same reason. A delete whose changes pass 800 KB is refused with `capacity_exceed
   and counts as a write to each of those rows. A retry works it out again.
 - A `tag.create` refused with `title_taken` is dropped, and what was queued or is waiting for review uses the
   existing tag instead. A rename or deletion of the dropped tag is left to be refused and reviewed.
+- A tag deleted on another device can get a routine that names it refused. A retry leaves out tags known to be deleted, but
+  keeps one that is only unknown on this device. If that leaves nothing to change, nothing is sent.
 - Any other refused `tag.create` holds back what puts the tag on something. A refused rename does not.
 
 ## Reading and ordering

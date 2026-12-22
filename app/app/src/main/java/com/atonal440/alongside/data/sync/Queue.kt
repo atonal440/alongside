@@ -129,6 +129,17 @@ fun withAffected(intent: Intent, view: () -> Workspace, revisionOf: (String) -> 
     }
 }
 
+/**
+ * Leaves out tags that the server has said are deleted. That can happen on another device after a change that puts one
+ * on something was made; a retry must then not name it again, or a new series could never be saved. A tag that is
+ * merely unknown here stays: it may be waiting to be made, or be another device's and not pulled yet. Null when that
+ * leaves nothing to change.
+ */
+fun withoutDeletedTags(intent: Intent, canonical: CanonicalWorkspace?): Intent? =
+    intent.tagsUsed.filter { id -> canonical?.images?.get(identity("tag", id))?.let { it.row == null } == true }
+        .fold(intent) { left, id -> left.withTagReplaced(id, null) }
+        .takeUnless { it is Intent.SetTags && it.add.isEmpty() && it.remove.isEmpty() }
+
 enum class SkipReason { TaskMissing, TaskExists, Invalid }
 
 /** The canonical workspace with the ordered queue replayed on top, plus what became of each op. */

@@ -633,6 +633,42 @@
       ], "ends": "idle" },
       { "expect": { "queue": [], "retained": [], "tags": { "g_home01": { "title": "home" } }, "tasks": { "t_aaaaa1": { "tag_ids": "[\"g_home01\"]" } }, "duties": { "d_new001": { "tag_ids": "[\"g_home01\"]" } } } }
     ] },
+    { "name": "a routine refused for a tag another device deleted is retried without it", "start": [{ "$like": "tag" }], "steps": [
+      { "commit": [{ "kind": "duty.create", "id": "d_new001", "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "projectId": null, "catchUp": "next", "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null, "tagIds": ["g_home01"] }] },
+      { "sync": [
+        { "call": "entity", "entity": "duty", "id": "d_new001", "reply": { "found": null, "structural": 8 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "duty.create", "id": "d_new001", "expectedRevision": null, "expectedStructuralRevision": 8, "values": { "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "project": null, "catchUp": "next", "schedule": { "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null }, "tagIds": ["g_home01"] } }], "reply": { "status": 422, "error": { "code": "invalid_input" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "tag", "revision": 2, "deletedAt": "2026-10-01T11:00:00.123Z", "row": null }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 422 }], "tags": {} } },
+      { "retry": 1 },
+      { "sync": [
+        { "call": "entity", "entity": "duty", "id": "d_new001", "reply": { "found": null, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "duty.create", "id": "d_new001", "expectedRevision": null, "expectedStructuralRevision": 8, "values": { "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "project": null, "catchUp": "next", "schedule": { "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null }, "tagIds": [] } }], "reply": "lost" }
+      ], "ends": "failed" },
+      { "expect": { "retained": [], "duties": { "d_new001": { "title": "Stretch", "tag_ids": "[]" } } } }
+    ] },
+    { "name": "retrying only a tag that another device deleted sends nothing", "start": [{ "$like": "tag" }, { "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_home01"], "remove": [] }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "task.tags.set", "id": "t_aaaaa1", "expectedRevision": 1, "tagIds": ["g_home01"] }], "reply": { "status": 422, "error": { "code": "invalid_input" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [[11, { "$like": "tag", "revision": 2, "deletedAt": "2026-10-01T11:00:00.123Z", "row": null }]], "to": 11, "watermark": 11 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "retained": [{ "command": 1, "kind": "rejected", "status": 422 }] } },
+      { "retry": 1 },
+      { "expect": { "queue": [], "retained": [] } }
+    ] },
+    { "name": "a tag another device made, not pulled yet, is kept by the next change that names it", "start": [{ "$like": "task" }], "steps": [
+      { "commit": [{ "kind": "tag.create", "id": "g_mine01", "title": "Home" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_mine01"], "remove": [] }] },
+      { "sync": [
+        { "call": "entity", "entity": "tag", "id": "g_mine01", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "tag.create", "id": "g_mine01", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Home", "position": null } }],
+          "reply": { "status": 409, "error": { "code": "title_taken", "currentEntity": { "contractVersion": 2, "entity": "tag", "id": "g_home01", "structuralRevision": 7, "version": { "revision": 1, "deletedAt": null }, "row": { "id": "g_home01", "title": "home", "position": null, "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z" } } } } },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "task.tags.set", "id": "t_aaaaa1", "expectedRevision": 1, "tagIds": ["g_home01"] }], "reply": "lost" }
+      ], "ends": "failed" },
+      { "commit": [{ "kind": "duty.create", "id": "d_new001", "title": "Stretch", "notes": null, "kickoffNote": null, "taskType": "action", "projectId": null, "catchUp": "next", "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T12:00:00Z", "timezone": null, "tagIds": ["g_home01"] }] },
+      { "expect": { "duties": { "d_new001": { "tag_ids": "[\"g_home01\"]" } } } }
+    ] },
     { "name": "a refused tag holds back what puts it on something, and what was queued after that", "start": [{ "$like": "task" }, { "$like": "task", "key": "t_bbbbb1", "row": { "id": "t_bbbbb1" } }], "steps": [
       { "commit": [{ "kind": "tag.create", "id": "g_home01", "title": "home" }, { "kind": "task.tags", "id": "t_aaaaa1", "add": ["g_home01"], "remove": [] }, { "$like": "focus" }, { "$like": "focus", "id": "t_bbbbb1" }] },
       { "sync": [

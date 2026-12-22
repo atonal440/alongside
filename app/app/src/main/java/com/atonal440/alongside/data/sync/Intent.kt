@@ -427,12 +427,12 @@ sealed interface Intent {
 private fun Task.annotatedAt(at: String) = if (isDone) updated_at else at
 
 /**
- * The same change with one tag's id in place of another's, for a tag that turned out to exist already. A rename or
- * deletion keeps its id: it was meant for this phone's new tag, not for the other device's, so it is refused and
- * shown for review.
+ * The same change with one tag's id in place of another's, for a tag that turned out to exist already, or without the
+ * tag when [to] is null. A rename or deletion keeps its id: it was meant for this phone's new tag, not for the other
+ * device's, so it is refused and shown for review.
  */
-fun Intent.withTagReplaced(from: String, to: String): Intent {
-    fun List<String>.swap() = map { if (it == from) to else it }.distinct()
+fun Intent.withTagReplaced(from: String, to: String?): Intent {
+    fun List<String>.swap() = mapNotNull { if (it == from) to else it }.distinct()
     return when (this) {
         is Intent.SetTags -> copy(add = add.swap(), remove = remove.swap())
         is Intent.CreateDuty -> copy(tagIds = tagIds?.swap())
