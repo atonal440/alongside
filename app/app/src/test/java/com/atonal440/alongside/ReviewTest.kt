@@ -100,7 +100,7 @@ class ReviewTest {
         val (_, tagged) = refusals(
             ops(Intent.CreateTag("g_new", "garden") to refused, Intent.SetTags("t_fern", listOf("g_new", "g_gone"), listOf("g_home")) to behind("g_new")), ws,
         )
-        assertEquals("home" to "garden", tagged.fields.single().let { it.now to it.yours })
+        assertEquals("home" to "a deleted tag, garden", tagged.fields.single().let { it.now to it.yours })
         assertTrue(tagged.waiting)
     }
 
@@ -125,17 +125,7 @@ class ReviewTest {
     @Test fun `an undo held behind a refused change is not taken for done`() {
         val (_, unfocus) = refusals(ops(Intent.Focus("t_fern", "2099-01-01T00:00:00Z") to conflict, Intent.Focus("t_fern", null) to behind("t_fern")), ws)
         assertFalse(unfocus.alreadyDone)
-        assertTrue(unfocus.waiting && unfocus.inRetryAll)
-    }
-
-    @Test fun `one that is already so is sent with the others about the same thing`() {
-        val (high, low) = refusals(ops(Intent.SetPriority("t_fern", Priority.HIGH) to conflict, Intent.SetPriority("t_fern", Priority.LOW) to behind("t_fern")), ws)
-        assertTrue(high.alreadyDone && high.inRetryAll && low.inRetryAll)
-        // The link was stored the old way round.
-        val linked = ws.copy(tasks = ws.tasks + Task("t_soil", "Buy soil"), links = listOf(TaskLink("t_soil", "t_fern", LinkType.RELATED)))
-        val again = refusals(ops(Intent.RemoveLink("t_fern", "t_soil", "t_fern", LinkType.RELATED) to conflict, Intent.AddLink("t_fern", "t_fern", "t_soil", LinkType.RELATED) to refused), linked)
-        assertTrue(again.all { it.inRetryAll })
-        assertFalse(only(Intent.SetPriority("t_fern", Priority.HIGH)).inRetryAll)
+        assertTrue(unfocus.waiting)
     }
 
     @Test fun `focusing shows the nap it would end, and napping the focus`() {
@@ -213,7 +203,7 @@ class ReviewTest {
     @Test fun `sending all leaves the ones with nothing to send`() {
         show(Intent.SetPriority("t_none", Priority.LOW) to conflict, Intent.SetPriority("t_fern", Priority.HIGH) to conflict)
         rule.onNodeWithText("Try all again").performScrollTo().assertIsNotEnabled()
-        // An earlier change to the same task is sent too, and could undo it.
+        // One that is already so goes along: an earlier one could undo it.
         rule.runOnIdle { shown = ops(Intent.SetPriority("t_fern", Priority.LOW) to conflict, Intent.SetPriority("t_fern", Priority.HIGH) to conflict, Intent.Delete("t_none") to conflict) }
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(700)

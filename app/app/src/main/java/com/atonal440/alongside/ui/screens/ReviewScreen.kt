@@ -60,7 +60,7 @@ class ReviewActions(
     /** Sends a change again: all of it, or only the given parts. */
     val onRetry: (id: Long, parts: Set<EditPart>?) -> Unit,
     val onDiscard: (id: Long) -> Unit,
-    /** Gets the changes on show that have something left to send, so one refused since then stays. The parts are those of the edits not to be sent whole. */
+    /** Gets the changes on show whose subject still exists, so one refused since then stays. The parts are those of the edits not to be sent whole. */
     val onRetryAll: (List<RetainedOp>, parts: Map<Long, Set<EditPart>>) -> Unit,
     /** Gets the changes that were on show. */
     val onDiscardAll: (List<RetainedOp>) -> Unit,
@@ -116,13 +116,13 @@ fun ReviewScreen(ops: List<RetainedOp>, ws: Workspace, actions: ReviewActions) {
             )
         }
         if (refused.size > 1) item(key = "all") {
-            val sent = refused.filter { it.inRetryAll }
+            val sent = refused.filterNot { it.gone }
             val undecided = sent.any { it.canRetry && it.choices.isNotEmpty() && it.chosen().isEmpty() }
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlineButton("Try all again", onClick = {
                     val ids = sent.mapTo(HashSet()) { it.id }
                     actions.onRetryAll(ops.filter { it.id in ids }, sent.mapNotNull { r -> r.partsToSend()?.let { r.id to it } }.toMap())
-                }, modifier = Modifier.weight(1f), enabled = settled && sent.isNotEmpty() && !undecided)
+                }, modifier = Modifier.weight(1f), enabled = settled && sent.any { !it.alreadyDone } && !undecided)
                 OutlineButton("Discard all", onClick = { discardingAll = ops }, modifier = Modifier.weight(1f), enabled = settled, destructive = true)
             }
         }

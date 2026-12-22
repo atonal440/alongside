@@ -17,7 +17,6 @@ import com.atonal440.alongside.data.sync.RetainedOp
 import com.atonal440.alongside.data.sync.RetainedReason
 import com.atonal440.alongside.data.sync.byWhenMade
 import com.atonal440.alongside.data.sync.isWaitingBehindRefusal
-import com.atonal440.alongside.data.sync.linkKey
 import com.atonal440.alongside.data.sync.retainedGroup
 import java.time.Instant
 
@@ -42,8 +41,6 @@ data class Refusal(
     val gone: Boolean,
     /** Another refused change has to be decided first. */
     val waiting: Boolean,
-    /** Another change to the same thing is undecided too. */
-    val contested: Boolean,
     /** How many other refused changes are sent, or discarded, along with it. */
     val sentAlong: Int,
     val discardedAlong: Int,
@@ -57,19 +54,18 @@ data class Refusal(
         get() = fields.filter { it.differs }.mapNotNull { it.part }.toSet().takeIf { it.size > 1 }.orEmpty()
 
     /** Everything already is as the person wanted it. Not said while an earlier change waits: that one could still undo it. */
-    val alreadyDone: Boolean get() = !waiting && fields.isNotEmpty() && fields.all { it.now != null && !it.differs }
+    val alreadyDone: Boolean get() = !waiting && fields.areAlreadySo()
     val canRetry: Boolean get() = !gone && !waiting && !alreadyDone
-    /**
-     * Whether it is sent when all are. One that is already so is sent too when others change the same thing: they only
-     * come out right when all of them are sent in order.
-     */
-    val inRetryAll: Boolean get() = !gone && (!alreadyDone || contested)
 }
+
+private fun List<RefusedField>.areAlreadySo() = isNotEmpty() && all { it.now != null && !it.differs }
+
+/** Whether sending [intent] would change nothing in [ws]. [ops] are the refused changes, for what they would have made. */
+fun isAlreadySo(intent: Intent, ops: List<RetainedOp>, ws: Workspace): Boolean = Names(ops, ws).fields(intent).areAlreadySo()
 
 /** The refused changes in the order they were made, each against what [ws] holds now. */
 fun refusals(ops: List<RetainedOp>, ws: Workspace): List<Refusal> {
     val names = Names(ops, ws)
-    val touched = ops.associate { it.id to touches(it.op.intent) }
     return ops.sortedWith(byWhenMade).map { r ->
         val intent = r.op.intent
         Refusal(
@@ -81,22 +77,11 @@ fun refusals(ops: List<RetainedOp>, ws: Workspace): List<Refusal> {
             fields = names.fields(intent),
             gone = isGone(intent, ws) && !names.willExist(intent),
             waiting = isWaitingBehindRefusal(r, ops),
-            contested = touched.any { (id, what) -> id != r.id && what.any { it in touched.getValue(r.id) } },
             sentAlong = retainedGroup(ops, r, Decision.RETRY).size - 1,
             discardedAlong = retainedGroup(ops, r, Decision.DISCARD).size - 1,
             sendsEverything = intent is Intent.SetDutyContent,
             creates = intent.creates,
         )
-    }
-}
-
-/** What a change writes. A `related` link has no direction, but an old one can be stored either way round. */
-private fun touches(intent: Intent): Set<String> {
-    fun link(from: String, to: String, type: LinkType) = if (type == LinkType.RELATED) setOf(linkKey(from, to, type), linkKey(to, from, type)) else setOf(linkKey(from, to, type))
-    return when (intent) {
-        is Intent.AddLink -> link(intent.fromId, intent.toId, intent.linkType)
-        is Intent.RemoveLink -> link(intent.fromId, intent.toId, intent.linkType)
-        else -> intent.writes.toSet()
     }
 }
 
@@ -149,8 +134,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
 
     fun task(id: String?) = id?.let { ws.task(it)?.title ?: planned[it] }
     fun project(id: String?) = if (id == null) "No project" else if (ws.project(id) != null) ws.pathTitle(id) else planned[id] ?: "A deleted project"
-    /** A tag that is gone is left out, as it is when the change is sent. */
-    fun tags(ids: Collection<String>) = ids.mapNotNull { ws.tag(it)?.title ?: planned[it] }.sorted()
+    fun tags(ids: Collection<String>) = ids.map { ws.tag(it)?.title ?: planned[it] ?: "a deleted tag" }.sorted()
 
     /** A create that is refused too would make what this changes. */
     fun willExist(intent: Intent) = when (intent) {
@@ -296,7 +280,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
 
     private fun tagField(now: List<String>, yours: List<String>): RefusedField {
         val (current, wanted) = tags(now) to tags(yours)
-        return RefusedField("Tags", current.joinToString(", ").ifEmpty { "None" }, wanted.joinToString(", ").ifEmpty { "None" }, current != wanted, EditPart.TAGS)
+        return RefusedField("Tags", current.joinToString(", ").ifEmpty { "None" }, wanted.joinToString(", ").ifEmpty { "None" }, now.toSet() != yours.toSet(), EditPart.TAGS)
     }
 
     private fun dateField(label: String, now: String?, yours: String?, part: EditPart): RefusedField {

@@ -186,6 +186,31 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `trying all again passes over what is already so when its turn comes`() = runBlocking {
+        server.put("t_aaaaa")
+        val e = loaded()
+        e.sync()
+        suspend fun refuse(vararg intents: Intent, meanwhile: (JsonObject) -> JsonObject) {
+            e.commit(intents.toList())
+            server.edit("t_aaaaa", meanwhile)
+            e.sync()
+            assertEquals(intents.size, e.retained.value.size)
+            e.retryRetained(e.retained.value.map { it.id })
+        }
+        fun queued() = store.state!!.queue.map { it.intent }
+        // Finished on the other device too: finishing it twice is refused, and would hold the notes back again.
+        val notes = Intent.SetContent("t_aaaaa", setNotes = true, notes = "Mine")
+        refuse(Intent.Complete("t_aaaaa"), notes) { JsonObject(it + ("status" to JsonPrimitive("done"))) }
+        assertEquals(listOf<Intent>(notes), queued())
+        e.sync()
+        // The last title is what the other device chose as well, but the one before it would replace that.
+        val (first, last) = Intent.SetContent("t_aaaaa", title = "A") to Intent.SetContent("t_aaaaa", title = "B")
+        refuse(first, last) { JsonObject(it + ("title" to JsonPrimitive("B"))) }
+        assertEquals(listOf<Intent>(first, last), queued())
+        assertTrue(e.retained.value.isEmpty())
+    }
+
+    @Test
     fun `non-structural edits skip entity pre-fetch when canonical cache matches base`() = runBlocking {
         server.put("t_aaaaa", "Before")
         val e = loaded()

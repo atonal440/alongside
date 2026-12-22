@@ -8,6 +8,7 @@ import com.atonal440.alongside.data.SavedFilter
 import com.atonal440.alongside.data.Tag
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.domain.isAlreadySo
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -190,10 +191,11 @@ class SyncEngine(
 
     /**
      * Put refused commands back at the end of the queue as new commands, rebased on the workspace as it is now. [parts],
-     * by id, are the parts of an edit to send when that is not all of it; the rest is given up.
+     * by id, are the parts of an edit to send when that is not all of it; the rest is given up. One that changes nothing
+     * once its turn comes is let go: the server refuses to do some things twice, which would hold back what follows.
      */
     suspend fun retryRetained(ids: Collection<Long>, parts: Map<Long, Set<EditPart>> = emptyMap()) = withContext(io) {
-        synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids }), parts) }
+        synchronized(lock) { requeue(inSendingOrder(state.retained.filter { it.id in ids }), parts, skipDone = true) }
     }
 
     /**
@@ -205,18 +207,19 @@ class SyncEngine(
         synchronized(lock) {
             val target = state.retained.find { it.id == id } ?: return@withContext
             if (isWaitingBehindRefusal(target, state.retained)) return@withContext
-            requeue(retainedGroup(state.retained, target, Decision.RETRY), if (parts == null) emptyMap() else mapOf(id to parts))
+            requeue(retainedGroup(state.retained, target, Decision.RETRY), if (parts == null) emptyMap() else mapOf(id to parts), skipDone = false)
         }
     }
 
     /** Call with the lock held. They keep the time they were made, so one that is refused again keeps its place in the review. */
-    private fun requeue(ops: List<RetainedOp>, parts: Map<Long, Set<EditPart>>) {
+    private fun requeue(ops: List<RetainedOp>, parts: Map<Long, Set<EditPart>>, skipDone: Boolean) {
         if (ops.isEmpty()) return
         val ids = ops.mapTo(HashSet()) { it.id }
         val queued = ops.fold(state) { s, r ->
-            // Against what the ones before it leave, or it would undo them where it is left as it is.
-            val intent = parts[r.id]?.let { r.op.intent.narrowedTo(it, overlay(canonical?.view, s.landed + s.queue, null).workspace) } ?: r.op.intent
-            s.enqueueAt(listOf(intent to r.op.createdAt))
+            // As the ones before it leave things, not as they are now.
+            val ws = overlay(canonical?.view, s.landed + s.queue, null).workspace
+            val intent = parts[r.id]?.let { r.op.intent.narrowedTo(it, ws) } ?: r.op.intent
+            if (skipDone && isAlreadySo(intent, s.retained, ws)) s else s.enqueueAt(listOf(intent to r.op.createdAt))
         }
         state = queued.copy(retained = queued.retained.filterNot { it.id in ids })
         persistState()
