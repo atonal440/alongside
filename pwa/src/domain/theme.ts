@@ -99,7 +99,7 @@ export function cssVariables(colors: ThemeColors, dark: boolean): Record<string,
 export function iconSvg(palette: ThemePalette): string {
   const { bg, ink, accent } = palette.icon;
   return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'><rect width='108' height='108' rx='26' fill='${bg}'/>`
-    + `<g transform='translate(54 54) scale(.92) translate(-54 -56.5)' fill='none' stroke-linecap='round' stroke-width='10'>`
+    + `<g transform='translate(54 54) scale(.92) translate(-54 -59.5)' fill='none' stroke-linecap='round' stroke-width='10'>`
     + `<path d='M30 80C36 62 44 44 54 28' stroke='${ink}'/><path d='M78 80C72 62 64 44 54 28' stroke='${accent}'/>`
     + `<circle cx='54' cy='82' r='8' fill='${ink}' stroke='none'/></g></svg>`;
 }

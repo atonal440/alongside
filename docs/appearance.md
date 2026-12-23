@@ -41,9 +41,11 @@ The first paint replays the last applied variables (`alongside_theme_applied`, a
 The installed-app icon (`pwa/public/icon.svg`) is the lavender one; browsers read the manifest icon once, so
 only the favicon follows the day.
 
-The mark's artwork spans y 23 to 90 on its 108-unit canvas, so its middle is 56.5, not 54. Every copy shifts it up 2.5
-units to center it: `icon.svg`, the favicon in `theme.ts`, the `ic_launcher_*` drawables (`translateY`, 2.5 × the 0.85
-scale) and the in-app `AlongsideMark`. Change them together.
+The mark is wide at the feet and narrow at the tip, so centering its bounding box still looks low. The icons shift it
+up 5.5 units on the 108-unit canvas instead, which puts the tip and both feet the same distance from the edge of a round
+icon. `icon.svg`, the favicon in `theme.ts` and the `ic_launcher_*` drawables (`translateY`, 5.5 × the 0.85 scale) all
+use that shift; change them together. The in-app `AlongsideMark` is cropped too tightly for it, so it shifts 2.5 units,
+which makes its top and bottom gaps equal.
 
 ## Android
 
