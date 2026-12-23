@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The phone-following half of ui/theme/SystemPalette.kt, for the widgets; SystemPaletteTest keeps the two in step. -->
+<resources>
+    <color name="system_ink">@android:color/system_neutral1_900</color>
+    <color name="system_ground">@android:color/system_neutral1_50</color>
+    <color name="system_card">@android:color/system_neutral1_0</color>
+    <color name="system_muted">@android:color/system_neutral2_700</color>
+    <color name="system_soft">@android:color/system_neutral2_100</color>
+    <color name="system_nav">@android:color/system_neutral1_900</color>
+    <color name="system_focus_bg">@android:color/system_accent1_100</color>
+    <color name="system_focus_accent">@android:color/system_accent1_600</color>
+    <color name="system_peach">@android:color/system_accent1_300</color>
+    <color name="system_lime_container">@android:color/system_accent3_100</color>
+    <color name="system_on_lime_container">@android:color/system_accent3_900</color>
+    <color name="system_focus_action_bg">@android:color/system_neutral1_900</color>
+    <color name="system_focus_action_fg">@android:color/system_accent3_200</color>
+</resources>

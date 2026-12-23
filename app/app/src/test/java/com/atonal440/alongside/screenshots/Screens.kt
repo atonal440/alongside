@@ -3,6 +3,7 @@ package com.atonal440.alongside.screenshots
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.atonal440.alongside.appearance.ThemePrefs
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.SampleData
 import com.atonal440.alongside.data.Task
@@ -34,6 +36,7 @@ import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
 import com.atonal440.alongside.ui.components.TaskRow
+import com.atonal440.alongside.ui.screens.AppearanceSection
 import com.atonal440.alongside.ui.screens.DetailScreen
 import com.atonal440.alongside.ui.screens.EditTaskScreen
 import com.atonal440.alongside.ui.screens.ListScreen
@@ -138,6 +141,9 @@ val screenCases: List<ScreenCase> = listOf(
                 onDelete = {}, onOpenTask = {}, onComplete = {}, onOpenSeries = {},
             ),
         )
+    },
+    ScreenCase("appearance") {
+        Column(Modifier.padding(20.dp)) { AppearanceSection(ThemePrefs(systemColors = true), onTheme = {}) }
     },
     ScreenCase("routines") {
         WithDock(Tab.Routines) { RoutinesScreen(board = board, onOpenTask = {}, onOpenSeries = {}) }

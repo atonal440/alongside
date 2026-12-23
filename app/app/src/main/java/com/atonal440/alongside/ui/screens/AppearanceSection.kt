@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -40,14 +41,15 @@ import com.atonal440.alongside.appearance.rememberToday
 import com.atonal440.alongside.ui.components.FilterChip
 import com.atonal440.alongside.ui.theme.LocalColors
 import com.atonal440.alongside.ui.theme.Palettes
+import com.atonal440.alongside.ui.theme.SystemPalette
 import com.atonal440.alongside.ui.theme.ThemePalette
 import com.atonal440.alongside.ui.theme.Type
 import java.time.DayOfWeek
 import java.util.Locale
 
 /**
- * Light, dark or system; then either the weekly cycle (a palette for each day) or one palette. Changes apply
- * at once and are saved on this phone.
+ * Light, dark or system; then the weekly cycle (a palette for each day), one palette, or the phone's own colors where
+ * Android offers them. Changes apply at once and are saved on this phone.
  */
 @Composable
 fun AppearanceSection(theme: ThemePrefs, onTheme: (ThemePrefs) -> Unit) {
@@ -75,17 +77,25 @@ fun AppearanceSection(theme: ThemePrefs, onTheme: (ThemePrefs) -> Unit) {
             }
 
             Text("Color scheme", style = Type.rowTitle, color = c.ink)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip("Weekly cycle", theme.cycle, { onTheme(theme.copy(cycle = true)) }, sheetStyle = true)
-                FilterChip("One palette", !theme.cycle, { onTheme(theme.copy(cycle = false)) }, sheetStyle = true)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip("Weekly cycle", theme.cycle && !theme.systemColors, { onTheme(theme.copy(cycle = true, systemColors = false)) }, sheetStyle = true)
+                FilterChip("One palette", !theme.cycle && !theme.systemColors, { onTheme(theme.copy(cycle = false, systemColors = false)) }, sheetStyle = true)
+                if (SystemPalette.supported) {
+                    FilterChip("System colors", theme.systemColors, { onTheme(theme.copy(systemColors = true)) }, sheetStyle = true)
+                }
             }
             Text(
-                if (theme.cycle) "Using ${theme.paletteFor(today).name} today. The palette changes at midnight." else "Using ${theme.paletteFor(today).name} every day.",
+                when {
+                    theme.systemColors -> "Using your phone's colors, which Android takes from the wallpaper or from the color you picked in its settings."
+                    theme.cycle -> "Using ${theme.paletteFor(today).name} today. The palette changes at midnight."
+                    else -> "Using ${theme.paletteFor(today).name} every day."
+                },
                 style = Type.meta,
                 color = c.muted,
             )
 
-            if (theme.cycle) {
+            // With the phone's colors there is nothing to pick here.
+            if (!theme.systemColors && theme.cycle) {
                 val names = remember { (1..7).map { DayOfWeek.of(it).getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault()) } }
                 Column {
                     names.forEachIndexed { i, day ->
@@ -97,7 +107,7 @@ fun AppearanceSection(theme: ThemePrefs, onTheme: (ThemePrefs) -> Unit) {
                         )
                     }
                 }
-            } else {
+            } else if (!theme.systemColors) {
                 Column {
                     Palettes.all.forEach { p ->
                         PaletteRow(p, selected = theme.fixedId == p.id, onClick = { onTheme(theme.copy(fixedId = p.id)) })
@@ -105,23 +115,31 @@ fun AppearanceSection(theme: ThemePrefs, onTheme: (ThemePrefs) -> Unit) {
                 }
             }
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Match launcher icon", style = Type.rowTitle, color = c.ink)
-                    Text("The icon takes the day's colors. Some launchers drop a home-screen shortcut when it changes. Off keeps the lavender icon.", style = Type.meta, color = c.muted)
-                }
-                Switch(
-                    checked = theme.matchIcon,
-                    onCheckedChange = { onTheme(theme.copy(matchIcon = it)) },
-                    modifier = Modifier.padding(start = 12.dp),
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = c.focusAccent,
-                        checkedThumbColor = c.card,
-                        uncheckedTrackColor = c.segOff,
-                        uncheckedThumbColor = c.card,
-                        uncheckedBorderColor = c.line,
-                    ),
+            if (theme.systemColors) {
+                Text(
+                    "The launcher icon stays lavender. To tint it like your other apps, turn on themed icons in your home screen settings.",
+                    style = Type.meta,
+                    color = c.muted,
                 )
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Match launcher icon", style = Type.rowTitle, color = c.ink)
+                        Text("The icon takes the day's colors. Some launchers drop a home-screen shortcut when it changes. Off keeps the lavender icon.", style = Type.meta, color = c.muted)
+                    }
+                    Switch(
+                        checked = theme.matchIcon,
+                        onCheckedChange = { onTheme(theme.copy(matchIcon = it)) },
+                        modifier = Modifier.padding(start = 12.dp),
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = c.focusAccent,
+                            checkedThumbColor = c.card,
+                            uncheckedTrackColor = c.segOff,
+                            uncheckedThumbColor = c.card,
+                            uncheckedBorderColor = c.line,
+                        ),
+                    )
+                }
             }
         }
     }

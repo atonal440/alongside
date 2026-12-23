@@ -12,7 +12,8 @@ cd app
 ANDROID_HOME=/opt/android-sdk ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTest*' -Proborazzi.test.record=true
 ```
 
-Output (relative to `app/`): `app/build/screenshots/{light,dark}/<screen>.png` (392x852 dp at 420 dpi).
+Output (relative to `app/`): `app/build/screenshots/{light,dark}/<screen>.png` (392x852 dp at 420 dpi), and
+`system-light` and `system-dark` for the "System colors" choice (Android's default blue, since there is no wallpaper).
 Without `-Proborazzi.test.record=true` the screenshot tests are skipped, so normal test runs and CI are unaffected. Dates in the sample data are relative to the run date, so renders change day to day.
 
 ## Try other palettes

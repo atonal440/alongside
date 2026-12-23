@@ -159,7 +159,7 @@ private fun Themed(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val prefs by remember(context) { ThemeStore.state(context) }.collectAsState()
     val today = Clock.today()
-    val colors = remember(prefs, today) { WidgetColors.of(prefs, today) }
+    val colors = remember(prefs, today) { WidgetColors.of(context, prefs, today) }
     CompositionLocalProvider(LocalWidgetColors provides colors, content = content)
 }
 
