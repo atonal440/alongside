@@ -278,7 +278,7 @@ fun AlongsideMark(modifier: Modifier = Modifier) {
         val s = size.minDimension / crop
         withTransform({
             scale(s, s, pivot = Offset.Zero)
-            translate(-14f, -14f)
+            translate(-14f, -16.5f) // the mark spans y 23 to 90, so its middle is 56.5
         }) {
             drawPath(MarkLeftLeg, palette.iconInk, style = MarkStroke)
             drawPath(MarkRightLeg, palette.iconAccent, style = MarkStroke)

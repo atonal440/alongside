@@ -41,6 +41,12 @@ The first paint replays the last applied variables (`alongside_theme_applied`, a
 The installed-app icon (`pwa/public/icon.svg`) is the lavender one; browsers read the manifest icon once, so
 only the favicon follows the day.
 
+The mark is wide at the feet and narrow at the tip, so centering its bounding box still looks low. The icons shift it
+up 5.5 units on the 108-unit canvas instead, which puts the tip and both feet the same distance from the edge of a round
+icon. `icon.svg`, the favicon in `theme.ts` and the `ic_launcher_*` drawables (`translateY`, 5.5 × the 0.85 scale) all
+use that shift; change them together. The in-app `AlongsideMark` is cropped too tightly for it, so it shifts 2.5 units,
+which makes its top and bottom gaps equal.
+
 ## Android
 
 - `appearance/ThemePrefs.kt` holds the choices (SharedPreferences `alongside_theme`) and `paletteFor(day)`.
