@@ -15,6 +15,9 @@ import com.atonal440.alongside.ui.theme.AlongsideTheme
 import com.atonal440.alongside.ui.theme.DarkPalette
 import com.atonal440.alongside.ui.theme.LightPalette
 import com.atonal440.alongside.ui.theme.LocalColors
+import com.atonal440.alongside.ui.theme.Palettes
+import com.atonal440.alongside.ui.theme.SystemPalette
+import com.atonal440.alongside.ui.theme.ThemePalette
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -44,24 +48,24 @@ class ScreenshotTest {
 
     @Before fun onlyWhenAsked() = assumeTrue("run with -Proborazzi.test.record=true", System.getProperty("alongside.screenshots") == "1")
 
-    private class Look(val case: ScreenCase, val dark: Boolean, val palette: AlongsideColors?)
+    private class Look(val case: ScreenCase, val dark: Boolean, val palette: AlongsideColors?, val theme: ThemePalette)
 
     private var look by mutableStateOf<Look?>(null)
     private var started = false
 
     // The compose rule allows one setContent per test, so the content follows `look` instead.
-    private fun render(dir: String, case: ScreenCase, dark: Boolean, palette: AlongsideColors?) {
+    private fun render(dir: String, case: ScreenCase, dark: Boolean, palette: AlongsideColors?, theme: ThemePalette = Palettes.default) {
         if (!started) {
             started = true
             rule.setContent {
                 look?.let { l ->
-                    AlongsideTheme(darkTheme = l.dark, expressive = true, paletteOverride = l.palette) {
+                    AlongsideTheme(darkTheme = l.dark, themePalette = l.theme, expressive = true, paletteOverride = l.palette) {
                         Box(Modifier.fillMaxSize().background(LocalColors.current.ground)) { l.case.content() }
                     }
                 }
             }
         }
-        look = Look(case, dark, palette)
+        look = Look(case, dark, palette, theme)
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/screenshots/$dir/${case.name}.png")
     }
@@ -69,6 +73,12 @@ class ScreenshotTest {
     @Test fun lightScreens() = screenCases.forEach { render("light", it, dark = false, palette = null) }
 
     @Test fun darkScreens() = screenCases.forEach { render("dark", it, dark = true, palette = null) }
+
+    /** The phone's own colors; on the JVM those are Android's default blue. */
+    @Test fun systemColors() {
+        val theme = SystemPalette.of(RuntimeEnvironment.getApplication())
+        for (dark in listOf(false, true)) screenCases.forEach { render(if (dark) "system-dark" else "system-light", it, dark, palette = null, theme = theme) }
+    }
 
     /**
      * Renders every screen under each palette in the JSON file named by -Palettes / ALONGSIDE_PALETTES:

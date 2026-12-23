@@ -2,6 +2,7 @@ package com.atonal440.alongside.appearance
 
 import android.content.Context
 import com.atonal440.alongside.ui.theme.Palettes
+import com.atonal440.alongside.ui.theme.SystemPalette
 import com.atonal440.alongside.ui.theme.ThemePalette
 import com.atonal440.alongside.widget.AlongsideWidgets
 import kotlinx.coroutines.CoroutineScope
@@ -16,8 +17,8 @@ import java.time.LocalDate
 enum class ThemeMode { Light, Dark, System }
 
 /**
- * How the app looks: light, dark or follow the phone, and either one palette or a different one for each
- * weekday. Saved on this phone only (the PWA keeps its own copy of the same choices).
+ * How the app looks: light, dark or follow the phone, and either the phone's own colors, one palette or a different
+ * one for each weekday. Saved on this phone only (the PWA keeps its own copy of the same choices).
  */
 data class ThemePrefs(
     val mode: ThemeMode = ThemeMode.System,
@@ -31,12 +32,22 @@ data class ThemePrefs(
      * icon swaps launcher entries, which some launchers answer by dropping a home-screen shortcut, so it is opt-in.
      */
     val matchIcon: Boolean = false,
+    /** True: the phone's colors ([SystemPalette]) instead of a built-in palette; [cycle] is kept for switching back. */
+    val systemColors: Boolean = false,
 ) {
+    /** The palette to draw in on [day]. */
+    fun palette(context: Context, day: LocalDate): ThemePalette =
+        if (systemColors && SystemPalette.supported) SystemPalette.of(context) else paletteFor(day)
+
+    /** The built-in palette for [day]; [palette] is the one to draw in. */
     fun paletteFor(day: LocalDate): ThemePalette =
         Palettes.byId(if (cycle) week.getOrNull(day.dayOfWeek.ordinal) else fixedId)
 
-    /** The palette the launcher icon should show on [day]. */
-    fun iconPaletteFor(day: LocalDate): ThemePalette = if (matchIcon) paletteFor(day) else Palettes.default
+    /**
+     * The palette the launcher icon should show on [day]. Icons are fixed images, so there is none in the phone's
+     * colors; that choice keeps the lavender icon, which a launcher with themed icons on tints by itself.
+     */
+    fun iconPaletteFor(day: LocalDate): ThemePalette = if (matchIcon && !systemColors) paletteFor(day) else Palettes.default
 
     fun withDay(dayIndex: Int, paletteId: String): ThemePrefs =
         copy(week = week.mapIndexed { i, id -> if (i == dayIndex) paletteId else id })
@@ -45,7 +56,7 @@ data class ThemePrefs(
         private const val PREFS = "alongside_theme"
 
         /** Builds prefs from stored values, repairing anything missing or unknown with the defaults. */
-        fun from(mode: String?, cycle: Boolean, fixedId: String?, week: String?, matchIcon: Boolean): ThemePrefs {
+        fun from(mode: String?, cycle: Boolean, fixedId: String?, week: String?, matchIcon: Boolean, systemColors: Boolean = false): ThemePrefs {
             val known = Palettes.all.map { it.id }.toSet()
             val saved = week?.split(',').orEmpty()
             return ThemePrefs(
@@ -54,6 +65,7 @@ data class ThemePrefs(
                 fixedId = fixedId?.takeIf { it in known } ?: Palettes.default.id,
                 week = Palettes.defaultWeek.mapIndexed { i, fallback -> saved.getOrNull(i)?.takeIf { it in known } ?: fallback },
                 matchIcon = matchIcon,
+                systemColors = systemColors,
             )
         }
 
@@ -65,6 +77,8 @@ data class ThemePrefs(
                 fixedId = p.getString("fixed", null),
                 week = p.getString("week", null),
                 matchIcon = p.getBoolean("match_icon", false),
+                // A backup can bring the choice to an older phone that has no such colors.
+                systemColors = p.getBoolean("system_colors", false) && SystemPalette.supported,
             )
         }
 
@@ -75,6 +89,7 @@ data class ThemePrefs(
                 .putString("fixed", prefs.fixedId)
                 .putString("week", prefs.week.joinToString(","))
                 .putBoolean("match_icon", prefs.matchIcon)
+                .putBoolean("system_colors", prefs.systemColors)
                 .apply()
         }
     }

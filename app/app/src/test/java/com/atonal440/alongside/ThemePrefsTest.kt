@@ -34,6 +34,11 @@ class ThemePrefsTest {
     }
 
     @Test
+    fun `system colors keep the lavender icon`() {
+        assertEquals("lavender", ThemePrefs(matchIcon = true, systemColors = true).iconPaletteFor(monday).id)
+    }
+
+    @Test
     fun `changing one day leaves the others alone`() {
         val prefs = ThemePrefs().withDay(2, "paper")
         assertEquals("paper", prefs.week[2])

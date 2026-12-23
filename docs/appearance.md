@@ -2,7 +2,8 @@
 
 Alongside ships seven color palettes, each with a light and a dark set. By default the PWA and the Android app
 follow the phone's light/dark setting and use a different palette each weekday ("weekly cycle"). Both apps let
-you pick light, dark or system, and either the weekly cycle or one fixed palette. These choices are saved per
+you pick light, dark or system, and either the weekly cycle or one fixed palette. The Android app can also use the
+phone's own colors (see "System colors" below). These choices are saved per
 device; they do not sync.
 
 | Day | Palette |
@@ -53,12 +54,28 @@ which makes its top and bottom gaps equal.
   `MainActivity` combines them with `isSystemInDarkTheme()` and today's date (`rememberToday()`, refreshed every
   minute) to choose the palette passed to `AlongsideTheme`.
 - Settings has an Appearance section (`ui/screens/AppearanceSection.kt`).
+- `ThemePrefs.palette(context, day)` is the palette to draw in: the phone's colors when chosen, else `paletteFor(day)`.
 - The in-app mark (`AlongsideMark`) is drawn in the current palette's icon colors.
 - The home-screen widgets use the same palette and mode (`widget/WidgetTheme.kt`, `WidgetColors`). Following the phone
   gives each color a light and a dark value, so the system flips them with no redraw; choosing Light or Dark pins
   them. They redraw when the Appearance choices change (`ThemeStore.update`) and at midnight, boot and clock changes
   (`IconRefreshReceiver`), so the weekly cycle reaches them even with "Match launcher icon" off. The Today ring's
   ink is the palette's light ink, since it sits on the lime card in both modes.
+
+### System colors
+
+"System colors" (Android 12 and later) uses the tonal palette Android derives from the wallpaper, or from the color picked
+in the phone's settings (Material You). `ui/theme/SystemPalette.kt` maps those system color resources onto Alongside's
+color roles. Urgent and planned keep the built-in red and blue, and project colors are unchanged, since those carry
+meaning. In each system color the number fixes the lightness, so `SystemPaletteTest` checks contrast once for all wallpapers.
+
+The widgets use the color resources themselves rather than their values, so a new wallpaper recolors them even when the
+app isn't running. Following the phone's light/dark mode needs a resource that changes with it: `system_*` in
+`res/values-v31/system_colors.xml` and `res/values-night-v31/system_colors.xml`, which the test keeps in step with the Kotlin.
+In the app, a new wallpaper restarts the activity, which reads the colors again.
+
+The launcher icon stays lavender with this choice, and "Match launcher icon" is hidden: an icon is a fixed image in the
+app, so it can't take arbitrary colors. Launchers with themed icons turned on tint our monochrome layer instead.
 
 ### Launcher icon
 

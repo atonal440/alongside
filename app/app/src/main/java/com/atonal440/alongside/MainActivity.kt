@@ -13,6 +13,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atonal440.alongside.appearance.LauncherIcon
 import com.atonal440.alongside.appearance.ThemeMode
@@ -48,7 +49,9 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
                 onDispose { }
             }
-            AlongsideTheme(darkTheme = dark, themePalette = theme.paletteFor(today)) {
+            // A new wallpaper restarts the activity, which reads the phone's colors again.
+            val palette = remember(theme, today) { theme.palette(this, today) }
+            AlongsideTheme(darkTheme = dark, themePalette = palette) {
                 AlongsideApp(vm)
             }
         }
