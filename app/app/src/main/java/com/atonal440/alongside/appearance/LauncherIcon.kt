@@ -1,5 +1,7 @@
 package com.atonal440.alongside.appearance
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -25,6 +27,14 @@ object LauncherIcon {
 
     private fun component(context: Context, paletteId: String) =
         ComponentName(context, "$PACKAGE.icon.${paletteId.replaceFirstChar { it.uppercase() }}")
+
+    /** Whether [activity]'s task was opened by one of the icon entries. Android removes such a task when its entry is hidden. */
+    fun opened(activity: Activity): Boolean {
+        val tasks = (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).appTasks
+        // A task can go away between the two calls, and taskInfo then throws.
+        val task = tasks.firstNotNullOfOrNull { t -> runCatching { t.taskInfo }.getOrNull()?.takeIf { it.persistentId == activity.taskId } }
+        return task?.baseIntent?.component?.className?.startsWith("$PACKAGE.icon.") == true
+    }
 
     /** [sync] off the main thread: it makes several package-manager calls. */
     fun syncInBackground(context: Context) {
