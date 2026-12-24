@@ -1,5 +1,6 @@
 import type { Timezone } from '@shared/parse';
 import type { Task, Project, TaskLink, Duty, Reminder, SavedFilter, Tag } from '../types';
+import type { CalendarView } from '@shared/calendar';
 import type { TaskQuery } from '@shared/taskQuery';
 import { settledDraft } from '../domain/filters';
 import { loadGrouping, loadLayout, type OutlineScope, type TaskGrouping, type TaskLayout } from '../domain/layout';
@@ -15,6 +16,10 @@ export interface AppState {
   filters: SavedFilter[];
   /** The workspace's time zone, or null until it is set. */
   planningZone: Timezone | null;
+  /** Google Calendar as the server last sent it. Null until it is read once. */
+  calendar: CalendarView | null;
+  /** What came of the last thing done to the calendar's settings, shown in Settings until the view changes. */
+  calendarNotice: string | null;
   currentView: 'tasks' | 'routines' | 'tags' | 'settings';
   /** How the tasks view is arranged (outline, columns, timeline). */
   taskLayout: TaskLayout;
@@ -42,6 +47,9 @@ export interface AppState {
 
 export type AppAction =
   | { type: 'SET_DATA'; tasks: Task[]; projects: Project[]; links: TaskLink[]; duties: Duty[]; reminders: Reminder[]; tags: Tag[]; filters: SavedFilter[]; planningZone: Timezone | null }
+  /** `apiBase`: the server it came from. An answer that arrives after logging out is dropped. */
+  | { type: 'SET_CALENDAR'; apiBase: string; view: CalendarView }
+  | { type: 'SET_CALENDAR_NOTICE'; notice: string | null }
   | { type: 'SET_VIEW'; view: AppState['currentView'] }
   /** Look at one project, one saved filter, or everything. */
   | { type: 'SET_PLACE'; projectId: string | null; filterId: string | null }
@@ -83,6 +91,8 @@ export function getInitialState(): AppState {
     tags: [],
     filters: [],
     planningZone: null,
+    calendar: null,
+    calendarNotice: null,
     currentView: 'tasks',
     taskLayout: loadLayout(),
     taskGrouping: loadGrouping(),
@@ -109,8 +119,14 @@ export function reducer(state: AppState, action: AppAction): AppState {
       return { ...state, filterDraft: settledDraft(state.filterDraft, open(state.filters), open(action.filters)), tasks: action.tasks, projects: action.projects, links: action.links, duties: action.duties, reminders: action.reminders, tags: action.tags, filters: action.filters, planningZone: action.planningZone };
     }
 
+    case 'SET_CALENDAR':
+      return action.apiBase === state.apiBase ? { ...state, calendar: action.view } : state;
+
+    case 'SET_CALENDAR_NOTICE':
+      return { ...state, calendarNotice: action.notice };
+
     case 'SET_VIEW':
-      return { ...state, currentView: action.view, editingTaskId: null, detailTaskId: null };
+      return { ...state, currentView: action.view, calendarNotice: null, editingTaskId: null, detailTaskId: null };
 
     case 'SET_PLACE':
       return {
@@ -170,6 +186,8 @@ export function reducer(state: AppState, action: AppAction): AppState {
         tags: [],
         filters: [],
         planningZone: null,
+        calendar: null,
+        calendarNotice: null,
         currentView: 'tasks',
         outlineScope: 'open',
         timelineDay: null,

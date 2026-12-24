@@ -31,7 +31,7 @@ const FeedTailRowSchema = v.strictObject({ seq: v.number(), entity: v.string(), 
 const RevisionValueRowSchema = v.strictObject({ revision: v.number() });
 
 describe('workspace SQLite migrations', () => {
-  it('is idempotent and creates all 25 tables, 78 triggers, and singletons', () => {
+  it('is idempotent and creates all 28 tables, 78 triggers, and singletons', () => {
     const driver = new NodeSqlDriver();
     applyWorkspaceMigrations(driver);
     applyWorkspaceMigrations(driver);
@@ -47,6 +47,7 @@ describe('workspace SQLite migrations', () => {
       '007_drop_push',
       '008_strict_domain_tables',
       '009_projects_tags_filters',
+      '010_google_calendar',
     ]);
 
     const tables = queryRows(

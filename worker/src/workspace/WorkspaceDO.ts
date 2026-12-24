@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { IsoDateTime } from '@shared/parse';
+import { CalendarService, type CalendarOp } from '../calendar/service';
 import { CommandError } from '../domain/commands';
 import type { Env } from '../index';
 import { MUTATING_MCP_TOOLS } from '../mcp';
@@ -37,6 +38,7 @@ function logReminderDispatch(fired: ReminderDispatchSummary): number {
 export class WorkspaceDO extends DurableObject<Env> {
   private readonly driver: DoSqlDriver;
   private readonly engine: WorkspaceEngine;
+  private readonly calendar: CalendarService;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -44,6 +46,7 @@ export class WorkspaceDO extends DurableObject<Env> {
     this.engine = new WorkspaceEngine(this.driver, {
       maintenance: env.MAINTENANCE_READ_ONLY === 'true',
     });
+    this.calendar = new CalendarService(this.driver, env);
     void ctx.blockConcurrencyWhile(async () => {
       applyWorkspaceMigrations(this.driver);
       await this.scheduleNextAlarm();
@@ -174,6 +177,11 @@ export class WorkspaceDO extends DurableObject<Env> {
     limit: number,
   ): Promise<WorkspaceRpcEnvelope<{ allowed: boolean; used: number }>> {
     return captureRpc(() => this.engine.takeQuickAddQuota(day, limit));
+  }
+
+  /** The Google sign-in and requests stay in here, so its tokens never leave the workspace. */
+  async rpcCalendar(op: CalendarOp): Promise<WorkspaceRpcEnvelope<unknown>> {
+    return captureRpc(() => this.calendar.run(op));
   }
 
   override async alarm(): Promise<void> {

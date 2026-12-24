@@ -404,5 +404,8 @@ export const WORKSPACE_TABLE_COLUMN_SPEC: Record<WorkspaceTableName, readonly st
   oauth_codes: ['code', 'client_id', 'redirect_uri', 'code_challenge', 'expires_at', 'scope'],
   oauth_tokens: ['token_hash', 'kind', 'client_id', 'scope', 'family_id', 'expires_at', 'used_at'],
   quick_add_quota: ['id', 'day', 'used'],
+  google_connection: ['id', 'connection_id', 'refresh_token', 'signed_out', 'assistants', 'refreshed_at', 'checked_at', 'problem'],
+  google_sign_ins: ['state_hash', 'code_verifier', 'redirect_uri', 'return_to', 'expires_at'],
+  calendar_sources: ['id', 'name', 'color', 'is_primary', 'selected', 'events_json'],
   legacy_invalid_rows: ['id', 'migration', 'entity', 'entity_key', 'reason', 'row_json', 'recorded_at'],
 };

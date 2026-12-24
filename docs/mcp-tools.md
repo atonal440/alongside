@@ -48,7 +48,7 @@ Resolves relative date/time expressions (such as `"tomorrow morning"`, `"end of 
 ### `find`
 Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `nextCursor`).
 
-- `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox' | 'tag' | 'filter'`
+- `entity`: `'task' | 'project' | 'duty' | 'reminder' | 'inbox' | 'tag' | 'filter' | 'event'`
 - For `entity: "task"`:
   - `preset: "ready"` restricts to unblocked, non-deferred pending tasks (mutually exclusive with `filter.statuses`).
   - `filter`: `statuses` (`['pending']` default, or `['pending', 'done']`), `text` (case-insensitive substring in title/notes), `project_id` (with its subprojects unless `include_subprojects` is `false`), `parent_id` (task ID or `null` for top-level only), `focused` (`boolean`), `tags` (names or IDs; keeps what carries any of them), `priority` (a list), `max_estimate_minutes` (leaves out the unestimated).
@@ -60,6 +60,7 @@ Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `next
 - For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused) and `filter.project_id` (with `include_subprojects`, as for tasks) and the same `tags`, `priority` and `max_estimate_minutes` as tasks. Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
 - For `entity: "reminder"`: `filter.status` (`'active' | 'paused' | 'acknowledged' | 'cancelled'`; default active + paused) and `filter.task_id`. Returns each reminder with its resolved firing state.
 - For `entity: "tag"`: every tag in the order the apps show them, each with `open_tasks`. Takes no filters.
+- For `entity: "event"`: the owner's Google Calendar events, soonest first, on the days `filter.from` (default today) to `filter.to` (default six days later) in `filter.timezone` (default the workspace's). Timed events add `localStart` and `localEnd`. Empty with `unavailable` until the owner connects a calendar and lets assistants see it. See [calendar.md](worker/calendar.md).
 - For `entity: "inbox"`: lists `reminder_firings`, newest `due_at` first, filterable by `filter.outcome` (`'notify' | 'inbox_only' | 'skipped' | 'missed'`) and `filter.reminder_id`.
 
 ### `get_context`

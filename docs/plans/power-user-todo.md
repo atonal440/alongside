@@ -63,7 +63,8 @@ After reminders and routines in the PWA, work goes in this order:
 2. **Saved filters.** Both items are planned in [projects-and-filters.md](projects-and-filters.md).
 3. **More ways to capture:** the Android share menu ([New task from the share menu](../android/overview.md#sharing-to-alongside)), then
    [email](../worker/email-capture.md).
-4. **Calendar events on the timeline**, read-only.
+4. **[Calendar events](../worker/calendar.md) on the timeline**, read-only. What follows is in the
+   [day planner plan](day-planner.md).
 5. **Recurrence gaps:** repeat from completion, move or skip one occurrence, and routines that create a linked
    set of tasks (§7). Vee still wants the last one but has not used routines yet, so it follows real use.
 

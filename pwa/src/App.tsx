@@ -12,6 +12,7 @@ import { EditView } from './components/views/EditView';
 import { useAppState } from './hooks/useAppState';
 import { useSync } from './hooks/useSync';
 import { useHistory } from './hooks/useHistory';
+import { useCalendar } from './hooks/useCalendar';
 import { useNavigate } from './hooks/useNavigate';
 import { useShortcuts } from './hooks/useShortcuts';
 import { ShortcutHelp } from './components/common/ShortcutHelp';
@@ -24,6 +25,7 @@ const RoutinesView = lazy(() => import('./components/views/RoutinesView').then(m
 function AppShell() {
   useSync();
   useHistory();
+  useCalendar();
   const { state } = useAppState();
   const { goTo, showLayout } = useNavigate();
   const { currentView, editingTaskId, taskLayout } = state;

@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import type { CalendarEvent, CalendarSource } from '@shared/calendar';
 import { useAppState } from '../../hooks/useAppState';
+import { describeEvent } from '../../domain/calendar';
 import { comingOccurrences, reminderMarks } from '../../domain/timeline';
 import { useNavigate } from '../../hooks/useNavigate';
 import { agendaDays, formatDay, formatMinute, hourRange, minuteOfDay, planDay, todayKey, type BoardItem, type TimelineEvent } from '../../domain/board';
+import { localTimeOf } from '../../utils/design';
 import { TaskCheck } from './TaskCheck';
 import { TaskRow } from './TaskRow';
 import type { LayoutProps, TaskActions } from './types';
@@ -11,10 +14,10 @@ const HOUR_PX = 48;
 
 /**
  * A day by the hour, with the tasks that have no time in a list beside it (below it on a phone). It also
- * shows when reminders ring and the tasks routines are about to make.
+ * shows when reminders ring, the tasks routines are about to make, and the events of a connected Google Calendar.
  */
 export function TimelineLayout({ items, filter, nowIso, cursorId, actions }: LayoutProps) {
-  const { state: { timelineDay, tasks, links, reminders, duties, planningZone }, dispatch } = useAppState();
+  const { state: { timelineDay, tasks, links, reminders, duties, planningZone, calendar }, dispatch } = useAppState();
   const { goTo } = useNavigate();
   const today = todayKey(nowIso);
   const marks = useMemo(() => reminderMarks(reminders, tasks, links, planningZone, filter, nowIso), [reminders, tasks, links, planningZone, filter, nowIso]);
@@ -22,7 +25,9 @@ export function TimelineLayout({ items, filter, nowIso, cursorId, actions }: Lay
   const days = useMemo(() => agendaDays(items, nowIso, occurrences), [items, nowIso, occurrences]);
   // The app can stay open past midnight; fall back to today when the picked day has left the strip.
   const day = days.find(d => d.day === timelineDay)?.day ?? today;
-  const plan = useMemo(() => planDay(items, day, nowIso, { reminders: marks, occurrences }), [items, day, nowIso, marks, occurrences]);
+  const events = calendar?.events;
+  const plan = useMemo(() => planDay(items, day, nowIso, { reminders: marks, occurrences, ...(events ? { events } : {}) }), [items, day, nowIso, marks, occurrences, events]);
+  const sources = useMemo(() => new Map(calendar?.calendars.map(source => [source.id, source])), [calendar]);
   const range = hourRange(plan.timeline);
   const isToday = day === today;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -59,6 +64,14 @@ export function TimelineLayout({ items, filter, nowIso, cursorId, actions }: Lay
           </button>
         ))}
       </div>
+      {calendar?.state === 'reconnect' && (
+        <button className="calendar-stopped" onClick={() => goTo('settings')}>Google Calendar has stopped updating. Connect it again</button>
+      )}
+      {plan.allDay.length > 0 && (
+        <div className="all-day" role="group" aria-label="All day">
+          {plan.allDay.map(event => <CalendarItem key={`${event.calendarId} ${event.id}`} event={event} source={sources.get(event.calendarId)} />)}
+        </div>
+      )}
       <div className="agenda-body">
         <aside className="anytime" aria-label="Without a time">
           <h2 className="group-label">{isToday ? 'Anytime today' : 'Anytime'}<span>{plan.anytime.length + plan.coming.length}</span></h2>
@@ -94,6 +107,8 @@ export function TimelineLayout({ items, filter, nowIso, cursorId, actions }: Lay
             {plan.timeline.map(event => {
               const style = placeEvent(event, range.from);
               switch (event.kind) {
+                case 'calendar':
+                  return <CalendarItem key={`${event.event.calendarId} ${event.event.id}`} event={event.event} source={sources.get(event.event.calendarId)} style={style} />;
                 case 'task': {
                   const { task } = event.item;
                   return <Event key={task.id} item={event.item} startMin={event.startMin} style={style} nowIso={nowIso} cursor={cursorId === task.id} actions={actions} />;
@@ -136,6 +151,25 @@ function placeEvent({ startMin, endMin, lane, lanes }: TimelineEvent, from: numb
     left: `${(lane / lanes) * 100}%`,
     width: `calc(${100 / lanes}% - 3px)`,
   };
+}
+
+/** A Google Calendar event, on the hours or (without a `style`) in the all-day line. It opens in Google Calendar. */
+function CalendarItem({ event, source, style }: { event: CalendarEvent; source: CalendarSource | undefined; style?: CSSProperties }) {
+  const label = describeEvent(event, source?.name);
+  const attributes = {
+    className: `event calendar${event.tentative ? ' tentative' : ''}${event.busy || event.allDay ? '' : ' free'}`,
+    style: { ...style, ...(source?.color ? { borderColor: source.color } : {}) },
+    title: label,
+  };
+  const content = (
+    <>
+      <span className="event-title">{event.title}</span>
+      {!event.allDay && <span className="event-time">{localTimeOf(event.start)}</span>}
+    </>
+  );
+  return event.url
+    ? <a {...attributes} href={event.url} target="_blank" rel="noopener noreferrer" aria-label={`Calendar: ${label}`}>{content}</a>
+    : <div {...attributes}>{content}</div>;
 }
 
 function Bell() {

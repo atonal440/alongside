@@ -7,6 +7,7 @@ import { parseWorkspaceDeltaInput, type WorkspaceDelta, type WorkspaceDeltaInput
 import { parseEntityKey, parseEntityReadKey, parseLinkKey, type EntityKey, type EntityReadKey, type EntitySnapshot, type EntityVersionResponse, type LinkKey, type LinkSnapshot } from '@shared/wire/versions';
 import type { WorkspaceExport } from '@shared/wire/workspaceExport';
 import { parseWorkspaceRestoreInput, type WorkspaceRestoreInput, type WorkspaceRestoreResult } from '@shared/wire/workspaceRestore';
+import { readAssistantCalendar, type AssistantCalendar } from '../calendar/store';
 import { COMMAND_TOOLS } from '../commands';
 import { CommandError } from '../domain/commands';
 import { getCapabilities, invalidInput, resolveTime } from '../domain/temporalFoundation';
@@ -244,6 +245,11 @@ export class WorkspaceEngine {
 
   async getPlanningSettings(): Promise<PlanningSettings | null> {
     return readPlanningSettingsSync(this.driver);
+  }
+
+  /** The last copy of the owner's calendar, as far as assistants may see it. */
+  async getAssistantCalendar(): Promise<AssistantCalendar> {
+    return readAssistantCalendar(this.driver);
   }
 
   async getEntitySnapshot(key: EntityReadKey): Promise<EntitySnapshot> {

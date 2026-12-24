@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { IsoDateTime } from '@shared/parse';
+import type { Fetcher } from '../../src/calendar/google';
+import { CalendarService, type CalendarOp } from '../../src/calendar/service';
 import type { Env } from '../../src/index';
 import type { QuickAddQuota } from '../../src/quickAdd';
 import { applyWorkspaceMigrations } from '../../src/workspace/migrations';
@@ -24,7 +26,7 @@ export interface TestWorkspace {
  * migrations, plus a mock `Env` whose `WORKSPACES` binding routes RPC calls
  * straight to this engine (so `worker.fetch` can be tested in Node).
  */
-export function createTestWorkspace(options: { maintenance?: boolean; authToken?: string; extraEnv?: Partial<Env> } = {}): TestWorkspace {
+export function createTestWorkspace(options: { maintenance?: boolean; authToken?: string; extraEnv?: Partial<Env>; google?: Fetcher; now?: () => number } = {}): TestWorkspace {
   const driver = new NodeSqlDriver();
   applyWorkspaceMigrations(driver);
   const engine = new WorkspaceEngine(driver, { maintenance: options.maintenance });
@@ -32,6 +34,11 @@ export function createTestWorkspace(options: { maintenance?: boolean; authToken?
   const quickAddQuota: QuickAddQuota = {
     take: async (day, limit) => engine.takeQuickAddQuota(day, limit),
   };
+
+  // The caller's own object, so a test can change it later, as a deploy would.
+  const calendarEnv = options.extraEnv ?? {};
+  if (options.maintenance) calendarEnv.MAINTENANCE_READ_ONLY = 'true';
+  const calendar = new CalendarService(driver, calendarEnv, options.google ?? (() => Promise.reject(new Error('No Google in this test.'))), options.now);
 
   const stub = {
     rpcFoundationTool: (name: string, args: unknown, now?: string) =>
@@ -51,6 +58,8 @@ export function createTestWorkspace(options: { maintenance?: boolean; authToken?
       captureRpc(() => engine.runReminderAction(reminderId, dueAt, action)),
     rpcOAuth: (req: OAuthRpcRequest) =>
       captureRpc(() => engine.runOAuthOp(req)),
+    rpcCalendar: (op: CalendarOp) =>
+      captureRpc(() => calendar.run(op)),
     rpcTakeQuickAddQuota: (day: string, limit: number) =>
       captureRpc(() => engine.takeQuickAddQuota(day, limit)),
   } as unknown as DurableObjectStub<WorkspaceDO>;

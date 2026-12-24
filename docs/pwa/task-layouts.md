@@ -61,7 +61,10 @@ What the list is narrowed to is one `TaskQuery` (`docs/shared/task-query.md`), w
 - **Back** undoes one visible step. Switching layout is not a step, and moving between open details reuses one history entry (`hooks/useHistory.ts`).
 
 - **The timeline shows more than tasks** (`domain/timeline.ts`). Reminders and coming routine occurrences are worked out on the device with the worker's own code (`resolveReminder`, the series engine), not stored. Occurrences are listed from the routine's `next_occurrence_at` on, so none doubles a task already made. A routine that repeats hourly, by the minute, or more than about five times a day shows only its next one, or it would bury the day.
-- **The keyboard cursor skips** reminders and coming occurrences: the task keys have nothing to act on there.
+- **Google Calendar events** (`domain/calendar.ts`) sit on the hours too, cut to the day, or in a line above them when they
+  fill it. They are not tasks: they don't count on the day strip, projects and filters don't hide them, and a click opens
+  Google Calendar. `hooks/useCalendar.ts` keeps them current, and the last copy shows while offline.
+- **The keyboard cursor skips** reminders, events and coming occurrences: the task keys have nothing to act on there.
 - **While a filter or search is on**, matching steps are listed by themselves. See Filters.
 - **A timed task is as tall as its estimate**, and at least half an hour.
 

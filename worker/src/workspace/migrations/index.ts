@@ -29,6 +29,9 @@ export const WORKSPACE_TABLES = [
   'oauth_tokens',
   'quick_add_quota',
   'legacy_invalid_rows',
+  'google_connection',
+  'google_sign_ins',
+  'calendar_sources',
 ] as const;
 
 export type WorkspaceTableName = (typeof WORKSPACE_TABLES)[number];
@@ -906,6 +909,39 @@ const PROJECTS_TAGS_FILTERS_MIGRATION: readonly string[] = [
   ...WORKSPACE_TRIGGER_STATEMENTS,
 ];
 
+/**
+ * 010 adds the Google Calendar connection and the copy of its events. All three tables are new and stand apart from
+ * the task data: no triggers, no sync, no backup. Each calendar keeps its events in one row, because a refresh replaces
+ * them all at once and Durable Objects bill by rows written.
+ */
+const GOOGLE_CALENDAR_MIGRATION: readonly string[] = [
+  `CREATE TABLE google_connection (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    connection_id TEXT NOT NULL,
+    refresh_token TEXT NOT NULL CHECK (length(refresh_token) > 0),
+    signed_out    INTEGER NOT NULL DEFAULT 0 CHECK (signed_out IN (0,1)),
+    assistants    INTEGER NOT NULL DEFAULT 0 CHECK (assistants IN (0,1)),
+    refreshed_at  TEXT,
+    checked_at    TEXT,
+    problem       TEXT
+  ) STRICT`,
+  `CREATE TABLE google_sign_ins (
+    state_hash    TEXT PRIMARY KEY,
+    code_verifier TEXT NOT NULL,
+    redirect_uri  TEXT NOT NULL,
+    return_to     TEXT NOT NULL,
+    expires_at    INTEGER NOT NULL
+  ) STRICT`,
+  `CREATE TABLE calendar_sources (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    color       TEXT,
+    is_primary  INTEGER NOT NULL CHECK (is_primary IN (0,1)),
+    selected    INTEGER NOT NULL CHECK (selected IN (0,1)),
+    events_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(events_json) AND json_type(events_json) = 'array')
+  ) STRICT`,
+];
+
 export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   {
     id: '001_workspace_baseline',
@@ -919,6 +955,7 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '007_drop_push', statements: DROP_PUSH_STATEMENTS },
   { id: '008_strict_domain_tables', statements: STRICT_DOMAIN_TABLES_MIGRATION },
   { id: '009_projects_tags_filters', statements: PROJECTS_TAGS_FILTERS_MIGRATION },
+  { id: '010_google_calendar', statements: GOOGLE_CALENDAR_MIGRATION },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

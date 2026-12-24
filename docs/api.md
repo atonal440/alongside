@@ -34,6 +34,11 @@ When `MAINTENANCE_READ_ONLY="true"` is configured on the Worker:
 | `POST` | `/api/v2/quick-add/interpret` | — | Interpret remaining quick-add text into `{ title, notes, task_type, model, millis }` via Workers AI |
 | `GET` | `/api/v2/reminders/upcoming` | `hours` (`1..744`, default `168`) | Resolved upcoming reminders for Android alarm scheduling |
 | `POST` | `/api/v2/reminders/actions` | — | Handle reminder notification action (`done` or `snooze`) |
+| `GET` | `/api/v2/calendar` | — | The Google Calendar connection, its calendars and the copied events ([details](worker/calendar.md)) |
+| `POST` | `/api/v2/calendar/connect` | — | `{ returnTo }` to `{ url }`, Google's sign-in page; `409 not_set_up` without a Google client |
+| `POST` | `/api/v2/calendar/settings` | — | `{ calendars?, assistants? }`: the IDs of every calendar to show, and whether assistants may read events |
+| `POST` | `/api/v2/calendar/disconnect` | — | Delete the connection and its events; `revoked` says whether Google confirmed |
+| `GET` | `/google/callback` | `state`, `code` | Where Google returns the browser; redirects to `returnTo` with `?calendar=<outcome>` |
 | `GET` | `/api/v2/sync/snapshot` | — | Bootstrap full canonical workspace (`tasks`, `projects`, `taskLinks`, `duties`, `reminders`, `tags`, saved `filters`, preferences, planning settings, versions, `cursor`) |
 | `POST` | `/api/v2/sync/delta` | — | Incremental watermark-paged changes (`cursor`, optional `watermark`, `limit` `1..500`) |
 | `POST` | `/api/v2/entity` | — | Read a task or project row plus its entity and structural revisions |

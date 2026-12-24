@@ -1,5 +1,5 @@
 const IDB_NAME = 'alongside';
-const IDB_VERSION = 8;
+const IDB_VERSION = 9;
 
 let _db: IDBDatabase | null = null;
 
@@ -23,6 +23,9 @@ export function getDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('retained_ops')) {
         db.createObjectStore('retained_ops', { keyPath: 'id', autoIncrement: true });
+      }
+      if (!db.objectStoreNames.contains('calendar_cache')) {
+        db.createObjectStore('calendar_cache', { keyPath: 'id' });
       }
       // Drop legacy mirror stores retired in v7.
       for (const legacy of ['tasks', 'projects', 'links']) {

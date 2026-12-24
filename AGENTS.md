@@ -21,6 +21,7 @@ shared/
   palettes.json    Canonical source for the 7 weekday palettes (`npm run themes:generate` -> `shared/theme.ts` & Android)
   domain/          Validated domain models (TaskDomain, DutyDomain, ProjectDomain, ReminderDomain) and `taskFromRow`, shared by Worker and PWA
   quickadd/        Pure-TypeScript natural-language parser and cross-platform parity fixture
+  calendar.ts      Google Calendar events as both apps get them (docs/shared/calendar.md)
   parse/, wire/, temporal/, readiness.ts, reminders.ts, hierarchy.ts, projects.ts, result.ts
 
 worker/
@@ -33,6 +34,7 @@ worker/
   src/oauth.ts     Single-owner OAuth 2.1 authorization server for MCP clients
   src/quickAdd.ts  Workers AI quick-add interpretation + quota tracking
   src/emailCapture.ts Files forwarded email as tasks (docs/worker/email-capture.md)
+  src/calendar/    Read-only copy of the owner's Google Calendar (docs/worker/calendar.md)
   src/reminders.ts Upcoming reminders and reminder action endpoints for Android
   src/scheduled.ts Cron backstop triggering WorkspaceDO housekeeping
   wrangler.toml    Worker configuration and WorkspaceDO migrations
@@ -40,7 +42,7 @@ worker/
 pwa/
   src/App.tsx      Top-level app shell, keyboard shortcuts, and view switching
   src/context/     Reducer and async action creators
-  src/idb/         IndexedDB modules (canonical workspace, pending/landed/retained ops)
+  src/idb/         IndexedDB modules (canonical workspace, pending/landed/retained ops, calendar cache)
   src/api/         REST client and single-flight sync runner
   src/sync/        Canonical workspace reconciliation, queue replay overlay, and staged pulls
   src/quickadd/    Quick-add parser + Workers AI interpretation capture helper
