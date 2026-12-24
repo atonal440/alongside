@@ -46,7 +46,8 @@ the copy. That is a few small requests, and leaves no sync state to go wrong. It
 - after connecting or changing which calendars are shown
 
 One refresh runs at a time. If one calendar fails, it keeps the events it had and the others are still updated;
-`refreshedAt` only moves when all were read. Only `invalid_grant` from Google counts as signed out (`state: "reconnect"`).
+`refreshedAt` only moves when all were read. Google's `invalid_grant`, or `unauthorized_client` for a sign-in made with an earlier client ID, counts as signed out
+(`state: "reconnect"`).
 Anything else is tried again next time, and `problem` says what went wrong. A connection whose client ID or secret was
 removed from the Worker also reads as `reconnect`, so it can still be disconnected. In maintenance mode nothing is refreshed.
 
@@ -54,7 +55,8 @@ removed from the Worker also reads as `reconnect`, so it can still be disconnect
 
 Three tables (migration 010): `google_connection`, `google_sign_ins` and `calendar_sources`, which holds each calendar's
 events as one JSON value. For an event that is its title, place, times, link, kind, and whether it takes up the time.
-Descriptions and guests are not requested, apart from the owner's own answer. Declined and cancelled events are left out.
+Descriptions and guests are not requested, apart from the owner's own answer. Cancelled events are left out. Declined ones are
+kept but never sent, so that a declined meeting's copy on another calendar is left out too.
 
 None of it enters the task sync, the history or a backup, so restoring a backup does not touch the connection. Connecting a
 different Google account starts over, with assistants off again. Hiding a

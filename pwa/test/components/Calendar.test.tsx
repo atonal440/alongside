@@ -39,6 +39,16 @@ describe('events on the timeline', () => {
     expect(screen.getByRole('group', { name: 'All day' })).toHaveTextContent('Public holiday');
   });
 
+  test('that load later and start early leave the view at the same time', () => {
+    let app!: ReturnType<typeof useAppState>;
+    function Shell() { app = useAppState(); return <TasksView />; }
+    const { container } = renderWithState(<Shell />, { taskLayout: 'timeline' });
+    const timeline = container.querySelector('.timeline')!;
+    timeline.scrollTop = 100;
+    act(() => app.dispatch({ type: 'SET_CALENDAR', apiBase: API, view: calendarView({ events: [timedEvent('Early', at(today, '05:00'), at(today, '06:00'))] }) }));
+    expect(timeline.scrollTop).toBe(100 + 2 * 48);
+  });
+
   test('say so when they have stopped updating', () => {
     renderWithState(<TasksView />, { taskLayout: 'timeline', calendar: calendarView({ state: 'reconnect', events }) });
     expect(screen.getByRole('button', { name: /stopped updating/ })).toBeInTheDocument();

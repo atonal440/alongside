@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import type { CalendarEvent, CalendarSource } from '@shared/calendar';
 import { useAppState } from '../../hooks/useAppState';
 import { describeEvent } from '../../domain/calendar';
@@ -32,13 +32,21 @@ export function TimelineLayout({ items, filter, nowIso, cursorId, actions }: Lay
   const isToday = day === today;
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Open on the part of the day that matters: now, or the first task, or the morning.
-  useEffect(() => {
-    const anchor = isToday ? minuteOfDay(nowIso) : (plan.timeline[0]?.startMin ?? range.from * 60);
+  // Open on the part of the day that matters: now, or the first thing that starts, or the morning.
+  const shown = useRef<{ day: string; from: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = { day, from: range.from };
+    if (before?.day === day) {
+      // Events that load later can add hours at the top. Stay on the same time.
+      if (scrollRef.current) scrollRef.current.scrollTop += (before.from - range.from) * HOUR_PX;
+      return;
+    }
+    const anchor = isToday ? minuteOfDay(nowIso) : (plan.timeline.find(event => event.startMin > 0)?.startMin ?? range.from * 60);
     scrollRef.current?.scrollTo?.({ top: Math.max(0, ((anchor - range.from * 60) / 60) * HOUR_PX - 96) });
-    // Only when the day changes: a minute tick must not yank the view back.
+    // Only when the day or its hours change: a minute tick must not yank the view back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day]);
+  }, [day, range.from]);
 
   function openRoutine(id: string) {
     dispatch({ type: 'SET_ROUTINE', id });

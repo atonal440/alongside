@@ -29,6 +29,8 @@ const common = {
   busy: v.boolean(),
   /** Not a firm yes: an unanswered invitation, a "maybe", or an event its owner marked tentative. */
   tentative: v.boolean(),
+  /** The owner said no. Kept only so that `mergeEvents` can leave out the event's copies too; the apps never get one. */
+  declined: v.optional(v.literal(true)),
 };
 
 /** `start` and `end` are UTC instants, or, when `allDay`, dates with `end` the day after the last. */
@@ -76,7 +78,7 @@ export const parseCalendarView = (input: unknown) => parseSchema(CalendarViewSch
 const order = (a: StoredCalendarEvent, b: StoredCalendarEvent) =>
   a.start.localeCompare(b.start) || a.end.localeCompare(b.end) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
 
-/** The events of the shown calendars, soonest first, with a meeting that is on several of them listed once: from the primary calendar if it is there. */
+/** The events of the shown calendars, soonest first, with a meeting that is on several of them listed once: from the primary calendar if it is there. One declined there is left out everywhere. */
 export function mergeEvents(sources: readonly (CalendarSource & { events: readonly StoredCalendarEvent[] })[]): CalendarEvent[] {
   const seen = new Set<string>();
   return [...sources]
@@ -86,8 +88,8 @@ export function mergeEvents(sources: readonly (CalendarSource & { events: readon
       const key = (event: StoredCalendarEvent) => `${event.uid}\n${event.start}`;
       // Only against other calendars: repeats of one series share a uid, and one may have been moved onto another.
       const fresh = source.events.filter(event => !seen.has(key(event)));
-      for (const event of fresh) seen.add(key(event));
-      return fresh.map(event => ({ ...event, calendarId: source.id }));
+      for (const event of fresh) if (!event.declined || source.primary) seen.add(key(event));
+      return fresh.filter(event => !event.declined).map(event => ({ ...event, calendarId: source.id }));
     })
     .sort(order);
 }

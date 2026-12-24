@@ -221,6 +221,24 @@ describe('keeping the copy fresh', () => {
     expect(await view()).toMatchObject({ state: 'connected', problem: null });
   });
 
+  it('asks to reconnect when the client ID was replaced by another', async () => {
+    const { connect, view, google, clock } = setUp();
+    await connect();
+    google.broken['/token'] = { status: 401, body: { error: 'unauthorized_client' } };
+    clock.now += 2 * 3_600_000;
+    expect(await view()).toMatchObject({ state: 'reconnect', problem: expect.stringMatching(/another Google client/) });
+  });
+
+  it('leaves out declined meetings, and their copies on other calendars', async () => {
+    const { connect, view, google } = setUp();
+    const declined = { attendees: [{ self: true, responseStatus: 'declined' }] };
+    Object.assign(google.events['me@example.com']![0]!, declined);
+    google.events.team!.push(timed('e', '2027-01-06T15:00:00Z', '2027-01-06T16:00:00Z', { summary: 'Skipped by the team', ...declined }));
+    await connect();
+    const { events } = await view();
+    expect(events.map(event => event.title)).toEqual(['Conference']);
+  });
+
   it('keeps a calendar that fails as it was, updates the rest, and says so', async () => {
     const { connect, view, google, clock } = setUp();
     await connect();
@@ -258,9 +276,9 @@ describe('keeping the copy fresh', () => {
 
 describe('reading an event', () => {
   const at = { start: { dateTime: '2027-01-05T10:00:00Z' }, end: { dateTime: '2027-01-05T11:00:00Z' } };
-  it('leaves out what was cancelled or declined', () => {
+  it('leaves out what was cancelled, and marks what was declined', () => {
     expect(readEvent({ id: 'x', ...at, status: 'cancelled' })).toBeNull();
-    expect(readEvent({ id: 'x', ...at, attendees: [{ self: true, responseStatus: 'declined' }] })).toBeNull();
+    expect(readEvent({ id: 'x', ...at, attendees: [{ self: true, responseStatus: 'declined' }] })).toMatchObject({ declined: true });
     expect(readEvent({ id: 'x', start: { dateTime: 'soon' } })).toBeNull();
   });
   it.each([
@@ -318,6 +336,14 @@ describe('what assistants see', () => {
     const titles = async (timezone: string) => (await find(w, { from: '2027-01-05', to: '2027-01-06', timezone })).items.map((event: Json) => event.title);
     expect(await titles('America/Chicago')).toEqual(['Team call', 'Dinner', 'Holiday']);
     expect(await titles('Asia/Tokyo')).toEqual(['Holiday', 'Team call', 'Dinner']);
+  });
+
+  it('says when it was asked about days past its copy', async () => {
+    const { w, connect, post } = setUp();
+    await connect();
+    await post('/api/v2/calendar/settings', { assistants: true });
+    expect((await find(w, { from: '2027-01-05', to: '2027-02-09' })).incomplete).toBeUndefined();
+    expect(await find(w, { from: '2027-03-01' })).toMatchObject({ items: [], incomplete: expect.stringMatching(/2026-12-29 to 2027-02-09/) });
   });
 
   it('refuses days that make no sense, and event filters elsewhere', async () => {

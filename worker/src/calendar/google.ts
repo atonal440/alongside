@@ -91,6 +91,9 @@ async function requestTokens(fetcher: Fetcher, client: GoogleClient, grant: Reco
   const reply = parseSchema(TokenErrorSchema, body);
   const code = reply.ok ? reply.value.error : null;
   if (code === 'invalid_grant') throw new GoogleError('signed_out', 'Google no longer accepts this sign-in.', status);
+  if (code === 'unauthorized_client' && grant.grant_type === 'refresh_token') {
+    throw new GoogleError('signed_out', 'The sign-in was made with another Google client ID than the server has now.', status);
+  }
   if (code === 'invalid_client' || code === 'unauthorized_client') {
     throw new GoogleError('client', 'Google does not accept the client ID and secret saved on the server.', status);
   }
@@ -200,13 +203,12 @@ const instantOf = (time: string): string => {
   return Number.isNaN(at) ? time : `${new Date(at).toISOString().slice(0, 19)}Z`;
 };
 
-/** One of Google's events as Alongside keeps it, or null for one that is cancelled, declined or unreadable. */
+/** One of Google's events as Alongside keeps it, or null for one that is cancelled or unreadable. */
 export function readEvent(item: unknown): StoredCalendarEvent | null {
   const parsed = parseSchema(EventEntrySchema, item);
   if (!parsed.ok || parsed.value.status === 'cancelled') return null;
   const { id, status, summary, location, htmlLink, iCalUID, eventType, transparency, start, end, attendees } = parsed.value;
   const answer = attendees?.find(attendee => attendee.self)?.responseStatus;
-  if (answer === 'declined') return null;
   const allDay = start.date !== undefined;
   const kind = EVENT_KINDS[eventType ?? ''] ?? 'event';
   const url = htmlLink?.startsWith('https://') && htmlLink.length <= 2000 ? htmlLink : null;
@@ -216,6 +218,7 @@ export function readEvent(item: unknown): StoredCalendarEvent | null {
     end: allDay ? end?.date ?? start.date : instantOf(end?.dateTime ?? start.dateTime ?? ''),
     busy: !allDay && transparency !== 'transparent' && (kind === 'event' || kind === 'out_of_office'),
     tentative: status === 'tentative' || answer === 'needsAction' || answer === 'tentative',
+    ...(answer === 'declined' ? { declined: true } : {}),
   });
   return event.ok ? event.value : null;
 }

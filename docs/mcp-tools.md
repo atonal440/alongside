@@ -84,7 +84,7 @@ Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `next
 - For `entity: "duty"`: `filter.status` (`'active' | 'paused' | 'ended'`; default active + paused) and `filter.project_id` (with `include_subprojects`, as for tasks) and the same `tags`, `priority` and `max_estimate_minutes` as tasks. Materializes due occurrences on read unless `MAINTENANCE_READ_ONLY="true"`.
 - For `entity: "reminder"`: `filter.status` (`'active' | 'paused' | 'acknowledged' | 'cancelled'`; default active + paused) and `filter.task_id`. Returns each reminder with its resolved firing state.
 - For `entity: "tag"`: every tag in the order the apps show them, each with `open_tasks`. Takes no filters.
-- For `entity: "event"`: the owner's Google Calendar events, soonest first, on the days `filter.from` (default today) to `filter.to` (default six days later) in `filter.timezone` (default the workspace's). Timed events add `localStart` and `localEnd`. Empty with `unavailable` until the owner connects a calendar and lets assistants see it. See [calendar.md](worker/calendar.md).
+- For `entity: "event"`: the owner's Google Calendar events, soonest first, on the days `filter.from` (default today) to `filter.to` (default six days later) in `filter.timezone` (default the workspace's). Timed events add `localStart` and `localEnd`. `incomplete` says when the days asked for go past the copied window. Empty with `unavailable` until the owner connects a calendar and lets assistants see it. See [calendar.md](worker/calendar.md).
 - For `entity: "inbox"`: lists `reminder_firings`, newest `due_at` first, filterable by `filter.outcome` (`'notify' | 'inbox_only' | 'skipped' | 'missed'`) and `filter.reminder_id`.
 
 ### `get_context`
