@@ -26,7 +26,7 @@ export interface MaterializeCtx {
 export const allDay = (timezone: string | null, occurrenceAt: string): boolean => timezone === null && occurrenceAt.endsWith('T12:00:00Z');
 
 /** One instance of the duty's template, due at the occurrence and identified by (duty, occurrence). */
-export function instanceFromTemplate(series: DutySeries, occurrenceAt: IsoDateTime, ctx: MaterializeCtx): TaskRow {
+export function instanceFromTemplate(series: DutySeries, occurrenceAt: IsoDateTime, ctx: Pick<MaterializeCtx, 'mintTaskId' | 'priorSessionLog' | 'stamp'>): TaskRow {
   const duty = series.row;
   return {
     id: ctx.mintTaskId(), title: duty.title, notes: duty.notes, status: 'pending',

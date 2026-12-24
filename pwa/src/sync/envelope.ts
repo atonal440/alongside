@@ -102,6 +102,8 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     }
   }
   if (intent.kind === 'duty.status') return wrap({ kind: 'duty.status.set', id: intent.id, expectedRevision: base, status: intent.status });
+  if (intent.kind === 'duty.next') return wrap({ kind: 'duty.next.set', id: intent.id, expectedRevision: base, notBefore: intent.notBefore });
+  if (intent.kind === 'duty.start') return wrap({ kind: 'duty.occurrence.start', id: intent.id, expectedRevision: base, occurrenceAt: intent.occurrenceAt, taskId: intent.taskId });
   if (intent.kind === 'duty.content') {
     const duty = ctx.duty ?? null;
     if (duty === null) return err([{ path: ['intent', 'id'], code: 'duty_missing', message: `Routine ${intent.id} does not exist on the server.` }]);

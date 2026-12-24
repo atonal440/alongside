@@ -80,6 +80,14 @@ export const DutyContentCommandSchema = v.strictObject({
 export const DutyStatusCommandSchema = v.strictObject({
   kind: v.literal('duty.status.set'), id: DutyIdSchema, expectedRevision: RevisionSchema, status: v.picklist(DUTY_STATUSES),
 });
+/** Moves a series along its calendar: the next occurrence becomes the first at or after `notBefore`, which skips any before it or brings skipped ones back. */
+export const DutyNextCommandSchema = v.strictObject({
+  kind: v.literal('duty.next.set'), id: DutyIdSchema, expectedRevision: RevisionSchema, notBefore: MinuteInstantSchema,
+});
+/** Makes the task of the next occurrence now, ahead of its date. `occurrenceAt` names that occurrence, so a series that has moved on is refused. */
+export const DutyOccurrenceStartCommandSchema = v.strictObject({
+  kind: v.literal('duty.occurrence.start'), id: DutyIdSchema, expectedRevision: RevisionSchema, occurrenceAt: MinuteInstantSchema, taskId: TaskIdSchema,
+});
 /** A reminder's text. A null title shows the task's title. */
 export const ReminderContentValuesSchema = v.strictObject({
   title: v.nullable(nonEmptyStringSchema(REMINDER_TITLE_MAX)), notes: v.nullable(boundedStringSchema(REMINDER_NOTES_MAX)),
@@ -191,7 +199,7 @@ export const CommandEnvelopeSchema = v.pipe(v.strictObject({
   actor: v.picklist(['user', 'llm', 'import']),
   reason: v.optional(v.pipe(v.string(), v.maxLength(1_000))),
   expectedStructuralRevision: v.optional(RevisionSchema),
-  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, ProjectParentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema, ...TAG_COMMAND_SCHEMAS, ...FILTER_COMMAND_SCHEMAS])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
+  commands: v.pipe(v.array(v.variant('kind', [PlanningCommandSchema, PreferenceSetCommandSchema, ProjectCreateCommandSchema, TaskCreateCommandSchema, DutyCreateCommandSchema, DutyContentCommandSchema, DutyStatusCommandSchema, DutyNextCommandSchema, DutyOccurrenceStartCommandSchema, ReminderCreateCommandSchema, ReminderContentCommandSchema, ReminderTriggerCommandSchema, ReminderStatusCommandSchema, ReminderSnoozeCommandSchema, ReminderAcknowledgeCommandSchema, ProjectContentCommandSchema, ProjectParentCommandSchema, TaskContentCommandSchema, TaskFocusCommandSchema, TaskDeferCommandSchema, TaskReopenCommandSchema, ProjectArchiveCommandSchema, ProjectReopenCommandSchema, TaskCompleteCommandSchema, TaskProjectCommandSchema, TaskParentCommandSchema, TaskTypeCommandSchema, TaskDueCommandSchema, TaskDatesCommandSchema, LinkAddCommandSchema, LinkRemoveCommandSchema, TaskDeleteCommandSchema, ProjectDeleteCommandSchema, ...TAG_COMMAND_SCHEMAS, ...FILTER_COMMAND_SCHEMAS])), v.minLength(1), v.maxLength(MAX_BATCH_COMMANDS)),
 }), v.check(value => value.commands.length === 1 ? value.expectedStructuralRevision === undefined
   : value.expectedStructuralRevision !== undefined && value.commands.every(command => command.kind !== 'planning.set' && command.kind !== 'preference.set' && !command.kind.startsWith('duty.') && !command.kind.startsWith('reminder.') && command.kind !== 'tag.delete' && !command.kind.startsWith('filter.')),
 'Mixed batches require an envelope structural revision; settings, duties, reminders, filters and tag deletion remain standalone.'),
@@ -267,6 +275,13 @@ function validProjectMove(root: Extract<ChangeDiff, { entity: 'task' }>, effects
     const expected: Record<string, unknown> = { ...before, project_id: to };
     return Object.entries(effect.after.row).every(([field, stored]) => expected[field] === stored);
   });
+}
+/** Starting an occurrence early makes that one task, and leaves the routine past it. */
+function validOccurrenceStart(root: Extract<ChangeDiff, { entity: 'duty' }>, effects: ChangeDiff[]): boolean {
+  const [made] = effects;
+  if (effects.length !== 1 || made?.entity !== 'task' || made.before !== null || !('row' in made.after) || root.before === null || !('row' in root.after)) return false;
+  const occurrence = root.before.row.next_occurrence_at;
+  return occurrence !== null && made.after.row.duty_id === root.id && made.after.row.occurrence_at === occurrence && root.after.row.last_spawned_at === occurrence;
 }
 function validDiffIdentity(value: { serverNow: string; batch?: true | undefined; changeGroups?: number[] | undefined; commandChanges?: number[][] | undefined; changes: v.InferOutput<typeof ChangeDiffSchema>[]; refs: Record<string, string> }): boolean {
   if (value.changes.length === 0) return false;
@@ -356,6 +371,8 @@ function validDiffIdentity(value: { serverNow: string; batch?: true | undefined;
         const after: Record<string, unknown> = effect.after.row;
         return Object.entries(expected).every(([field, stored]) => after[field] === stored);
       })) return false;
+    } else if (root?.entity === 'duty') {
+      if (!validOccurrenceStart(root, effects)) return false;
     } else if (root?.entity !== 'task' || !validProjectMove(root, effects)) {
       return false;
     }

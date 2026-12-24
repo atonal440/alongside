@@ -470,6 +470,26 @@ try {
   });
   step('g o opens Routines; start, pause and change a routine schedule');
 
+  // The next occurrence: skip it, take that back, make its task early, then skip that open task.
+  const daily = async () => (await serverDuties()).find(d => d.title === name('routine') && d.status === 'active');
+  const nextWas = (await daily()).next_occurrence_at;
+  await page.getByRole('button', { name: 'Skip this one' }).click();
+  await waitFor('next occurrence skipped', async () => (await daily()).next_occurrence_at > nextWas);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await waitFor('skip taken back', async () => (await daily()).next_occurrence_at === nextWas);
+  await page.getByRole('button', { name: 'Do it early' }).click();
+  const made = async () => (await serverTasks()).filter(t => t.duty_id !== null && t.title === name('routine') && t.due_date === nextWas);
+  await waitFor('task made early', async () => (await made()).length === 1 && (await daily()).next_occurrence_at > nextWas);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('g');
+  await page.keyboard.press('t');
+  await page.locator('.task-row', { hasText: name('routine') }).first().click();
+  await page.getByRole('button', { name: 'Skip this one' }).click();
+  await page.getByRole('button', { name: 'Delete and skip' }).click();
+  await waitFor('open task skipped', async () => (await made()).length === 0);
+  assert.equal((await daily()).status, 'active');
+  step('a routine can be skipped, unskipped and started early, and its open task skipped');
+
   // 9. Reminders: an all-day due date needs a workspace time zone first; the worker must accept each edit.
   const serverReminders = async taskId => (await snapshot()).entities.filter(e => e.entity === 'reminder' && e.row?.task_id === taskId).map(e => e.row);
   await open();

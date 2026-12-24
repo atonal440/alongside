@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { resetIdb } from '../helpers/idb';
-import type { BoundedString, NonEmptyString, ProjectId, ReminderId, TagId, TaskId } from '@shared/parse';
+import type { BoundedString, DutyId, MinuteInstant, NonEmptyString, ProjectId, ReminderId, TagId, TaskId } from '@shared/parse';
 import { installFetchStub } from '../helpers/fetchStub';
 import {
   addStepAction,
@@ -25,6 +25,9 @@ import {
   updateReminderAction,
   updateRoutineAction,
   changeRoutineScheduleAction,
+  setRoutineNextAction,
+  startRoutineEarlyAction,
+  skipOccurrenceAction,
   saveTagAction,
   createFilterAction,
   deleteFilterAction,
@@ -432,5 +435,49 @@ describe('saved filters', () => {
     expect(actions.at(-1)).toEqual({ type: 'SET_TOAST', message: 'That filter was deleted on another device.' });
     expect(await idbGetPendingOps()).toHaveLength(queued);
     stub.restore();
+  });
+});
+
+describe('skipping a routine', () => {
+  const did = 'd_water1' as DutyId;
+  const at = (value: string) => value as MinuteInstant;
+  const daily = { rrule: 'FREQ=DAILY', next_occurrence_at: '2090-01-02T12:00:00Z', dtstart: '2090-01-02T12:00:00Z' };
+
+  test('moves the next one once, does nothing if it has moved on or has a task, and makes one early with the date after it', async () => {
+    await seed([dutyImage('d_water1', 1, daily), taskImage('t_task01', 1, { duty_id: 'd_water1', occurrence_at: '2090-01-05T12:00:00Z' })]);
+    const { actions, dispatch } = makeDispatch();
+    expect(await Promise.all(([['02', '06'], ['02', '03'], ['06', '05'], ['06', '04']] as const).map(([from, to]) => setRoutineNextAction(did, at(`2090-01-${from}T12:00:00Z`), at(`2090-01-${to}T12:00:00Z`), config, dispatch)))).toEqual([true, false, false, false]);
+    expect(await startRoutineEarlyAction(did, at('2090-01-02T12:00:00Z'), config, dispatch)).toBe(false);
+    expect(await startRoutineEarlyAction(did, at('2090-01-06T12:00:00Z'), config, dispatch)).toBe(true);
+    expect((await idbGetPendingOps()).map(op => op.intent)).toMatchObject([
+      { kind: 'duty.next', notBefore: '2090-01-06T12:00:00Z', next: '2090-01-06T12:00:00Z' },
+      { kind: 'duty.start', occurrenceAt: '2090-01-06T12:00:00Z', next: '2090-01-07T12:00:00Z', ends: false },
+    ]);
+    expect(lastData(actions)?.tasks.find(t => t.id !== 't_task01')).toMatchObject({ due_date: '2090-01-06T12:00:00Z', due_all_day: true, duty_id: 'd_water1' });
+  });
+  test('making the last one early ends the routine here too', async () => {
+    await seed([dutyImage('d_water1', 1, { ...daily, rrule: 'FREQ=DAILY;COUNT=1' })]);
+    const { actions, dispatch } = makeDispatch();
+    expect(await startRoutineEarlyAction(did, at('2090-01-02T12:00:00Z'), config, dispatch)).toBe(true);
+    expect(lastData(actions)?.duties).toMatchObject([{ status: 'ended', next_occurrence_at: null }]);
+  });
+
+  const tree = () => [
+    dutyImage('d_water1', 1, daily), taskImage('t_root01', 1, { duty_id: 'd_water1', occurrence_at: '2090-01-01T12:00:00Z' }),
+    taskImage('t_doneaa', 1, { parent_id: 't_root01', status: 'done' }), taskImage('t_openaa', 1, { parent_id: 't_root01' }), taskImage('t_openbb', 1, { parent_id: 't_openaa' }),
+    taskImage('t_mixeda', 1, { parent_id: 't_root01' }), taskImage('t_mixedb', 1, { parent_id: 't_mixeda', status: 'done' }),
+  ];
+  test('drops an open one with all its steps', async () => {
+    await seed(tree());
+    const { actions, dispatch } = makeDispatch();
+    expect(await skipOccurrenceAction(tid('t_root01'), 'drop', config, dispatch)).toBe(true);
+    expect(lastData(actions)?.tasks).toEqual([]);
+    expect(await skipOccurrenceAction(tid('t_root01'), 'drop', config, dispatch)).toBe(false);
+  });
+  test('finishes one as it is, keeping what was done', async () => {
+    await seed(tree());
+    const { actions, dispatch } = makeDispatch();
+    await skipOccurrenceAction(tid('t_root01'), 'finish', config, dispatch);
+    expect(lastData(actions)?.tasks.map(t => [t.id, t.status]).sort()).toEqual([['t_doneaa', 'done'], ['t_mixeda', 'done'], ['t_mixedb', 'done'], ['t_root01', 'done']]);
   });
 });

@@ -142,7 +142,114 @@ describe('duty commands', () => {
       // The find above lazily materialized the due occurrence, so the instance exists by now.
       expect(context.context.recent_instances.length).toBeGreaterThan(0);
       expect(context.context.recent_instances.every((task: any) => task.duty_id === 'd_read01')).toBe(true);
-      expect(((await callReadTool('describe_commands', { family: 'duty' }, engine)) as any).commands.map((variant: any) => variant.properties.kind.const)).toEqual(['duty.create', 'duty.content.set', 'duty.status.set']);
+      expect(((await callReadTool('describe_commands', { family: 'duty' }, engine)) as any).commands.map((variant: any) => variant.properties.kind.const)).toEqual(['duty.create', 'duty.content.set', 'duty.status.set', 'duty.next.set', 'duty.occurrence.start']);
     } finally { ws.close(); }
+  });
+
+  describe('skipping and starting early', () => {
+    const future = { rrule: 'FREQ=WEEKLY;BYDAY=MO,TH', dtstart: '2090-01-02T15:00:00Z', timezone: 'America/Chicago' };
+    const next = async (engine: WorkspaceEngine, id: string, notBefore: string) => apply(engine, { contractVersion: 2, commandId: cid(), actor: 'user', commands: [{ kind: 'duty.next.set', id, expectedRevision: await revision(engine, id), notBefore }] });
+    const start = async (engine: WorkspaceEngine, id: string, occurrenceAt: string, taskId: string) => apply(engine, { contractVersion: 2, commandId: cid(), actor: 'user', commands: [{ kind: 'duty.occurrence.start', id, expectedRevision: await revision(engine, id), occurrenceAt, taskId }] });
+    const refused = { detail: { code: 'invalid_transition' } };
+    const position = (sql: any, id: string) => sql.prepare('SELECT status,last_spawned_at AS cursor,next_occurrence_at AS next FROM duties WHERE id=?').get(id);
+
+    it('skips one, skips until a date, and takes a skip back', async () => {
+      const ws = createTestWorkspace();
+      const { sql, engine } = ws;
+      try {
+        await create(engine, 'd_skip1', { schedule: future });
+        expect(position(sql, 'd_skip1')).toEqual({ status: 'active', cursor: null, next: '2090-01-02T15:00:00Z' });
+        await next(engine, 'd_skip1', '2090-01-02T15:01:00Z');
+        expect(position(sql, 'd_skip1')).toEqual({ status: 'active', cursor: '2090-01-02T15:00:00Z', next: '2090-01-05T15:00:00Z' });
+        await next(engine, 'd_skip1', '2090-03-20T00:00:00Z');
+        // The clocks have changed by then, and 9 in the morning is an hour earlier in UTC.
+        expect(position(sql, 'd_skip1')).toEqual({ status: 'active', cursor: '2090-03-16T14:00:00Z', next: '2090-03-20T14:00:00Z' });
+        await next(engine, 'd_skip1', '2090-01-02T15:00:00Z');
+        expect(position(sql, 'd_skip1')).toEqual({ status: 'active', cursor: null, next: '2090-01-02T15:00:00Z' });
+        await expect(next(engine, 'd_skip1', '2090-01-01T00:00:00Z')).rejects.toMatchObject(refused);
+        expect(sql.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 0 });
+        // What was skipped is not made later: the run starts from the new next occurrence.
+        await next(engine, 'd_skip1', '2090-01-09T00:00:00Z');
+        await engine.materializeDueDuties('2090-01-08T00:00:00Z' as never);
+        expect(sql.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 0 });
+        await engine.materializeDueDuties('2090-01-09T16:00:00Z' as never);
+        expect(sql.prepare('SELECT occurrence_at FROM tasks').all()).toEqual([{ occurrence_at: '2090-01-09T15:00:00Z' }]);
+      } finally { ws.close(); }
+    });
+
+    it('skips on a paused duty, but not on an ended one, past the last occurrence, or back to a passed or finished one', async () => {
+      const ws = createTestWorkspace();
+      const { sql, engine } = ws;
+      try {
+        await create(engine, 'd_skip2', { catchUp: 'all', schedule: { rrule: 'FREQ=DAILY;COUNT=3', dtstart: '2090-01-02T09:00:00Z', timezone: null } });
+        await status(engine, 'd_skip2', 'paused');
+        await next(engine, 'd_skip2', '2090-01-03T00:00:00Z');
+        expect(position(sql, 'd_skip2')).toEqual({ status: 'paused', cursor: '2090-01-02T09:00:00Z', next: '2090-01-03T09:00:00Z' });
+        await expect(next(engine, 'd_skip2', '2090-01-04T09:01:00Z')).rejects.toMatchObject(refused);
+        await expect(start(engine, 'd_skip2', '2090-01-03T09:00:00Z', 't_early1')).rejects.toMatchObject(refused);
+        await status(engine, 'd_skip2', 'active');
+        await start(engine, 'd_skip2', '2090-01-03T09:00:00Z', 't_early1');
+        await expect(next(engine, 'd_skip2', '2090-01-03T09:00:00Z')).rejects.toMatchObject(refused);
+        await status(engine, 'd_skip2', 'ended');
+        await expect(next(engine, 'd_skip2', '2090-01-02T09:00:00Z')).rejects.toMatchObject(refused);
+        await create(engine, 'd_skip3');
+        await engine.materializeDueDuties('2026-01-05T20:00:00Z' as never);
+        await expect(next(engine, 'd_skip3', '2026-01-02T09:00:00Z')).rejects.toMatchObject(refused);
+      } finally { ws.close(); }
+    });
+
+    it('does not go back to before a task that was started early', async () => {
+      const ws = createTestWorkspace();
+      const { sql, engine } = ws;
+      try {
+        await create(engine, 'd_goback', { schedule: { rrule: 'FREQ=DAILY', dtstart: '2090-01-02T12:00:00Z', timezone: null } });
+        await next(engine, 'd_goback', '2090-01-03T12:00:00Z');
+        await start(engine, 'd_goback', '2090-01-03T12:00:00Z', 't_early1');
+        await expect(next(engine, 'd_goback', '2090-01-02T12:00:00Z')).rejects.toMatchObject(refused);
+        await next(engine, 'd_goback', '2090-01-06T12:00:00Z');
+        await next(engine, 'd_goback', '2090-01-04T12:00:00Z');
+        expect(position(sql, 'd_goback')).toEqual({ status: 'active', cursor: '2090-01-03T12:00:00Z', next: '2090-01-04T12:00:00Z' });
+      } finally { ws.close(); }
+    });
+
+    it('makes the next task early with its own date, carries the last note, and ends after the last one', async () => {
+      const ws = createTestWorkspace();
+      const { sql, engine } = ws;
+      try {
+        await create(engine, 'd_early', { kickoffNote: 'Bring the list', schedule: { rrule: 'FREQ=DAILY;COUNT=2', dtstart: '2090-01-02T12:00:00Z', timezone: null } });
+        const first = await start(engine, 'd_early', '2090-01-02T12:00:00Z', 't_early1');
+        expect(first.changes.map((change: any) => [change.entity, change.id, change.after.revision])).toEqual([['duty', 'd_early', 2], ['task', 't_early1', 1]]);
+        expect(sql.prepare("SELECT title,kickoff_note,due_date,due_all_day,duty_id,occurrence_at FROM tasks WHERE id='t_early1'").get())
+          .toEqual({ title: 'Water plants', kickoff_note: 'Bring the list', due_date: '2090-01-02T12:00:00Z', due_all_day: 1, duty_id: 'd_early', occurrence_at: '2090-01-02T12:00:00Z' });
+        expect(position(sql, 'd_early')).toEqual({ status: 'active', cursor: '2090-01-02T12:00:00Z', next: '2090-01-03T12:00:00Z' });
+        // Its day comes, and it is not made twice.
+        await engine.materializeDueDuties('2090-01-02T13:00:00Z' as never);
+        expect(sql.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+        await expect(start(engine, 'd_early', '2090-01-02T12:00:00Z', 't_early2')).rejects.toMatchObject(refused);
+        await expect(start(engine, 'd_early', '2090-01-03T12:00:00Z', 't_early1')).rejects.toMatchObject(refused);
+        sql.prepare("UPDATE tasks SET status='done', session_log='Left off at the fern' WHERE id='t_early1'").run();
+        await start(engine, 'd_early', '2090-01-03T12:00:00Z', 't_early2');
+        expect(sql.prepare("SELECT kickoff_note FROM tasks WHERE id='t_early2'").get()).toEqual({ kickoff_note: 'Left off at the fern' });
+        expect(position(sql, 'd_early')).toEqual({ status: 'ended', cursor: '2090-01-03T12:00:00Z', next: null });
+      } finally { ws.close(); }
+    });
+
+    it('does not start one for an archived project, and fills in loose intent', async () => {
+      const ws = createTestWorkspace();
+      const { sql, engine } = ws;
+      try {
+        await createProject(engine, 'p_shed1', 'Shed');
+        await create(engine, 'd_loose', { project: { id: 'p_shed1', expectedRevision: 1 }, schedule: future });
+        const loose = await preview(engine, { intent: true, contractVersion: 2, commands: [{ kind: 'duty.occurrence.start', id: 'd_loose' }] });
+        const applied = await apply(engine, loose.pinnedEnvelope);
+        expect(applied.changes[1].after.row).toMatchObject({ project_id: 'p_shed1', due_date: '2090-01-02T15:00:00Z', due_all_day: false });
+        const skip = await preview(engine, { intent: true, contractVersion: 2, commands: [{ kind: 'duty.next.set', id: 'd_loose', notBefore: '2090-01-06T00:00:00Z' }] });
+        await apply(engine, skip.pinnedEnvelope);
+        expect(position(sql, 'd_loose').next).toBe('2090-01-09T15:00:00Z');
+        await apply(engine, { contractVersion: 2, commandId: cid(), actor: 'user', commands: [{ kind: 'project.archive', id: 'p_shed1', expectedRevision: 1 }] });
+        await expect(start(engine, 'd_loose', '2090-01-09T15:00:00Z', 't_early3')).rejects.toMatchObject(refused);
+        expect(sql.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+      } finally { ws.close(); }
+    });
   });
 });

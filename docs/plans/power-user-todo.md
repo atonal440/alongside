@@ -65,8 +65,9 @@ After reminders and routines in the PWA, work goes in this order:
    [email](../worker/email-capture.md).
 4. **[Calendar events](../worker/calendar.md) on the timeline**, read-only. What follows is in the
    [day planner plan](day-planner.md).
-5. **Recurrence gaps:** repeat from completion, move or skip one occurrence, and routines that create a linked
-   set of tasks (§7). Vee still wants the last one but has not used routines yet, so it follows real use.
+5. **Recurrence gaps** (§7), in this order: skip one occurrence or start it early
+   ([built](../worker/duties.md#commands-and-reads-r2)), routines that make a task with dated steps, a missed one moving to
+   its next date, repeat from completion, and reminders on routines. Steps are followed by a pause to try them for real.
 
 Projects do not hold their own notes. Task links are rarely used, so they are kept but not extended.
 Timeblocks and the scheduler (§5) have no place in this order yet.

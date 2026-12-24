@@ -4,6 +4,7 @@ import {
   parseSeriesRrule,
   parseTimezone,
   isSeriesOccurrence,
+  latestOccurrenceAtOrBefore,
   nextOccurrenceAfter,
   validationError,
   type MinuteInstant,
@@ -11,6 +12,8 @@ import {
   type Timezone,
   type ValidationError,
 } from '../parse';
+import { unsafeBrand } from '../brand';
+import { truncateToMinuteUtc, type IsoDateTime } from '../parse/primitives';
 import { err, ok, type Result } from '../result';
 import type { Duty } from '../types';
 
@@ -113,3 +116,31 @@ export function dutyFromRow(row: Duty): Result<DutyDomain, ValidationError[]> {
   }
   return ok({ ...base, status: 'active', nextOccurrenceAt: next.value });
 }
+
+/** Where a series stands: the occurrence it last dealt with, and the one it makes next (null when none is left). */
+export type DutyPosition = Pick<Duty, 'last_spawned_at' | 'next_occurrence_at'>;
+
+/**
+ * The position whose next occurrence is the first one at or after `notBefore`; everything earlier counts as dealt with, so
+ * moving forward skips and moving back brings skipped ones up again. Null when the series has nothing from then on.
+ */
+export function positionFrom(series: DutyDomain, notBefore: MinuteInstant): Result<DutyPosition | null, ValidationError[]> {
+  const { parts, dtstart, timezone } = series;
+  return guarded('next occurrence', () => {
+    const next = nextOccurrenceAfter(parts, dtstart, timezone, minuteBefore(notBefore));
+    return next === null ? null : { last_spawned_at: minute(latestOccurrenceAtOrBefore(parts, dtstart, timezone, minuteBefore(next))), next_occurrence_at: minute(next) };
+  });
+}
+
+/** The position once the current next occurrence has its task. */
+export function positionAfterNext(series: DutyDomain): Result<DutyPosition, ValidationError[]> {
+  const { parts, dtstart, timezone, nextOccurrenceAt } = series;
+  return guarded('next occurrence', () => ({
+    last_spawned_at: nextOccurrenceAt,
+    next_occurrence_at: nextOccurrenceAt === null ? null : minute(nextOccurrenceAfter(parts, dtstart, timezone, nextOccurrenceAt)),
+  }));
+}
+
+/** Occurrences are always whole minutes. */
+const minute = (at: IsoDateTime | null) => at as MinuteInstant | null;
+const minuteBefore = (at: IsoDateTime): IsoDateTime => unsafeBrand<string, 'IsoDateTime'>(truncateToMinuteUtc(new Date(Date.parse(at) - 60_000).toISOString()));

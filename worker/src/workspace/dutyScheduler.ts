@@ -45,6 +45,17 @@ function clockNow(parse: typeof parseIsoDateTime): IsoDateTime {
   return parsed.value;
 }
 
+/** session_log of the duty's most recently completed instance. */
+export function readPriorSessionLogSync(driver: SqlDriver, dutyId: string) {
+  return queryFirst(
+    driver,
+    PriorSessionLogRowSchema,
+    'tasks:prior_session_log',
+    "SELECT session_log FROM tasks WHERE duty_id = ? AND status = 'done' AND session_log IS NOT NULL ORDER BY occurrence_at DESC LIMIT 1",
+    dutyId,
+  )?.session_log ?? null;
+}
+
 function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, stamp: IsoDateTime, summary: MaterializeSummary): void {
   const decoded = DUTIES_TABLE.safeDecodeSqlRow(raw);
   if (!decoded.ok) {
@@ -60,17 +71,10 @@ function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, st
       console.error(`duty ${row.id} is invalid: ${series.error.map(issue => issue.message).join('; ')}`);
       return;
     }
-    const prior = queryFirst(
-      driver,
-      PriorSessionLogRowSchema,
-      'tasks:prior_session_log',
-      "SELECT session_log FROM tasks WHERE duty_id = ? AND status = 'done' AND session_log IS NOT NULL ORDER BY occurrence_at DESC LIMIT 1",
-      row.id,
-    );
     const plan = materializeDutyPlan(series.value, {
       now,
       stamp,
-      priorSessionLog: prior?.session_log ?? null,
+      priorSessionLog: readPriorSessionLogSync(driver, row.id),
       mintTaskId: () => unsafeBrand<string, 'TaskId'>(`t_${nanoid(5)}`),
       maxPerRun: INSTANCES_PER_DUTY,
     });

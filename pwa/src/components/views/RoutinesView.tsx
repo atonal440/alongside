@@ -7,6 +7,7 @@ import { endedRoutines, liveRoutines, nextLabel, ruleLabel, type Schedule } from
 import { projectColor } from '../../utils/design';
 import { changedPlanning, formatEstimate, planningInput, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
 import { PlanningFields } from '../common/PlanningFields';
+import { NextOccurrence } from '../routines/NextOccurrence';
 import { SchedulePicker } from '../routines/SchedulePicker';
 import type { Duty, Project, Tag } from '../../types';
 import { archivedBy } from '@shared/readiness';
@@ -187,10 +188,10 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
         <p className="routine-editor-sub">
           <span className="routine-chip">{ruleLabel(duty.rrule)}</span>{' '}
           {stopped && STOPPED}
-          {duty.status === 'active' && !stopped && nextLabel(duty) && <>Next {nextLabel(duty)}</>}
           {duty.status === 'paused' && 'Paused'}
         </p>
       )}
+      {duty && !ended && !stopped && !changingSchedule && duty.next_occurrence_at && <NextOccurrence duty={duty} next={duty.next_occurrence_at} />}
 
       <label htmlFor="routine-title">What repeats</label>
       <input id="routine-title" type="text" value={title} disabled={ended} onChange={e => setTitle(e.target.value)} />

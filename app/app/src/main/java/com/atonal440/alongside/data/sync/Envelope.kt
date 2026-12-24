@@ -246,13 +246,21 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             }
         })
     }
-    if (intent is Intent.SetDutyContent || intent is Intent.SetDutyStatus) {
+    if (intent is Intent.SetDutyContent || intent is Intent.SetDutyStatus || intent is Intent.SetDutyNext || intent is Intent.StartDuty) {
         val duty = ctx.duty ?: throw EnvelopeRefused("That repeat no longer exists on the server.")
         return wrap(
             when (intent) {
                 is Intent.SetDutyStatus -> buildJsonObject {
                     put("kind", "duty.status.set"); put("id", intent.taskId); put("expectedRevision", base)
                     put("status", intent.status.wireValue)
+                }
+                is Intent.SetDutyNext -> buildJsonObject {
+                    put("kind", "duty.next.set"); put("id", intent.taskId); put("expectedRevision", base)
+                    put("notBefore", intent.notBefore)
+                }
+                is Intent.StartDuty -> buildJsonObject {
+                    put("kind", "duty.occurrence.start"); put("id", intent.taskId); put("expectedRevision", base)
+                    put("occurrenceAt", intent.occurrenceAt); put("taskId", intent.madeId)
                 }
                 is Intent.SetDutyContent -> buildJsonObject {
                     put("kind", "duty.content.set"); put("id", intent.taskId); put("expectedRevision", base)
@@ -275,7 +283,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
     val id = intent.taskId
     return wrap(
         when (intent) {
-            is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus -> error("handled above")
+            is Intent.Create, is Intent.CreateDuty, is Intent.SetDutyContent, is Intent.SetDutyStatus, is Intent.SetDutyNext, is Intent.StartDuty -> error("handled above")
             is Intent.AddLink, is Intent.RemoveLink, is Intent.CreateTag, is Intent.RenameTag, is Intent.DeleteTag -> error("handled above")
             is Intent.CreateFilter, is Intent.EditFilter, is Intent.DeleteFilter -> error("handled above")
             is Intent.CreateProject, is Intent.RenameProject, is Intent.SetProjectParent, is Intent.SetProjectStatus, is Intent.DeleteProject -> error("handled above")

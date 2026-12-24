@@ -118,6 +118,15 @@ class RetainedTest {
         assertEquals(listOf("t_other"), (afterDiscarding(group, all).single().op.intent as Intent.Create).waitingOn)
     }
 
+    @Test fun `a discarded early start leaves the new tasks that only waited for its task`() {
+        val root = retain(Intent.StartDuty("d_water1", "t_early", "2026-10-02T12:00:00Z"), refused)
+        retain(create("t_second", waitingOn = listOf("t_early", "t_other")), behind("d_water1"))
+        retain(title("t_early", "Water it"), behind("d_water1"))
+        val group = retainedGroup(all, root, Decision.DISCARD)
+        assertEquals(listOf(1L, 3), group.map { it.id })
+        assertEquals(listOf("t_other"), (afterDiscarding(group, all).single().op.intent as Intent.Create).waitingOn)
+    }
+
     @Test fun `a discarded tag comes off what would have carried it`() {
         val root = retain(Intent.CreateTag("g_new", "Phone"), refused)
         retain(Intent.SetTags("t_abc", listOf("g_new")), behind("g_new"))

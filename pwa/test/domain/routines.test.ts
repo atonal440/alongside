@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Timezone } from '@shared/parse';
 import {
-  choiceFor, endedRoutines, firstOccurrence, isAllDay, liveRoutines, nextLabel, occurrenceLabel, ruleLabel, rruleFor, scheduleFor, upcoming, zonedInstant,
+  browserZone, choiceFor, endedRoutines, firstOccurrence, isAllDay, liveRoutines, nextLabel, occurrenceAfter, occurrenceFrom, occurrenceLabel, occurrenceOnOrAfter, ruleLabel, rruleFor, scheduleFor, upcoming, zonedInstant,
 } from '../../src/domain/routines';
 import type { Duty } from '../../src/types';
 import { dutyRow } from '../helpers/syncFixtures';
@@ -84,5 +84,34 @@ describe('labels and order', () => {
     ];
     expect(liveRoutines(duties).map(d => d.id)).toEqual(['d_soon1', 'd_late1', 'd_paus1']);
     expect(endedRoutines(duties).map(d => d.id)).toEqual(['d_endd1']);
+  });
+});
+
+describe('the occurrences around a date', () => {
+  const allDay = duty('d_water1', { rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=3', dtstart: '2030-01-07T12:00:00Z', timezone: null });
+  it('finds the one after another, or from an instant on, until the series runs out', () => {
+    expect(occurrenceAfter(allDay, '2030-01-07T12:00:00Z')).toBe('2030-01-14T12:00:00Z');
+    expect(occurrenceFrom(allDay, '2030-01-14T12:00:00Z')).toBe('2030-01-14T12:00:00Z');
+    expect(occurrenceAfter(allDay, '2030-01-21T12:00:00Z')).toBeNull();
+  });
+  it('reads a day as the list shows it, and leaves out what has passed', () => {
+    const before = new Date('2030-01-01T00:00:00Z');
+    expect(occurrenceOnOrAfter(allDay, '2030-01-14', before)).toBe('2030-01-14T12:00:00Z');
+    expect(occurrenceOnOrAfter(allDay, '2030-01-15', before)).toBe('2030-01-21T12:00:00Z');
+    expect(occurrenceOnOrAfter(allDay, '2030-01-07', new Date('2030-01-10T00:00:00Z'))).toBe('2030-01-14T12:00:00Z');
+    expect(occurrenceOnOrAfter(allDay, '2030-02-01', before)).toBeNull();
+    expect(occurrenceOnOrAfter(allDay, '', before)).toBeNull();
+    const timed = duty('d_water2', { rrule: 'FREQ=DAILY', dtstart: '2030-01-07T15:00:00Z', timezone: 'America/Chicago' });
+    const found = new Date(occurrenceOnOrAfter(timed, '2030-01-20', before)!);
+    expect([found.getFullYear(), found.getMonth(), found.getDate()]).toEqual([2030, 0, 20]);
+  });
+  it('never offers a time before the picked day, for a series that is all-day only at noon UTC', () => {
+    vi.stubEnv('TZ', 'America/Chicago');
+    try {
+      expect(browserZone()).toBe('America/Chicago');
+      const hourly = duty('d_water3', { rrule: 'FREQ=HOURLY;INTERVAL=4', dtstart: '2030-01-07T12:00:00Z' });
+      // Midnight on the 9th in Chicago is 06:00 UTC, so 00:00 and 04:00 UTC are still the 8th there.
+      expect(occurrenceOnOrAfter(hourly, '2030-01-09', new Date('2030-01-01T00:00:00Z'))).toBe('2030-01-09T08:00:00Z');
+    } finally { vi.unstubAllEnvs(); }
   });
 });

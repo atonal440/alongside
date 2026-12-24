@@ -10,7 +10,7 @@ import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
 import { applyIntentToTask, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, linkEndpoints, type DutyIntent, type FilterIntent, type ProjectIntent, type ReminderIntent, type TagIntent } from './intent';
-import { firstOccurrence } from '../domain/routines';
+import { firstOccurrence, isAllDay } from '../domain/routines';
 
 /**
  * What the user sees: the canonical workspace with the ordered pending-op queue
@@ -64,7 +64,7 @@ export function overlayPendingOps(base: Pick<CanonicalWorkspace, 'entities'>, op
   const outcomes = ops.map((op): OverlayOutcome => {
     const at = op.created_at;
     const { intent } = op;
-    if (isDutyIntent(intent)) return applyDutyIntent(duties, intent, at);
+    if (isDutyIntent(intent)) return applyDutyIntent(duties, tasks, intent, at);
     if (isProjectIntent(intent)) return applyProjectIntent(projects, tasks, duties, intent, at);
     if (isReminderIntent(intent)) return applyReminderIntent(reminders, tasks, intent, at);
     if (isTagIntent(intent)) return applyTagIntent(tags, tasks, duties, intent, at);
@@ -191,7 +191,7 @@ function applyProjectIntent(projects: Map<string, Project>, tasks: Map<string, T
  * Replay a routine command as the worker would. A new routine's next occurrence is computed with the same
  * series engine the worker uses, so it lists in the right place before the server has answered.
  */
-function applyDutyIntent(duties: Map<string, Duty>, intent: DutyIntent, at: IsoDateTime): OverlayOutcome {
+function applyDutyIntent(duties: Map<string, Duty>, tasks: Map<string, Task>, intent: DutyIntent, at: IsoDateTime): OverlayOutcome {
   if (intent.kind === 'duty.create') {
     if (duties.has(intent.id)) return skipped('duty_exists', `Routine ${intent.id} already exists.`);
     const schedule = { rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone };
@@ -209,6 +209,21 @@ function applyDutyIntent(duties: Map<string, Duty>, intent: DutyIntent, at: IsoD
     return { kind: 'applied' };
   }
   if (duty.status === 'ended') return skipped('invalid', 'That routine has ended.');
+  if (intent.kind === 'duty.next') {
+    if (intent.next !== null && intent.next === duty.next_occurrence_at) return skipped('invalid', 'That is already the next one.');
+    duties.set(intent.id, { ...duty, next_occurrence_at: intent.next, updated_at: at });
+    return { kind: 'applied' };
+  }
+  if (intent.kind === 'duty.start') {
+    if (tasks.has(intent.taskId)) return skipped('task_exists', `Task ${intent.taskId} already exists.`);
+    if (duty.status !== 'active' || duty.next_occurrence_at !== intent.occurrenceAt) return skipped('invalid', 'That is not the next one any more.');
+    // As the worker makes it, except that it may carry a note over from the last one.
+    tasks.set(intent.taskId, { ...newLocalTask(duty.title, at, intent.taskId), notes: duty.notes, kickoff_note: duty.kickoff_note, task_type: duty.task_type, project_id: duty.project_id,
+      due_date: intent.occurrenceAt, due_all_day: isAllDay({ timezone: duty.timezone, dtstart: intent.occurrenceAt }), duty_id: duty.id, occurrence_at: intent.occurrenceAt,
+      priority: duty.priority, estimate_minutes: duty.estimate_minutes, tag_ids: duty.tag_ids });
+    duties.set(intent.id, { ...duty, next_occurrence_at: intent.next, ...(intent.ends ? { status: 'ended' as const } : {}), updated_at: at });
+    return { kind: 'applied' };
+  }
   if (intent.status === duty.status) return skipped('invalid', `That routine is already ${duty.status}.`);
   duties.set(intent.id, { ...duty, status: intent.status, ...(intent.status === 'ended' ? { next_occurrence_at: null } : {}), updated_at: at });
   return { kind: 'applied' };

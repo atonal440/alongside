@@ -5,6 +5,7 @@ import { useNow } from '../../hooks/useNow';
 import { useNavigate } from '../../hooks/useNavigate';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, isFocused, localDateOf, projectColor } from '../../utils/design';
+import { SkipOccurrence } from './SkipOccurrence';
 import { ruleLabel } from '../../domain/routines';
 import { formatEstimate, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
 import { pathTitle } from '../../domain/projects';
@@ -150,6 +151,7 @@ export function TaskDetail({ task, actions, onClose }: Props) {
         {open && <button className="btn-skip" onClick={() => actions.toggleFocus(task)}>{focused ? 'Unfocus' : 'Focus'}</button>}
         {open && <button className="btn-skip" onClick={() => actions.defer(task.id)}>Defer</button>}
         <button className="btn-skip" onClick={() => actions.edit(task.id)}>Edit</button>
+        {open && task.duty_id && <SkipOccurrence task={task} />}
       </div>
     </section>
   );

@@ -214,6 +214,58 @@
         { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
       ], "ends": "idle" }
     ] },
+    { "name": "a routine is skipped ahead and one of its tasks is made early; the task can be worked on before the server has it", "start": [{ "$like": "duty" }], "steps": [
+      { "commit": [
+        { "kind": "duty.next", "id": "d_water1", "notBefore": "2026-10-03T12:00:00Z", "next": "2026-10-03T12:00:00Z" },
+        { "kind": "duty.next", "id": "d_water1", "notBefore": "2026-10-03T12:00:00Z", "next": "2026-10-03T12:00:00Z" },
+        { "kind": "duty.start", "id": "d_water1", "taskId": "t_early1", "occurrenceAt": "2026-10-02T12:00:00Z", "next": "2026-10-03T12:00:00Z", "ends": false },
+        { "kind": "duty.start", "id": "d_water1", "taskId": "t_early2", "occurrenceAt": "2026-10-03T12:00:00Z", "next": "2026-10-04T12:00:00Z", "ends": false }
+      ] },
+      { "expect": { "tasks": { "t_early2": { "title": "Water", "kickoff_note": "Fill the can", "status": "pending", "due_date": "2026-10-03T12:00:00Z", "due_all_day": true, "duty_id": "d_water1", "occurrence_at": "2026-10-03T12:00:00Z" } },
+        "duties": { "d_water1": { "status": "active", "next_occurrence_at": "2026-10-04T12:00:00Z" } } } }
+    ] },
+    { "name": "starting the last occurrence early ends the routine, so ending it again does nothing", "start": [{ "$like": "duty" }], "steps": [
+      { "commit": [
+        { "kind": "duty.start", "id": "d_water1", "taskId": "t_early1", "occurrenceAt": "2026-10-02T12:00:00Z", "next": null, "ends": true },
+        { "kind": "duty.status", "id": "d_water1", "status": "ended" }
+      ] },
+      { "expect": { "duties": { "d_water1": { "status": "ended", "next_occurrence_at": null } } } }
+    ] },
+    { "name": "moving and starting a routine are sent with what they were made against, and the new task counts from revision 1", "start": [{ "$like": "duty", "revision": 3 }], "steps": [
+      { "commit": [
+        { "kind": "duty.start", "id": "d_water1", "taskId": "t_early1", "occurrenceAt": "2026-10-02T12:00:00Z", "next": "2026-10-03T12:00:00Z", "ends": false },
+        { "$like": "focus", "id": "t_early1" },
+        { "kind": "duty.next", "id": "d_water1", "notBefore": "2026-10-03T12:01:00Z", "next": null }
+      ] },
+      { "expect": { "queue": [{ "command": 1, "base": 3 }, { "command": 2, "base": 1 }, { "command": 3, "base": 4 }],
+        "tasks": { "t_early1": { "focused_until": "2026-10-05T12:00:00Z" } }, "duties": { "d_water1": { "status": "active", "next_occurrence_at": null } } } },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "duty.occurrence.start", "id": "d_water1", "expectedRevision": 3, "occurrenceAt": "2026-10-02T12:00:00Z", "taskId": "t_early1" }], "reply": "applied" },
+        { "call": "entity", "entity": "task", "id": "t_early1", "reply": { "found": { "$like": "task", "key": "t_early1", "row": { "id": "t_early1" } }, "structural": 8 } },
+        { "call": "changes", "command": 2, "commands": [{ "$like": "sentFocus", "id": "t_early1" }], "reply": "applied" },
+        { "call": "entity", "entity": "duty", "id": "d_water1", "reply": { "found": { "$like": "duty", "revision": 4 }, "structural": 8 } },
+        { "call": "changes", "command": 3, "commands": [{ "kind": "duty.next.set", "id": "d_water1", "expectedRevision": 4, "notBefore": "2026-10-03T12:01:00Z" }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [
+          [11, { "$like": "duty", "revision": 5, "row": { "last_spawned_at": "2026-10-03T12:00:00Z", "next_occurrence_at": "2026-10-04T12:00:00Z" } }],
+          [12, { "$like": "task", "key": "t_early1", "revision": 2, "row": { "id": "t_early1", "duty_id": "d_water1", "occurrence_at": "2026-10-02T12:00:00Z", "due_date": "2026-10-02T12:00:00Z", "due_all_day": true } }]
+        ], "to": 12, "watermark": 12 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "tasks": { "t_early1": { "due_date": "2026-10-02T12:00:00Z" } }, "duties": { "d_water1": { "next_occurrence_at": "2026-10-04T12:00:00Z" } } } }
+    ] },
+    { "name": "a refused early start holds back what was done to its task, and discarding it discards that too", "start": [{ "$like": "duty" }], "steps": [
+      { "commit": [
+        { "kind": "duty.start", "id": "d_water1", "taskId": "t_early1", "occurrenceAt": "2026-10-02T12:00:00Z", "next": "2026-10-03T12:00:00Z", "ends": false },
+        { "$like": "focus", "id": "t_early1" }
+      ] },
+      { "commit": [{ "kind": "duty.status", "id": "d_water1", "status": "paused" }] },
+      { "sync": [
+        { "call": "changes", "command": 1, "commands": [{ "kind": "duty.occurrence.start", "id": "d_water1", "expectedRevision": 1, "occurrenceAt": "2026-10-02T12:00:00Z", "taskId": "t_early1" }], "reply": { "status": 422, "error": { "code": "invalid_transition" } } },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" },
+      { "expect": { "queue": [], "tasks": {}, "retained": [{ "command": 1, "kind": "rejected" }, { "command": 2, "dependsOn": "d_water1" }, { "command": 3, "dependsOn": "d_water1" }] } },
+      { "discard": 1 },
+      { "expect": { "retained": [{ "command": 3 }] } }
+    ] },
     { "name": "an ended routine keeps its status but still takes a new template", "start": [{ "$like": "duty" }], "steps": [
       { "commit": [
         { "kind": "duty.status", "id": "d_water1", "status": "active" },
