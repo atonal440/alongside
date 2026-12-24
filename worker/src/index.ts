@@ -1,5 +1,6 @@
 import { checkClientGate, checkSyncReadGate } from './clientGate';
 import { handleCommandRequest } from './commands';
+import { handleInboundEmail } from './emailCapture';
 import { handleFoundationRequest } from './foundation';
 import { handleMcpRequest } from './mcp';
 import { bearerChallenge, checkAccessToken, handleOAuthRequest, isOwnerToken, requiredScopeFor } from './oauth';
@@ -21,6 +22,8 @@ export interface Env {
   AI?: QuickAddAi;
   /** Interpretations per UTC day; defaults to 300. */
   QUICK_ADD_DAILY_LIMIT?: string;
+  /** The owner's own addresses, separated by commas; email capture is off without it (see docs/worker/email-capture.md). */
+  EMAIL_CAPTURE_SENDERS?: string;
 }
 
 function maintenanceReadOnlyResponse(): Response {
@@ -133,5 +136,9 @@ export default {
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(handleScheduled(env));
+  },
+
+  async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
+    await handleInboundEmail(message, env, new DoWorkspaceBackend(resolveWorkspaceStub(env)));
   },
 };
