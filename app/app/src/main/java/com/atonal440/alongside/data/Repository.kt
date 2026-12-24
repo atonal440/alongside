@@ -9,6 +9,7 @@ import com.atonal440.alongside.data.sync.SyncEngine
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.data.sync.mintId
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.CalendarView
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.SeriesDraft
@@ -33,6 +34,7 @@ import com.atonal440.alongside.widget.AlongsideWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -66,6 +69,10 @@ class Repository private constructor(private val context: Context) {
     private val engine = SyncEngine(FileSyncStore(context.filesDir), apiFactory = {
         _settings.value.takeIf { it.isConnected && !it.sampleMode }?.let { AlongsideApi(it.serverUrl, it.token) }
     })
+
+    private val calendarCache = CalendarCache(File(context.cacheDir, "calendar.json"))
+    /** Google Calendar as the worker last sent it; null until it has once. */
+    val calendar: StateFlow<CalendarView?> = calendarCache.view
 
     val workspace: StateFlow<Workspace> = engine.workspace
     val syncedAtMillis: StateFlow<Long?> = engine.syncedAtMillis
@@ -101,6 +108,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun ensureLoaded() {
         val s = _settings.value
         engine.load(sourceKey(s), if (s.sampleMode) SampleData.workspace() else null)
+        calendarCache.load(sourceKey(s), if (s.sampleMode) SampleData.calendar() else null)
     }
 
     suspend fun updateSettings(settings: Settings): Boolean {
@@ -116,10 +124,11 @@ class Repository private constructor(private val context: Context) {
         // Writes queued for the old source don't belong to the new one. The new settings become
         // visible in the same step as the reset, so a sync can't pair the new server with the old queue.
         engine.reset(sourceKey(saved), if (saved.sampleMode) SampleData.workspace() else null) { _settings.value = saved }
+        calendarCache.reset(sourceKey(saved), if (saved.sampleMode) SampleData.calendar() else null)
         // Alarms set for the old server don't belong to the new one.
         ReminderAlarms.clear(context)
         if (saved.isConnected && !saved.sampleMode) {
-            syncAndSetAlarms()
+            syncAll()
             return true
         }
         return false
@@ -127,7 +136,18 @@ class Repository private constructor(private val context: Context) {
 
     suspend fun refresh() {
         ensureLoaded()
+        syncAll()
+    }
+
+    /** The calendar is read beside the sync, so neither waits for the other or fails with it. */
+    private suspend fun syncAll() = coroutineScope {
+        launch { refreshCalendar() }
         syncAndSetAlarms()
+    }
+
+    private suspend fun refreshCalendar() {
+        val s = _settings.value
+        if (s.isConnected && !s.sampleMode) calendarCache.refresh(sourceKey(s)) { AlongsideApi(s.serverUrl, s.token).calendar() }
     }
 
     /**

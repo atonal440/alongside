@@ -1,5 +1,9 @@
 package com.atonal440.alongside.data
 
+import com.atonal440.alongside.domain.CalendarEvent
+import com.atonal440.alongside.domain.CalendarSource
+import com.atonal440.alongside.domain.CalendarState
+import com.atonal440.alongside.domain.CalendarView
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.QueryShow
 import com.atonal440.alongside.domain.QuerySort
@@ -13,6 +17,20 @@ import java.time.ZoneOffset
 
 /** A small, believable workspace for looking around without a server. Dates are relative to today. */
 object SampleData {
+    fun calendar(): CalendarView {
+        val today = Clock.today()
+        fun at(hour: Int, minute: Int = 0) = today.atTime(hour, minute).atZone(Clock.zone).toInstant().toWire()
+        return CalendarView(
+            CalendarState.Connected,
+            listOf(CalendarSource("c_home", "Home", "#039be5"), CalendarSource("c_quartet", "Quartet", "#d50000")),
+            listOf(
+                CalendarEvent("e_visit", "Aunt June visiting", allDay = true, "$today", "${today.plusDays(2)}", "c_home"),
+                CalendarEvent("e_lunch", "Lunch with Sam", allDay = false, at(12, 30), at(13, 30), "c_home", location = "The corner cafe", tentative = true),
+                CalendarEvent("e_rehearsal", "Quartet rehearsal", allDay = false, at(18), at(20), "c_quartet", location = "Room 4"),
+            ),
+        )
+    }
+
     fun workspace(): Workspace {
         val now = Clock.now()
         val today = Clock.today()

@@ -175,8 +175,9 @@ fun AlongsideApp(vm: AppViewModel) {
                 when (currentTab) {
                     Tab.Tasks -> {
                         val sync by vm.sync.collectAsStateWithLifecycle()
+                        val calendar by vm.calendar.collectAsStateWithLifecycle()
                         ListScreen(
-                            board = board, filter = filter, name = settings.name, sync = sync,
+                            board = board, calendar = calendar, filter = filter, name = settings.name, sync = sync,
                             onRefresh = { vm.refresh() }, onSearch = { vm.search(it) },
                             onOpenFilters = { filtersOpen = true }, onOpenTask = vm::open, onComplete = { vm.complete(it) },
                             onOpenSettings = { vm.openSettings(true) }, onOpenTags = { vm.openTags(true) },

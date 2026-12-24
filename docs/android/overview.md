@@ -48,6 +48,11 @@ and device transfer.
   the current step, the first unfinished one, has the check and fills most of the width, the others are a swipe away, and finishing it
   brings up the next. A step with unfinished steps of its own shows how many are done, and a tap opens it. Once every step is done the
   task has its check back. `TaskFacts.currentStep` decides this for the lists, the detail screen and the widgets.
+  When Google Calendar is connected, "On your calendar" at the top of Ready lists what is left of today's events (`TodayEventsCard`,
+  `domain/Calendar.kt`): all-day ones first, then by start, each gone once it ends. A tap opens the event in Google Calendar.
+  Connecting and choosing calendars is done in the web app, for the whole workspace (see [Google Calendar](../worker/calendar.md)).
+  The events are read whenever the app syncs in full (on opening it, pulling to refresh, or a widget refresh), beside the
+  task sync and not as part of it. The last copy is kept in the cache folder, which is never backed up, and shows offline.
   The menu opens **Tags** (`TagsScreen.kt`), where tags are made, renamed and deleted.
 - **Saved filters**: "Save as…" in the filter sheet names what is chosen. Saved filters follow the quick views in the chip row and
   sync with the web app. An open one has a card saying what it asks. Searching or picking something else changes it on this phone

@@ -74,7 +74,7 @@ private fun WithDock(tab: Tab, content: @Composable () -> Unit) {
 
 @Composable
 private fun TaskList(chosen: ChosenFilter) = ListScreen(
-    board = board, filter = chosen.on(board.ws), name = "Alex", sync = SyncStatus.Idle,
+    board = board, calendar = SampleData.calendar(), filter = chosen.on(board.ws), name = "Alex", sync = SyncStatus.Idle,
     onRefresh = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {}, onComplete = {}, onOpenSettings = {}, onOpenTags = {},
     views = ViewActions(onQuickView = {}, onOpen = {}, onSave = {}, onDiscard = {}, onEdit = {}, onChange = {}),
 )

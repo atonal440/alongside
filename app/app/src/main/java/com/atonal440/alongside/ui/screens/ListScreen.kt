@@ -62,12 +62,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atonal440.alongside.data.sync.SyncStatus
 import com.atonal440.alongside.domain.Board
+import com.atonal440.alongside.domain.CalendarState
+import com.atonal440.alongside.domain.CalendarView
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.CHIPS
 import com.atonal440.alongside.domain.CurrentFilter
 import com.atonal440.alongside.domain.QueryShow
 import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.label
+import com.atonal440.alongside.domain.leftToday
 import com.atonal440.alongside.domain.listed
 import com.atonal440.alongside.domain.refinementCount
 import com.atonal440.alongside.domain.READY
@@ -93,6 +96,7 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun ListScreen(
     board: Board,
+    calendar: CalendarView?,
     filter: CurrentFilter,
     name: String,
     sync: SyncStatus,
@@ -121,6 +125,9 @@ fun ListScreen(
             }
         }
     }
+    // The board is rebuilt every minute, so events leave as they end.
+    val events = remember(calendar, board) { calendar?.leftToday(board.now, board.zone).orEmpty() }
+    val calendarStopped = calendar?.state == CalendarState.Reconnect
     val projectTitle = { id: String? -> board.ws.project(id)?.title }
     val pullState = rememberPullToRefreshState()
 
@@ -149,6 +156,11 @@ fun ListScreen(
             filter.saved?.let { saved -> item(key = "saved") { SavedFilterCard(board, saved, filter, found, views) } }
 
             if (plain) {
+                if (events.isNotEmpty() || calendarStopped) {
+                    item(key = "events_header") { SectionLabel("On your calendar", icon = AppIcons.Calendar, count = events.size.takeIf { it > 0 }) }
+                    item(key = "events") { TodayEventsCard(events, calendarStopped) }
+                }
+
                 if (focus.isNotEmpty()) {
                     item(key = "focus_header") {
                         SectionLabel("Focus", icon = AppIcons.StarFilled, count = focus.size, accent = true)
