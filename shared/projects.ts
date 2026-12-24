@@ -45,6 +45,13 @@ export interface ProjectFacts {
   last_activity: string | null;
 }
 
+/** The calendar day of a task's own deadline: a timed one in its own time zone. Null when unset or unreadable. */
+export function deadlineDay(task: Pick<Task, 'deadline'>): string | null {
+  const point = task.deadline === null ? null : parseTemporalPointText(task.deadline);
+  if (!point?.ok) return null;
+  return point.value.kind === 'date' ? point.value.date : localParts(Date.parse(point.value.at), point.value.timezone).date;
+}
+
 /** The days a task's own due date and deadline fall on, and whether its due day, due time or deadline has passed. Ancestors' dates don't count. */
 export function ownDates(task: Task, { now, dayOf }: FactsClock): { days: string[]; passed: boolean } {
   const days: string[] = [];
@@ -56,8 +63,8 @@ export function ownDates(task: Task, { now, dayOf }: FactsClock): { days: string
     passed = task.due_all_day === false ? task.due_date <= now : day < dayOf(now);
   }
   if (task.deadline !== null) {
-    const point = parseTemporalPointText(task.deadline);
-    if (point.ok) days.push(point.value.kind === 'date' ? point.value.date : localParts(Date.parse(point.value.at), point.value.timezone).date);
+    const day = deadlineDay(task);
+    if (day !== null) days.push(day);
     const boundary = deadlineBoundary(task);
     passed ||= boundary !== null && boundary <= now;
   }

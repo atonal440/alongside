@@ -61,6 +61,55 @@ describe('catch_up changes', () => {
     expect(changes.map(change => [change.entity, change.by])).toEqual([['task', 'routine'], ['duty', 'llm']]);
   });
 
+  it('says a routine task once, even when its cursor falls in the minute it was made', async () => {
+    at('2026-03-02T18:30:10.500Z');
+    await add('Something else');
+    const before = (await catchUp()).cursor;
+    await apply([{ kind: 'duty.create', values: { title: 'Water the plants', notes: null, kickoffNote: null, taskType: 'action', project: null, catchUp: 'next',
+      schedule: { rrule: 'FREQ=DAILY', dtstart: '2026-03-02T18:30:00Z', timezone: null } } }]);
+    const first = await catchUp({ since: before });
+    expect(first.changes.map(change => change.by)).toContain('routine');
+    expect(await catchUp({ since: first.cursor })).toMatchObject({ quiet: true, changes: [] });
+  });
+
+  it('reports a new blocker and a reminder on the task they are about', async () => {
+    const [quote, order] = [await add('Get a quote to compare'), await add('Order the wood')];
+    const other = await add('Get a quote to file');
+    const { cursor } = await catchUp();
+    await apply([{ kind: 'link.add', from: quote, to: order, linkType: 'blocks' }]);
+    await apply([{ kind: 'link.add', from: other, to: order, linkType: 'blocks' }]);
+    const result = await catchUp({ since: cursor });
+    expect(result).toMatchObject({ quiet: false, changes: [{ id: order, did: ['waits for "Get a quote to compare"', 'waits for "Get a quote to file"'] }] });
+    await apply([{ kind: 'link.remove', from: quote, to: order, linkType: 'blocks' }]);
+    expect((await catchUp({ since: result.cursor })).changes).toMatchObject([{ id: order, did: ['no longer waits for "Get a quote to compare"'] }]);
+  });
+
+  it('is not quiet after a restore, and says so once', async () => {
+    await add('Book the hall');
+    const { cursor } = await catchUp();
+    ws.driver.run('UPDATE sync_metadata SET epoch=epoch+1 WHERE id=1');
+    const result = await catchUp({ since: cursor }) as CatchUp & { restored?: boolean };
+    expect(result).toMatchObject({ quiet: false, restored: true, changes: [] });
+    const next = await catchUp({ since: result.cursor });
+    expect(next.quiet).toBe(true);
+    expect(next).not.toHaveProperty('restored');
+  });
+
+  it('says where the history starts when since is older than what is kept', async () => {
+    await add('Book the hall');
+    expect(await catchUp()).not.toHaveProperty('history_from');
+    expect(await catchUp({ since: '2025-06-01T00:00:00Z' })).toHaveProperty('history_from');
+  });
+
+  it('counts finished work as project activity', async () => {
+    const choir = await project('Choir');
+    await add('Book the hall', { project_id: choir });
+    later(DAY);
+    const done = await add('Print the scores', { project_id: choir });
+    await call('complete_task', { task_id: done });
+    expect((await catchUp()).projects[0]).toMatchObject({ open: 1, last_activity: expect.stringContaining('2026-03-03') });
+  });
+
   it('keeps to a project and everything under it', async () => {
     const [choir, home] = [await project('Choir'), await project('Home')];
     const concert = await project('Spring concert', choir);
@@ -107,6 +156,29 @@ describe('catch_up signals', () => {
     expect(signalsOf(await catchUp(), 'deadline_soon')).toEqual([]);
     await call('defer_task', { task_id: id, kind: 'until', until: '2026-03-12T17:00:00Z' });
     expect((await catchUp()).signals).toEqual([{ signal: 'put_off_past_deadline', tasks: [{ id, title: 'Send the form' }], date: '2026-03-10' }]);
+  });
+
+  it('finds a step its parent holds past its deadline, and a step put off past its parent\'s', async () => {
+    const move = await add('Move house');
+    const van = await add('Rent a van', { parent_id: move, deadline: '2026-03-20' });
+    await add('Buy boxes', { parent_id: move });
+    await call('defer_task', { task_id: move, kind: 'someday' });
+    const party = await add('Plan the party', { deadline: '2026-03-25' });
+    const cake = await add('Order the cake', { parent_id: party });
+    await call('defer_task', { task_id: cake, kind: 'until', until: '2026-03-28T17:00:00Z' });
+    expect(signalsOf(await catchUp(), 'put_off_past_deadline')).toMatchObject([
+      { tasks: [{ id: van }], date: '2026-03-20' }, { tasks: [{ id: cake }], date: '2026-03-25' }]);
+  });
+
+  it('is overdue once the time has passed, and names the day of a midnight deadline', async () => {
+    const id = await add('Join the call', { due_date: '2026-03-02T18:00:00Z' });
+    expect(signalsOf(await catchUp(), 'overdue')).toEqual([]);
+    at('2026-03-02T19:00:00Z');
+    expect(signalsOf(await catchUp(), 'overdue')).toMatchObject([{ tasks: [{ id }], date: '2026-03-02' }]);
+    const late = await add('Submit', { deadline: '2026-03-06T00:00:00-08:00' });
+    const result = await catchUp();
+    expect(signalsOf(result, 'deadline_soon')).toMatchObject([{ tasks: [{ id: late }], date: '2026-03-06' }]);
+    expect(result.ready.find(task => task.id === late)?.date).toBe('2026-03-06');
   });
 
   it('counts repeated picks and repeated deferrals inside the last 30 days', async () => {

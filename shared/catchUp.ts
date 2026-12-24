@@ -5,8 +5,8 @@
  *
  * Signals are facts, not advice. What to do about one is up to the caller.
  */
-import { archivedBy, createReadinessIndex, effectiveDates, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed, type ReadinessIndex } from './readiness';
-import { compareSiblings, projectPath, type FactsClock } from './projects';
+import { archivedBy, createReadinessIndex, deadlineBoundary, effectiveDates, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed, type ReadinessIndex } from './readiness';
+import { compareSiblings, deadlineDay, ownDates, projectPath, type FactsClock } from './projects';
 import type { Project, Task, TaskLink } from './types';
 import type { ChangesResult } from './wire/commands';
 
@@ -78,7 +78,7 @@ export interface CatchUp {
   since: string;
   /** Send this back as `since` next time. */
   cursor: string;
-  /** True when nothing changed since then. The rest is still filled in. */
+  /** True when no task, project, routine, link or reminder changed since then. The rest is still filled in. */
   quiet: boolean;
   changes: CatchUpChange[];
   /** Present when older changes since then were left out. */
@@ -142,8 +142,24 @@ function describeTask(before: Task | null, after: Task, clock: FactsClock): stri
   return did.length > 0 ? did : ['edited'];
 }
 
-function describe(diff: ChangeDiff, clock: FactsClock): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
-  if (diff.entity !== 'task' && diff.entity !== 'project' && diff.entity !== 'duty') return null;
+/** The task a link or reminder change is news about, and what it means for that task. */
+function describeAttached(diff: ChangeDiff, tasks: ReadonlyMap<string, Task>): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
+  if (diff.entity === 'reminder') {
+    const row = diff.after.row;
+    const task = row.task_id === null ? undefined : tasks.get(row.task_id);
+    return task === undefined ? null : { entity: 'task', id: task.id, title: task.title, did: [diff.before === null ? 'reminder added' : 'reminder changed'] };
+  }
+  if (diff.entity !== 'link') return null;
+  const row = 'row' in diff.after ? diff.after.row : diff.before?.row;
+  if (row === null || row === undefined) return null;
+  const [from, to] = [tasks.get(row.from_task_id), tasks.get(row.to_task_id)];
+  if (from === undefined || to === undefined) return null;
+  const words = row.link_type === 'blocks' ? ['waits for', 'no longer waits for'] : ['linked to', 'unlinked from'];
+  return { entity: 'task', id: to.id, title: to.title, did: [`${words['row' in diff.after ? 0 : 1]} "${from.title}"`] };
+}
+
+function describe(diff: ChangeDiff, clock: FactsClock, tasks: ReadonlyMap<string, Task>): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
+  if (diff.entity !== 'task' && diff.entity !== 'project' && diff.entity !== 'duty') return describeAttached(diff, tasks);
   const { entity, id } = diff;
   if (!('row' in diff.after)) return { entity, id, title: diff.before?.row.title ?? id, did: ['deleted'] };
   const { title } = diff.after.row;
@@ -156,22 +172,23 @@ function describe(diff: ChangeDiff, clock: FactsClock): Pick<CatchUpChange, 'ent
 /** Changes after `since`, newest first, with everything one actor did to one thing on a line of its own. */
 function changesSince(input: CatchUpInput, clock: FactsClock, inScope: (diff: ChangeDiff) => boolean): CatchUpChange[] {
   const merged = new Map<string, CatchUpChange>();
+  const tasks = new Map<string, Task>(input.tasks.map(task => [task.id, task]));
   const recent = input.history.filter(record => record.at > input.since).sort((a, b) => a.at.localeCompare(b.at));
   for (const record of recent) for (const diff of record.changes) {
     if (!inScope(diff)) continue;
-    const change = describe(diff, clock);
+    const change = describe(diff, clock, tasks);
     if (change === null) continue;
     const key = `${record.actor}:${change.entity}:${change.id}`;
     const earlier = merged.get(key);
     // Later news about the same thing replaces an equal kind of news: only the last "put off until" counts.
-    const kindOf = (did: string) => did.replace(/ (until|to) .*| \d.*/, '');
+    const kindOf = (did: string) => /^(put off|due|deadline|priority|estimate) /.exec(did)?.[1] ?? did;
     const kept = earlier?.did.filter(did => !change.did.some(next => kindOf(next) === kindOf(did))) ?? [];
     const reason = record.reason ?? earlier?.reason;
     merged.set(key, { ...change, by: record.actor, at: record.at, did: [...kept, ...change.did], ...(reason ? { reason } : {}) });
   }
   // A routine's tasks are made by the calendar, not by a command, so no record mentions them.
   for (const task of input.tasks) {
-    if (task.duty_id === null || task.created_at <= input.since) continue;
+    if (task.duty_id === null || Date.parse(task.created_at) <= Date.parse(input.since)) continue;
     if (input.covers !== undefined && (task.project_id === null || !input.covers.has(task.project_id))) continue;
     merged.set(`routine:${task.id}`, { entity: 'task', id: task.id, title: task.title, by: 'routine', at: task.created_at, did: ['added'] });
   }
@@ -180,15 +197,19 @@ function changesSince(input: CatchUpInput, clock: FactsClock, inScope: (diff: Ch
 
 type Place = 'ready' | 'waiting' | 'put_off';
 
-/** Put off itself, or a step of something put off. */
-function putOff(task: Task, index: ReadinessIndex, now: string): boolean {
+/** When the task comes back: the latest return among it and its ancestors, Infinity for someday, null when none is put off. */
+function returnsAt(task: Task, index: ReadinessIndex, now: string): number | null {
   const seen = new Set<string>();
+  let latest: number | null = null;
   for (let at: Task | undefined = task; at !== undefined && !seen.has(at.id); at = at.parent_id === null ? undefined : index.byId.get(at.parent_id)) {
-    if (isDeferred(at, now)) return true;
+    if (isDeferred(at, now)) latest = Math.max(latest ?? 0, at.defer_kind === 'someday' || at.defer_until === null ? Infinity : Date.parse(at.defer_until));
     seen.add(at.id);
   }
-  return false;
+  return latest;
 }
+
+/** Put off itself, or a step of something put off. */
+const putOff = (task: Task, index: ReadinessIndex, now: string) => returnsAt(task, index, now) !== null;
 
 /** Put off, or put off further. Bringing a task back sooner is the opposite. */
 const movedLater = (before: Task, after: Task) =>
@@ -197,7 +218,6 @@ const movedLater = (before: Task, after: Task) =>
 
 function findSignals(open: readonly Task[], input: CatchUpInput, index: ReadinessIndex, places: ReadonlyMap<string, Place>, clock: FactsClock): Signal[] {
   const { now } = clock;
-  const today = clock.dayOf(now);
   const found: Signal[] = [];
   const openIds = new Set<string>(open.map(task => task.id));
 
@@ -217,16 +237,18 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
   for (const task of open) {
     const place = places.get(task.id)!;
     const { deadline } = effectiveDates(task, index);
-    const ownDeadline = deadline !== null && deadline.sourceId === task.id ? deadline.at : null;
-    if (ownDeadline !== null) {
-      const date = clock.dayOf(new Date(Date.parse(ownDeadline) - 1).toISOString());
-      if (ownDeadline <= now) found.push({ signal: 'overdue', tasks: [name(task)], date });
-      else if (task.defer_kind === 'someday' || (task.defer_kind === 'until' && task.defer_until !== null && task.defer_until >= ownDeadline)) found.push({ signal: 'put_off_past_deadline', tasks: [name(task)], date });
-      else if (Date.parse(ownDeadline) - Date.parse(now) <= DEADLINE_SOON_DAYS * DAY_MS) found.push({ signal: 'deadline_soon', tasks: [name(task)], date });
-    }
+    const ownDeadline = deadlineBoundary(task);
+    const back = returnsAt(task, index, now);
+    // A step can miss its parent's deadline, or be held past its own by its parent. One that only inherits both adds nothing.
+    const missed = back !== null && deadline !== null && Date.parse(deadline.at) > Date.parse(now) && back >= Date.parse(deadline.at)
+      && (ownDeadline !== null || isDeferred(task, now));
+    const ownDay = deadlineDay(task);
+    if (ownDeadline !== null && Date.parse(ownDeadline) <= Date.parse(now)) found.push({ signal: 'overdue', tasks: [name(task)], date: ownDay! });
+    else if (missed) found.push({ signal: 'put_off_past_deadline', tasks: [name(task)], date: deadlineDay(index.byId.get(deadline.sourceId) ?? task)! });
+    else if (ownDeadline !== null && Date.parse(ownDeadline) - Date.parse(now) <= DEADLINE_SOON_DAYS * DAY_MS) found.push({ signal: 'deadline_soon', tasks: [name(task)], date: ownDay! });
     const due = dueDay(task, clock);
     // Putting a task off is an answer to its due date, so a passed one is news only while the task is in view.
-    if (due !== null && due < today && place !== 'put_off' && (ownDeadline === null || ownDeadline > now)) found.push({ signal: 'overdue', tasks: [name(task)], date: due });
+    if (due !== null && ownDates({ ...task, deadline: null }, clock).passed && place !== 'put_off' && (ownDeadline === null || Date.parse(ownDeadline) > Date.parse(now))) found.push({ signal: 'overdue', tasks: [name(task)], date: due });
 
     if (parents.has(task.id) && (index.openSubtasks.get(task.id) ?? 0) === 0) found.push({ signal: 'steps_all_done', tasks: [name(task)] });
     if (place === 'waiting') {
@@ -236,7 +258,7 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
     }
     const [off, picked] = [offs.get(task.id) ?? 0, picks.get(task.id) ?? 0];
     if (picked >= REPEATS) found.push({ signal: 'focused_repeatedly', tasks: [name(task)], times: picked });
-    else if (off >= REPEATS) found.push({ signal: 'put_off_repeatedly', tasks: [name(task)], times: off });
+    if (off >= REPEATS) found.push({ signal: 'put_off_repeatedly', tasks: [name(task)], times: off });
 
     // A step waits with its parent, so only what comes back on its own counts.
     if (task.defer_kind === 'until' && task.defer_until !== null && task.defer_until > now && (task.parent_id === null || !putOff(index.byId.get(task.parent_id) ?? { ...task, defer_kind: 'none', parent_id: null }, index, now))) {
@@ -279,6 +301,10 @@ export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
 
   const inScope = (diff: ChangeDiff): boolean => {
     if (covers === undefined) return true;
+    if (diff.entity === 'link' || diff.entity === 'reminder') {
+      const about = describeAttached(diff, index.byId);
+      return about !== null && inside(index.byId.get(about.id)?.project_id ?? null);
+    }
     if (diff.entity === 'project') return covers.has(diff.id);
     if (diff.entity !== 'task' && diff.entity !== 'duty') return false;
     const row = 'row' in diff.after ? diff.after.row : diff.before?.row;
@@ -289,9 +315,11 @@ export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
 
   const byProject = new Map<string | null, Task[]>();
   for (const task of open) byProject.set(task.project_id, [...(byProject.get(task.project_id) ?? []), task]);
+  // Finishing something is activity too, so this looks at every task and not only the open ones.
+  const lastActivity = new Map<string | null, string>();
+  for (const task of input.tasks) if (task.updated_at > (lastActivity.get(task.project_id) ?? '')) lastActivity.set(task.project_id, task.updated_at);
   const state = (id: string | null) => {
-    const tasks = byProject.get(id) ?? [];
-    return { ...tally(tasks), last_activity: tasks.reduce<string | null>((last, task) => last === null || task.updated_at > last ? task.updated_at : last, null) };
+    return { ...tally(byProject.get(id) ?? []), last_activity: lastActivity.get(id) ?? null };
   };
   const projects = [...input.projects].sort(compareSiblings).filter(project => byProject.has(project.id))
     .map(project => ({ id: project.id as string, path: projectPath(input.projects, project.id).map(({ title }) => title).join(' / '), ...state(project.id) }));
@@ -302,7 +330,7 @@ export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
     .slice(0, MAX_READY)
     .map(({ task }) => {
       const { deadline } = effectiveDates(task, index);
-      const days = [dueDay(task, clock), deadline && clock.dayOf(new Date(Date.parse(deadline.at) - 1).toISOString())].filter(day => day !== null).sort();
+      const days = [dueDay(task, clock), deadline && deadlineDay(index.byId.get(deadline.sourceId) ?? task)].filter(day => day !== null).sort();
       return { ...name(task), ...(days.length === 0 ? {} : { date: days[0]! }), ...(task.priority === 'none' ? {} : { priority: task.priority }),
         ...(task.estimate_minutes === null ? {} : { estimate_minutes: task.estimate_minutes }) };
     });

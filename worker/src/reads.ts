@@ -4,6 +4,7 @@
  */
 import { parseIsoDateTime, PRIORITIES, type Priority, type TaskId, type Timezone } from '@shared/parse';
 import { catchUp, type CommandRecord } from '@shared/catchUp';
+import { AUDIT_RETENTION_MS } from './workspace/oauthStore';
 import { ESTIMATE_MINUTES_MAX } from '@shared/wire/rows';
 import { compareTags, tagIdsOf, tagTitleKey } from '@shared/tags';
 import { archivedBy, createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
@@ -40,6 +41,7 @@ export type ReadStore = Pick<
   | 'getActionLog'
   | 'listCommandAudit'
   | 'listCommandAuditSince'
+  | 'getEpoch'
 >;
 
 const DEFAULT_LIMIT = 50;
@@ -56,7 +58,7 @@ const CATCH_UP_MAX_COMMANDS = 1000;
 export const READ_TOOLS = [
   {
     name: 'catch_up',
-    description: 'A compact picture of the workspace in one call: what changed since an earlier call (who did it, and what it did to each task, project or duty), open, ready, waiting and put-off counts for each project, focused tasks, the 10 readiest tasks (with the nearer of due date and deadline, priority and estimate where set), and signals. Pass the cursor of the last result as since to see only what is new; quiet is true when nothing changed. Signals are facts about the open tasks, each with its tasks: put_off_past_deadline, overdue, deadline_soon (within 7 days), steps_all_done (but the task itself is open), blocked_by_put_off (the second task blocks the first), focused_repeatedly and put_off_repeatedly (times in the last 30 days), returns_together (4 or more put-off tasks come back on one date), plan_without_steps, untouched (days since a ready task changed). Notes are left out: read a task with get_context before changing it.',
+    description: 'A compact picture of the workspace in one call: what changed since an earlier call (who did it, and what it did to each task, project or duty), open, ready, waiting and put-off counts for each project, focused tasks, the 10 readiest tasks (with the nearer of due date and deadline, priority and estimate where set), and signals. Pass the cursor of the last result as since to see only what is new; quiet is true when no task, project, duty, link or reminder changed; restored is true when a backup replaced the workspace, so look afresh. Signals are facts about the open tasks, each with its tasks: put_off_past_deadline, overdue, deadline_soon (within 7 days), steps_all_done (but the task itself is open), blocked_by_put_off (the second task blocks the first), focused_repeatedly and put_off_repeatedly (times in the last 30 days), returns_together (4 or more put-off tasks come back on one date), plan_without_steps, untouched (days since a ready task changed). Notes are left out: read a task with get_context before changing it.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -647,8 +649,13 @@ async function getCatchUp(args: Record<string, unknown>, db: ReadStore) {
   const now = new Date();
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
   let since = ago(CATCH_UP_DAYS);
+  const epoch = await db.getEpoch();
+  let restored = false;
   if (args.since !== undefined) {
-    const parsed = parseIsoDateTime(args.since);
+    // A cursor is the instant of the newest change seen, then the epoch, which only a restore moves.
+    const [instant, seenEpoch] = typeof args.since === 'string' ? args.since.split('#') : [args.since];
+    restored = seenEpoch !== undefined && seenEpoch !== String(epoch);
+    const parsed = parseIsoDateTime(instant);
     if (!parsed.ok) throw bad(['since'], 'since must be the cursor from an earlier catch_up, or an ISO 8601 instant with an offset.');
     since = new Date(parsed.value).toISOString();
   }
@@ -660,8 +667,15 @@ async function getCatchUp(args: Record<string, unknown>, db: ReadStore) {
   const history = audit.map(row => ({ at: row.created_at, actor: row.actor, reason: row.reason, changes: JSON.parse(row.changes_json) as CommandRecord['changes'] }));
   const result = catchUp({ tasks, links, projects, history, since,
     ...(projectId === undefined ? {} : { covers: subtreeIds(projects, projectId as string) }) }, clockIn(settings?.timezone ?? null));
-  // Only the newest commands were read, so older ones are missing from the changes and the counts.
-  return audit.length < CATCH_UP_MAX_COMMANDS ? result : { ...result, history_from: audit[audit.length - 1]!.created_at };
+  // Older commands may be missing from the changes and the counts: only the newest were read, or housekeeping removed them.
+  const oldest = audit[audit.length - 1]?.created_at;
+  const partial = audit.length >= CATCH_UP_MAX_COMMANDS || Date.parse(since) < now.getTime() - AUDIT_RETENTION_MS;
+  return {
+    ...result,
+    cursor: `${result.cursor}#${epoch}`,
+    ...(restored ? { quiet: false, restored } : {}),
+    ...(partial && oldest !== undefined ? { history_from: oldest } : {}),
+  };
 }
 
 async function getHistory(args: Record<string, unknown>, db: ReadStore) {
