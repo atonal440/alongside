@@ -106,6 +106,8 @@ fun QuickAddSheet(
     onUndoCreate: (String) -> Unit = {},
     onCreateProject: (String) -> String,
     onDismiss: () -> Unit,
+    /** What the sheet starts filled in with. The keyboard then stays down, so all of it shows and can be saved at once. */
+    initialDraft: QuickAddDraft? = null,
 ) {
     val scope = rememberCoroutineScope()
     var availability by remember { mutableStateOf<Pair<ModelAvailability, String?>?>(null) }
@@ -135,6 +137,8 @@ fun QuickAddSheet(
         onUndoCreate = onUndoCreate,
         onCreateProject = onCreateProject,
         onDismiss = onDismiss,
+        initialDraft = initialDraft,
+        autoFocus = initialDraft == null,
     )
 }
 
@@ -163,6 +167,7 @@ internal fun QuickAddCanvas(
         mutableStateOf(initialDraft ?: QuickAddDraft(projectId = defaultProjectId))
     }
     var phrase by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
     var thinking by remember { mutableStateOf(false) }
     var parseNote by remember { mutableStateOf<String?>(null) }
     var showNotes by remember { mutableStateOf(draft.notes.isNotBlank()) }
@@ -222,10 +227,13 @@ internal fun QuickAddCanvas(
     }
 
     fun submit(keepOpen: Boolean = false) {
-        if (!draft.canSave) return
+        // The first save after a cold start waits for the stored tasks to load, long enough for a second tap.
+        if (!draft.canSave || saving) return
+        saving = true
         val snapshot = draft
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onCreate(snapshot) { createdId ->
+            saving = false
             if (keepOpen) {
                 lastAdded = snapshot.title.trim() to createdId
                 draft = QuickAddDraft(projectId = defaultProjectId)
@@ -646,7 +654,7 @@ internal fun QuickAddCanvas(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = c.soft,
-                    modifier = Modifier.clickable(enabled = draft.canSave) { submit(keepOpen = true) },
+                    modifier = Modifier.clickable(enabled = draft.canSave && !saving) { submit(keepOpen = true) },
                 ) {
                     Text(
                         "Add +",
@@ -658,7 +666,7 @@ internal fun QuickAddCanvas(
                 PrimaryButton(
                     text = if (draft.recurrence != null) "Start routine" else "Add task",
                     onClick = { submit(keepOpen = false) },
-                    enabled = draft.canSave,
+                    enabled = draft.canSave && !saving,
                     modifier = Modifier.weight(1f),
                 )
             }

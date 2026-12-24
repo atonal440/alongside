@@ -20,6 +20,7 @@ import com.atonal440.alongside.domain.ChosenFilter
 import com.atonal440.alongside.domain.INBOX_QUERY
 import com.atonal440.alongside.domain.QUERY_TEXT_MAX
 import com.atonal440.alongside.domain.QueryShow
+import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.domain.READY
 import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.changedTo
@@ -33,6 +34,7 @@ import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.TaskEditDraft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
@@ -205,7 +208,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun createProject(title: String, parentId: String? = null, open: Boolean = false): String {
         val id = mintId("p")
         viewModelScope.launch {
-            repo.createProject(id, title.trim(), parentId)
+            // A task on its way into the project outlives this screen too (see create).
+            withContext(NonCancellable) { repo.createProject(id, title.trim(), parentId) }
             if (!open) return@launch
             withTimeoutOrNull(1_000) { board.first { it.ws.project(id) != null } }
             openProject(id)
@@ -242,8 +246,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(taskId: String) = viewModelScope.launch {
         // Leave the detail screen only when the delete is accepted; a refusal shows a message.
         if (!repo.hasSubtasks(taskId)) _detail.update { stack -> stack.filterNot { it == taskId } }
-        repo.delete(taskId)
+        withContext(NonCancellable) { repo.delete(taskId) }
     }
+
+    /** Saves what the new-task sheet holds. */
+    fun create(d: QuickAddDraft, onCreated: (String?) -> Unit = {}) = create(
+        d.title,
+        d.notes,
+        d.projectId,
+        d.plan,
+        d.date,
+        d.time.takeIf { d.date != null || d.recurrence != null },
+        d.kickoff,
+        d.availableFrom,
+        d.waitingOn,
+        d.recurrence,
+        d.planning,
+        onCreated,
+    )
 
     fun create(
         title: String,
@@ -259,10 +279,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         planning: PlanningDraft = PlanningDraft(),
         onCreated: (String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val id = repo.create(
-            title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
-            kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning,
-        )
+        // Closing the share sheet right after the tap ends this scope, and must not take the task with it.
+        val id = withContext(NonCancellable) {
+            repo.create(
+                title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
+                kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning,
+            )
+        }
         onCreated(id)
     }
 

@@ -32,6 +32,7 @@ worker/
   src/mcp.ts       MCP JSON-RPC handler (/mcp and /mcp/admin) and verb tools
   src/oauth.ts     Single-owner OAuth 2.1 authorization server for MCP clients
   src/quickAdd.ts  Workers AI quick-add interpretation + quota tracking
+  src/emailCapture.ts Files forwarded email as tasks (docs/worker/email-capture.md)
   src/reminders.ts Upcoming reminders and reminder action endpoints for Android
   src/scheduled.ts Cron backstop triggering WorkspaceDO housekeeping
   wrangler.toml    Worker configuration and WorkspaceDO migrations

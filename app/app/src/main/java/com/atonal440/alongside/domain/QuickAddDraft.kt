@@ -25,6 +25,8 @@ data class QuickAddDraft(
     val availableFrom: LocalDate? = null,
     val waitingOn: List<String> = emptyList(),
     val planning: PlanningDraft = PlanningDraft(),
+    /** The notes made from something shared from another app, null for any other task. They are never replaced, only added to. */
+    val sharedNotes: String? = null,
 ) {
     val titleTooLong get() = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong get() = notes.trim().length > TaskLimits.NOTES_MAX
@@ -37,12 +39,16 @@ data class QuickAddDraft(
 
     /** Applies the local parser's reading of a natural-language sentence. */
     fun applyParsed(parsed: QuickAddParser.Parsed): QuickAddDraft = copy(
-        title = parsed.rest,
+        // "friday 2pm" says when, not what.
+        title = parsed.rest.ifBlank { title },
         date = parsed.date,
         time = parsed.time,
         recurrence = parsed.recurrence,
         approx = parsed.approx,
-    )
+    ).let {
+        // A new name for something shared leaves the old one in the notes.
+        if (sharedNotes != null && parsed.rest.isNotBlank() && !notesSay(title)) it.noting(title) else it
+    }
 
     /**
      * Merges the on-device model's title/notes/plan reading without clobbering any field the user
@@ -55,9 +61,18 @@ data class QuickAddDraft(
         planAtStart: Boolean,
     ): QuickAddDraft = copy(
         title = if (title == titleAtStart) fields.title else title,
-        notes = if (notes == notesAtStart) fields.notes.orEmpty() else notes,
+        notes = if (notes == notesAtStart && sharedNotes == null) fields.notes.orEmpty() else notes,
         plan = if (plan == planAtStart) fields.plan else plan,
-    )
+    ).let { if (sharedNotes != null && notes == notesAtStart && fields.notes != null) it.noting(fields.notes) else it }
+
+    /** Puts [text] above the shared notes. They are cut to fit only while nobody has edited them; after that the sheet says they are too long. */
+    private fun noting(text: String): QuickAddDraft {
+        val joined = "$text\n\n$notes".trim()
+        return if (notes == sharedNotes) joined.fittingNotes().let { copy(notes = it, sharedNotes = it) } else copy(notes = joined)
+    }
+
+    /** Whether [text], which may be a title cut short with "…", is already in the notes. */
+    private fun notesSay(text: String) = text.trim().removeSuffix("…") in notes.replace(Regex("""\s+"""), " ")
 
     fun withDate(day: LocalDate?): QuickAddDraft = copy(
         date = day,

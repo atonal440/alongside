@@ -32,6 +32,7 @@ import com.atonal440.alongside.domain.EditSection
 import com.atonal440.alongside.domain.PlanningDraft
 import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.domain.on
+import com.atonal440.alongside.domain.sharedDraft
 import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.ui.ExpressiveBottomDock
 import com.atonal440.alongside.ui.Tab
@@ -168,6 +169,22 @@ val screenCases: List<ScreenCase> = listOf(
                 kickoff = "Vouchers are in the blue folder. Pay from savings, not checking.",
                 planning = PlanningDraft(estimate = "30m", tagIds = listOf("g_errand")),
             ),
+            autoFocus = false,
+        )
+    },
+    ScreenCase("share") {
+        QuickAddCanvas(
+            board = board,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onCreateProject = { "p_new" },
+            onDismiss = {},
+            initialDraft = sharedDraft("https://example.com/recipes/leek-soup", "Leek and potato soup, the slow way"),
             autoFocus = false,
         )
     },

@@ -124,6 +124,16 @@ Editable state lives in pure immutable `domain/QuickAddDraft.kt` (covered by `Qu
 
 A time makes the due date a local instant (not all-day). A sentence with a repeat creates a duty (`duty.create`, see `docs/worker/duties.md`) rather than a task: the parsed date and time anchor its first occurrence, a time repeats at that clock time in the phone's zone, and no time creates an all-day series; the kickoff note carries onto the series while `Opens` and `Waiting on` stay task-only. The worker materializes each occurrence only once it comes due. End dates (`UNTIL`, `COUNT`) are not parsed yet. The prompt lab that picked the model prompt is in `scripts/llm-lab/`.
 
+## Sharing to Alongside
+
+Alongside is in the Android share menu for text and links (`ShareActivity`). It opens the new-task sheet filled in, with the
+keyboard down so it can be saved at once, and saving or closing returns to the app that shared.
+`domain/SharedText.kt` (`sharedDraft`) decides what goes where: a page's name is the title and its address the notes;
+without a name the title is the first line that has words, or the address itself. The notes keep whatever the title leaves
+out, links always. Dates in shared text are not read, since a headline's "Friday" is rarely when to do it, but the sheet's
+"Say it your way" field still works, and adds to what was shared instead of replacing it. Pictures and files are not offered, because tasks have no attachments. Before the app
+is set up, sharing opens it instead.
+
 ## Reminder alarms
 
 `reminders/`: after each sync, including the one that follows a change made on the phone, the app asks the worker which reminders fire in the next week and

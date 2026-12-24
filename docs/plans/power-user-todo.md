@@ -61,7 +61,8 @@ After reminders and routines in the PWA, work goes in this order:
 1. **Projects as an organizational view**, with subprojects, creating and editing projects and adding steps in
    both apps, and the task fields the PWA is missing. Alongside it: **tags, priority and estimates**.
 2. **Saved filters.** Both items are planned in [projects-and-filters.md](projects-and-filters.md).
-3. **More ways to capture:** the Android share menu, then email.
+3. **More ways to capture:** the Android share menu ([New task from the share menu](../android/overview.md#sharing-to-alongside)), then
+   [email](../worker/email-capture.md).
 4. **Calendar events on the timeline**, read-only.
 5. **Recurrence gaps:** repeat from completion, move or skip one occurrence, and routines that create a linked
    set of tasks (§7). Vee still wants the last one but has not used routines yet, so it follows real use.

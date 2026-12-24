@@ -87,6 +87,10 @@ class SyncEngine(
     private var canonicalOutdated = false
     private var state = SyncState()
     private var storageWarned = false
+
+    /** Whether the last change to the queue was written to the phone's storage. */
+    @Volatile var stored = true
+        private set
     private var stuckNoticeFired = false
 
     private val syncMutex = Mutex()
@@ -540,7 +544,9 @@ class SyncEngine(
     private fun persistState() {
         try {
             store.saveState(state)
+            stored = true
         } catch (e: IOException) {
+            stored = false
             if (!storageWarned) {
                 storageWarned = true
                 _messages.tryEmit("Couldn't save changes on this phone. They may be lost if the app closes.")

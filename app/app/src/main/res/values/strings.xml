@@ -1,5 +1,8 @@
 <resources>
     <string name="app_name">Alongside</string>
+    <string name="share_added">Added to Alongside</string>
+    <string name="share_not_stored">This phone\'s storage is full, so the task may be lost. Open Alongside to sync it.</string>
+    <string name="share_needs_setup">Set up Alongside first, then share this again.</string>
     <string name="widget_ready_label">Ready now</string>
     <string name="widget_ready_description">What\'s ready, with a check for each. Stretch it taller for today and what\'s next.</string>
     <string name="widget_focus_label">Focus</string>
