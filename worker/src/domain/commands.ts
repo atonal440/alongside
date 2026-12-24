@@ -167,7 +167,7 @@ export function commandEntityKey(command: Exclude<CommandEnvelope['commands'][nu
   switch (command.kind) {
     case 'task.delete': case 'task.create': case 'task.content.set': case 'task.focus.set': case 'task.defer.set': case 'task.reopen': case 'task.complete': case 'task.project.set': case 'task.parent.set': case 'task.type.set': case 'task.due.set': case 'task.dates.set': case 'task.priority.set': case 'task.estimate.set': case 'task.tags.set': return { entity: 'task', id: command.id };
     case 'project.delete': case 'project.create': case 'project.content.set': case 'project.archive': case 'project.reopen': case 'project.parent.set': return { entity: 'project', id: command.id };
-    case 'duty.create': case 'duty.content.set': case 'duty.status.set': return { entity: 'duty', id: command.id };
+    case 'duty.create': case 'duty.content.set': case 'duty.status.set': case 'duty.next.set': case 'duty.occurrence.start': return { entity: 'duty', id: command.id };
     case 'tag.create': case 'tag.content.set': case 'tag.delete': return { entity: 'tag', id: command.id };
     case 'reminder.create': case 'reminder.content.set': case 'reminder.trigger.set': case 'reminder.status.set': case 'reminder.snooze': case 'reminder.acknowledge': return { entity: 'reminder', id: command.id };
     case 'filter.set': case 'filter.delete': return { entity: 'filter', id: command.id };

@@ -61,6 +61,16 @@ describe('catch_up changes', () => {
     expect(changes.map(change => [change.entity, change.by])).toEqual([['task', 'routine'], ['duty', 'llm']]);
   });
 
+  it('credits a routine task that was started early to whoever started it, once', async () => {
+    const { changes: [duty] } = await apply([{ kind: 'duty.create', values: { title: 'Water the plants', notes: null, kickoffNote: null, taskType: 'action', project: null, catchUp: 'next',
+      schedule: { rrule: 'FREQ=DAILY', dtstart: '2026-03-08T18:00:00Z', timezone: null } } }]);
+    const before = (await catchUp()).cursor;
+    at('2026-03-02T19:00:00Z');
+    await apply([{ kind: 'duty.occurrence.start', id: duty!.id }]);
+    const { changes } = await catchUp({ since: before });
+    expect(changes.filter(change => change.entity === 'task')).toMatchObject([{ by: 'llm', did: ['added'] }]);
+  });
+
   it('says a routine task once, even when its cursor falls in the minute it was made', async () => {
     at('2026-03-02T18:30:10.500Z');
     await add('Something else');

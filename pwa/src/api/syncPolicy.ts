@@ -1,6 +1,6 @@
 import type { ApiResult } from './result';
 import type { PendingOp } from './pendingOps';
-import { createsEntity, intentHeldBy, intentNeeds, intentWrites } from '../sync/intent';
+import { intentCreates, intentHeldBy, intentNeeds, intentWrites } from '../sync/intent';
 
 // Flush stops retrying after this many transient failures on a single op.
 // At the 30s cycle that's ~12 minutes before the "stuck" notice fires.
@@ -26,9 +26,9 @@ export function heldBehind<Op extends PendingOp>(refused: PendingOp, later: read
   const written = new Set<string>();
   const created = new Set<string>();
   const lost = ({ intent }: PendingOp) => {
-    const writes = intentWrites(intent);
-    for (const identity of writes) written.add(identity);
-    if (createsEntity(intent)) created.add(writes[0]!);
+    for (const identity of intentWrites(intent)) written.add(identity);
+    const made = intentCreates(intent);
+    if (made) created.add(made);
   };
   lost(refused);
   return later.filter(op => {

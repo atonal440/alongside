@@ -107,6 +107,10 @@ export const IntentSchema = v.variant('kind', [
   /** Rewrite a routine's template for occurrences still to come (`duty.content.set`); its kickoff note and project are kept as the server has them. */
   v.object({ kind: v.literal('duty.content'), id: DutyIdSchema, title: titleSchema, notes: ntext, taskType: TaskTypeSchema, catchUp: catchUpSchema, ...dutyPlanning }),
   v.object({ kind: v.literal('duty.status'), id: DutyIdSchema, status: dutyStatusSchema }),
+  /** Skip a routine ahead, or take a skip back (`duty.next.set`). `next` is the occurrence that should come out of it, for the view; null when this device can't tell. */
+  v.object({ kind: v.literal('duty.next'), id: DutyIdSchema, notBefore: MinuteInstantSchema, next: v.nullable(MinuteInstantSchema) }),
+  /** Make the task of a routine's next occurrence now (`duty.occurrence.start`). `next` is the one after it, null when there is none or this device can't tell. */
+  v.object({ kind: v.literal('duty.start'), id: DutyIdSchema, taskId: RowTaskIdSchema, occurrenceAt: MinuteInstantSchema, next: v.nullable(MinuteInstantSchema), ends: v.boolean() }),
   v.object({ kind: v.literal('tag.create'), id: TagIdSchema, title: TagTitleSchema }),
   /** Rename a tag (`tag.content.set`); its position is kept as the server has it. */
   v.object({ kind: v.literal('tag.title'), id: TagIdSchema, title: TagTitleSchema }),
@@ -132,7 +136,7 @@ export const IntentSchema = v.variant('kind', [
 
 export type Intent = v.InferOutput<typeof IntentSchema>;
 
-export type DutyIntent = Extract<Intent, { kind: 'duty.create' | 'duty.content' | 'duty.status' }>;
+export type DutyIntent = Extract<Intent, { kind: `duty.${string}` }>;
 export const isDutyIntent = (intent: Intent): intent is DutyIntent => intent.kind.startsWith('duty.');
 export type ReminderIntent = Extract<Intent, { kind: `reminder.${string}` }>;
 export const isReminderIntent = (intent: Intent): intent is ReminderIntent => intent.kind.startsWith('reminder.');
@@ -166,7 +170,7 @@ export function linkEndpoints(intent: Extract<Intent, { kind: 'link.add' | 'link
 export function intentWrites(intent: Intent): string[] {
   if (intent.kind === 'link.add' || intent.kind === 'link.remove') return [linkIdentity(...linkEndpoints(intent), intent.linkType)];
   if (intent.kind === 'planning.zone') return ['planning_settings:workspace'];
-  if (isDutyIntent(intent)) return [`duty:${intent.id}`];
+  if (isDutyIntent(intent)) return [`duty:${intent.id}`, ...(intent.kind === 'duty.start' ? [`task:${intent.taskId}`] : [])];
   if (isReminderIntent(intent)) return [`reminder:${intent.id}`];
   if (isFilterIntent(intent)) return [`filter:${intent.id}`];
   const moved = 'affected' in intent ? (intent.affected ?? []).map(row => `${row.entity}:${row.id}`) : [];
@@ -175,9 +179,13 @@ export function intentWrites(intent: Intent): string[] {
   return [`task:${intent.id}`, ...(intent.kind === 'task.complete' && intent.successorId ? [`task:${intent.successorId}`] : []), ...moved];
 }
 
+/** The identity an intent brings into being, if any. Starting a routine's next occurrence makes a task, though it writes the routine first. */
+export const intentCreates = (intent: Intent): string | null =>
+  intent.kind === 'duty.start' ? `task:${intent.taskId}` : createsEntity(intent) ? intentWrites(intent)[0]! : null;
+
 /** The tags an intent puts on something. */
 export const intentTags = (intent: Intent): readonly TagId[] =>
-  intent.kind === 'task.tags' ? intent.add : isDutyIntent(intent) && intent.kind !== 'duty.status' ? intent.tagIds ?? [] : [];
+  intent.kind === 'task.tags' ? intent.add : intent.kind === 'duty.create' || intent.kind === 'duty.content' ? intent.tagIds ?? [] : [];
 
 /**
  * Identities that must exist for this intent to make sense: what it is about, plus the project, parent or task it names and the tags it puts on.
@@ -351,6 +359,8 @@ export function describeIntent(intent: Intent): string {
     case 'duty.create': return intent.replaces ? `Restart routine “${intent.title}” on a new schedule` : `Start routine “${intent.title}”`;
     case 'duty.content': return `Edit routine “${intent.title}”`;
     case 'duty.status': return intent.status === 'ended' ? 'End a routine' : intent.status === 'paused' ? 'Pause a routine' : 'Resume a routine';
+    case 'duty.next': return 'Change when a routine is next';
+    case 'duty.start': return 'Do a routine early';
     case 'tag.create': return `Create tag “${intent.title}”`;
     case 'tag.title': return `Rename a tag to “${intent.title}”`;
     case 'tag.delete': return 'Delete a tag';

@@ -110,6 +110,8 @@ fun DetailScreen(
     onWake: () -> Unit,
     onSomeday: () -> Unit,
     onDelete: () -> Unit,
+    /** Lets go of a task a series made: finished as it is when true, deleted otherwise. */
+    onSkip: (finish: Boolean) -> Unit = {},
     onEditSeries: (String) -> Unit = {},
     onEdit: (EditSection?) -> Unit = {},
     onReopen: () -> Unit = {},
@@ -134,9 +136,12 @@ fun DetailScreen(
     val blocking = remember(board, taskId) { board.ws.blockingFrom(taskId) }
     val related = remember(board, taskId) { board.ws.relatedTo(taskId) }
     var menu by remember { mutableStateOf(false) }
+    var skipping by remember(taskId) { mutableStateOf(false) }
     // The worker refuses new tasks in an archived project; what is already there can still be ordered or detached.
     val canAddSteps = !facts.isDone && !board.ws.isHidden(task.project_id)
     var reordering by remember(taskId) { mutableStateOf(false) }
+
+    if (skipping) SkipDialog(task, board.ws.tasks, onSkip) { skipping = false }
 
     Column(Modifier.fillMaxSize().background(c.ground).statusBarsPadding().navigationBarsPadding().imePadding()) {
         // Expressive top bar with tonal back button, edit button, morphing Focus toggle, and menu.
@@ -186,6 +191,13 @@ fun DetailScreen(
                             text = { Text("Edit repeat", style = Type.label) },
                             leadingIcon = { Icon(AppIcons.Repeat, null, Modifier.size(18.dp)) },
                             onClick = { menu = false; onEditSeries(series.id) },
+                        )
+                    }
+                    if (task.duty_id != null && !facts.isDone) {
+                        DropdownMenuItem(
+                            text = { Text("Skip this one", style = Type.label) },
+                            leadingIcon = { Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp)) },
+                            onClick = { menu = false; skipping = true },
                         )
                     }
                     DropdownMenuItem(

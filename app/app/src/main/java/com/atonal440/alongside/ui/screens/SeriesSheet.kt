@@ -2,6 +2,8 @@ package com.atonal440.alongside.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,8 +12,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,13 +27,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.atonal440.alongside.data.Duty
 import com.atonal440.alongside.data.DutyStatus
+import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLimits
 import com.atonal440.alongside.data.Workspace
+import com.atonal440.alongside.domain.Clock
+import com.atonal440.alongside.domain.NEXT_UNKNOWN
 import com.atonal440.alongside.domain.STOPPED_LABEL
 import com.atonal440.alongside.domain.SeriesDraft
+import com.atonal440.alongside.domain.hasDone
+import com.atonal440.alongside.domain.justAfterNext
 import com.atonal440.alongside.domain.nextOccurrenceLabel
+import com.atonal440.alongside.domain.occurrenceLabel
+import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.recurrenceLabel
+import com.atonal440.alongside.domain.skipUntil
 import com.atonal440.alongside.ui.components.AppIcons
+import com.atonal440.alongside.ui.components.DatePickerModal
 import com.atonal440.alongside.ui.components.OutlineButton
 import com.atonal440.alongside.ui.components.PrimaryButton
 import com.atonal440.alongside.ui.components.Tag
@@ -48,6 +62,9 @@ fun SeriesSheet(
     stopped: Boolean,
     onSave: (initial: SeriesDraft, draft: SeriesDraft) -> Unit,
     onStatus: (DutyStatus) -> Unit,
+    /** Moves the series on from its next occurrence (`from`) so nothing before `notBefore` is made; `next` names the occurrence when it is known. */
+    onNext: (from: String?, notBefore: String, next: String?) -> Unit,
+    onStartEarly: (occurrenceAt: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = LocalColors.current
@@ -86,6 +103,7 @@ fun SeriesSheet(
                     else -> nextOccurrenceLabel(duty)?.let { Text("Next $it", style = Type.meta, color = c.muted) }
                 }
             }
+            if (!duty.isEnded && !stopped && !duty.firstUnknown) NextOccurrence(duty, onNext, onStartEarly)
             Field(title, { title = it }, "What repeats", Type.body)
             if (titleTooLong) LimitNote("Titles can be up to ${TaskLimits.TITLE_MAX} characters (this is ${title.trim().length}).")
             Spacer(Modifier.height(10.dp))
@@ -142,4 +160,78 @@ fun SeriesSheet(
             }
         }
     }
+}
+
+/** What can be done about the next occurrence before it has a task: skip it, skip further, or make its task now. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun NextOccurrence(duty: Duty, onNext: (from: String?, notBefore: String, next: String?) -> Unit, onStartEarly: (occurrenceAt: String) -> Unit) {
+    val c = LocalColors.current
+    val next = duty.next_occurrence_at
+    var picking by remember(duty.id) { mutableStateOf(false) }
+    /** The one that was next before the last skip made here, for taking it back. */
+    var skipped by remember(duty.id) { mutableStateOf<String?>(null) }
+    var note by remember(duty.id) { mutableStateOf<String?>(null) }
+    fun skipTo(notBefore: String) { skipped = next; note = null; onNext(next, notBefore, null) }
+
+    Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (next == null) {
+            Text(NEXT_UNKNOWN, style = Type.meta, color = c.muted)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TonalButton("Skip this one", onClick = { justAfterNext(duty)?.let(::skipTo) })
+                TonalButton("Skip until…", onClick = { picking = true })
+                if (!duty.isPaused) {
+                    TonalButton("Do it early", onClick = { skipped = null; note = "Added to your tasks, due ${occurrenceLabel(next, duty)}."; onStartEarly(next) })
+                }
+            }
+        }
+        note?.let { Text(it, style = Type.meta, color = c.muted) }
+        // The worker refuses one that has passed.
+        skipped?.takeIf { it != next && parseInstant(it)?.isAfter(Clock.now()) == true }?.let { back ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Skipped ${occurrenceLabel(back, duty)}.", style = Type.meta, color = c.muted)
+                TonalButton("Undo", onClick = { skipped = null; onNext(next, back, back) })
+            }
+        }
+    }
+    if (picking) {
+        DatePickerModal(
+            initialDate = null,
+            onConfirm = { day -> skipUntil(duty, day)?.let(::skipTo) ?: run { note = "The next one is already on or after that day." } },
+            onDismiss = { picking = false },
+            confirmLabel = "Skip until then",
+        )
+    }
+}
+
+/** Asks before a task a series made is let go. */
+@Composable
+internal fun SkipDialog(task: Task, tasks: List<Task>, onSkip: (finish: Boolean) -> Unit, onDismiss: () -> Unit) {
+    val c = LocalColors.current
+    val started = hasDone(task, tasks)
+    val steps = tasks.any { it.parent_id == task.id }
+    if (!started) {
+        ConfirmDialog(
+            "Skip this one?", "This deletes the task${if (steps) " and its steps" else ""}. The repeat carries on.", "Delete and skip", danger = true,
+            onConfirm = { onSkip(false) }, onDismiss = onDismiss,
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        titleContentColor = c.ink,
+        textContentColor = c.muted,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Skip this one?", style = Type.sheetTitle) },
+        text = { Text("Some steps are done. You can finish it and drop the steps left, or delete all of it.", style = Type.body) },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = { onDismiss(); onSkip(true) }) { Text("Finish as it is", color = c.focusAccent) }
+                TextButton(onClick = { onDismiss(); onSkip(false) }) { Text("Delete it all", color = c.urgentFg) }
+                TextButton(onClick = onDismiss) { Text("Keep", color = c.ink) }
+            }
+        },
+    )
 }

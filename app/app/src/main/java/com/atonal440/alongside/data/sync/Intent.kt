@@ -44,6 +44,9 @@ sealed interface Intent {
     /** Does this intent create [taskId]? A create has no base revision. */
     val creates: Boolean get() = false
 
+    /** The identity this intent brings into being, if any. */
+    val created: String? get() = if (creates) writes[0] else null
+
     /** True when the server command requires a live structuralRevision guard (cannot skip /api/v2/entity). */
     val isStructural: Boolean get() = false
 
@@ -165,6 +168,26 @@ sealed interface Intent {
             DutyStatus.ENDED -> "End a repeat"
             DutyStatus.ACTIVE -> "Resume a repeat"
         }
+    }
+
+    /**
+     * Skips a series ahead, or takes a skip back (`duty.next.set`): its next occurrence becomes the first at or after
+     * [notBefore]. The phone can't work out a series' dates, so [next] is what should come out of it when that is known,
+     * and null while only the server can tell.
+     */
+    @Serializable @SerialName("duty.next")
+    data class SetDutyNext(override val taskId: String, val notBefore: String, val next: String? = null) : Intent {
+        override val entity get() = "duty"
+        override fun describe() = "Change when a repeat is next"
+    }
+
+    /** Makes the task of a series' next occurrence now (`duty.occurrence.start`). [taskId] is the duty's id, [madeId] the new task's; [next] is as in [SetDutyNext], and [ends] says this was the last one, which the phone can't tell. */
+    @Serializable @SerialName("duty.start")
+    data class StartDuty(override val taskId: String, val madeId: String, val occurrenceAt: String, val next: String? = null, val ends: Boolean = false) : Intent {
+        override val entity get() = "duty"
+        override val created get() = taskIdentity(madeId)
+        override val writes get() = listOf(identity(entity, taskId), taskIdentity(madeId))
+        override fun describe() = "Do a repeat early"
     }
 
     @Serializable @SerialName("task.content")
@@ -484,7 +507,7 @@ fun heldBehind(refused: Intent, later: List<QueuedOp>): List<QueuedOp> {
     val created = HashSet<String>()
     fun lost(intent: Intent) {
         written += intent.writes
-        if (intent.creates) created += intent.writes[0]
+        intent.created?.let(created::add)
     }
     lost(refused)
     return later.filter { op ->

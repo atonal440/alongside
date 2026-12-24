@@ -239,9 +239,10 @@ function changesSince(input: CatchUpInput, clock: FactsClock, scope: Scope, inSc
     const reason = record.reason ?? earlier?.reason;
     merged.set(key, { ...change, by: record.actor, at: record.at, did: [...kept, ...change.did], ...(reason ? { reason } : {}) });
   }
-  // A routine's tasks are made by the calendar, not by a command, so no record mentions them.
+  // A routine's tasks are made by the calendar, and no record mentions that. One started early was made by a command, and is told above.
+  const byCommand = new Set<string>(input.history.flatMap(record => record.changes.filter(diff => diff.entity === 'task' && diff.before === null).map(diff => diff.id)));
   for (const task of input.tasks) {
-    if (task.duty_id === null || Date.parse(task.created_at) <= Date.parse(input.since)) continue;
+    if (task.duty_id === null || byCommand.has(task.id) || Date.parse(task.created_at) <= Date.parse(input.since)) continue;
     if (!scope.inside(task.project_id)) continue;
     merged.set(`routine:${task.id}`, { entity: 'task', id: task.id, title: task.title, by: 'routine', at: task.created_at, did: ['added'] });
   }

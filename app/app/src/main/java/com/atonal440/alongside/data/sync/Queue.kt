@@ -281,6 +281,7 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                     task_type = intent.taskType, project_id = intent.projectId, rrule = intent.rrule, dtstart = intent.dtstart, timezone = intent.timezone,
                     catch_up = intent.catchUp, next_occurrence_at = intent.dtstart, created_at = at, updated_at = at,
                     priority = intent.priority ?: Priority.NONE, estimate_minutes = intent.estimateMinutes, tag_ids = writeTagIds(intent.tagIds.orEmpty()),
+                    firstUnknown = true,
                 )
                 null
             }
@@ -303,6 +304,25 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                     next_occurrence_at = if (intent.status == com.atonal440.alongside.data.DutyStatus.ENDED) null else duty.next_occurrence_at,
                     updated_at = at,
                 )
+                null
+            }
+            is Intent.SetDutyNext -> {
+                val duty = duties[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (duty.isEnded || (intent.next != null && intent.next == duty.next_occurrence_at)) return@map SkipReason.Invalid
+                duties[intent.taskId] = duty.copy(next_occurrence_at = intent.next, updated_at = at)
+                null
+            }
+            is Intent.StartDuty -> {
+                val duty = duties[intent.taskId] ?: return@map SkipReason.TaskMissing
+                if (intent.madeId in tasks) return@map SkipReason.TaskExists
+                if (duty.status != DutyStatus.ACTIVE || duty.next_occurrence_at != intent.occurrenceAt) return@map SkipReason.Invalid
+                // As the worker makes it, except that it may carry a note over from the last one.
+                tasks[intent.madeId] = Task(
+                    id = intent.madeId, title = duty.title, notes = duty.notes, kickoff_note = duty.kickoff_note, task_type = duty.task_type, project_id = duty.project_id,
+                    due_date = intent.occurrenceAt, due_all_day = duty.isAllDay, duty_id = duty.id, occurrence_at = intent.occurrenceAt, created_at = at, updated_at = at,
+                    priority = duty.priority, estimate_minutes = duty.estimate_minutes, tag_ids = duty.tag_ids,
+                )
+                duties[intent.taskId] = duty.copy(next_occurrence_at = intent.next, status = if (intent.ends) DutyStatus.ENDED else duty.status, updated_at = at)
                 null
             }
             is Intent.CreateTag -> {

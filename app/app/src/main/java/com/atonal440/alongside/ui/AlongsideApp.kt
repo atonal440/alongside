@@ -261,6 +261,7 @@ fun AlongsideApp(vm: AppViewModel) {
                     onWake = { vm.wake(taskId) },
                     onSomeday = { vm.nap(taskId, NapChoice.Someday); vm.back() },
                     onDelete = { vm.delete(taskId) },
+                    onSkip = { vm.skipOccurrence(taskId, finish = it) },
                     onEditSeries = { seriesFor = it },
                     // A new session starts a fresh draft, so one already open is never replaced.
                     onEdit = { section -> if (editing == null) board.ws.task(taskId)?.let { editing = EditSession(it, section) } },
@@ -392,6 +393,8 @@ fun AlongsideApp(vm: AppViewModel) {
             stopped = board.ws.isStopped(duty),
             onSave = { initial, draft -> vm.editSeries(duty.id, initial, draft) },
             onStatus = { vm.setSeriesStatus(duty.id, it) },
+            onNext = { from, notBefore, next -> vm.setSeriesNext(duty.id, from, notBefore, next) },
+            onStartEarly = { vm.startSeriesEarly(duty.id, it) },
             onDismiss = { seriesFor = null },
         )
     }
