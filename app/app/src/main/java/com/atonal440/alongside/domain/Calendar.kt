@@ -53,7 +53,7 @@ data class CalendarEvent(
 data class TodayEvent(
     val event: CalendarEvent,
     val calendar: CalendarSource?,
-    /** "All day", "2 pm to 3:30 pm", or "until 6 am" for one that began before today. */
+    /** "All day", "2 pm to 3:30 pm", "until 6 am" for one that began before today, or "from 9 am" for one that ends after it. */
     val time: String,
     val isNow: Boolean,
 )
@@ -73,6 +73,8 @@ fun CalendarView.leftToday(now: Instant, zone: ZoneId = Clock.zone): List<TodayE
         val time = when {
             fillsDay -> "All day"
             start < dayStart -> "until ${friendlyTime(end, zone)}"
+            // It ends on another day, so its end time alone would read as today's.
+            end > dayEnd -> "from ${friendlyTime(start, zone)}"
             end <= start -> friendlyTime(start, zone)
             else -> "${friendlyTime(start, zone)} to ${friendlyTime(end, zone)}"
         }

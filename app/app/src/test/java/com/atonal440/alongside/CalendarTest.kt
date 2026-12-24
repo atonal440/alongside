@@ -49,6 +49,8 @@ class CalendarTest {
         val night = timed("night", "2026-12-22T04:00:00Z", "2026-12-22T12:00:00Z")
         assertEquals(listOf("until 6 am"), left("2026-12-22T11:00:00Z", night, timed("bad", "soon", "later")).map { it.time })
         assertEquals(emptyList<Any>(), left("2026-12-22T12:00:00Z", night))
+        // 9 am today to 5 pm in two days.
+        assertEquals(listOf("from 9 am"), left("2026-12-22T11:00:00Z", timed("conference", "2026-12-22T15:00:00Z", "2026-12-24T23:00:00Z")).map { it.time })
         // Midnight ends the day before.
         assertEquals(emptyList<Any>(), left("2026-12-22T06:00:00Z", timed("evening", "2026-12-22T01:00:00Z", "2026-12-22T06:00:00Z")))
     }
@@ -75,6 +77,14 @@ class CalendarTest {
     }
 
     @Test
+    fun `a slow answer does not undo a newer one`() = runBlocking {
+        val cache = CalendarCache(File(folder.root, "calendar.json"))
+        cache.load("a")
+        cache.refresh("a") { cache.refresh("a") { reply("New") }; reply("Old") }
+        assertEquals(listOf("New"), cache.titles())
+    }
+
+    @Test
     fun `another server never shows or keeps the events of the first`() = runBlocking {
         val file = File(folder.root, "calendar.json")
         val cache = CalendarCache(file)
@@ -84,6 +94,9 @@ class CalendarTest {
         cache.refresh("a") { cache.reset("b"); reply("Late") }
         assertNull(cache.view.value)
         assertEquals(false, file.exists())
+        // A caller that read the settings before the switch.
+        cache.load("a", CalendarView(CalendarState.Connected))
+        assertNull(cache.view.value)
         file.writeText("not json")
         assertNull(CalendarCache(file).apply { load("b") }.view.value)
     }

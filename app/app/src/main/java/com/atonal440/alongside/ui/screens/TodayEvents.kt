@@ -62,7 +62,7 @@ fun TodayEventsCard(events: List<TodayEvent>, stopped: Boolean, modifier: Modifi
                     Column(Modifier.weight(1f)) {
                         Text(event.title, style = Type.label, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOfNotNull(time, event.location, "not confirmed".takeIf { event.tentative }).joinToString(" · "),
+                            listOfNotNull(time, "not confirmed".takeIf { event.tentative }, event.location).joinToString(" · "),
                             style = Type.meta,
                             color = c.muted,
                             maxLines = 1,

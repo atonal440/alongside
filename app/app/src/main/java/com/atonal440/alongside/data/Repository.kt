@@ -34,7 +34,6 @@ import com.atonal440.alongside.widget.AlongsideWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
@@ -139,9 +138,9 @@ class Repository private constructor(private val context: Context) {
         syncAll()
     }
 
-    /** The calendar is read beside the sync, so neither waits for the other or fails with it. */
-    private suspend fun syncAll() = coroutineScope {
-        launch { refreshCalendar() }
+    /** The calendar is read beside the sync and nobody waits for it: the worker may first have to ask Google, and a widget's tap has only seconds. */
+    private suspend fun syncAll() {
+        scope.launch { refreshCalendar() }
         syncAndSetAlarms()
     }
 
