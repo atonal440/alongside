@@ -101,26 +101,62 @@ function codePoint(code: number, fallback: string): string {
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : fallback;
 }
 
-/** Readable text for the rare email that has only an HTML part. */
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(head|style|script|title)\b[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/\s+/g, ' ')
-    .replace(/<a\b[^>]*?\bhref\s*=\s*["'](https?:[^"']+)["'][^>]*>(.*?)<\/a\s*>/gi, (_, url: string, label: string) => {
-      const text = label.replace(/<[^>]*>/g, '').trim();
-      return text === '' || text === url ? url : `${text} (${url})`;
-    })
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<br\b[^>]*>|<\/(?:div|tr|ul|ol)\s*>/gi, '\n')
-    .replace(/<\/(?:p|h[1-6]|table|blockquote)\s*>/gi, '\n\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (whole, hex?: string, dec?: string, name?: string) =>
-      hex ? codePoint(parseInt(hex, 16), whole) : dec ? codePoint(parseInt(dec, 10), whole) : (ENTITIES[name!.toLowerCase()] ?? whole));
+const HIDDEN = /^(?:head|style|script|title)$/;
+const LINE_AFTER = /^\/(?:div|tr|ul|ol)$/;
+const GAP_AFTER = /^\/(?:p|h[1-6]|table|blockquote)$/;
+
+/**
+ * Readable text for the rare email that has only an HTML part. One pass over tags rather than patterns over the whole
+ * text, which somebody else's broken HTML could make take minutes.
+ */
+export function htmlToText(input: string): string {
+  const html = input.replace(/\s+/g, ' ');
+  const lower = html.toLowerCase();
+  const out: string[] = [];
+  let link: { url: string; from: number } | null = null;
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf('<', at);
+    out.push(html.slice(at, open < 0 ? undefined : open));
+    if (open < 0) break;
+    if (html.startsWith('<!--', open)) {
+      const end = html.indexOf('-->', open + 4);
+      if (end < 0) break;
+      at = end + 3;
+      continue;
+    }
+    const name = /^\/?[a-z][a-z0-9]*/.exec(lower.slice(open + 1, open + 20))?.[0];
+    if (name === undefined && !/[!?/]/.test(html[open + 1] ?? '')) {
+      out.push('<');
+      at = open + 1;
+      continue;
+    }
+    const close = html.indexOf('>', open);
+    if (close < 0) break;
+    at = close + 1;
+    if (name === undefined) continue;
+    if (HIDDEN.test(name)) {
+      const end = lower.indexOf(`</${name}`, at);
+      if (end < 0) break;
+      at = end;
+    } else if (name === 'a') {
+      const url = /\bhref\s?=\s?["'](https?:[^"']+)["']/i.exec(html.slice(open, close))?.[1];
+      link = url === undefined ? null : { url, from: out.length };
+    } else if (name === '/a' && link !== null) {
+      const label = out.slice(link.from).join('').trim();
+      if (label === '') out.push(link.url);
+      else if (label !== link.url) out.push(` (${link.url})`);
+      link = null;
+    } else if (name === 'li') out.push('\n- ');
+    else if (name === 'br' || LINE_AFTER.test(name)) out.push('\n');
+    else if (GAP_AFTER.test(name)) out.push('\n\n');
+  }
+  return out.join('').replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (whole, hex?: string, dec?: string, entity?: string) =>
+    hex ? codePoint(parseInt(hex, 16), whole) : dec ? codePoint(parseInt(dec, 10), whole) : (ENTITIES[entity!.toLowerCase()] ?? whole));
 }
 
 function tidy(text: string): string {
-  return text.replace(/\r\n?/g, '\n').replace(/[ \t\u00a0]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  return text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** Cuts at a word where it can, never through a surrogate pair. */
@@ -165,11 +201,14 @@ const gmailLink = (messageId: string): string => `https://mail.google.com/mail/u
 const encodeId = (messageId: string): string => encodeURIComponent(messageId).replace(/%40/g, '@').replace(/[()]/g, c => (c === '(' ? '%28' : '%29'));
 
 function notesFor(mail: CapturedEmail, lookalike: Task | undefined): string {
+  const source = mail.sourceId && mail.sourceId.length <= 500 ? mail.sourceId : null;
   return [
     lookalike ? `May already be on your list as “${lookalike.title}”.` : '',
     mail.body,
     mail.attachments.length > 0 ? `Attachments, still in the email: ${shorten(mail.attachments.join(', '), 500)}` : '',
-    mail.sourceId && mail.sourceId.length <= 500 ? `[Open the email in Gmail](${gmailLink(mail.sourceId)})` : '',
+    source ? `[Open the email in Gmail](${gmailLink(source)})` : '',
+    // The link spells some ids differently, and a search for this one has to find the task.
+    source && encodeId(source) !== source && !source.includes('`') ? `Message-ID: \`${source}\`` : '',
   ].filter(part => part !== '').join('\n\n');
 }
 
@@ -187,41 +226,47 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function capture(mail: CapturedEmail, identity: string, backend: WorkspaceClient): Promise<'created' | 'redelivered' | 'duplicate'> {
+async function capture(mail: CapturedEmail, identity: string, connect: () => WorkspaceClient): Promise<'created' | 'redelivered' | 'duplicate'> {
   // Mail can be delivered twice. The task's id comes from the message, so the second delivery finds the first one's
   // task, even one finished or deleted since.
   const id = `t_mail${identity.slice(0, 24)}`;
   for (let attempt = 0; ; attempt++) {
-    const version = (await backend.callCommandTool('get_entity_version', { entity: 'task', id })) as { version: unknown; structuralRevision: number };
-    if (version.version !== null) return 'redelivered';
-    const source = mail.sourceId;
-    if (source !== null) {
-      for (const text of new Set([source, encodeId(source)])) {
-        if ((await openTasksWith(backend, text)).some(task => names(`${task.title}\n${task.notes ?? ''}`, source))) return 'duplicate';
-      }
-    }
-    const lookalike = mail.subject.length >= SUBJECT_MATCH_MIN ? (await openTasksWith(backend, mail.subject))[0] : undefined;
     try {
-      await backend.callCommandTool('apply_changes', {
-        contractVersion: 2,
-        commandId: `c_mail${identity.slice(0, 24)}`,
-        actor: 'user',
-        reason: 'Captured from an email',
-        commands: [{
-          kind: 'task.create', id, expectedRevision: null, expectedStructuralRevision: version.structuralRevision,
-          values: { title: mail.title, notes: notesFor(mail, lookalike) || null, kickoffNote: null, taskType: 'action', project: null },
-        }],
-      });
-      return 'created';
+      // A connection that failed stays broken, so each try makes its own.
+      return await captureOnce(mail, id, `c_mail${identity.slice(0, 24)}`, connect());
     } catch (cause) {
-      // Something else was written between the read and the write; look again.
-      if (attempt >= 2 || !(cause instanceof CommandError) || cause.status !== 409) throw cause;
+      // Something else was written between the read and the write, or the workspace was restarting. Its id keeps a try
+      // whose answer was lost from being filed again.
+      if (attempt >= 2 || (cause instanceof CommandError && cause.status !== 409)) throw cause;
     }
   }
 }
 
+async function captureOnce(mail: CapturedEmail, id: string, commandId: string, backend: WorkspaceClient): Promise<'created' | 'redelivered' | 'duplicate'> {
+  const version = (await backend.callCommandTool('get_entity_version', { entity: 'task', id })) as { version: unknown; structuralRevision: number };
+  if (version.version !== null) return 'redelivered';
+  const source = mail.sourceId;
+  if (source !== null) {
+    for (const text of new Set([source, encodeId(source)])) {
+      if ((await openTasksWith(backend, text)).some(task => names(`${task.title}\n${task.notes ?? ''}`, source))) return 'duplicate';
+    }
+  }
+  const lookalike = mail.subject.length >= SUBJECT_MATCH_MIN ? (await openTasksWith(backend, mail.subject))[0] : undefined;
+  await backend.callCommandTool('apply_changes', {
+    contractVersion: 2,
+    commandId,
+    actor: 'user',
+    reason: 'Captured from an email',
+    commands: [{
+      kind: 'task.create', id, expectedRevision: null, expectedStructuralRevision: version.structuralRevision,
+      values: { title: mail.title, notes: notesFor(mail, lookalike) || null, kickoffNote: null, taskType: 'action', project: null },
+    }],
+  });
+  return 'created';
+}
+
 /** Handles one email. Whatever is not filed is refused, so the owner gets a bounce instead of a silent loss. */
-export async function handleInboundEmail(message: InboundEmail, env: EmailCaptureEnv, backend: WorkspaceClient): Promise<EmailCaptureOutcome> {
+export async function handleInboundEmail(message: InboundEmail, env: EmailCaptureEnv, connect: () => WorkspaceClient): Promise<EmailCaptureOutcome> {
   const senders = (env.EMAIL_CAPTURE_SENDERS ?? '').split(',').map(sender => sender.trim().toLowerCase()).filter(sender => sender !== '');
   const refuse = (why: string): EmailCaptureOutcome => {
     console.warn(`email capture refused a message: ${why}`);
@@ -238,7 +283,7 @@ export async function handleInboundEmail(message: InboundEmail, env: EmailCaptur
       message.setReject('Alongside is read-only for maintenance. Send this again later.');
       return 'failed';
     }
-    const outcome = await capture(readEmail(email), await sha256Hex(email.messageId ? new TextEncoder().encode(email.messageId) : raw), backend);
+    const outcome = await capture(readEmail(email), await sha256Hex(email.messageId ? new TextEncoder().encode(email.messageId) : raw), connect);
     console.log(`email capture: ${outcome}`);
     // It may carry a new note above the forwarded text, so it is not dropped without a word.
     if (outcome === 'duplicate') message.setReject('Not added: an open task in Alongside is already about this email.');

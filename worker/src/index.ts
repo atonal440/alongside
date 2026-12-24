@@ -139,6 +139,6 @@ export default {
   },
 
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
-    await handleInboundEmail(message, env, new DoWorkspaceBackend(resolveWorkspaceStub(env)));
+    await handleInboundEmail(message, env, () => new DoWorkspaceBackend(resolveWorkspaceStub(env)));
   },
 };

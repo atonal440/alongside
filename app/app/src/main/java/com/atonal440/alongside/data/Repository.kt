@@ -77,6 +77,9 @@ class Repository private constructor(private val context: Context) {
         .flowOn(Dispatchers.Default)
         .stateIn(scope, SharingStarted.Eagerly, Board(engine.workspace.value))
 
+    /** Whether the last change made here is safe on this phone; false when its storage is full, say. */
+    val stored: Boolean get() = engine.stored
+
     /** Changes the server refused, kept so they can be tried again or discarded. */
     val needsAttention: StateFlow<List<RetainedOp>> = engine.retained
 

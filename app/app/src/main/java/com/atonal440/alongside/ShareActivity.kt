@@ -6,7 +6,6 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atonal440.alongside.domain.sharedDraft
@@ -21,13 +20,10 @@ import com.atonal440.alongside.ui.setAlongsideContent
 class ShareActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
-    /** A message came up while saving, such as a full phone: it is shown instead of "Added". */
-    private var problem = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!vm.settings.value.isConfigured) {
-            toast(getString(R.string.share_needs_setup), Toast.LENGTH_LONG)
+            toast(R.string.share_needs_setup, Toast.LENGTH_LONG)
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             finish()
             return
@@ -39,7 +35,6 @@ class ShareActivity : ComponentActivity() {
             subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
         )
         setAlongsideContent(vm) {
-            LaunchedEffect(Unit) { vm.messages.collect { problem = true; toast(it, Toast.LENGTH_LONG) } }
             val board by vm.board.collectAsStateWithLifecycle()
             QuickAddSheet(
                 board = board,
@@ -47,9 +42,8 @@ class ShareActivity : ComponentActivity() {
                 quickAdd = vm.quickAdd,
                 onCreate = { d, onCreated ->
                     if (!isFinishing) {
-                        problem = false
                         vm.create(d) { id ->
-                            if (!problem) toast(getString(R.string.share_added), Toast.LENGTH_SHORT)
+                            if (vm.repo.stored) toast(R.string.share_added, Toast.LENGTH_SHORT) else toast(R.string.share_not_stored, Toast.LENGTH_LONG)
                             onCreated(id)
                         }
                     }
@@ -62,7 +56,7 @@ class ShareActivity : ComponentActivity() {
         }
     }
 
-    private fun toast(text: String, length: Int) = Toast.makeText(this, text, length).show()
+    private fun toast(text: Int, length: Int) = Toast.makeText(this, text, length).show()
 
     override fun onResume() {
         super.onResume()

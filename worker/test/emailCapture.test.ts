@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); ws.close(); });
 
 const backend = () => new DoWorkspaceBackend(resolveWorkspaceStub(ws.env));
-const deliver = (options?: Mail) => handleInboundEmail(mail(options).message, ws.env, backend());
+const deliver = (options?: Mail) => handleInboundEmail(mail(options).message, ws.env, backend);
 const tasks = async (statuses = ['pending', 'done']) => ((await backend().callMcpTool('find', { entity: 'task', filter: { statuses } })) as { items: Task[] }).items;
 
 describe('filing an email', () => {
@@ -53,6 +53,7 @@ describe('filing an email', () => {
     const [task] = await tasks();
     expect(task!.title).toBe('Your parcel');
     expect(task!.notes).toContain('rfc822msgid:parcel%2B7@shop.example');
+    expect(task!.notes).toContain('`parcel+7@shop.example`');
   });
 
   it('uses the first line when there is no subject, and says so when there is nothing at all', async () => {
@@ -84,7 +85,7 @@ describe('duplicates', () => {
     await backend().callMcpTool('add_task', { title: 'Collect the parcel', notes: 'From triage, message <parcel+7@shop.example>' });
     const forward = { subject: 'Fwd: Your parcel', extra: ['In-Reply-To: <parcel+7@shop.example>'] };
     const { message, rejected } = mail(forward);
-    expect(await handleInboundEmail(message, ws.env, backend())).toBe('duplicate');
+    expect(await handleInboundEmail(message, ws.env, backend)).toBe('duplicate');
     expect(rejected[0]).toContain('already about this email');
     expect(await tasks()).toHaveLength(1);
   });
@@ -124,7 +125,7 @@ describe('who may file', () => {
   ];
   it.each(refused)('refuses %s', async (_, options) => {
     const { message, rejected } = mail(options);
-    expect(await handleInboundEmail(message, ws.env, backend())).toBe('refused');
+    expect(await handleInboundEmail(message, ws.env, backend)).toBe('refused');
     expect(rejected).toHaveLength(1);
     expect(await tasks()).toHaveLength(0);
   });
@@ -145,7 +146,7 @@ describe('who may file', () => {
 
   it('is off until senders are set', async () => {
     const { message, rejected } = mail();
-    expect(await handleInboundEmail(message, { ...ws.env, EMAIL_CAPTURE_SENDERS: ' , ' }, backend())).toBe('refused');
+    expect(await handleInboundEmail(message, { ...ws.env, EMAIL_CAPTURE_SENDERS: ' , ' }, backend)).toBe('refused');
     expect(rejected).toHaveLength(1);
   });
 
@@ -159,16 +160,41 @@ describe('who may file', () => {
 describe('when it cannot save', () => {
   it('bounces during maintenance', async () => {
     const { message, rejected } = mail();
-    expect(await handleInboundEmail(message, { ...ws.env, MAINTENANCE_READ_ONLY: 'true' }, backend())).toBe('failed');
+    expect(await handleInboundEmail(message, { ...ws.env, MAINTENANCE_READ_ONLY: 'true' }, backend)).toBe('failed');
     expect(rejected[0]).toContain('later');
   });
 
   it('bounces when the workspace fails', async () => {
     const { message, rejected } = mail();
-    const broken = { ...backend(), callCommandTool: async () => { throw new Error('down'); } } as unknown as DoWorkspaceBackend;
+    const broken = () => ({ callCommandTool: async () => { throw new Error('down'); } }) as unknown as DoWorkspaceBackend;
     expect(await handleInboundEmail(message, ws.env, broken)).toBe('failed');
     expect(rejected).toHaveLength(1);
   });
+});
+
+it('tries again when an answer is lost, without filing twice', async () => {
+  let calls = 0;
+  const flaky = () => {
+    const real = backend();
+    return Object.assign(Object.create(real) as DoWorkspaceBackend, {
+      callCommandTool: async (name: string, args: unknown) => {
+        const result = await real.callCommandTool(name, args);
+        if (name === 'apply_changes' && ++calls === 1) throw new Error('reset');
+        return result;
+      },
+    });
+  };
+  const { message, rejected } = mail();
+  expect(await handleInboundEmail(message, ws.env, flaky)).toBe('redelivered');
+  expect(rejected).toEqual([]);
+  expect(await tasks()).toHaveLength(1);
+});
+
+it('stays quick on broken HTML and long runs of spaces', async () => {
+  const started = Date.now();
+  for (const piece of ['<!--', '<style>', '<a href="https://e.example">', '<', '<a', '< ', '&', ' ']) htmlToText(`${piece.repeat(200_000)}x`);
+  expect(await deliver({ body: `${' '.repeat(900_000)}x` })).toBe('created');
+  expect(Date.now() - started).toBeLessThan(5_000);
 });
 
 it('reads HTML-only email as text', () => {

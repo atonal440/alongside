@@ -34,6 +34,7 @@ import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.TaskEditDraft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
@@ -276,10 +278,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         planning: PlanningDraft = PlanningDraft(),
         onCreated: (String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val id = repo.create(
-            title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
-            kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning,
-        )
+        // Closing the share sheet right after the tap ends this scope, and must not take the task with it.
+        val id = withContext(NonCancellable) {
+            repo.create(
+                title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
+                kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning,
+            )
+        }
         onCreated(id)
     }
 

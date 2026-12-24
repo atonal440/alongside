@@ -68,6 +68,24 @@ class SharedTextTest {
     }
 
     @Test
+    fun `details the model takes out of the title join the notes`() {
+        val page = sharedDraft("https://example.com/soup", "Leek soup")
+        val read = page.applyModel(ModelFields("Cook this", "Use the old leeks", plan = false), page.title, page.notes, false)
+        assertEquals("Use the old leeks\n\nhttps://example.com/soup", read.notes)
+    }
+
+    @Test
+    fun `renaming a long share leaves it short enough to save`() {
+        val now = LocalDateTime.of(2026, 10, 29, 9, 0)
+        val long = sharedDraft("word ".repeat(3_000), null)
+        val renamed = long.applyParsed(QuickAddParser.parse("read this tomorrow", now))
+        assertEquals(long.notes, renamed.notes)
+        val page = sharedDraft("word ".repeat(3_000) + "https://example.com/a", "A page").applyParsed(QuickAddParser.parse("read this tomorrow", now))
+        assertTrue(page.canSave)
+        assertTrue(page.notes.startsWith("A page\n\nword") && page.notes.endsWith("https://example.com/a"))
+    }
+
+    @Test
     fun `long text is cut to what can be saved, and a cut title stays whole in the notes`() {
         val long = sharedDraft("word ".repeat(5_000), null)
         assertTrue(long.canSave)

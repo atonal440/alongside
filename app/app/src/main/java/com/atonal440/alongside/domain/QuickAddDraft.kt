@@ -42,7 +42,7 @@ data class QuickAddDraft(
         // "friday 2pm" says when, not what.
         title = parsed.rest.ifBlank { title },
         // A new name for something shared leaves the old one in the notes.
-        notes = if (shared && parsed.rest.isNotBlank() && title !in notes) "$title\n\n$notes".trim() else notes,
+        notes = if (shared && parsed.rest.isNotBlank() && !notesSay(title)) "$title\n\n$notes".trim().fittingNotes() else notes,
         date = parsed.date,
         time = parsed.time,
         recurrence = parsed.recurrence,
@@ -60,9 +60,16 @@ data class QuickAddDraft(
         planAtStart: Boolean,
     ): QuickAddDraft = copy(
         title = if (title == titleAtStart) fields.title else title,
-        notes = if (notes == notesAtStart && !(shared && notes.isNotBlank())) fields.notes.orEmpty() else notes,
+        notes = when {
+            notes != notesAtStart -> notes
+            shared && notes.isNotBlank() -> listOfNotNull(fields.notes, notes).joinToString("\n\n").fittingNotes()
+            else -> fields.notes.orEmpty()
+        },
         plan = if (plan == planAtStart) fields.plan else plan,
     )
+
+    /** Whether [text], which may be a title cut short with "…", is already in the notes. */
+    private fun notesSay(text: String) = text.trim().removeSuffix("…") in notes.replace(Regex("""\s+"""), " ")
 
     fun withDate(day: LocalDate?): QuickAddDraft = copy(
         date = day,
