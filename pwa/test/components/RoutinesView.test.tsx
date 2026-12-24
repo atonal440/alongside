@@ -15,11 +15,13 @@ vi.mock('../../src/context/actions', async (importOriginal) => {
     createRoutineAction: vi.fn(async () => 'd_new001'),
     updateRoutineAction: vi.fn(async () => true),
     setRoutineStatusAction: vi.fn(),
+    setRoutineNextAction: vi.fn(async () => true),
+    startRoutineEarlyAction: vi.fn(async () => true),
     changeRoutineScheduleAction: vi.fn(async () => 'd_new002'),
   };
 });
 
-import { changeRoutineScheduleAction, createRoutineAction, setRoutineStatusAction, updateRoutineAction } from '../../src/context/actions';
+import { changeRoutineScheduleAction, createRoutineAction, setRoutineNextAction, setRoutineStatusAction, startRoutineEarlyAction, updateRoutineAction } from '../../src/context/actions';
 
 const duty = (id: string, extra: Record<string, unknown> = {}) => dutyRow(id, extra) as unknown as Duty;
 const WATER = duty('d_water1', { title: 'Water plants', rrule: 'FREQ=WEEKLY;BYDAY=MO,TH', next_occurrence_at: '2030-01-03T12:00:00Z' });
@@ -114,5 +116,43 @@ describe('RoutinesView', () => {
     expect(screen.queryByText('Change schedule')).toBeNull();
     fireEvent.click(screen.getByText('New routine'));
     expect([...(screen.getByLabelText('Project') as HTMLSelectElement).options].map(o => o.text)).toEqual(['No project', 'Work']);
+  });
+
+  test('skips the next one or until a date, and makes it early', async () => {
+    renderWithState(<RoutinesView />, { duties: [WATER], selectedRoutineId: 'd_water1' });
+    fireEvent.click(screen.getByText('Skip this one'));
+    await waitFor(() => expect(setRoutineNextAction).toHaveBeenCalledOnce());
+    // Monday after Thursday the 3rd.
+    expect(vi.mocked(setRoutineNextAction).mock.calls[0]?.slice(0, 3)).toEqual(['d_water1', '2030-01-03T12:00:00Z', '2030-01-07T12:00:00Z']);
+    fireEvent.click(screen.getByText('Skip until…'));
+    fireEvent.change(screen.getByLabelText('Nothing before'), { target: { value: '2030-01-03' } });
+    expect(screen.getByText(/is already the next one/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Nothing before'), { target: { value: '2030-02-01' } });
+    fireEvent.click(screen.getByText(/^Make .* the next one$/));
+    await waitFor(() => expect(setRoutineNextAction).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(setRoutineNextAction).mock.calls[1]?.[2]).toBe('2030-02-04T12:00:00Z');
+    await waitFor(() => expect(screen.queryByLabelText('Nothing before')).toBeNull());
+    fireEvent.click(screen.getByText('Do it early'));
+    await waitFor(() => expect(startRoutineEarlyAction).toHaveBeenCalledOnce());
+    expect(vi.mocked(startRoutineEarlyAction).mock.calls[0]?.[1]).toBe('2030-01-03T12:00:00Z');
+  });
+
+  test('offers to undo a skip, but not a move back to an earlier date', async () => {
+    renderWithState(<RoutinesView />, { duties: [{ ...WATER, next_occurrence_at: '2030-02-04T12:00:00Z' as Duty['next_occurrence_at'] }], selectedRoutineId: 'd_water1' });
+    fireEvent.click(screen.getByText('Skip until…'));
+    fireEvent.change(screen.getByLabelText('Nothing before'), { target: { value: '2030-01-10' } });
+    fireEvent.click(screen.getByText(/^Make .* the next one$/));
+    await waitFor(() => expect(setRoutineNextAction).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByLabelText('Nothing before')).toBeNull());
+    expect(screen.queryByText('Undo')).toBeNull();
+  });
+
+  test('a paused routine can be skipped but not done early, and an archived project offers neither', () => {
+    const { unmount } = renderWithState(<RoutinesView />, { duties: [{ ...WATER, status: 'paused' }], selectedRoutineId: 'd_water1' });
+    expect(screen.getByText('Skip this one')).toBeTruthy();
+    expect(screen.queryByText('Do it early')).toBeNull();
+    unmount();
+    renderWithState(<RoutinesView />, { duties: [{ ...WATER, project_id: 'p_attic1' as Duty['project_id'] }], projects: [makeProject({ id: 'p_attic1', status: 'archived' })], selectedRoutineId: 'd_water1' });
+    expect(screen.queryByText('Skip this one')).toBeNull();
   });
 });

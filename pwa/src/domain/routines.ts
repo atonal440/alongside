@@ -164,6 +164,36 @@ export function firstOccurrence(schedule: Schedule): MinuteInstant | null {
   } catch { return null; }
 }
 
+/** The first occurrence at or after `notBefore`; null when none is left, or the rule can't be searched. */
+export function occurrenceFrom(schedule: Schedule, notBefore: string): MinuteInstant | null {
+  const rule = parseSeriesRrule(schedule.rrule);
+  const after = minute(new Date(Date.parse(notBefore) - 60_000));
+  if (!rule.ok || !after.ok) return null;
+  try {
+    const next = nextOccurrenceAfter(rule.value.parts, schedule.dtstart, schedule.timezone, after.value);
+    const parsed = parseMinuteInstant(next);
+    return parsed.ok ? parsed.value : null;
+  } catch { return null; }
+}
+
+/** The occurrence after `at`. */
+export const occurrenceAfter = (schedule: Schedule, at: string): MinuteInstant | null =>
+  occurrenceFrom(schedule, new Date(Date.parse(at) + 60_000).toISOString());
+
+/** The first occurrence on or after a calendar day that is still to come, by the dates `occurrenceLabel` shows. */
+export function occurrenceOnOrAfter(schedule: Schedule, day: string, now: Date = new Date()): MinuteInstant | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  // Midnight is one of the times some zones skip when their clocks change.
+  const local = (zonedInstant(day, '00:00', browserZone()) ?? zonedInstant(day, '01:00', browserZone()))?.getTime() ?? NaN;
+  const utc = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(local) || Number.isNaN(utc)) return null;
+  // One series can have both kinds: hourly ones with no time zone are all-day at noon UTC, and timed otherwise.
+  const startFor = (at: string) => (isAllDay({ timezone: schedule.timezone, dtstart: at }) ? utc : local);
+  let next = occurrenceFrom(schedule, new Date(Math.max(Math.min(utc, local), now.getTime() + 60_000)).toISOString());
+  while (next !== null && Date.parse(next) < startFor(next)) next = occurrenceAfter(schedule, next);
+  return next;
+}
+
 /** The next few occurrences, for the preview under the schedule picker. */
 export function upcoming(schedule: Schedule, count: number): IsoDateTime[] {
   const rule = parseSeriesRrule(schedule.rrule);

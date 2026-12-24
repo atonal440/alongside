@@ -25,14 +25,15 @@ import {
 } from '../domain/commands';
 import { planDeleteCommand } from '../domain/deleteCommands';
 import type { ParentPin, Placement, TreeSnapshot } from '../domain/placement';
-import { isDutyCommand, planDutyCommand } from '../domain/dutyCommands';
+import { isDutyCommand, planDutyCommand, type DutyInstances } from '../domain/dutyCommands';
 import { isFilterCommand, planFilterCommand } from '../domain/filterCommands';
 import { isReminderCommand, planReminderCommand } from '../domain/reminderCommands';
 import { isTagCommand, planTagCommand, planTaskTagsCommand } from '../domain/tagCommands';
 import { linkCommandKey, planLinkCommand } from '../domain/linkCommands';
 import type { Op, Plan } from '../domain/Op';
 import { invalidInput } from '../domain/temporalFoundation';
-import { StructuralRevisionRowSchema, queryOne } from './db';
+import { StructuralRevisionRowSchema, queryExists, queryOne } from './db';
+import { readPriorSessionLogSync } from './dutyScheduler';
 import { applyPlanSync, countPlanStatements, mapPlanFailure } from './planExecutor';
 import {
   readChildrenSync,
@@ -189,6 +190,10 @@ function refuseHiddenTarget(reader: SyncCommandReader, input: CommandEnvelope): 
       if (target === projectOf('duty', command.id)) return;
       path = ['values', 'project'];
       break;
+    case 'duty.occurrence.start':
+      target = projectOf('duty', command.id);
+      path = ['id'];
+      break;
     case 'task.project.set':
       target = command.project?.id ?? null;
       if (target === projectOf('task', command.id)) return;
@@ -243,11 +248,20 @@ function planOneCommandSync(driver: SqlDriver, input: CommandEnvelope, hash: str
   const command = input.commands[0]!;
   if (isDutyCommand(command)) {
     const current = reader.entity({ entity: 'duty', id: command.id });
-    const selected = command.kind === 'duty.status.set' ? null : command.values.project;
+    const template = command.kind === 'duty.create' || command.kind === 'duty.content.set' ? command.values : null;
+    const selected = template?.project ?? null;
     const project = selected === null ? null : reader.entity({ entity: 'project', id: selected.id });
-    const tagIds = command.kind === 'duty.status.set' ? [] : command.values.tagIds ?? [];
+    const tagIds = template?.tagIds ?? [];
     const tags = new Map(tagIds.map(id => [id as string, reader.entity({ entity: 'tag', id })]));
-    return planDutyCommand(input, current, project, tags, hash, clock);
+    const instances: DutyInstances = {
+      hasTaskFrom: occurrenceAt => queryExists(driver, 'SELECT 1 FROM tasks WHERE duty_id = ? AND occurrence_at >= ?', command.id, occurrenceAt),
+      priorSessionLog: command.kind === 'duty.occurrence.start' ? readPriorSessionLogSync(driver, command.id) : null,
+      taskIdUsed: id => {
+        const key = parseEntityReadKey({ entity: 'task', id });
+        return !key.ok || reader.entity(key.value).version !== null;
+      },
+    };
+    return planDutyCommand(input, current, project, tags, instances, hash, clock);
   }
   if (isTagCommand(command)) {
     const members = command.kind === 'tag.delete' ? reader.tagMembers(command.id) : null;
@@ -647,6 +661,23 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           standalone();
           const id = idOf('duty');
           commands.push({ kind: command.kind, id, expectedRevision: edit('duty', id), status: command.status });
+          break;
+        }
+        case 'duty.next.set': {
+          keys('id', 'notBefore');
+          standalone();
+          const id = idOf('duty');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('duty', id), notBefore: command.notBefore });
+          break;
+        }
+        case 'duty.occurrence.start': {
+          keys('id', 'occurrenceAt');
+          standalone();
+          const id = idOf('duty');
+          const row = liveRow('duty', id, [...at, 'id']);
+          const occurrenceAt = command.occurrenceAt ?? row.next_occurrence_at;
+          if (occurrenceAt === null) throw fail([...at, 'id'], 'An ended duty has no next occurrence.');
+          commands.push({ kind: command.kind, id, expectedRevision: edit('duty', id), occurrenceAt, taskId: `t_${nanoid(5)}` });
           break;
         }
         case 'task.focus.set': {

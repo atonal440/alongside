@@ -63,6 +63,11 @@ function receipt(envelope: Json): Json {
     const from = entity === 'tag' ? { tag_ids: JSON.stringify([id]) } : entity === 'project' ? { project_id: id } : { project_id: null, parent_id: id };
     const moved = ((command['affected'] ?? []) as Json[]).map(item => change(item['entity'] as Entity, item['id'], item['expectedRevision'],
       row(item['entity'], item['id'], from), row(item['entity'], item['id'], entity === 'tag' ? { tag_ids: '[]' } : { ...from, project_id: command['project']?.id ?? null })));
+    if (kind === 'duty.occurrence.start') {
+      const at = { next_occurrence_at: command['occurrenceAt'] };
+      return [change('duty', id, expected, row('duty', id, at), row('duty', id, { last_spawned_at: command['occurrenceAt'] })),
+        change('task', command['taskId'], null, {}, row('task', command['taskId'], { duty_id: id, occurrence_at: command['occurrenceAt'] }))];
+    }
     const after = kind.endsWith('.delete') ? null : row(entity, id, kind === 'task.project.set' ? { project_id: command['project']?.id ?? null } : {});
     return [change(entity, id, expected, row(entity, id), after), ...moved];
   });

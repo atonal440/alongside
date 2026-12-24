@@ -26,11 +26,14 @@ All three call the same idempotent function; cadence is a latency knob, not a co
 
 ## Commands and reads (R2)
 
-Three standalone commands (`domain/dutyCommands.ts`; they cannot join a batch):
+Five standalone commands (`domain/dutyCommands.ts`; they cannot join a batch):
 
 - `duty.create` with `values: { title, notes, kickoffNote, taskType, project, catchUp, schedule: { rrule, dtstart, timezone } }` and `expectedStructuralRevision`. The first occurrence at or after `dtstart` becomes `next_occurrence_at`; a schedule with no occurrence, an unsupported rule or an unknown zone is `invalid_input`. `dtstart` is the series anchor instant; `timezone` governs rule expansion. Loose intent defaults `timezone` to the workspace planning zone.
 - `duty.content.set` edits the template (title, notes, kickoff, type, project, `catchUp`). It affects future instances only; generated tasks and the schedule are untouched. To change the schedule, end the duty and create a new one.
 - `duty.status.set` moves between `active` and `paused`, or to `ended` (clears the next occurrence). `ended` is final and a same-status change is `invalid_transition`. Resuming does not backfill: the cursor and next occurrence are unchanged, so the catch-up mode decides what the next run creates.
+- `duty.next.set` with `notBefore` makes the next occurrence the first one at or after that instant, and puts the cursor on the occurrence before it. An instant just after `next_occurrence_at` skips one; a later one skips until then; the instant of a skipped occurrence takes the skip back. It works on active and paused duties, and writes nothing but those two columns, so there is no list of skipped dates. It is `invalid_transition` when the series has nothing from then on (end it instead), when nothing would change, when the occurrence or a later one already has a task (going back to before it would make that one again), and when going back would land on one that has passed, which the next run would make at once.
+- `duty.occurrence.start` makes the next occurrence's task now, with its usual due date, and moves the series on, ending it after the last one. `occurrenceAt` must be the current `next_occurrence_at`, so a series that has moved on is refused rather than starting the wrong one; `taskId` is a new ID from the caller. The duty must be active and its project not hidden by archiving. Loose intent fills in both.
+- To skip an occurrence that already has a task, delete the task (steps first). The cursor is past it, so it does not come back, unless the series is moved back to before it.
 - **Archived projects.** A duty in a project hidden by archiving makes nothing: the run and the alarm both skip it. Its own status and cursor do not change, so reopening the project resumes it as after a pause. Deleting a hidden project pauses its active duties in the same command, because without a project nothing would hold them back.
 
 `find({ entity: 'duty', filter: { status, project_id } })` omits ended duties unless asked and sorts by `created`. `get_context({ entity: 'duty', id })` returns the duty, its project and its 20 most recent instances. `describe_commands({ family: 'duty' })` lists the schemas. Migration 017 lets the legacy command feed carry duty rows; the client protocol is 6 because duty changes now reach the sync feed as action names.
@@ -49,4 +52,4 @@ Completion-driven recurrence (`tasks.recurrence`) has one spawner per record: a 
 
 ## Not here yet
 
-The `series_occurrences` ledger (skips, exceptions, template versions). See `docs/plans/power-user-todo.md` section 7.
+The `series_occurrences` ledger (moving one occurrence, exceptions, template versions). Skipping does not need it. See `docs/plans/power-user-todo.md` section 7.

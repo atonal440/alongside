@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { renderWithState } from '../helpers/renderWithState';
 import { makeLink, makeTask } from '../helpers/fixtures';
 import { Toast } from '../../src/components/common/Toast';
@@ -34,6 +34,20 @@ describe('live PWA views', () => {
     renderWithState(<TaskDetail task={overdue} actions={noActions} />, { tasks: [overdue] });
     expect(screen.getByText(/Overdue ·/)).toBeTruthy();
     expect(screen.queryByText(/- Due /)).toBeNull();
+  });
+
+  test('TaskDetail offers to skip only what a routine made, and asks first', () => {
+    const made = makeTask({ id: 't_1', title: 'Water', duty_id: 'd_water1', occurrence_at: '2030-01-01T12:00:00Z' });
+    const plain = makeTask({ id: 't_2', title: 'Plain' });
+    const { unmount } = renderWithState(<TaskDetail task={plain} actions={noActions} />, { tasks: [plain] });
+    expect(screen.queryByText('Skip this one')).toBeNull();
+    unmount();
+    const step = makeTask({ id: 't_3', title: 'Fill the can', parent_id: 't_1', status: 'done' });
+    renderWithState(<TaskDetail task={made} actions={noActions} />, { tasks: [made, step] });
+    fireEvent.click(screen.getByText('Skip this one'));
+    expect(screen.getByText('Finish as it is')).toBeTruthy();
+    fireEvent.click(screen.getByText('Keep'));
+    expect(screen.getByText('Skip this one')).toBeTruthy();
   });
 
   test('EditView labels related links as Related instead of Blocks/Blocked by', () => {

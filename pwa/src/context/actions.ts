@@ -3,10 +3,10 @@ import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
 import { EMPTY_PLANNING_FIELDS, TASK_TAGS_MAX } from '@shared/wire/rows';
 import type { Duty, Reminder, Tag, Task, TaskLink } from '../types';
 import type { TagChange, TagTitle } from '../domain/planning';
-import type { Schedule } from '../domain/routines';
+import { occurrenceAfter, type Schedule } from '../domain/routines';
 import type { AppAction } from './reducer';
 import type { ApiConfig } from '../api/client';
-import type { BoundedString, DutyId, IsoDateTime, NonEmptyString, Priority, ProjectId, FilterId, ReminderId, TagId, TaskId, TaskStatus, Timezone } from '@shared/parse';
+import type { BoundedString, DutyId, IsoDateTime, MinuteInstant, NonEmptyString, Priority, ProjectId, FilterId, ReminderId, TagId, TaskId, TaskStatus, Timezone } from '@shared/parse';
 import { loadView } from '../sync/view';
 import type { OverlayView } from '../sync/overlay';
 import { queueIntents } from '../sync/commit';
@@ -420,6 +420,72 @@ export async function updateRoutineAction(id: DutyId, template: RoutineTemplate,
 export async function setRoutineStatusAction(id: DutyId, status: 'active' | 'paused' | 'ended', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   await commit([{ kind: 'duty.status', id, status }], config, dispatch);
 }
+
+/** The view the user acted on is out of date, as when another tab or device got there first. */
+function movedOn(dispatch: Dispatch<AppAction>): false {
+  dispatch({ type: 'SET_TOAST', message: 'That routine has moved on. Check what is next and try again.' });
+  return false;
+}
+
+/**
+ * Make the occurrence at `next` the routine's next one, if `from` still is: a later one skips what comes before it, and a skipped one that is
+ * still to come brings it back. False when it could not be done; the user has been told unless there was nothing to do.
+ */
+export function setRoutineNextAction(id: DutyId, from: MinuteInstant, next: MinuteInstant, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const { duties, tasks } = await loadView(config.apiBase);
+    const duty = duties.find(d => d.id === id);
+    if (!duty || duty.status === 'ended' || next === from) return false;
+    if (duty.next_occurrence_at !== from) return movedOn(dispatch);
+    // Going back to before a task that was made early would make that one again.
+    if (tasks.some(task => task.duty_id === id && task.occurrence_at !== null && task.occurrence_at >= next)) {
+      dispatch({ type: 'SET_TOAST', message: 'That one, or one after it, already has a task.' });
+      return false;
+    }
+    await commit([{ kind: 'duty.next', id, notBefore: next, next }], config, dispatch);
+    return true;
+  });
+}
+
+/** Make the task of the occurrence at `occurrenceAt` now, if it is still the next one. False, and the user is told, when it isn't. */
+export function startRoutineEarlyAction(id: DutyId, occurrenceAt: MinuteInstant, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const duty = (await loadView(config.apiBase)).duties.find(d => d.id === id);
+    if (duty?.status !== 'active') return false;
+    if (duty.next_occurrence_at !== occurrenceAt) return movedOn(dispatch);
+    const next = occurrenceAfter(duty, occurrenceAt);
+    await commit([{ kind: 'duty.start', id, taskId: genId('t'), occurrenceAt, next, ends: next === null }], config, dispatch);
+    return true;
+  });
+}
+
+/**
+ * Let go of the task a routine already made, without touching the routine. `drop` deletes it with its steps, and the routine
+ * won't make that one again. `finish` keeps what was done: the steps left open go, and the task is done.
+ */
+export function skipOccurrenceAction(id: TaskId, how: 'drop' | 'finish', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const { tasks } = await loadView(config.apiBase);
+    const task = tasks.find(t => t.id === id);
+    if (task?.status !== 'pending') return false;
+    await commit(how === 'drop' ? dropIntents(task, tasks) : finishIntents(task, tasks), config, dispatch);
+    return true;
+  });
+}
+
+/** Deletes a task after everything under it, since one with steps can't be deleted. */
+const dropIntents = (task: Task, tasks: readonly Task[]): Intent[] =>
+  [...subtasksOf(tasks, task.id).flatMap(step => dropIntents(step, tasks)), { kind: 'task.delete', id: task.id }];
+
+/** Completes a task once its open steps are gone. An open step with something done under it is completed instead, to keep that. */
+function finishIntents(task: Task, tasks: readonly Task[]): Intent[] {
+  const steps = subtasksOf(tasks, task.id).filter(step => hasOpen(step, tasks))
+    .flatMap(step => (step.status === 'pending' && !hasDone(step, tasks) ? dropIntents(step, tasks) : finishIntents(step, tasks)));
+  return task.status === 'pending' ? [...steps, { kind: 'task.complete', id: task.id, successorId: null }] : steps;
+}
+const hasOpen = (task: Task, tasks: readonly Task[]): boolean => task.status === 'pending' || subtasksOf(tasks, task.id).some(step => hasOpen(step, tasks));
+/** True when the task, or anything under it, is done. */
+export const hasDone = (task: Task, tasks: readonly Task[]): boolean => task.status === 'done' || subtasksOf(tasks, task.id).some(step => hasDone(step, tasks));
 
 /**
  * A routine's schedule is fixed once it exists, so changing it ends this routine and starts a new one with the same

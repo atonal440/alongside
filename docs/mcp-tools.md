@@ -133,7 +133,7 @@ Executes a strict `CommandEnvelope` (standalone command, or 2–100 commands sha
   - `task.*`: `task.create`, `task.content.set`, `task.type.set`, `task.project.set`, `task.parent.set`, `task.due.set` (target date/all-day), `task.dates.set` (`availableFrom`/`deadline` `TemporalPoint`), `task.priority.set`, `task.estimate.set`, `task.tags.set` (the whole list), `task.focus.set`, `task.defer.set`, `task.complete`, `task.reopen`, `task.delete`.
   - `project.*`: `project.create`, `project.content.set`, `project.parent.set`, `project.archive`, `project.reopen`, `project.delete`.
   - `filter.*`: `filter.set` (creates or replaces a saved filter), `filter.delete` (standalone only).
-  - `duty.*`: `duty.create` (`SeriesRrule` + minute-UTC `dtstart` + optional `timezone` + `catchUp: 'next' | 'all'`), `duty.content.set`, `duty.status.set`.
+  - `duty.*`: `duty.create` (`SeriesRrule` + minute-UTC `dtstart` + optional `timezone` + `catchUp: 'next' | 'all'`), `duty.content.set`, `duty.status.set`, `duty.next.set` (`notBefore`: skips ahead, or takes a skip back), `duty.occurrence.start` (makes the next occurrence's task now).
   - `reminder.*`: `reminder.create`, `reminder.content.set`, `reminder.trigger.set`, `reminder.status.set`, `reminder.snooze`, `reminder.acknowledge`.
   - `tag.*`: `tag.create`, `tag.content.set` (name and position), `tag.delete` (standalone). See [Tags, priority and estimates](shared/tags-priority-estimates.md).
   - `link.*`: `link.add`, `link.remove` (`blocks` or `related`).

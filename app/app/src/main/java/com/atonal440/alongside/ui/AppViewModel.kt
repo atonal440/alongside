@@ -300,6 +300,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSeriesStatus(id: String, status: com.atonal440.alongside.data.DutyStatus) = viewModelScope.launch { repo.setSeriesStatus(id, status) }
 
+    fun setSeriesNext(id: String, from: String?, notBefore: String, next: String?) = viewModelScope.launch { repo.setSeriesNext(id, from, notBefore, next) }
+    fun startSeriesEarly(id: String, occurrenceAt: String) = viewModelScope.launch { repo.startSeriesEarly(id, occurrenceAt) }
+
+    /** Lets go of a task a series made; its screen closes with it. */
+    fun skipOccurrence(taskId: String, finish: Boolean) = viewModelScope.launch {
+        _detail.update { stack -> stack.filterNot { it == taskId } }
+        withContext(NonCancellable) { repo.skipOccurrence(taskId, finish) }
+    }
+
     /** The on-device model behind the "Say it your way" field on the new-task sheet. */
     val quickAdd = OnDeviceQuickAdd()
 

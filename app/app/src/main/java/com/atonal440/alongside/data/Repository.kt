@@ -18,7 +18,9 @@ import com.atonal440.alongside.domain.buildEditIntents
 import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
+import com.atonal440.alongside.domain.dropIntents
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.finishIntents
 import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.placeAt
 import com.atonal440.alongside.domain.placesFor
@@ -321,6 +323,34 @@ class Repository private constructor(private val context: Context) {
 
     /** Pauses, resumes or ends a series. Ending is final. */
     suspend fun setSeriesStatus(id: String, status: DutyStatus) = write(Intent.SetDutyStatus(id, status))
+
+    /**
+     * Moves a series so that nothing before [notBefore] is made; [next] names the occurrence when it is known, as it is
+     * when a skip is taken back. [from] is the one that was next on screen: if the series has moved on, nothing happens.
+     */
+    suspend fun setSeriesNext(id: String, from: String?, notBefore: String, next: String? = null) = moves.withLock {
+        ensureLoaded()
+        val duty = workspace.value.duty(id) ?: return@withLock
+        if (!duty.isEnded && duty.next_occurrence_at == from) write(Intent.SetDutyNext(id, notBefore, next))
+    }
+
+    /** Makes the task of the occurrence at [occurrenceAt] now, if it is still the series' next one. */
+    suspend fun startSeriesEarly(id: String, occurrenceAt: String) = moves.withLock {
+        ensureLoaded()
+        val duty = workspace.value.duty(id) ?: return@withLock
+        if (duty.status == DutyStatus.ACTIVE && duty.next_occurrence_at == occurrenceAt) write(Intent.StartDuty(id, mintId("t"), occurrenceAt))
+    }
+
+    /**
+     * Lets go of the task a series already made, without touching the series. With [finish], what was done is kept: the
+     * steps left open go, and the task is done. Otherwise it is deleted with its steps, and that one is not made again.
+     */
+    suspend fun skipOccurrence(id: String, finish: Boolean) = moves.withLock {
+        ensureLoaded()
+        val tasks = workspace.value.tasks
+        val task = tasks.find { it.id == id && it.status == TaskStatus.PENDING } ?: return@withLock
+        write(*(if (finish) finishIntents(task, tasks) else dropIntents(task, tasks)).toTypedArray())
+    }
 
     /** Brings back an archived project with everything in it. A second tap finds it open already and does nothing. */
     suspend fun reopenProject(id: String) {

@@ -146,6 +146,13 @@ const dutySchemas = [
   { type: 'object', additionalProperties: false, properties: { kind: { const: 'duty.status.set' }, id: dutyId, expectedRevision: revisionSchema,
     status: { enum: ['active', 'paused', 'ended'], description: 'paused stops generation and active resumes it under the catch-up policy; ended is final (no next occurrence). Generated tasks are kept.' } },
     required: ['kind', 'id', 'expectedRevision', 'status'] },
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'duty.next.set' }, id: dutyId, expectedRevision: revisionSchema,
+    notBefore: { type: 'string', format: 'date-time', description: 'The next occurrence becomes the first one at or after this instant. An instant just after next_occurrence_at skips one, a later one skips until then, and the instant of a skipped occurrence that is still to come brings it back.' } },
+    required: ['kind', 'id', 'expectedRevision', 'notBefore'], description: 'Skips occurrences that have no task yet, or undoes that. Works on active and paused duties. A task that already exists is untouched: delete it with task.delete to skip that one, and it will not come back unless the duty is moved back to before it.' },
+  { type: 'object', additionalProperties: false, properties: { kind: { const: 'duty.occurrence.start' }, id: dutyId, expectedRevision: revisionSchema,
+    occurrenceAt: { type: 'string', format: 'date-time', description: 'The duty\'s current next_occurrence_at. Loose intent fills this in.' },
+    taskId: { type: 'string', pattern: '^t_[0-9A-Za-z_-]{5,64}$', description: 'A new ID for the task. Loose intent mints it.' } },
+    required: ['kind', 'id', 'expectedRevision', 'occurrenceAt', 'taskId'], description: 'Makes the task of the next occurrence now instead of on its date, which stays its due date. The series moves on to the one after.' },
 ];
 const tagValuesSchema = { type: 'object', additionalProperties: false, properties: {
   title: { type: 'string', minLength: 1, maxLength: TAG_TITLE_MAX, description: 'Unique without regard to case, and written without a leading @.' },

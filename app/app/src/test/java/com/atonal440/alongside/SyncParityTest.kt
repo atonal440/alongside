@@ -270,6 +270,8 @@ class SyncParityTest {
             "duty.create" -> Intent.CreateDuty(id, text("title")!!, text("notes"), type(), text("projectId"), catchUp(), text("rrule")!!, text("dtstart")!!, text("timezone"), text("kickoffNote"), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"))
             "duty.content" -> Intent.SetDutyContent(id, text("title")!!, text("notes"), type(), catchUp(), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"))
             "duty.status" -> Intent.SetDutyStatus(id, json.decodeFromJsonElement<DutyStatus>(raw.getValue("status")))
+            "duty.next" -> Intent.SetDutyNext(id, text("notBefore")!!, text("next"))
+            "duty.start" -> Intent.StartDuty(id, text("taskId")!!, text("occurrenceAt")!!, text("next"), text("ends").toBoolean())
             else -> throw AssertionError("This runner has no Android intent for $kind")
         }
     }

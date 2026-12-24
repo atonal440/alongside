@@ -182,6 +182,8 @@ data class Duty(
     val estimate_minutes: Int? = null,
     /** JSON array of tag ids, ascending, as stored. */
     val tag_ids: String = "[]",
+    /** The server has not seen this series yet, so [next_occurrence_at] is only its start day, which the rule may not fall on. Never stored. */
+    @kotlinx.serialization.Transient val firstUnknown: Boolean = false,
 ) {
     /** The worker's test for an all-day occurrence (`allDay` in ops/duty.ts): no zone and noon UTC. Other occurrences of a zoneless series are timed. */
     val isAllDay get() = timezone == null && (next_occurrence_at ?: dtstart).endsWith("T12:00:00Z")

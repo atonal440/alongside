@@ -45,7 +45,7 @@ export const COMMAND_KINDS = [
   'project.create', 'project.content.set', 'project.archive', 'project.reopen', 'project.parent.set', 'project.delete',
   'task.create', 'task.content.set', 'task.focus.set', 'task.defer.set', 'task.reopen', 'task.complete',
   'task.project.set', 'task.parent.set', 'task.type.set', 'task.legacy-schedule.set', 'task.due.set', 'task.dates.set', 'task.priority.set', 'task.estimate.set', 'task.tags.set', 'task.delete',
-  'duty.create', 'duty.content.set', 'duty.status.set',
+  'duty.create', 'duty.content.set', 'duty.status.set', 'duty.next.set', 'duty.occurrence.start',
   'reminder.create', 'reminder.content.set', 'reminder.trigger.set', 'reminder.status.set', 'reminder.snooze', 'reminder.acknowledge',
   'link.add', 'link.remove',
   'tag.create', 'tag.content.set', 'tag.delete',

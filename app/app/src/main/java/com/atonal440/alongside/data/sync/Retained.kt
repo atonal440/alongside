@@ -64,7 +64,7 @@ private fun isSameMove(a: RetainedOp, b: RetainedOp): Boolean =
 
 /** True when [r] was held back and needs something that [member] creates. */
 private fun needsCreated(r: RetainedOp, member: RetainedOp): Boolean =
-    member.op.intent.creates && r.reason is RetainedReason.Dependency && member.op.intent.writes[0] in r.op.intent.namedNeeds()
+    r.reason is RetainedReason.Dependency && member.op.intent.created.let { it != null && it in r.op.intent.namedNeeds() }
 
 /**
  * This change without what [given] would have created, when the person gives that up: a change loses just the tag, and a
@@ -73,6 +73,7 @@ private fun needsCreated(r: RetainedOp, member: RetainedOp): Boolean =
 private fun Intent.without(given: Intent): Intent = when {
     given is Intent.CreateTag -> withTagReplaced(given.taskId, null)
     given is Intent.Create && this is Intent.Create -> copy(waitingOn = waitingOn - given.taskId)
+    given is Intent.StartDuty && this is Intent.Create -> copy(waitingOn = waitingOn - given.madeId)
     else -> this
 }
 
@@ -119,20 +120,21 @@ fun inSendingOrder(ops: Collection<RetainedOp>): List<RetainedOp> {
 /** What stays for review once [group] is discarded, without what it would have created. */
 fun afterDiscarding(group: List<RetainedOp>, all: List<RetainedOp>): List<RetainedOp> {
     val gone = group.mapTo(HashSet()) { it.id }
-    val given = group.map { it.op.intent }.filter { it.creates }
+    val given = group.map { it.op.intent }.filter { it.created != null }
     return all.filter { it.id !in gone }.map { r ->
         val intent = given.fold(r.op.intent) { left, created -> left.without(created) }
         if (intent == r.op.intent) r else r.copy(op = r.op.copy(intent = intent))
     }
 }
 
-private enum class Aspect { STATUS, NAP, FOCUS, LINK }
+private enum class Aspect { STATUS, NAP, FOCUS, LINK, NEXT }
 
 /** What a change can alter of the thing it writes: for most, whatever another of its own kind would. */
 private fun Intent.alters(): Set<Any> = when (this) {
     is Intent.Complete, is Intent.Reopen -> setOf(Aspect.STATUS, Aspect.NAP, Aspect.FOCUS)
     is Intent.Defer, is Intent.Focus -> setOf(Aspect.NAP, Aspect.FOCUS)
     is Intent.AddLink, is Intent.RemoveLink -> setOf(Aspect.LINK)
+    is Intent.SetDutyNext, is Intent.StartDuty -> setOf(Aspect.NEXT)
     // These also take what they delete off other things, and an archived project's routines are paused.
     is Intent.DeleteProject -> setOf(this::class, Intent.SetProject::class, Intent.SetDutyStatus::class)
     is Intent.DeleteTag -> setOf(this::class, Intent.SetTags::class, Intent.SetDutyContent::class)

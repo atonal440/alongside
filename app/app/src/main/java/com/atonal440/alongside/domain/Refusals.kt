@@ -128,6 +128,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
             is Intent.CreateDuty -> intent.taskId to intent.title
             is Intent.CreateTag -> intent.taskId to intent.title
             is Intent.CreateFilter -> intent.taskId to intent.title
+            is Intent.StartDuty -> ws.duty(intent.taskId)?.let { intent.madeId to it.title }
             else -> null
         }
     }.toMap()
@@ -194,6 +195,13 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                     .let { all -> all.filter { it.differs }.ifEmpty { all.take(1) } }
             }
             is Intent.SetDutyStatus -> return listOfNotNull(ws.duty(intent.taskId)?.let { field("Status", it.status.label, intent.status.label) })
+            is Intent.SetDutyNext -> return listOfNotNull(ws.duty(intent.taskId)?.let { duty ->
+                val yours = intent.next?.let { occurrenceLabel(it, duty) } ?: "After ${occurrenceLabel(intent.notBefore, duty)}"
+                // Without a date of its own, it is done once the series is past what was to be skipped.
+                val differs = if (intent.next != null) duty.next_occurrence_at != intent.next else duty.next_occurrence_at.let { it == null || it < intent.notBefore }
+                field("Next", duty.next_occurrence_at?.let { occurrenceLabel(it, duty) } ?: "None", yours, differs = differs)
+            })
+            is Intent.StartDuty -> return listOfNotNull(ws.duty(intent.taskId)?.let { made("Due", occurrenceLabel(intent.occurrenceAt, it)) })
             is Intent.RenameProject -> return listOfNotNull(ws.project(intent.taskId)?.let { field("Name", it.title, intent.title) })
             is Intent.SetProjectStatus -> return listOfNotNull(ws.project(intent.taskId)?.let {
                 fun shown(status: ProjectStatus) = if (status == ProjectStatus.ARCHIVED) "Archived" else "Open"

@@ -1,6 +1,6 @@
 import type { TagId } from '@shared/parse';
 import type { Task } from '../types';
-import { createsEntity, describeIntent, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced } from './intent';
+import { describeIntent, intentCreates, intentEntityId, intentNeeds, intentWrites, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced } from './intent';
 import type { PendingOp } from '../api/pendingOps';
 import type { RetainedOp } from '../api/retainedOps';
 import { idbDeleteRetainedOp, idbGetRetainedOps, idbPutRetainedOp } from '../idb/retainedOps';
@@ -10,9 +10,6 @@ import { queueIntents } from './commit';
 export function describeRetainedOp(retained: RetainedOp): string {
   return describeIntent(retained.op.intent);
 }
-
-/** The identity a create would have made. */
-const createdIdentity = (op: PendingOp): string | null => (createsEntity(op.intent) ? intentWrites(op.intent)[0]! : null);
 
 const madeOrder = (r: RetainedOp): [string, number, number] => [r.op.created_at, r.reason.kind === 'dependency' ? 1 : 0, r.id ?? 0];
 
@@ -103,7 +100,7 @@ const isSameSave = (r: RetainedOp, member: RetainedOp): boolean => {
 
 /** True when `r` was held back and needs something that `member` creates. */
 const needsCreated = (r: RetainedOp, member: RetainedOp): boolean => {
-  const created = createdIdentity(member.op);
+  const created = intentCreates(member.op.intent);
   return created !== null && r.reason.kind === 'dependency' && intentNeeds(r.op.intent).includes(created);
 };
 
