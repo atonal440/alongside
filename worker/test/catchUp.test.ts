@@ -101,6 +101,33 @@ describe('catch_up changes', () => {
     await apply([{ kind: 'project.delete', id: concert }]);
     const after = await catchUp({ project_id: choir, since: cursor });
     expect(after.changes.map(change => [change.entity, change.id]).sort()).toEqual([['project', concert], ['task', hall]].sort());
+    expect(after.changes.find(change => change.id === hall)!.did).toEqual(['taken out of its project']);
+  });
+
+  it('follows a subproject until it leaves, with what is nested in it, and not after', async () => {
+    const [choir, home] = [await project('Choir'), await project('Home')];
+    const concert = await project('Spring concert', choir);
+    const catering = await project('Catering', concert);
+    const cake = await add('Order cake', { project_id: catering });
+    const { cursor } = await catchUp({ project_id: choir });
+    const rename = (title: string) => call('update_task', { task_id: cake, title });
+    await rename('Order the cake');
+    await apply([{ kind: 'project.parent.set', id: concert, parent: home, position: null }]);
+    await rename('Order two cakes');
+    const { changes } = await catchUp({ project_id: choir, since: cursor });
+    expect(changes.map(change => [change.id, change.title])).toEqual([[concert, 'Spring concert'], [cake, 'Order the cake']]);
+  });
+
+  it('mentions a tag that was put on a task, and not the deletion of one', async () => {
+    const id = await add('Buy milk');
+    let { cursor } = await catchUp();
+    await call('update_task', { task_id: id, tags: ['errands'] });
+    const tagged = await catchUp({ since: cursor });
+    expect(tagged.changes).toMatchObject([{ id, did: ['tags changed'] }]);
+    cursor = tagged.cursor;
+    const [tag] = (await call('find', { entity: 'tag' })).items as { id: string }[];
+    await apply([{ kind: 'tag.delete', id: tag!.id }]);
+    expect(await catchUp({ since: cursor })).toMatchObject({ quiet: true });
   });
 
   it('is not quiet after a restore, and says so once', async () => {
@@ -187,6 +214,8 @@ describe('catch_up signals', () => {
     await call('defer_task', { task_id: cake, kind: 'until', until: '2026-03-28T17:00:00Z' });
     expect(signalsOf(await catchUp(), 'put_off_past_deadline')).toMatchObject([
       { tasks: [{ id: van }], date: '2026-03-20' }, { tasks: [{ id: cake }], date: '2026-03-25' }]);
+    await call('update_task', { task_id: move, deadline: '2026-03-01' });
+    expect(signalsOf(await catchUp(), 'put_off_past_deadline')[0]).toMatchObject({ tasks: [{ id: van }], date: '2026-03-20' });
   });
 
   it('is overdue once the time has passed, and names the day of a midnight deadline', async () => {
@@ -230,6 +259,8 @@ describe('catch_up signals', () => {
     const [signal] = signalsOf(await catchUp(), 'returns_together');
     expect(signal!.date).toBe('2026-03-09');
     expect(signal!.tasks.map(task => task.id).sort()).toEqual([...ids, fourth].sort());
+    await call('defer_task', { task_id: ids[0], kind: 'until', until: '2026-03-05T17:00:00Z' });
+    expect(signalsOf(await catchUp(), 'returns_together')[0]!.tasks.map(task => task.id)).toContain(step);
   });
 
   it('finds finished steps under an open task, a plan with no steps, and work stuck behind something put off', async () => {
@@ -245,6 +276,8 @@ describe('catch_up signals', () => {
       ['steps_all_done', [parent]], ['blocked_by_put_off', [second, first]], ['plan_without_steps', [plan]],
     ]);
     expect(result.counts).toMatchObject({ waiting: 1, put_off: 1 });
+    await call('update_task', { task_id: first, status: 'pending', available_from: '2026-04-01' });
+    expect(signalsOf(await catchUp(), 'blocked_by_put_off')).toHaveLength(1);
   });
 
   it('leaves out archived projects', async () => {

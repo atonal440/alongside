@@ -5,7 +5,8 @@
  *
  * Signals are facts, not advice. What to do about one is up to the caller.
  */
-import { archivedBy, createReadinessIndex, deadlineBoundary, effectiveDates, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed, type ReadinessIndex } from './readiness';
+import { archivedBy, createReadinessIndex, deadlineBoundary, effectiveDates, isAvailable, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed, type ReadinessIndex } from './readiness';
+import { subtreeIds } from './hierarchy';
 import { compareSiblings, deadlineDay, ownDates, projectPath, type FactsClock } from './projects';
 import type { Project, Task, TaskLink } from './types';
 import type { ChangesResult } from './wire/commands';
@@ -101,8 +102,8 @@ export interface CatchUpInput {
   /** Every command to consider: those since `since` become changes, and all of them feed the repeat counts. */
   history: readonly CommandRecord[];
   since: string;
-  /** Only this project's tasks (and its subprojects'), when given. */
-  covers?: ReadonlySet<string>;
+  /** Only this project and its subprojects, when given. */
+  project?: string;
 }
 
 export const MAX_CHANGES = 40;
@@ -138,7 +139,8 @@ function describeTask(before: Task | null, after: Task, clock: FactsClock): stri
   if (before.deadline !== after.deadline) did.push(after.deadline === null ? 'deadline cleared' : 'deadline set');
   if (before.priority !== after.priority) did.push(`priority ${after.priority}`);
   if (before.estimate_minutes !== after.estimate_minutes) did.push(after.estimate_minutes === null ? 'estimate cleared' : `estimate ${after.estimate_minutes} min`);
-  if (before.project_id !== after.project_id) did.push('moved to another project');
+  if (before.project_id !== after.project_id) did.push(after.project_id === null ? 'taken out of its project' : before.project_id === null ? 'put in a project' : 'moved to another project');
+  if (before.tag_ids !== after.tag_ids) did.push('tags changed');
   if (before.parent_id !== after.parent_id) did.push(after.parent_id === null ? 'made top level' : 'made a step');
   return did.length > 0 ? did : ['edited'];
 }
@@ -191,12 +193,38 @@ function describe(diff: ChangeDiff, clock: FactsClock, scope: Scope): Pick<Catch
   return { entity, id, title, did: [was === is ? 'edited' : is === 'active' ? 'reopened' : is] };
 }
 
+/** Deleting a tag edits everything that carried it, which is news about the tag and not about those. */
+const deletesTag = (record: CommandRecord) => record.changes.some(diff => diff.entity === 'tag' && !('row' in diff.after));
+function onlyTags(diff: ChangeDiff): boolean {
+  if ((diff.entity !== 'task' && diff.entity !== 'duty') || diff.before === null || !('row' in diff.after)) return false;
+  const [before, after]: Record<string, unknown>[] = [diff.before.row, diff.after.row];
+  return Object.keys(after!).every(field => field === 'tag_ids' || field === 'updated_at' || after![field] === before![field]);
+}
+
+/**
+ * What the project covered when each command ran, before it and after it: the tree as it is now, with each move,
+ * creation and deletion taken back in turn. So a subproject that left is news here, and what happens to it later is not.
+ */
+function scopesOf(project: string, projects: readonly Project[], records: readonly CommandRecord[]): Map<CommandRecord, ReadonlySet<string>> {
+  const nodes = new Map<string, Pick<Project, 'id' | 'parent_id'>>(projects.map(row => [row.id, row]));
+  const scopes = new Map<CommandRecord, ReadonlySet<string>>();
+  let after = subtreeIds([...nodes.values()], project);
+  for (const record of [...records].sort((a, b) => b.at.localeCompare(a.at))) {
+    const moves = record.changes.filter(diff => diff.entity === 'project');
+    for (const { id, before } of moves) if (before === null) nodes.delete(id); else nodes.set(id, before.row);
+    const before = moves.length === 0 ? after : subtreeIds([...nodes.values()], project);
+    scopes.set(record, before === after ? after : new Set([...before, ...after]));
+    after = before;
+  }
+  return scopes;
+}
+
 /** Changes after `since`, newest first, with everything one actor did to one thing on a line of its own. */
-function changesSince(input: CatchUpInput, clock: FactsClock, scope: Scope, inScope: (diff: ChangeDiff) => boolean): CatchUpChange[] {
+function changesSince(input: CatchUpInput, clock: FactsClock, scope: Scope, inScope: (diff: ChangeDiff, record: CommandRecord) => boolean): CatchUpChange[] {
   const merged = new Map<string, CatchUpChange>();
   const recent = input.history.filter(record => record.at > input.since).sort((a, b) => a.at.localeCompare(b.at));
   for (const record of recent) for (const diff of record.changes) {
-    if (!inScope(diff)) continue;
+    if (!inScope(diff, record) || (deletesTag(record) && onlyTags(diff))) continue;
     const change = describe(diff, clock, scope);
     if (change === null) continue;
     const key = `${record.actor}:${change.entity}:${change.id}`;
@@ -210,7 +238,7 @@ function changesSince(input: CatchUpInput, clock: FactsClock, scope: Scope, inSc
   // A routine's tasks are made by the calendar, not by a command, so no record mentions them.
   for (const task of input.tasks) {
     if (task.duty_id === null || Date.parse(task.created_at) <= Date.parse(input.since)) continue;
-    if (input.covers !== undefined && (task.project_id === null || !input.covers.has(task.project_id))) continue;
+    if (!scope.inside(task.project_id)) continue;
     merged.set(`routine:${task.id}`, { entity: 'task', id: task.id, title: task.title, by: 'routine', at: task.created_at, did: ['added'] });
   }
   return [...merged.values()].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
@@ -261,11 +289,13 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
     const ownDeadline = deadlineBoundary(task);
     const back = returnsAt(task, index, now);
     // A step can miss its parent's deadline, or be held past its own by its parent. One that only inherits both adds nothing.
-    const missed = back !== null && deadline !== null && Date.parse(deadline.at) > Date.parse(now) && back >= Date.parse(deadline.at)
-      && (ownDeadline !== null || isDeferred(task, now));
+    // An earlier deadline that has already passed is its owner's news, so the task's own still counts.
+    const ahead = deadline !== null && Date.parse(deadline.at) > Date.parse(now) ? { at: deadline.at as string, source: index.byId.get(deadline.sourceId) ?? task }
+      : ownDeadline !== null ? { at: ownDeadline, source: task } : null;
+    const missed = back !== null && ahead !== null && back >= Date.parse(ahead.at) && (ownDeadline !== null || isDeferred(task, now));
     const ownDay = deadlineDay(task);
     if (ownDeadline !== null && Date.parse(ownDeadline) <= Date.parse(now)) found.push({ signal: 'overdue', tasks: [name(task)], date: ownDay! });
-    else if (missed) found.push({ signal: 'put_off_past_deadline', tasks: [name(task)], date: deadlineDay(index.byId.get(deadline.sourceId) ?? task)! });
+    else if (missed) found.push({ signal: 'put_off_past_deadline', tasks: [name(task)], date: deadlineDay(ahead.source)! });
     else if (ownDeadline !== null && Date.parse(ownDeadline) - Date.parse(now) <= DEADLINE_SOON_DAYS * DAY_MS) found.push({ signal: 'deadline_soon', tasks: [name(task)], date: ownDay! });
     const due = dueDay(task, clock);
     // Putting a task off is an answer to its due date, so a passed one is news only while the task is in view.
@@ -274,7 +304,7 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
     if (parents.has(task.id) && (index.openSubtasks.get(task.id) ?? 0) === 0) found.push({ signal: 'steps_all_done', tasks: [name(task)] });
     if (place === 'waiting') {
       const blockers = (index.blocksTo.get(task.id) ?? []).map(id => index.byId.get(id)).filter((blocker): blocker is Task => blocker?.status === 'pending');
-      const stuck = blockers.find(blocker => putOff(blocker, index, now));
+      const stuck = blockers.find(blocker => putOff(blocker, index, now) || !isAvailable(blocker, now, index));
       if (stuck) found.push({ signal: 'blocked_by_put_off', tasks: [name(task), name(stuck)] });
     }
     const [off, picked] = [offs.get(task.id) ?? 0, picks.get(task.id) ?? 0];
@@ -282,7 +312,9 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
     if (off >= REPEATS) found.push({ signal: 'put_off_repeatedly', tasks: [name(task)], times: off });
 
     // A step waits with its parent, so only what comes back on its own counts.
-    if (task.defer_kind === 'until' && task.defer_until !== null && task.defer_until > now && (task.parent_id === null || !putOff(index.byId.get(task.parent_id) ?? { ...task, defer_kind: 'none', parent_id: null }, index, now))) {
+    const parent = task.parent_id === null ? undefined : index.byId.get(task.parent_id);
+    const parentBack = parent === undefined ? null : returnsAt(parent, index, now);
+    if (task.defer_kind === 'until' && task.defer_until !== null && task.defer_until > now && (parentBack === null || Date.parse(task.defer_until) > parentBack)) {
       const day = clock.dayOf(task.defer_until);
       returning.set(day, [...(returning.get(day) ?? []), task]);
     }
@@ -302,7 +334,8 @@ const SIGNAL_ORDER: readonly SignalKind[] = ['put_off_past_deadline', 'overdue',
 
 export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
   const { now } = clock;
-  const { covers } = input;
+  const { project } = input;
+  const covers = project === undefined ? undefined : subtreeIds(input.projects, project);
   const index = createReadinessIndex(input.tasks, input.links, input.projects);
   const hidden = archivedBy(input.projects);
   const inside = (id: string | null) => covers === undefined || (id !== null && covers.has(id));
@@ -320,23 +353,16 @@ export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
     return { open: tasks.length, ready: count('ready'), waiting: count('waiting'), put_off: count('put_off') };
   };
 
-  const recent = input.history.filter(record => record.at > input.since).flatMap(record => record.changes);
+  const recent = input.history.filter(record => record.at > input.since);
   const titles = new Map<string, string>(input.tasks.map(task => [task.id, task.title]));
-  for (const diff of recent) if (diff.entity === 'task' && diff.before && !titles.has(diff.id)) titles.set(diff.id, diff.before.row.title);
-  // A subproject that was deleted or moved out since is news here too, and so is what left with it.
-  const covered = new Set(covers);
-  const left = recent.flatMap(diff => diff.entity === 'project' && diff.before ? [diff.before.row] : []);
-  for (let size = -1; size !== covered.size;) {
-    size = covered.size;
-    for (const { id, parent_id: parent } of left) if (parent !== null && covered.has(parent)) covered.add(id);
-  }
-  const wasInside = (id: string | null) => id !== null && covered.has(id);
-  const inScope = (diff: ChangeDiff): boolean => {
-    if (covers === undefined || diff.entity === 'link' || diff.entity === 'reminder') return true;
+  for (const record of recent) for (const diff of record.changes) if (diff.entity === 'task' && diff.before && !titles.has(diff.id)) titles.set(diff.id, diff.before.row.title);
+  const scopes = project === undefined ? null : scopesOf(project, input.projects, recent);
+  const inScope = (diff: ChangeDiff, record: CommandRecord): boolean => {
+    const covered = scopes?.get(record);
+    if (covered === undefined || diff.entity === 'link' || diff.entity === 'reminder') return true;
     if (diff.entity === 'project') return covered.has(diff.id);
     if (diff.entity !== 'task' && diff.entity !== 'duty') return false;
-    const row = 'row' in diff.after ? diff.after.row : diff.before?.row;
-    return inside(row?.project_id ?? null) || wasInside(diff.before?.row.project_id ?? null);
+    return [diff.before?.row, 'row' in diff.after ? diff.after.row : undefined].some(row => row?.project_id != null && covered.has(row.project_id));
   };
   const changes = changesSince(input, clock, { inside, tasks: index.byId, titles }, inScope);
   const signals = findSignals(open, input, index, places, clock);

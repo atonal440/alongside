@@ -666,7 +666,7 @@ async function getCatchUp(args: Record<string, unknown>, db: ReadStore) {
   const [tasks, links, settings, audit] = await Promise.all([db.listAllTasks(), db.listAllLinks(), db.getPlanningSettings(), db.listCommandAuditSince(from, CATCH_UP_MAX_COMMANDS)]);
   const history = audit.map(row => ({ at: row.created_at, actor: row.actor, reason: row.reason, changes: JSON.parse(row.changes_json) as CommandRecord['changes'] }));
   const result = catchUp({ tasks, links, projects, history, since,
-    ...(projectId === undefined ? {} : { covers: subtreeIds(projects, projectId as string) }) }, clockIn(settings?.timezone ?? null));
+    ...(projectId === undefined ? {} : { project: projectId as string }) }, clockIn(settings?.timezone ?? null));
   // Older commands may be missing from the changes and the counts: only the newest were read, or housekeeping removed them.
   const oldest = audit[audit.length - 1]?.created_at;
   const partial = audit.length >= CATCH_UP_MAX_COMMANDS || Date.parse(since) < now.getTime() - AUDIT_RETENTION_MS;
