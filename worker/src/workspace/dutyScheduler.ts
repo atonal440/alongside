@@ -1,7 +1,7 @@
 import * as v from 'valibot';
 import { unsafeBrand } from '@shared/brand';
 import { parseSchema } from '@shared/parse';
-import { parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
+import { parseIsoDateTime, parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
 import { RowTextSchema } from '@shared/wire/rows';
 import { nanoid } from 'nanoid';
 import { dutyFromRow } from '../domain/duty';
@@ -39,13 +39,13 @@ export interface MaterializeSummary {
   failed: number;
 }
 
-function minuteNow(): IsoDateTime {
-  const parsed = parseIsoDateTimeMinute(new Date().toISOString());
+function clockNow(parse: typeof parseIsoDateTime): IsoDateTime {
+  const parsed = parse(new Date().toISOString());
   if (!parsed.ok) throw new Error('System clock produced an invalid timestamp.');
   return parsed.value;
 }
 
-function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, summary: MaterializeSummary): void {
+function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, stamp: IsoDateTime, summary: MaterializeSummary): void {
   const decoded = DUTIES_TABLE.safeDecodeSqlRow(raw);
   if (!decoded.ok) {
     summary.failed += 1;
@@ -69,6 +69,7 @@ function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, su
     );
     const plan = materializeDutyPlan(series.value, {
       now,
+      stamp,
       priorSessionLog: prior?.session_log ?? null,
       mintTaskId: () => unsafeBrand<string, 'TaskId'>(`t_${nanoid(5)}`),
       maxPerRun: INSTANCES_PER_DUTY,
@@ -96,7 +97,8 @@ function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, su
 export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): MaterializeSummary {
   const summary: MaterializeSummary = { duties: 0, instances: 0, failed: 0 };
   try {
-    const now = at ?? minuteNow();
+    const now = at ?? clockNow(parseIsoDateTimeMinute);
+    const stamp = at ?? clockNow(parseIsoDateTime);
     const hasDue = queryExists(
       driver,
       `${HIDDEN_PROJECTS} SELECT 1 AS due FROM duties WHERE ${RUNNING} AND next_occurrence_at <= ? LIMIT 1`,
@@ -113,7 +115,7 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
         ...(after ? [now, after.next, after.next, after.id] : [now]),
         DUTIES_PER_RUN,
       );
-      for (const raw of due) materializeOneSync(driver, raw, now, summary);
+      for (const raw of due) materializeOneSync(driver, raw, now, stamp, summary);
       const last = due[due.length - 1];
       if (due.length < DUTIES_PER_RUN || last === undefined) break;
       const cursor = parseSchema(DutyPageCursorSchema, last);

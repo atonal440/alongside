@@ -1,8 +1,10 @@
 /**
- * Read tools: `find`, `get_context`, `get_history` and `describe_commands`.
+ * Read tools: `catch_up`, `find`, `get_context`, `get_history` and `describe_commands`.
  * Never write.
  */
-import { PRIORITIES, type Priority, type TaskId, type Timezone } from '@shared/parse';
+import { parseIsoDateTime, PRIORITIES, type Priority, type TaskId, type Timezone } from '@shared/parse';
+import { catchUp, type CommandRecord } from '@shared/catchUp';
+import { AUDIT_RETENTION_MS } from './workspace/oauthStore';
 import { ESTIMATE_MINUTES_MAX } from '@shared/wire/rows';
 import { compareTags, tagIdsOf, tagTitleKey } from '@shared/tags';
 import { archivedBy, createReadinessIndex, deadlineBoundary, isDeferred, isFocused, readinessIndexed, readinessScoreIndexed } from '@shared/readiness';
@@ -38,6 +40,8 @@ export type ReadStore = Pick<
   | 'listDutyInstances'
   | 'getActionLog'
   | 'listCommandAudit'
+  | 'listCommandAuditSince'
+  | 'getEpoch'
 >;
 
 const DEFAULT_LIMIT = 50;
@@ -46,7 +50,23 @@ const SORTS = ['created', 'updated', 'due', 'deadline', 'readiness', 'priority']
 type Sort = (typeof SORTS)[number];
 const DEFAULT_ORDER: Record<Sort, 1 | -1> = { created: -1, updated: -1, due: 1, deadline: 1, readiness: -1, priority: -1 };
 
+/** How far back `catch_up` looks when it is not told, and how much history feeds its repeat counts. */
+const CATCH_UP_DAYS = 7;
+const CATCH_UP_HISTORY_DAYS = 30;
+const CATCH_UP_MAX_COMMANDS = 1000;
+
 export const READ_TOOLS = [
+  {
+    name: 'catch_up',
+    description: 'A compact picture of the workspace in one call: what changed since an earlier call (who did it, and what it did to each task, project or duty), open, ready, waiting and put-off counts for each project, focused tasks, the 10 readiest tasks (with the nearer of due date and deadline, priority and estimate where set), and signals. Use it first on a scheduled or repeated check, in place of listing tasks and history. Save the cursor from each result and pass it as since next time to see only what is new; the server does not remember it for you, so without a saved cursor pass the time of the last check. quiet is true when no task, project, duty, link or reminder changed (a duty that runs out on its own is not reported); restored is true when a backup replaced the workspace, so look afresh. Signals are facts about the open tasks, each with its tasks: put_off_past_deadline, overdue, deadline_soon (within 7 days), steps_all_done (but the task itself is open), blocked_by_put_off (the second task blocks the first), focused_repeatedly and put_off_repeatedly (times in the last 30 days), returns_together (4 or more put-off tasks come back on one date; count has the full number), plan_without_steps, untouched (days since a ready task changed). Notes are left out: read a task with get_context before changing it.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        since: { type: 'string', description: `The cursor from an earlier result, or any ISO 8601 instant with an offset. Defaults to ${CATCH_UP_DAYS} days ago.` },
+        project_id: { type: 'string', description: 'Only this project and its subprojects.' },
+      },
+    },
+  },
   {
     name: 'find',
     description: 'Search tasks, projects, duties, reminders or saved filters (recurring series; entity "duty" filters by status and project_id, newest first, ended series omitted by default; entity "reminder" filters by status and task_id, newest first, acknowledged and cancelled omitted by default, each with its resolution; entity "filter" lists saved filters in the apps\' order, each with its query; entity "inbox" lists reminder firings, newest due first, filterable by outcome and reminder_id). entity "tag" lists every tag with its number of open tasks. entity "task" filters by statuses (default ["pending"], deferred tasks included), text (case-insensitive over title and notes), project_id (with its subprojects, unless include_subprojects is false), parent_id (a task id: its direct subtasks; null: top-level tasks only), focused (true/false), tags, priority and max_estimate_minutes; preset "ready" restricts to unblocked, non-deferred pending tasks. Archiving a project hides it, its subprojects and their unfinished tasks from these results, and its tasks are never ready; ask for the archived project by project_id (or parent_id) to see them. Duties it stops stay listed, with stopped_by_project set and no next occurrence. entity "project" filters by status (default "active") and parent_id (a project id: its direct subprojects; null: top-level projects only). Instead of preset, filter, sort and order, a task search can take filter_id (a saved filter) or query (the same question, unsaved), which also cover dates, waiting, deferred, kind, tags, priority and estimates; if it names a project or tag that was deleted, missing says which. Order is sort (created, updated, due, deadline, readiness or priority; default created) in the given order (asc or desc). Results are deterministic and page with nextCursor.',
@@ -624,6 +644,41 @@ async function getContext(args: Record<string, unknown>, db: ReadStore) {
   };
 }
 
+async function getCatchUp(args: Record<string, unknown>, db: ReadStore) {
+  only(args, ['since', 'project_id']);
+  const now = new Date();
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  let since = ago(CATCH_UP_DAYS);
+  const epoch = await db.getEpoch();
+  let restored = false;
+  if (args.since !== undefined) {
+    // A cursor is the instant of the newest change seen, then the epoch, which only a restore moves.
+    const [instant, seenEpoch] = typeof args.since === 'string' ? args.since.split('#') : [args.since];
+    restored = seenEpoch !== undefined && seenEpoch !== String(epoch);
+    const parsed = parseIsoDateTime(instant);
+    if (!parsed.ok) throw bad(['since'], 'since must be the cursor from an earlier catch_up, or an ISO 8601 instant with an offset.');
+    // An instant that hasn't come would hide everything up to it, so it counts as now.
+    since = new Date(Math.min(Date.parse(parsed.value), now.getTime())).toISOString();
+  }
+  const projects = await db.listProjects();
+  const projectId = args.project_id;
+  if (projectId !== undefined && !projects.some(project => project.id === projectId)) throw bad(['project_id'], 'There is no project with that ID. List them with find (entity "project").');
+  const from = since < ago(CATCH_UP_HISTORY_DAYS) ? since : ago(CATCH_UP_HISTORY_DAYS);
+  const [tasks, links, settings, audit] = await Promise.all([db.listAllTasks(), db.listAllLinks(), db.getPlanningSettings(), db.listCommandAuditSince(from, CATCH_UP_MAX_COMMANDS)]);
+  const history = audit.map(row => ({ at: row.created_at, actor: row.actor, reason: row.reason, changes: JSON.parse(row.changes_json) as CommandRecord['changes'] }));
+  const result = catchUp({ tasks, links, projects, history, since,
+    ...(projectId === undefined ? {} : { project: projectId as string }) }, clockIn(settings?.timezone ?? null));
+  // Older commands may be missing from the changes and the counts: only the newest were read, or housekeeping removed them.
+  const oldest = audit[audit.length - 1]?.created_at;
+  const partial = audit.length >= CATCH_UP_MAX_COMMANDS || Date.parse(since) < now.getTime() - AUDIT_RETENTION_MS;
+  return {
+    ...result,
+    cursor: `${result.cursor}#${epoch}`,
+    ...(restored ? { quiet: false, restored } : {}),
+    ...(partial && oldest !== undefined ? { history_from: oldest } : {}),
+  };
+}
+
 async function getHistory(args: Record<string, unknown>, db: ReadStore) {
   only(args, ['limit']);
   const limit = limitOf(args.limit);
@@ -676,6 +731,7 @@ function describeCommands(args: Record<string, unknown>) {
 export async function callReadTool(name: string, args: unknown, db: ReadStore, options: { readOnly?: boolean } = {}): Promise<unknown> {
   const input = object(args);
   switch (name) {
+    case 'catch_up': if (!options.readOnly) await db.materializeDueDuties(); return getCatchUp(input, db);
     case 'find': if (!options.readOnly) await db.materializeDueDuties(); return find(input, db);
     case 'get_context': return withTagNames(await getContext(input, db), db);
     case 'get_history': return getHistory(input, db);

@@ -17,6 +17,8 @@ export interface MaterializeCtx {
   /** session_log of the duty's most recently completed instance, carried into the next kickoff note. */
   priorSessionLog: StoredText | null;
   mintTaskId: () => TaskId;
+  /** When the instances are really made, to the millisecond; `now` is the minute being caught up to. */
+  stamp: IsoDateTime;
   /** Bounds the instances one run creates under `catch_up: 'all'`. */
   maxPerRun: number;
 }
@@ -29,7 +31,7 @@ export function instanceFromTemplate(series: DutySeries, occurrenceAt: IsoDateTi
   return {
     id: ctx.mintTaskId(), title: duty.title, notes: duty.notes, status: 'pending',
     due_date: occurrenceAt, due_all_day: allDay(duty.timezone, occurrenceAt), recurrence: null,
-    created_at: ctx.now, updated_at: ctx.now,
+    created_at: ctx.stamp, updated_at: ctx.stamp,
     defer_until: null, defer_kind: 'none', task_type: duty.task_type, project_id: duty.project_id,
     kickoff_note: ctx.priorSessionLog ?? duty.kickoff_note, session_log: null, focused_until: null,
     duty_id: duty.id, occurrence_at: occurrenceAt,

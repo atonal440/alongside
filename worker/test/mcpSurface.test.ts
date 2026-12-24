@@ -19,7 +19,7 @@ async function call(path: string, surface: 'default' | 'admin', method: string, 
 }
 
 const DEFAULT_TOOLS = [
-  'add_task', 'apply_changes', 'complete_task', 'defer_task', 'describe_commands', 'find', 'focus_task', 'get_capabilities',
+  'add_task', 'apply_changes', 'catch_up', 'complete_task', 'defer_task', 'describe_commands', 'find', 'focus_task', 'get_capabilities',
   'get_context', 'get_history', 'preview_changes', 'resolve_time', 'update_task',
 ];
 
@@ -33,7 +33,7 @@ describe('MCP tool tiers', () => {
 
   it('marks reads read-only and only apply and restore destructive', () => {
     const byName = Object.fromEntries([...TOOLS, ...ADMIN_TOOLS].map(tool => [tool.name, tool.annotations]));
-    for (const name of ['get_capabilities', 'resolve_time', 'find', 'get_context', 'get_history', 'preview_changes', 'export_workspace', 'get_workspace_snapshot']) {
+    for (const name of ['get_capabilities', 'resolve_time', 'catch_up', 'find', 'get_context', 'get_history', 'preview_changes', 'export_workspace', 'get_workspace_snapshot']) {
       expect(byName[name], name).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     }
     expect([...TOOLS, ...ADMIN_TOOLS].filter(tool => tool.annotations.destructiveHint).map(tool => tool.name).sort())
