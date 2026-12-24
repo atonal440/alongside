@@ -84,6 +84,25 @@ describe('catch_up changes', () => {
     expect((await catchUp({ since: result.cursor })).changes).toMatchObject([{ id: order, did: ['no longer waits for "Get a quote to compare"'] }]);
   });
 
+  it('tells a project what left with a deleted subproject, and about links that cross its edge', async () => {
+    const [choir, home] = [await project('Choir'), await project('Home')];
+    const concert = await project('Spring concert', choir);
+    const [hall, tap] = [await add('Book the hall', { project_id: concert }), await add('Fix the tap', { project_id: home })];
+    const poster = await add('Print the poster', { project_id: choir });
+    let { cursor } = await catchUp({ project_id: choir });
+    await apply([{ kind: 'link.add', from: poster, to: tap, linkType: 'blocks' }]);
+    await apply([{ kind: 'link.add', from: tap, to: hall, linkType: 'blocks' }]);
+    const linked = await catchUp({ project_id: choir, since: cursor });
+    expect(linked.changes.map(change => [change.id, change.did])).toEqual([[hall, ['waits for "Fix the tap"']], [poster, ['blocks "Fix the tap"']]]);
+    await apply([{ kind: 'task.delete', id: tap }]);
+    const freed = await catchUp({ project_id: choir, since: linked.cursor });
+    expect(freed.changes).toMatchObject([{ id: hall, did: ['no longer waits for "Fix the tap"'] }]);
+    cursor = freed.cursor;
+    await apply([{ kind: 'project.delete', id: concert }]);
+    const after = await catchUp({ project_id: choir, since: cursor });
+    expect(after.changes.map(change => [change.entity, change.id]).sort()).toEqual([['project', concert], ['task', hall]].sort());
+  });
+
   it('is not quiet after a restore, and says so once', async () => {
     await add('Book the hall');
     const { cursor } = await catchUp();

@@ -44,7 +44,8 @@ export interface Signal {
 }
 
 export interface CatchUpChange {
-  entity: 'task' | 'project' | 'duty';
+  /** `reminder` is one without a task; the rest are reported on their task. */
+  entity: 'task' | 'project' | 'duty' | 'reminder';
   id: string;
   title: string;
   /** Who did it. `routine` is a task a routine created. */
@@ -119,7 +120,7 @@ const name = (task: Task) => ({ id: task.id as string, title: task.title });
 
 /** The day an all-day or timed due date means to the reader. An all-day date is stored at noon UTC and is that calendar day everywhere. */
 const dueDay = (task: Task, clock: FactsClock) =>
-  task.due_date === null ? null : task.due_all_day ? task.due_date.slice(0, 10) : clock.dayOf(task.due_date);
+  task.due_date === null ? null : task.due_all_day === false ? clock.dayOf(task.due_date) : task.due_date.slice(0, 10);
 
 /** What a change to a task did, in words a reader can use without the rows. */
 function describeTask(before: Task | null, after: Task, clock: FactsClock): string[] {
@@ -142,24 +143,45 @@ function describeTask(before: Task | null, after: Task, clock: FactsClock): stri
   return did.length > 0 ? did : ['edited'];
 }
 
-/** The task a link or reminder change is news about, and what it means for that task. */
-function describeAttached(diff: ChangeDiff, tasks: ReadonlyMap<string, Task>): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
+/** What a scoped read needs to place a change: `inside` is true everywhere when no project was asked for. */
+interface Scope {
+  inside: (projectId: string | null) => boolean;
+  /** The tasks that exist now. */
+  tasks: ReadonlyMap<string, Task>;
+  /** Titles of those and of tasks deleted since, for changes that name one. */
+  titles: ReadonlyMap<string, string>;
+}
+
+/** A link or reminder change as news about the task it touches, or about the reminder when it has no task. */
+function describeAttached(diff: ChangeDiff, { inside, tasks, titles }: Scope): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
   if (diff.entity === 'reminder') {
-    const row = diff.after.row;
-    const task = row.task_id === null ? undefined : tasks.get(row.task_id);
-    return task === undefined ? null : { entity: 'task', id: task.id, title: task.title, did: [diff.before === null ? 'reminder added' : 'reminder changed'] };
+    const { row } = diff.after;
+    if (row.task_id === null) return inside(null) ? { entity: 'reminder', id: row.id, title: row.title ?? row.id, did: [diff.before === null ? 'added' : 'changed'] } : null;
+    const task = tasks.get(row.task_id);
+    return task === undefined || !inside(task.project_id) ? null : { entity: 'task', id: task.id, title: task.title, did: [diff.before === null ? 'reminder added' : 'reminder changed'] };
   }
   if (diff.entity !== 'link') return null;
   const row = 'row' in diff.after ? diff.after.row : diff.before?.row;
   if (row === null || row === undefined) return null;
-  const [from, to] = [tasks.get(row.from_task_id), tasks.get(row.to_task_id)];
-  if (from === undefined || to === undefined) return null;
-  const words = row.link_type === 'blocks' ? ['waits for', 'no longer waits for'] : ['linked to', 'unlinked from'];
-  return { entity: 'task', id: to.id, title: to.title, did: [`${words['row' in diff.after ? 0 : 1]} "${from.title}"`] };
+  const linked = 'row' in diff.after;
+  const blocks = row.link_type === 'blocks';
+  const sides = [
+    { id: row.to_task_id, other: row.from_task_id, words: blocks ? ['waits for', 'no longer waits for'] : ['linked to', 'unlinked from'] },
+    { id: row.from_task_id, other: row.to_task_id, words: blocks ? ['blocks', 'no longer blocks'] : ['linked to', 'unlinked from'] },
+  ];
+  // The waiting task is the one it matters to, unless that one is gone or in another project.
+  for (const { id, other, words } of sides) {
+    const task = tasks.get(id);
+    if (task === undefined || !inside(task.project_id)) continue;
+    // Deleting a task that waited frees nothing, and the deletion has a line of its own.
+    if (id === row.from_task_id && !tasks.has(other)) return null;
+    return { entity: 'task', id: task.id, title: task.title, did: [`${words[linked ? 0 : 1]} "${titles.get(other) ?? other}"`] };
+  }
+  return null;
 }
 
-function describe(diff: ChangeDiff, clock: FactsClock, tasks: ReadonlyMap<string, Task>): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
-  if (diff.entity !== 'task' && diff.entity !== 'project' && diff.entity !== 'duty') return describeAttached(diff, tasks);
+function describe(diff: ChangeDiff, clock: FactsClock, scope: Scope): Pick<CatchUpChange, 'entity' | 'id' | 'title' | 'did'> | null {
+  if (diff.entity !== 'task' && diff.entity !== 'project' && diff.entity !== 'duty') return describeAttached(diff, scope);
   const { entity, id } = diff;
   if (!('row' in diff.after)) return { entity, id, title: diff.before?.row.title ?? id, did: ['deleted'] };
   const { title } = diff.after.row;
@@ -170,13 +192,12 @@ function describe(diff: ChangeDiff, clock: FactsClock, tasks: ReadonlyMap<string
 }
 
 /** Changes after `since`, newest first, with everything one actor did to one thing on a line of its own. */
-function changesSince(input: CatchUpInput, clock: FactsClock, inScope: (diff: ChangeDiff) => boolean): CatchUpChange[] {
+function changesSince(input: CatchUpInput, clock: FactsClock, scope: Scope, inScope: (diff: ChangeDiff) => boolean): CatchUpChange[] {
   const merged = new Map<string, CatchUpChange>();
-  const tasks = new Map<string, Task>(input.tasks.map(task => [task.id, task]));
   const recent = input.history.filter(record => record.at > input.since).sort((a, b) => a.at.localeCompare(b.at));
   for (const record of recent) for (const diff of record.changes) {
     if (!inScope(diff)) continue;
-    const change = describe(diff, clock, tasks);
+    const change = describe(diff, clock, scope);
     if (change === null) continue;
     const key = `${record.actor}:${change.entity}:${change.id}`;
     const earlier = merged.get(key);
@@ -299,18 +320,25 @@ export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
     return { open: tasks.length, ready: count('ready'), waiting: count('waiting'), put_off: count('put_off') };
   };
 
+  const recent = input.history.filter(record => record.at > input.since).flatMap(record => record.changes);
+  const titles = new Map<string, string>(input.tasks.map(task => [task.id, task.title]));
+  for (const diff of recent) if (diff.entity === 'task' && diff.before && !titles.has(diff.id)) titles.set(diff.id, diff.before.row.title);
+  // A subproject that was deleted or moved out since is news here too, and so is what left with it.
+  const covered = new Set(covers);
+  const left = recent.flatMap(diff => diff.entity === 'project' && diff.before ? [diff.before.row] : []);
+  for (let size = -1; size !== covered.size;) {
+    size = covered.size;
+    for (const { id, parent_id: parent } of left) if (parent !== null && covered.has(parent)) covered.add(id);
+  }
+  const wasInside = (id: string | null) => id !== null && covered.has(id);
   const inScope = (diff: ChangeDiff): boolean => {
-    if (covers === undefined) return true;
-    if (diff.entity === 'link' || diff.entity === 'reminder') {
-      const about = describeAttached(diff, index.byId);
-      return about !== null && inside(index.byId.get(about.id)?.project_id ?? null);
-    }
-    if (diff.entity === 'project') return covers.has(diff.id);
+    if (covers === undefined || diff.entity === 'link' || diff.entity === 'reminder') return true;
+    if (diff.entity === 'project') return covered.has(diff.id);
     if (diff.entity !== 'task' && diff.entity !== 'duty') return false;
     const row = 'row' in diff.after ? diff.after.row : diff.before?.row;
-    return inside(row?.project_id ?? null) || inside(diff.before?.row.project_id ?? null);
+    return inside(row?.project_id ?? null) || wasInside(diff.before?.row.project_id ?? null);
   };
-  const changes = changesSince(input, clock, inScope);
+  const changes = changesSince(input, clock, { inside, tasks: index.byId, titles }, inScope);
   const signals = findSignals(open, input, index, places, clock);
 
   const byProject = new Map<string | null, Task[]>();
