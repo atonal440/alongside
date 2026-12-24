@@ -28,6 +28,8 @@ export type ApplyResult = Result<{ appliedOps: number }, AppError>;
 const DUTY_UPDATE_COLUMNS = [
   'title', 'notes', 'kickoff_note', 'task_type', 'project_id', 'status', 'catch_up', 'last_spawned_at',
   'next_occurrence_at', 'updated_at', 'priority', 'estimate_minutes', 'tag_ids',
+  // after_done is fixed at creation, like the calendar.
+  'steps', 'lead_days', 'overlap', 'remind',
 ] as const satisfies readonly (keyof Omit<DutyRow, 'id' | 'created_at'>)[];
 const REMINDER_UPDATE_COLUMNS = [
   'title', 'notes', 'trigger_json', 'status', 'past_due', 'expires_after_minutes', 'snoozed_until', 'snoozed_fire_at', 'updated_at',

@@ -205,6 +205,11 @@ export const DUTIES_TABLE = defineTable({
     priority: sqlIdentity,
     estimate_minutes: sqlIdentity,
     tag_ids: sqlIdentity,
+    steps: sqlIdentity,
+    lead_days: sqlIdentity,
+    overlap: sqlIdentity,
+    after_done: sqlIdentity,
+    remind: sqlIdentity,
   },
 });
 
