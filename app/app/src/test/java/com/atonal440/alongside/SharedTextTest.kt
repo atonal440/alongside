@@ -1,16 +1,19 @@
 package com.atonal440.alongside
 
 import com.atonal440.alongside.data.TaskLimits
+import com.atonal440.alongside.data.ai.ModelFields
 import com.atonal440.alongside.domain.QuickAddDraft
+import com.atonal440.alongside.domain.QuickAddParser
 import com.atonal440.alongside.domain.sharedDraft
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class SharedTextTest {
     private fun check(title: String, notes: String, text: String?, subject: String? = null) =
-        assertEquals(QuickAddDraft(title = title, notes = notes), sharedDraft(text, subject))
+        assertEquals(QuickAddDraft(title = title, notes = notes, shared = true), sharedDraft(text, subject))
 
     @Test
     fun `a page keeps its name as the title and its address in the notes`() =
@@ -42,6 +45,26 @@ class SharedTextTest {
     fun `nothing shared leaves the sheet empty`() {
         check("", "", null)
         check("", "", "  ", "")
+    }
+
+    @Test
+    fun `a selection too long to keep whole still ends in its link`() {
+        val d = sharedDraft("\"${"word ".repeat(3_000)}\"\n https://example.com/article", null)
+        assertTrue(d.canSave)
+        assertTrue(d.notes.endsWith("word…\n\nhttps://example.com/article"))
+    }
+
+    @Test
+    fun `saying when keeps what was shared, and saying what keeps the page's name`() {
+        val page = sharedDraft("https://example.com/soup", "Leek soup")
+        val now = LocalDateTime.of(2026, 10, 29, 9, 0)
+        val dated = page.applyParsed(QuickAddParser.parse("tomorrow at 2pm", now))
+        assertEquals("Leek soup", dated.title)
+        assertEquals(now.toLocalDate().plusDays(1), dated.date)
+        val named = page.applyParsed(QuickAddParser.parse("cook this tomorrow", now))
+        assertEquals("cook this", named.title)
+        assertEquals("Leek soup\n\nhttps://example.com/soup", named.notes)
+        assertEquals(named.notes, named.applyModel(ModelFields("Cook this", null, plan = false), named.title, named.notes, false).notes)
     }
 
     @Test

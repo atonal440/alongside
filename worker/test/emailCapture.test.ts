@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BODY_MAX, handleInboundEmail, htmlToText, passedDmarc, type InboundEmail } from '../src/emailCapture';
+import { BODY_MAX, handleInboundEmail, htmlToText, ownResults, passedDmarc, type InboundEmail } from '../src/emailCapture';
 import worker from '../src/index';
 import type { Task } from '@shared/types';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from '../src/workspace/doBackend';
@@ -76,15 +76,28 @@ describe('duplicates', () => {
     await deliver();
     const [task] = await tasks();
     await backend().callMcpTool('complete_task', { task_id: task!.id });
-    expect(await deliver()).toBe('duplicate');
+    expect(await deliver()).toBe('redelivered');
     expect(await tasks()).toHaveLength(1);
   });
 
   it('skips an email whose open task already names its Message-ID', async () => {
     await backend().callMcpTool('add_task', { title: 'Collect the parcel', notes: 'From triage, message <parcel+7@shop.example>' });
     const forward = { subject: 'Fwd: Your parcel', extra: ['In-Reply-To: <parcel+7@shop.example>'] };
-    expect(await deliver(forward)).toBe('duplicate');
+    const { message, rejected } = mail(forward);
+    expect(await handleInboundEmail(message, ws.env, backend())).toBe('duplicate');
+    expect(rejected[0]).toContain('already about this email');
     expect(await tasks()).toHaveLength(1);
+  });
+
+  it('knows an email it filed itself by the link in the notes', async () => {
+    const extra = ['In-Reply-To: <parcel+7@shop.example>'];
+    await deliver({ subject: 'Fwd: Your parcel', extra });
+    expect(await deliver({ subject: 'Fwd: Your parcel', extra, id: '<own-2@mail.example.com>' })).toBe('duplicate');
+  });
+
+  it('does not take a longer Message-ID for a shorter one inside it', async () => {
+    await backend().callMcpTool('add_task', { title: 'Other', notes: '<11@shop.example> and <1@shop.example.net>' });
+    expect(await deliver({ subject: 'Fwd: Your parcel', extra: ['In-Reply-To: <1@shop.example>'] })).toBe('created');
   });
 
   it('still files one that only shares a subject, and says which task it may repeat', async () => {
@@ -103,6 +116,9 @@ describe('who may file', () => {
     ['a result from another server', { auth: PASS.replace('mx.cloudflare.net', 'mx.elsewhere.example') }],
     ['a second result added by the sender', { auth: PASS.replace('dmarc=pass', 'dmarc=fail'), extra: [`Authentication-Results: ${PASS}`] }],
     ['a verdict only the sender gave', { auth: PASS.replace(/dmarc=[^;]*;/, ''), extra: ['Authentication-Results: x; dmarc=pass header.from=example.com'] }],
+    ['two addresses in one From header', { from: 'owner@example.com, x@elsewhere.example' }],
+    ['a verdict that names no domain', { auth: 'mx.cloudflare.net; dmarc=pass' }],
+    ['a sender\'s quote that hides the verdict', { auth: 'mx.cloudflare.net; dkim=fail header.s="x; dmarc=fail header.from=example.com', extra: ['Authentication-Results: "; dmarc=pass header.from=example.com'] }],
     ['two From headers', { extra: ['From: x@elsewhere.example'] }],
     ['a check made on another domain', { auth: PASS.replace('header.from=example.com', 'header.from=elsewhere.example') }],
   ];
@@ -115,6 +131,16 @@ describe('who may file', () => {
 
   it('accepts any listed address, whatever its case', async () => {
     expect(await deliver({ from: 'SECOND@example.com' })).toBe('created');
+  });
+
+  it('is not confused by a result the sender added below a good one', async () => {
+    expect(await deliver({ extra: ['Authentication-Results: "x; dmarc=fail'] })).toBe('created');
+  });
+
+  it('reads the first result only when both views of the message agree on it', () => {
+    expect(ownResults('a;  b, c', ['a;\r\n b', 'c'])).toBe('a; b');
+    expect(ownResults('a', [])).toBe('a');
+    expect(ownResults('cloudflare, forged', ['forged'])).toBeNull();
   });
 
   it('is off until senders are set', async () => {

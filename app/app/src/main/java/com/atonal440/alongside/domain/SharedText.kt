@@ -7,6 +7,7 @@ private val QUOTES = charArrayOf('"', '“', '”')
 
 /** Keeps a title short enough to read in a list; what is cut stays in the notes. */
 private const val TITLE_LENGTH = 120
+private const val LINK_KEPT_MAX = 2_000
 
 /**
  * The new task that text shared from another app starts as. Browsers send a page's name as [subject] and its address as
@@ -26,7 +27,14 @@ fun sharedDraft(text: String?, subject: String?): QuickAddDraft {
     // A title that was cut and is not in the body would otherwise lose its end.
     val notes = listOfNotNull(fullTitle.takeIf { it != title && it !in body.oneLine() }, body.takeUnless { saidByTitle || it.isEmpty() })
         .joinToString("\n\n")
-    return QuickAddDraft(title = title, notes = notes.shortened(TaskLimits.NOTES_MAX))
+    return QuickAddDraft(title = title, notes = notes.shortenedKeepingLink(), shared = true)
+}
+
+/** Browsers put the page's address after the selected text, where cutting from the end would lose it. */
+private fun String.shortenedKeepingLink(): String {
+    val short = shortened(TaskLimits.NOTES_MAX)
+    val link = LINK.findAll(this).lastOrNull()?.value?.takeIf { it !in short && it.length <= LINK_KEPT_MAX } ?: return short
+    return shortened(TaskLimits.NOTES_MAX - link.length - 2) + "\n\n" + link
 }
 
 /** "example.com/recipes/soup" for a link with nothing else to call it. */

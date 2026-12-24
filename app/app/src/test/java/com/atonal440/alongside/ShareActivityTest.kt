@@ -49,7 +49,9 @@ class ShareActivityTest {
             lateinit var activity: ShareActivity
             scenario.onActivity { activity = it }
             rule.onNode(hasSetTextAction() and hasText("Leek soup")).assertIsDisplayed()
-            rule.onNodeWithText("Add task").performClick()
+            rule.mainClock.autoAdvance = false
+            repeat(2) { rule.onNodeWithText("Add task").performClick() }
+            rule.mainClock.autoAdvance = true
             rule.waitUntil(5_000) { repo.workspace.value.tasks.any { it.title == "Leek soup" } }
             // The save finishes on the main thread, which a test has to run itself.
             fun settled(check: () -> Boolean) = rule.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); check() }

@@ -131,7 +131,7 @@ keyboard down so it can be saved at once, and saving or closing returns to the a
 `domain/SharedText.kt` (`sharedDraft`) decides what goes where: a page's name is the title and its address the notes;
 without a name the title is the first line that has words, or the address itself. The notes keep whatever the title leaves
 out, links always. Dates in shared text are not read, since a headline's "Friday" is rarely when to do it, but the sheet's
-"Say it your way" field still works. Pictures and files are not offered, because tasks have no attachments. Before the app
+"Say it your way" field still works, and adds to what was shared instead of replacing it. Pictures and files are not offered, because tasks have no attachments. Before the app
 is set up, sharing opens it instead.
 
 ## Reminder alarms

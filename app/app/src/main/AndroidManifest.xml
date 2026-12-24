@@ -31,9 +31,11 @@
             android:windowSoftInputMode="adjustResize">
         </activity>
 
-        <!-- The share menu's "Alongside". It lives in the sharing app's task, so closing it goes back there. -->
+        <!-- The share menu's "Alongside". It lives in the sharing app's task, so closing it goes back there.
+             Compose redraws for these changes itself; a restart would fill the sheet in from the share again, over any edits. -->
         <activity
             android:name=".ShareActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.Alongside"

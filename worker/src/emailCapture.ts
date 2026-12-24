@@ -1,4 +1,4 @@
-import PostalMime, { type Email } from 'postal-mime';
+import PostalMime, { addressParser, type Email } from 'postal-mime';
 import { TASK_TITLE_MAX } from '@shared/wire/rows';
 import type { Task } from '@shared/types';
 import { CommandError } from './domain/commands';
@@ -22,7 +22,7 @@ export interface InboundEmail {
   setReject(reason: string): void;
 }
 
-export type EmailCaptureOutcome = 'created' | 'duplicate' | 'refused' | 'failed';
+export type EmailCaptureOutcome = 'created' | 'redelivered' | 'duplicate' | 'refused' | 'failed';
 
 /** Text parts come before attachments, so the start of a large message is enough, and it keeps parsing cheap. */
 const READ_BYTES = 1024 * 1024;
@@ -54,30 +54,44 @@ async function readStart(stream: ReadableStream<Uint8Array>, limit: number): Pro
   return all.subarray(0, limit);
 }
 
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
 /**
- * Whether Cloudflare's own `Authentication-Results` says the From domain passed DMARC. Cloudflare puts its header first
- * and `Headers.get` joins repeated ones with commas, so only what comes before a comma is Cloudflare's: the rest may have
- * been written by the sender.
+ * Cloudflare's own `Authentication-Results`, or null when it can't be told apart. Cloudflare puts it first, above any the
+ * sender wrote. `Headers.get` joins repeated headers into one text, where a sender's quotes could hide the join, so the
+ * parsed message, which keeps them apart, says where the first one ends.
  */
+export function ownResults(joined: string | null, inMessage: readonly string[]): string | null {
+  if (joined === null) return null;
+  const [first] = inMessage;
+  if (first === undefined) return oneLine(joined);
+  return oneLine(joined).startsWith(oneLine(first)) ? oneLine(first) : null;
+}
+
+/** Whether one `Authentication-Results` value is Cloudflare's and says that `fromDomain` passed DMARC. */
 export function passedDmarc(results: string | null, fromDomain: string): boolean {
   if (results === null) return false;
-  // Quoted strings and comments can hold text the sender chose, such as "; dmarc=pass".
-  const own = results.replace(/"(?:\\.|[^"\\])*"/g, '').replace(/\([^()]*\)/g, '').split(',')[0]!.toLowerCase();
-  const [authenticator, ...parts] = own.split(';').map(part => part.trim());
+  // Quoted strings and comments can hold text the sender chose, such as "; dmarc=pass". One left open is not readable.
+  const plain = results.replace(/"(?:\\.|[^"\\])*"/g, '').replace(/\([^()]*\)/g, '').toLowerCase();
+  if (/["()]/.test(plain)) return false;
+  const [authenticator, ...parts] = plain.split(';').map(part => part.trim());
   if (authenticator?.split(/\s/)[0] !== AUTHENTICATOR) return false;
   const verdicts = parts.filter(part => /^dmarc\s*=/.test(part));
   if (verdicts.length !== 1 || !/^dmarc\s*=\s*pass(?:\s|$)/.test(verdicts[0]!)) return false;
-  const checked = /\bheader\.from\s*=\s*(\S+)/.exec(verdicts[0]!)?.[1];
-  return checked === undefined || checked === fromDomain;
+  return /\bheader\.from\s*=\s*(\S+)/.exec(verdicts[0]!)?.[1] === fromDomain;
 }
 
 /** The refusal reason, or null when the message is really from one of the owner's addresses. */
 function refusal(message: InboundEmail, email: Email, senders: readonly string[]): string | null {
+  const values = (key: string) => email.headers.filter(header => header.key === key).map(header => header.value);
   // DMARC vouches for one From address, so a message with two could show one and be checked on the other.
-  if (email.headers.filter(header => header.key === 'from').length !== 1) return 'not exactly one From header';
-  const from = email.from?.address?.trim().toLowerCase();
-  if (!from || !senders.includes(from)) return 'sender not on the list';
-  if (!passedDmarc(message.headers.get('Authentication-Results'), from.slice(from.lastIndexOf('@') + 1))) return 'sender not authenticated';
+  const from = values('from').flatMap(value => addressParser(value, { flatten: true }));
+  if (from.length !== 1) return 'not exactly one From address';
+  const address = from[0]!.address?.trim().toLowerCase();
+  if (!address || !senders.includes(address)) return 'sender not on the list';
+  const results = ownResults(message.headers.get('Authentication-Results'), values('authentication-results'));
+  if (results === null) return 'no Authentication-Results from Cloudflare';
+  if (!passedDmarc(results, address.slice(address.lastIndexOf('@') + 1))) return 'sender not authenticated';
   return null;
 }
 
@@ -163,19 +177,28 @@ async function openTasksWith(backend: WorkspaceClient, text: string): Promise<Ta
   return ((await backend.callMcpTool('find', { entity: 'task', filter: { text }, limit: 200 })) as { items: Task[] }).items;
 }
 
+/** Whether the text holds this Message-ID itself, not a longer one that contains it. */
+function names(text: string, messageId: string): boolean {
+  return [messageId, encodeId(messageId)].some(id =>
+    new RegExp(`(?<![\\w.%+@-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w%+-]|[.@]\\w)`, 'i').test(text));
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function capture(mail: CapturedEmail, identity: string, backend: WorkspaceClient): Promise<'created' | 'duplicate'> {
+async function capture(mail: CapturedEmail, identity: string, backend: WorkspaceClient): Promise<'created' | 'redelivered' | 'duplicate'> {
   // Mail can be delivered twice. The task's id comes from the message, so the second delivery finds the first one's
   // task, even one finished or deleted since.
   const id = `t_mail${identity.slice(0, 24)}`;
   for (let attempt = 0; ; attempt++) {
     const version = (await backend.callCommandTool('get_entity_version', { entity: 'task', id })) as { version: unknown; structuralRevision: number };
-    if (version.version !== null) return 'duplicate';
-    if (mail.sourceId) {
-      for (const text of new Set([mail.sourceId, encodeId(mail.sourceId)])) if ((await openTasksWith(backend, text)).length > 0) return 'duplicate';
+    if (version.version !== null) return 'redelivered';
+    const source = mail.sourceId;
+    if (source !== null) {
+      for (const text of new Set([source, encodeId(source)])) {
+        if ((await openTasksWith(backend, text)).some(task => names(`${task.title}\n${task.notes ?? ''}`, source))) return 'duplicate';
+      }
     }
     const lookalike = mail.subject.length >= SUBJECT_MATCH_MIN ? (await openTasksWith(backend, mail.subject))[0] : undefined;
     try {
@@ -217,6 +240,8 @@ export async function handleInboundEmail(message: InboundEmail, env: EmailCaptur
     }
     const outcome = await capture(readEmail(email), await sha256Hex(email.messageId ? new TextEncoder().encode(email.messageId) : raw), backend);
     console.log(`email capture: ${outcome}`);
+    // It may carry a new note above the forwarded text, so it is not dropped without a word.
+    if (outcome === 'duplicate') message.setReject('Not added: an open task in Alongside is already about this email.');
     return outcome;
   } catch (cause) {
     console.error('email capture failed', cause instanceof Error ? cause.message : String(cause));

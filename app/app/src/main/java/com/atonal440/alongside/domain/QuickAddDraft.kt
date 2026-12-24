@@ -25,6 +25,8 @@ data class QuickAddDraft(
     val availableFrom: LocalDate? = null,
     val waitingOn: List<String> = emptyList(),
     val planning: PlanningDraft = PlanningDraft(),
+    /** The sheet opened with something shared from another app: what it says is never replaced, only added to. */
+    val shared: Boolean = false,
 ) {
     val titleTooLong get() = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong get() = notes.trim().length > TaskLimits.NOTES_MAX
@@ -37,7 +39,10 @@ data class QuickAddDraft(
 
     /** Applies the local parser's reading of a natural-language sentence. */
     fun applyParsed(parsed: QuickAddParser.Parsed): QuickAddDraft = copy(
-        title = parsed.rest,
+        // "friday 2pm" says when, not what.
+        title = parsed.rest.ifBlank { title },
+        // A new name for something shared leaves the old one in the notes.
+        notes = if (shared && parsed.rest.isNotBlank() && title !in notes) "$title\n\n$notes".trim() else notes,
         date = parsed.date,
         time = parsed.time,
         recurrence = parsed.recurrence,
@@ -55,7 +60,7 @@ data class QuickAddDraft(
         planAtStart: Boolean,
     ): QuickAddDraft = copy(
         title = if (title == titleAtStart) fields.title else title,
-        notes = if (notes == notesAtStart) fields.notes.orEmpty() else notes,
+        notes = if (notes == notesAtStart && !(shared && notes.isNotBlank())) fields.notes.orEmpty() else notes,
         plan = if (plan == planAtStart) fields.plan else plan,
     )
 
