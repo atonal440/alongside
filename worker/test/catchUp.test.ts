@@ -167,6 +167,12 @@ describe('catch_up changes', () => {
     expect(result.projects).toMatchObject([{ id: concert, path: 'Choir / Spring concert', open: 1, ready: 1 }]);
   });
 
+  it('treats a since that has not come as now, so nothing after it is lost', async () => {
+    const { cursor } = await catchUp({ since: '2026-03-04T00:00:00Z' });
+    const id = await add('Book the hall');
+    expect((await catchUp({ since: cursor })).changes).toMatchObject([{ id }]);
+  });
+
   it('refuses a since it cannot read and a project that does not exist', async () => {
     await expect(catchUp({ since: 'yesterday' })).rejects.toThrow(/since must be/);
     await expect(catchUp({ project_id: 'p_missing' })).rejects.toThrow(/no project/);
@@ -216,6 +222,22 @@ describe('catch_up signals', () => {
       { tasks: [{ id: van }], date: '2026-03-20' }, { tasks: [{ id: cake }], date: '2026-03-25' }]);
     await call('update_task', { task_id: move, deadline: '2026-03-01' });
     expect(signalsOf(await catchUp(), 'put_off_past_deadline')[0]).toMatchObject({ tasks: [{ id: van }], date: '2026-03-20' });
+  });
+
+  it('looks past a deadline that has gone to the next one up, and counts a start date as time away', async () => {
+    const top = await add('Renovate', { deadline: '2026-03-01' });
+    const middle = await add('Paint', { parent_id: top, deadline: '2026-03-20' });
+    const [step, late] = [await add('Buy paint', { parent_id: middle }), await add('Second coat', { parent_id: middle, available_from: '2026-03-28' })];
+    await call('defer_task', { task_id: step, kind: 'until', until: '2026-03-28T17:00:00Z' });
+    const found = signalsOf(await catchUp(), 'put_off_past_deadline');
+    expect(found.map(signal => [signal.tasks[0]!.id, signal.date]).sort()).toEqual([[step, '2026-03-20'], [late, '2026-03-20']].sort());
+  });
+
+  it('stays small when many tasks return at once', async () => {
+    for (let i = 0; i < 12; i++) await call('defer_task', { task_id: await add(`Task ${i}`), kind: 'until', until: '2026-03-09T17:00:00Z' });
+    const [signal] = signalsOf(await catchUp(), 'returns_together');
+    expect(signal).toMatchObject({ count: 12 });
+    expect(signal!.tasks).toHaveLength(10);
   });
 
   it('is overdue once the time has passed, and names the day of a midnight deadline', async () => {

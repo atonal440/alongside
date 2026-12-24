@@ -42,6 +42,8 @@ export interface Signal {
   /** How many times, or how many days, depending on the signal. */
   times?: number;
   days?: number;
+  /** How many tasks return together; `tasks` names at most `MAX_LISTED` of them. */
+  count?: number;
 }
 
 export interface CatchUpChange {
@@ -86,6 +88,7 @@ export interface CatchUp {
   /** Present when older changes since then were left out. */
   changes_omitted?: number;
   counts: { open: number; ready: number; waiting: number; put_off: number; focused: number };
+  /** At most `MAX_LISTED`; `counts.focused` has the full number. */
   focused: { id: string; title: string }[];
   /** The ready tasks that score highest on readiness, at most `MAX_READY`; `counts.ready` has the full number. */
   ready: ReadyTask[];
@@ -109,6 +112,7 @@ export interface CatchUpInput {
 export const MAX_CHANGES = 40;
 export const MAX_SIGNALS = 12;
 export const MAX_READY = 10;
+export const MAX_LISTED = 10;
 const REPEATS = 3;
 const REPEAT_WINDOW_DAYS = 30;
 const DEADLINE_SOON_DAYS = 7;
@@ -257,6 +261,18 @@ function returnsAt(task: Task, index: ReadinessIndex, now: string): number | nul
   return latest;
 }
 
+/** The earliest deadline still to come, of the task and its ancestors. One that has passed is news about its owner. */
+function nextDeadline(task: Task, index: ReadinessIndex, now: string): { at: string; source: Task } | null {
+  const seen = new Set<string>();
+  let next: { at: string; source: Task } | null = null;
+  for (let source: Task | undefined = task; source !== undefined && !seen.has(source.id); source = source.parent_id === null ? undefined : index.byId.get(source.parent_id)) {
+    seen.add(source.id);
+    const at = deadlineBoundary(source);
+    if (at !== null && Date.parse(at) > Date.parse(now) && (next === null || Date.parse(at) < Date.parse(next.at))) next = { at, source };
+  }
+  return next;
+}
+
 /** Put off itself, or a step of something put off. */
 const putOff = (task: Task, index: ReadinessIndex, now: string) => returnsAt(task, index, now) !== null;
 
@@ -285,14 +301,13 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
   const returning = new Map<string, Task[]>();
   for (const task of open) {
     const place = places.get(task.id)!;
-    const { deadline } = effectiveDates(task, index);
     const ownDeadline = deadlineBoundary(task);
-    const back = returnsAt(task, index, now);
+    // A start date that has not come keeps a task away just as putting it off does.
+    const opens = Date.parse(effectiveDates(task, index).availableFrom?.at ?? now);
+    const back = Math.max(returnsAt(task, index, now) ?? 0, opens > Date.parse(now) ? opens : 0);
+    const ahead = nextDeadline(task, index, now);
     // A step can miss its parent's deadline, or be held past its own by its parent. One that only inherits both adds nothing.
-    // An earlier deadline that has already passed is its owner's news, so the task's own still counts.
-    const ahead = deadline !== null && Date.parse(deadline.at) > Date.parse(now) ? { at: deadline.at as string, source: index.byId.get(deadline.sourceId) ?? task }
-      : ownDeadline !== null ? { at: ownDeadline, source: task } : null;
-    const missed = back !== null && ahead !== null && back >= Date.parse(ahead.at) && (ownDeadline !== null || isDeferred(task, now));
+    const missed = ahead !== null && back >= Date.parse(ahead.at) && (ownDeadline !== null || task.available_from !== null || isDeferred(task, now));
     const ownDay = deadlineDay(task);
     if (ownDeadline !== null && Date.parse(ownDeadline) <= Date.parse(now)) found.push({ signal: 'overdue', tasks: [name(task)], date: ownDay! });
     else if (missed) found.push({ signal: 'put_off_past_deadline', tasks: [name(task)], date: deadlineDay(ahead.source)! });
@@ -324,7 +339,7 @@ function findSignals(open: readonly Task[], input: CatchUpInput, index: Readines
       if (days >= UNTOUCHED_DAYS && picked < REPEATS) found.push({ signal: 'untouched', tasks: [name(task)], days });
     }
   }
-  for (const [date, tasks] of returning) if (tasks.length >= RETURNING_TOGETHER) found.push({ signal: 'returns_together', tasks: tasks.map(name), date });
+  for (const [date, tasks] of returning) if (tasks.length >= RETURNING_TOGETHER) found.push({ signal: 'returns_together', tasks: tasks.slice(0, MAX_LISTED).map(name), date, count: tasks.length });
   return found.sort((a, b) => SIGNAL_ORDER.indexOf(a.signal) - SIGNAL_ORDER.indexOf(b.signal)
     || (a.date ?? '').localeCompare(b.date ?? '') || (b.times ?? b.days ?? 0) - (a.times ?? a.days ?? 0) || a.tasks[0]!.id.localeCompare(b.tasks[0]!.id));
 }
@@ -396,7 +411,7 @@ export function catchUp(input: CatchUpInput, clock: FactsClock): CatchUp {
     changes: changes.slice(0, MAX_CHANGES),
     ...(changes.length > MAX_CHANGES ? { changes_omitted: changes.length - MAX_CHANGES } : {}),
     counts: { ...tally(open), focused: focused.length },
-    focused,
+    focused: focused.slice(0, MAX_LISTED),
     ready: readyTasks,
     projects: [...projects, ...(byProject.has(null) ? [{ id: null, path: null, ...state(null) }] : [])],
     signals: signals.slice(0, MAX_SIGNALS),
