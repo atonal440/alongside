@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { THEME_PALETTES } from '@shared/theme';
+import { CalendarCard } from './CalendarCard';
 import { DEFAULT_THEME, THEME_CHANGED_EVENT, loadThemePrefs, paletteById, paletteFor, saveThemePrefs, type ThemeMode, type ThemePrefs } from '../../domain/theme';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -77,15 +78,14 @@ function AppearanceCard() {
   );
 }
 
-/** Settings for this device. */
 export function SettingsView() {
   return (
     <section className="settings-view">
       <div className="page-header">
         <div className="page-title">Settings</div>
-        <p>Settings for this device.</p>
       </div>
       <AppearanceCard />
+      <CalendarCard />
     </section>
   );
 }

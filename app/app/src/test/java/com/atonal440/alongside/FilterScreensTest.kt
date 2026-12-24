@@ -49,7 +49,7 @@ class FilterScreensTest {
     private fun showList(chosen: ChosenFilter, ws: Workspace = workspace) = rule.setContent {
         AlongsideTheme(darkTheme = false, expressive = true) {
             ListScreen(
-                Board(ws), chosen.on(ws), "Alex", SyncStatus.Idle, onRefresh = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {}, onComplete = {},
+                Board(ws), null, chosen.on(ws), "Alex", SyncStatus.Idle, onRefresh = {}, onSearch = {}, onOpenFilters = {}, onOpenTask = {}, onComplete = {},
                 onOpenSettings = {}, onOpenTags = {},
                 views = ViewActions(
                     onQuickView = { calls += it }, onOpen = { calls += "open $it" }, onSave = { calls += "save" }, onDiscard = { calls += "discard" },

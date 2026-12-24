@@ -10,6 +10,8 @@ Active roadmap and design plans that still contain unshipped work:
   breakdown and acceptance criteria for the remaining roadmap work.
 - [Projects, subprojects and saved filters](projects-and-filters.md): built, shared
   with tags, priority and estimates.
+- [Day planner](day-planner.md): Google Calendar events show in both apps;
+  free time, time blocks and suggestions come next.
 - [Reminders](reminders.md): Slice 5 design notes (`WorkspaceDO` alarm
   dispatcher, inbox firings, and Android alarm integration). Note that Web Push
   for the PWA has since been retired; notification delivery targets Android

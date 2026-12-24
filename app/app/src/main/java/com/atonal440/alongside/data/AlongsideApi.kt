@@ -61,6 +61,9 @@ class AlongsideApi(baseUrl: String, private val token: String) : SyncApi {
         call("POST", "/api/v2/changes", envelope)
     }
 
+    /** The owner's Google Calendar events, as the worker last copied them. */
+    suspend fun calendar(): JsonObject = callJson("GET", "/api/v2/calendar", null)
+
     /** Reminder firings due within [hours], resolved by the worker: what [ReminderAlarms] sets alarms for. */
     suspend fun upcomingReminders(hours: Int, timeoutSeconds: Long? = null): JsonObject =
         callJson("GET", "/api/v2/reminders/upcoming?hours=$hours", null, timeoutSeconds)

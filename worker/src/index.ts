@@ -1,3 +1,4 @@
+import { handleCalendarRequest, handleGoogleCallback, isCalendarPath } from './calendar/routes';
 import { checkClientGate, checkSyncReadGate } from './clientGate';
 import { handleCommandRequest } from './commands';
 import { handleInboundEmail } from './emailCapture';
@@ -24,6 +25,9 @@ export interface Env {
   QUICK_ADD_DAILY_LIMIT?: string;
   /** The owner's own addresses, separated by commas; email capture is off without it (see docs/worker/email-capture.md). */
   EMAIL_CAPTURE_SENDERS?: string;
+  /** The Google client that reads the owner's calendar; calendar reading is off without both (see docs/worker/calendar.md). */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 
 function maintenanceReadOnlyResponse(): Response {
@@ -70,6 +74,10 @@ export default {
     const oauthResponse = await handleOAuthRequest(request, url, env, oauthStore);
     if (oauthResponse) return oauthResponse;
 
+    // Google sends the browser back here without our token; the one-time state in the address stands in for it.
+    const googleResponse = await handleGoogleCallback(request, url, env);
+    if (googleResponse) return googleResponse;
+
     // Auth check
     const authHeader = request.headers.get('Authorization');
     const token = authHeader?.replace('Bearer ', '');
@@ -99,6 +107,8 @@ export default {
       response = await handleQuickAddInterpret(request, env, backend.quickAddQuota());
     } else if (isReminderPath(url.pathname)) {
       response = (await handleReminderRequest(request, url, env, isOwner))!;
+    } else if (isCalendarPath(url.pathname)) {
+      response = await handleCalendarRequest(request, url, env);
     } else if (url.pathname.startsWith('/api/')) {
       if (
         readOnly &&

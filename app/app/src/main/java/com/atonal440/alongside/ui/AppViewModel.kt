@@ -72,6 +72,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     val needsAttention = repo.needsAttention
     val sync = repo.sync
+    val calendar = repo.calendar
     val syncedAtMillis = repo.syncedAtMillis
     /** Naps end, focus lapses and windows open with no data change, so the board also rebuilds every minute. */
     private val minuteTicks = flow {

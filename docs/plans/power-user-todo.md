@@ -63,7 +63,8 @@ After reminders and routines in the PWA, work goes in this order:
 2. **Saved filters.** Both items are planned in [projects-and-filters.md](projects-and-filters.md).
 3. **More ways to capture:** the Android share menu ([New task from the share menu](../android/overview.md#sharing-to-alongside)), then
    [email](../worker/email-capture.md).
-4. **Calendar events on the timeline**, read-only.
+4. **[Calendar events](../worker/calendar.md) on the timeline**, read-only. What follows is in the
+   [day planner plan](day-planner.md).
 5. **Recurrence gaps** (§7), in this order: skip one occurrence or start it early
    ([built](../worker/duties.md#commands-and-reads-r2)), routines that make a task with dated steps, a missed one moving to
    its next date, repeat from completion, and reminders on routines. Steps are followed by a pause to try them for real.

@@ -2,6 +2,7 @@ import { parseDueDateTime, type ProjectId } from '@shared/parse';
 import { subtreeIds } from '@shared/hierarchy';
 import { archivedBy, createReadinessIndex, hasDoneAncestor, isAvailable, type ReadinessIndex } from '@shared/readiness';
 import { runTaskQuery, type TaskQuery } from '@shared/taskQuery';
+import type { CalendarEvent } from '@shared/calendar';
 import type { Project, Tag, Task, TaskLink } from '../types';
 import {
   datePointDay,
@@ -14,6 +15,7 @@ import {
   sortTasksIndexed,
 } from '../utils/design';
 import { stepsOf } from '../utils/steps';
+import { eventsOn } from './calendar';
 import { isNarrowed, withProject } from './filters';
 import { flattenTree, projectTree, type ProjectNode } from './projects';
 import type { TaskUpdatePatch } from './taskMutations';
@@ -321,11 +323,12 @@ export function moveRefusal(task: Task, day: DayKey | null, tasks: readonly Task
 export const DEFAULT_EVENT_MINUTES = 30;
 const DAY_MINUTES = 24 * 60;
 
-/** What the timeline can hold: a task, a reminder about one, or a routine's coming occurrence. */
+/** What the timeline can hold: a task, a reminder about one, a routine's coming occurrence, or a Google Calendar event. */
 export type TimelineEntry =
   | { kind: 'task'; item: BoardItem }
   | { kind: 'reminder'; mark: ReminderMark }
-  | { kind: 'occurrence'; occurrence: ComingOccurrence };
+  | { kind: 'occurrence'; occurrence: ComingOccurrence }
+  | { kind: 'calendar'; event: CalendarEvent };
 
 interface Span {
   startMin: number;
@@ -346,6 +349,8 @@ export interface DayPlan {
   anytime: BoardItem[];
   /** Routines that will make an all-day task that day. */
   coming: ComingOccurrence[];
+  /** Calendar events that take up the whole day. */
+  allDay: CalendarEvent[];
   /** Tasks with no date at all. */
   undated: BoardItem[];
 }
@@ -385,6 +390,7 @@ function assignLanes(events: (TimelineEntry & Span)[]): TimelineEvent[] {
 export interface TimelineExtras {
   reminders: readonly ReminderMark[];
   occurrences: readonly ComingOccurrence[];
+  events?: readonly CalendarEvent[];
 }
 const NO_EXTRAS: TimelineExtras = { reminders: [], occurrences: [] };
 
@@ -407,7 +413,9 @@ export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string
     else if (item.day === day || (isToday && bucket === 'overdue')) anytime.push(item);
   }
   const coming = extras.occurrences.filter(o => o.day === day);
+  const calendar = eventsOn(extras.events ?? [], day);
   const events: (TimelineEntry & Span)[] = [
+    ...calendar.timed.map(({ event, startMin, endMin }) => ({ kind: 'calendar' as const, event, ...spanFrom(startMin, endMin - startMin) })),
     ...onDay.map(item => ({ kind: 'task' as const, item, ...spanFrom(minuteOfDay(item.task.due_date!), item.task.estimate_minutes) })),
     ...coming.filter(o => !o.allDay).map(occurrence => ({ kind: 'occurrence' as const, occurrence, ...spanFrom(minuteOfDay(occurrence.at)) })),
     ...extras.reminders.filter(mark => localDateOf(mark.at) === day).map(mark => ({ kind: 'reminder' as const, mark, ...spanFrom(minuteOfDay(mark.at)) })),
@@ -418,6 +426,7 @@ export function planDay(items: readonly BoardItem[], day: DayKey, nowIso: string
     timeline: assignLanes(events),
     anytime,
     coming: coming.filter(o => o.allDay),
+    allDay: calendar.allDay,
     undated: items.filter(item => item.bucket === 'undated'),
   };
 }

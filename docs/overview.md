@@ -5,7 +5,7 @@ Alongside is a lightweight personal task manager designed around conversational 
 ## Core Surfaces
 
 1. **Shared Foundation (`shared/`)** — Single source of truth for schema (`schema.ts`), domain types (`types.ts`), validation parsers (`parse/`), temporal resolution (`temporal/`), readiness scoring (`readiness.ts`), reminder resolution (`reminders.ts`), task and project trees (`hierarchy.ts`, `projects.ts`), wire contracts (`wire/`), pure-TypeScript natural-language quick-add parsing (`quickadd/`), and canonical palette tokens (`palettes.json`).
-2. **Cloudflare Worker Backend (`worker/`)** — Single-owner storage inside a SQLite-backed Durable Object (`WorkspaceDO`, named `default`) with automatic schema migrations, exact-time DO alarms plus a 15-minute cron backstop, `/api/v2/*` REST endpoints, `/mcp` and `/mcp/admin` JSON-RPC tools, single-owner OAuth 2.1 (`oauth.ts`), Workers AI quick-add interpretation (`quickAdd.ts`), and [email capture](worker/email-capture.md) (`emailCapture.ts`).
+2. **Cloudflare Worker Backend (`worker/`)** — Single-owner storage inside a SQLite-backed Durable Object (`WorkspaceDO`, named `default`) with automatic schema migrations, exact-time DO alarms plus a 15-minute cron backstop, `/api/v2/*` REST endpoints, `/mcp` and `/mcp/admin` JSON-RPC tools, single-owner OAuth 2.1 (`oauth.ts`), Workers AI quick-add interpretation (`quickAdd.ts`), [email capture](worker/email-capture.md) (`emailCapture.ts`), and a read-only copy of the owner's [Google Calendar](worker/calendar.md) (`calendar/`).
 3. **React + Vite PWA (`pwa/`)** — Offline-first browser app deployed to Cloudflare Pages. Stores a canonical workspace image plus pending/landed/retained command queues in IndexedDB, overlays queued writes synchronously (`sync/view.ts`), parses natural-language quick capture in TS with Workers AI fallback, and precaches static assets via a minimal Workbox service worker (`sw.ts`). Screens: Tasks (as an outline, columns or a timeline), Edit, Routines and Settings; see `docs/pwa/task-layouts.md`.
 4. **Kotlin + Jetpack Compose Android App (`app/`)** — Offline-first native client implementing the same canonical workspace + command-queue sync engine (`data/sync/`), generated weekday Material 3 palettes (`ui/theme/Palettes.kt`), daily adaptive launcher icon switching (`appearance/LauncherIcon.kt`), single-sheet Quick-Add (`QuickAddSheet.kt` with `QuickAddParser.kt` and optional on-device Gemini Nano), lightweight Markdown notes (`org.jetbrains:markdown-jvm`), exact-time `AlarmManager` notifications (`reminders/`), and three Glance home-screen widgets (`Ready now`, `Focus`, `Today`).
 
@@ -59,6 +59,7 @@ alongside/
 - [Duties Overview](worker/duties.md)
 - [Reminders](worker/reminders.md)
 - [Sync parity cases](shared/sync-parity.md): what both sync engines must do
+- [Google Calendar](worker/calendar.md): setup, refreshing and what is kept
 - [Tags, priority and estimates](shared/tags-priority-estimates.md): fields, commands and the quick-add marks
 - [PWA Overview](pwa/overview.md) & [Canonical Workspace Sync](pwa/sync/canonical-workspace.md)
 - [Android Overview](android/overview.md) & [Android Sync](android/sync.md)

@@ -1,7 +1,7 @@
 import { useReducer, type ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { AppContext } from '../../src/context/AppContext';
-import { reducer, type AppState, type AppAction } from '../../src/context/reducer';
+import { reducer, type AppState } from '../../src/context/reducer';
 
 const DEFAULT_STATE: AppState = {
   tasks: [],
@@ -11,6 +11,8 @@ const DEFAULT_STATE: AppState = {
   reminders: [],
   tags: [], filters: [],
   planningZone: null,
+  calendar: null,
+  calendarNotice: null,
   currentView: 'tasks',
   taskLayout: 'outline',
   taskGrouping: 'date',
@@ -37,9 +39,8 @@ export function renderWithState(
 
   function Wrapper({ children }: { children: ReactNode }) {
     const [s, dispatch] = useReducer(reducer, state);
-    const wrappedDispatch = (action: AppAction) => dispatch(action);
     return (
-      <AppContext.Provider value={{ state: s, dispatch: wrappedDispatch }}>
+      <AppContext.Provider value={{ state: s, dispatch }}>
         {children}
       </AppContext.Provider>
     );

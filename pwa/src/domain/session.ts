@@ -3,6 +3,7 @@ import { idbClearPendingOps } from '../idb/pendingOps';
 import { idbClearLandedOps } from '../idb/landedOps';
 import { idbClearRetainedOps } from '../idb/retainedOps';
 import { idbClearCanonical } from '../idb/canonical';
+import { idbClearCalendar } from '../idb/calendar';
 import { resetPullCache } from '../sync/pull';
 import type { AppAction } from '../context/reducer';
 import { pushNav } from '../hooks/useHistory';
@@ -12,6 +13,7 @@ async function clearLocalAppData(): Promise<void> {
     idbClearPendingOps(),
     idbClearLandedOps(),
     idbClearRetainedOps(),
+    idbClearCalendar(),
     idbClearCanonical().finally(resetPullCache),
   ]);
 }

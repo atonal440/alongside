@@ -2,6 +2,7 @@ import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { parseWorkspaceSnapshot, parseWorkspaceDelta, type WorkspaceSnapshot, type WorkspaceDelta, type WorkspaceDeltaInput } from '@shared/wire/sync';
 import { parseChangesResult, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import { parseEntitySnapshot, type EntityReadKey, type EntitySnapshot } from '@shared/wire/versions';
+import { CalendarViewSchema, parseCalendarView, type CalendarView } from '@shared/calendar';
 import * as v from 'valibot';
 import { parseSchema, type ValidationError } from '@shared/parse';
 import type { Result } from '@shared/result';
@@ -44,6 +45,13 @@ const QuickAddInterpretationSchema = v.object({
 });
 export type QuickAddInterpretation = v.InferOutput<typeof QuickAddInterpretationSchema>;
 
+const CalendarConnectSchema = v.object({ url: v.pipe(v.string(), v.startsWith('https://accounts.google.com/')) });
+const CalendarDisconnectSchema = v.object({
+  ...CalendarViewSchema.entries,
+  /** Whether Google confirmed that the access ended. */
+  revoked: v.boolean(),
+});
+
 export const api = {
   workspaceSnapshot(config: ApiConfig): Promise<ApiResult<WorkspaceSnapshot>> {
     return apiRequest('/api/v2/sync/snapshot', {}, config, parseWorkspaceSnapshot, parseFoundationError);
@@ -81,5 +89,23 @@ export const api = {
   /** Title, notes and task type for the text the quick-add parser left over (Workers AI). Any non-ok result means: keep the parser's own reading. */
   interpretQuickAdd(rest: string, config: ApiConfig, signal?: AbortSignal): Promise<ApiResult<QuickAddInterpretation>> {
     return apiRequest('/api/v2/quick-add/interpret', { ...jsonBody({ rest }), ...(signal ? { signal } : {}) }, config, raw => parseSchema(QuickAddInterpretationSchema, raw));
+  },
+
+  calendar(config: ApiConfig): Promise<ApiResult<CalendarView>> {
+    return apiRequest('/api/v2/calendar', {}, config, parseCalendarView, parseFoundationError);
+  },
+
+  /** `calendars`: the ids of every calendar to show. */
+  calendarSettings(change: { calendars?: string[]; assistants?: boolean }, config: ApiConfig): Promise<ApiResult<CalendarView>> {
+    return apiRequest('/api/v2/calendar/settings', jsonBody(change), config, parseCalendarView, parseFoundationError);
+  },
+
+  /** The address of Google's sign-in page, which comes back to `returnTo` with `?calendar=<outcome>`. */
+  calendarConnect(returnTo: string, config: ApiConfig): Promise<ApiResult<{ url: string }>> {
+    return apiRequest('/api/v2/calendar/connect', jsonBody({ returnTo }), config, raw => parseSchema(CalendarConnectSchema, raw), parseFoundationError);
+  },
+
+  calendarDisconnect(config: ApiConfig): Promise<ApiResult<CalendarView & { revoked: boolean }>> {
+    return apiRequest('/api/v2/calendar/disconnect', { method: 'POST' }, config, raw => parseSchema(CalendarDisconnectSchema, raw), parseFoundationError);
   },
 };
