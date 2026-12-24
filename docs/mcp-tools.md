@@ -51,19 +51,19 @@ A compact picture of the workspace, for a conversation that is starting or an ag
 - `since`: the `cursor` of an earlier result, or any ISO 8601 instant with an offset. Defaults to 7 days ago. `quiet: true` means no task, project, duty, link or reminder changed since then; tags, saved filters and settings don't count.
 - `project_id`: only this project and its subprojects.
 
-It returns `changes` (one line per actor and thing, with `did` in words and the last `reason` given; link and reminder changes are on their task's line), `counts`, `focused`, `ready` (the 10 that score highest), `projects` with open tasks, and `signals`. `changes_omitted` (over 40) and `signals_omitted` (over 12) say what was left out. It reads at most the newest 1,000 commands; `history_from` appears when there were more, or when `since` is older than the 90 days of history that are always kept. `restored: true` (with `quiet: false`) means a backup replaced the workspace after the cursor was taken: the restore isn't listed as changes, and listed ones may have been undone by it.
+It returns `changes` (one line per actor and thing, with `did` in words and the last `reason` given; link and reminder changes are on their task's line), `counts`, `focused` (up to 10), `ready` (the 10 that score highest), `projects` with open tasks, and `signals`. `changes_omitted` (over 40) and `signals_omitted` (over 12) say what was left out. It reads at most the newest 1,000 commands; `history_from` appears when there were more, or when `since` is older than the 90 days of history that are always kept. `restored: true` (with `quiet: false`) means a backup replaced the workspace after the cursor was taken: the restore isn't listed as changes, and listed ones may have been undone by it.
 
 Signals state what is true and leave the response to the caller:
 
 | Signal | Meaning |
 | --- | --- |
-| `put_off_past_deadline` | It, or a task it is a step of, is put off to the deadline or later, or to someday. The deadline can be its parent's |
+| `put_off_past_deadline` | It, or a task it is a step of, is put off to the deadline or later, or to someday, or can't start until then. The deadline can be its parent's |
 | `overdue` | The deadline has passed, or the due day or time has and the task isn't put off |
 | `deadline_soon` | The deadline is within 7 days |
 | `steps_all_done` | Every subtask is done and the task is open |
 | `blocked_by_put_off` | The first task waits for the second, which is put off |
 | `focused_repeatedly`, `put_off_repeatedly` | 3 or more `times` in the last 30 days; moving a task sooner doesn't count |
-| `returns_together` | 4 or more put-off tasks come back on one day |
+| `returns_together` | 4 or more put-off tasks come back on one day; `count` has the number and `tasks` names up to 10 |
 | `plan_without_steps` | A ready `plan` task with no subtasks |
 | `untouched` | A ready task unchanged for 21 `days` or more |
 
