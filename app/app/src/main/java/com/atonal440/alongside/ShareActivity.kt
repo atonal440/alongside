@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atonal440.alongside.domain.sharedDraft
@@ -35,6 +36,8 @@ class ShareActivity : ComponentActivity() {
             subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
         )
         setAlongsideContent(vm) {
+            // The app says some things only once, so they can't go unseen here.
+            LaunchedEffect(Unit) { vm.messages.collect { Toast.makeText(this@ShareActivity, it, Toast.LENGTH_LONG).show() } }
             val board by vm.board.collectAsStateWithLifecycle()
             QuickAddSheet(
                 board = board,

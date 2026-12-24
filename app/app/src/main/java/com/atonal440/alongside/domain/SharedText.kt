@@ -27,7 +27,8 @@ fun sharedDraft(text: String?, subject: String?): QuickAddDraft {
     // A title that was cut and is not in the body would otherwise lose its end.
     val notes = listOfNotNull(fullTitle.takeIf { it != title && it !in body.oneLine() }, body.takeUnless { saidByTitle || it.isEmpty() })
         .joinToString("\n\n")
-    return QuickAddDraft(title = title, notes = notes.fittingNotes(), shared = true)
+    val kept = notes.fittingNotes()
+    return QuickAddDraft(title = title, notes = kept, sharedNotes = kept)
 }
 
 /** Cuts to what a task's notes can hold. Browsers put the page's address after the selected text, where cutting from the end would lose it. */

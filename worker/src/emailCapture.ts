@@ -101,7 +101,7 @@ function codePoint(code: number, fallback: string): string {
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : fallback;
 }
 
-const HIDDEN = /^(?:head|style|script|title)$/;
+const HIDDEN = /^(?:style|script|title)$/;
 const LINE_AFTER = /^\/(?:div|tr|ul|ol)$/;
 const GAP_AFTER = /^\/(?:p|h[1-6]|table|blockquote)$/;
 
@@ -111,7 +111,15 @@ const GAP_AFTER = /^\/(?:p|h[1-6]|table|blockquote)$/;
  */
 export function htmlToText(input: string): string {
   const html = input.replace(/\s+/g, ' ');
-  const lower = html.toLowerCase();
+  // Letters beyond A to Z can change length in lower case, and the two texts must line up.
+  const lower = html.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+  // What never closes hides nothing, and is looked for once.
+  const unclosed = new Set<string>();
+  const closing = (mark: string, from: number): number => {
+    const end = unclosed.has(mark) ? -1 : lower.indexOf(mark, from);
+    if (end < 0) unclosed.add(mark);
+    return end;
+  };
   const out: string[] = [];
   let link: { url: string; from: number } | null = null;
   let at = 0;
@@ -120,9 +128,8 @@ export function htmlToText(input: string): string {
     out.push(html.slice(at, open < 0 ? undefined : open));
     if (open < 0) break;
     if (html.startsWith('<!--', open)) {
-      const end = html.indexOf('-->', open + 4);
-      if (end < 0) break;
-      at = end + 3;
+      const end = closing('-->', open + 4);
+      at = end < 0 ? open + 4 : end + 3;
       continue;
     }
     const name = /^\/?[a-z][a-z0-9]*/.exec(lower.slice(open + 1, open + 20))?.[0];
@@ -136,9 +143,8 @@ export function htmlToText(input: string): string {
     at = close + 1;
     if (name === undefined) continue;
     if (HIDDEN.test(name)) {
-      const end = lower.indexOf(`</${name}`, at);
-      if (end < 0) break;
-      at = end;
+      const end = closing(`</${name}`, at);
+      if (end >= 0) at = end;
     } else if (name === 'a') {
       const url = /\bhref\s?=\s?["'](https?:[^"']+)["']/i.exec(html.slice(open, close))?.[1];
       link = url === undefined ? null : { url, from: out.length };

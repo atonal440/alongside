@@ -208,7 +208,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun createProject(title: String, parentId: String? = null, open: Boolean = false): String {
         val id = mintId("p")
         viewModelScope.launch {
-            repo.createProject(id, title.trim(), parentId)
+            // A task on its way into the project outlives this screen too (see create).
+            withContext(NonCancellable) { repo.createProject(id, title.trim(), parentId) }
             if (!open) return@launch
             withTimeoutOrNull(1_000) { board.first { it.ws.project(id) != null } }
             openProject(id)
@@ -245,7 +246,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(taskId: String) = viewModelScope.launch {
         // Leave the detail screen only when the delete is accepted; a refusal shows a message.
         if (!repo.hasSubtasks(taskId)) _detail.update { stack -> stack.filterNot { it == taskId } }
-        repo.delete(taskId)
+        withContext(NonCancellable) { repo.delete(taskId) }
     }
 
     /** Saves what the new-task sheet holds. */

@@ -197,6 +197,12 @@ it('stays quick on broken HTML and long runs of spaces', async () => {
   expect(Date.now() - started).toBeLessThan(5_000);
 });
 
+it('keeps the body of HTML with optional or missing closing tags, and any alphabet', () => {
+  expect(htmlToText('<html><head><meta charset=utf-8><title>t</title><body><header>Hi</header><p>Pay it</p>').trim()).toBe('HiPay it');
+  expect(htmlToText('<style>Pay it<!-- now').trim()).toBe('Pay it now');
+  expect(htmlToText('İstanbul<BR><STYLE>p{}</STYLE>x')).toBe('İstanbul\nx');
+});
+
 it('reads HTML-only email as text', () => {
   const html = '<head><title>t</title><style>p{}</style></head><p>Hi&nbsp;there &amp; <b>welcome</b></p><ul><li>one</li><li><a href="https://e.example/x">two</a></li></ul>&#x1F600;&bogus;';
   expect(htmlToText(html).trim()).toBe('Hi there & welcome\n\n\n- one\n- two (https://e.example/x)\n😀&bogus;');

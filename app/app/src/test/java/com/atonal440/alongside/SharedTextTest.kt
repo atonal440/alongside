@@ -13,7 +13,7 @@ import java.time.LocalDateTime
 
 class SharedTextTest {
     private fun check(title: String, notes: String, text: String?, subject: String? = null) =
-        assertEquals(QuickAddDraft(title = title, notes = notes, shared = true), sharedDraft(text, subject))
+        assertEquals(QuickAddDraft(title = title, notes = notes, sharedNotes = notes), sharedDraft(text, subject))
 
     @Test
     fun `a page keeps its name as the title and its address in the notes`() =
@@ -83,6 +83,13 @@ class SharedTextTest {
         val page = sharedDraft("word ".repeat(3_000) + "https://example.com/a", "A page").applyParsed(QuickAddParser.parse("read this tomorrow", now))
         assertTrue(page.canSave)
         assertTrue(page.notes.startsWith("A page\n\nword") && page.notes.endsWith("https://example.com/a"))
+    }
+
+    @Test
+    fun `notes typed on a long share are never cut`() {
+        val edited = sharedDraft("word ".repeat(3_000), "A page").let { it.copy(notes = it.notes.dropLast(5) + " ask Sam") }
+        val renamed = edited.applyParsed(QuickAddParser.parse("read this tomorrow", LocalDateTime.of(2026, 10, 29, 9, 0)))
+        assertTrue(renamed.notes.startsWith("A page") && renamed.notes.endsWith("ask Sam"))
     }
 
     @Test
