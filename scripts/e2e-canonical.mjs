@@ -483,7 +483,8 @@ try {
   await page.keyboard.press('Escape');
   await page.keyboard.press('g');
   await page.keyboard.press('t');
-  await page.locator('.task-row', { hasText: name('routine') }).first().click();
+  // By id: from 12:00 UTC, when all-day routines come due, both routines have also made a task for today with this title.
+  await page.locator(`.task-row[data-task-id="${(await made())[0].id}"]`).click();
   await page.getByRole('button', { name: 'Skip this one' }).click();
   await page.getByRole('button', { name: 'Delete and skip' }).click();
   await waitFor('open task skipped', async () => (await made()).length === 0);
