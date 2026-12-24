@@ -853,8 +853,8 @@ const TAG_ROW_JSON = "json_object('id',id,'title',title,'position',position,'cre
 const FILTER_ROW_JSON =
   "json_object('id',id,'title',title,'position',position,'query_json',query_json,'created_at',created_at,'updated_at',updated_at)";
 
-/** The triggers a fully migrated workspace has. */
-export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
+// Frozen: the triggers as migration 009 left them.
+const TRIGGER_STATEMENTS_009: readonly string[] = [
   ...triggerStatements({
     task: withColumns(TASK_ROW_JSON, PLANNING_COLUMNS),
     project: withColumns(PROJECT_ROW_JSON, ['parent_id', 'position']),
@@ -864,6 +864,17 @@ export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
   ...entityVersionTriggers('saved_filters', 'filter'),
   ...syncEntityTriggers('entity_versions', 'tag', 'tags', 'id', TAG_ROW_JSON),
   ...syncEntityTriggers('entity_versions', 'filter', 'saved_filters', 'id', FILTER_ROW_JSON),
+];
+
+// Frozen with migration 011.
+const DUTY_TEMPLATE_COLUMNS = ['steps', 'lead_days', 'overlap', 'after_done', 'remind'];
+const DUTY_SYNC_TRIGGERS_011 = syncEntityTriggers('entity_versions', 'duty', 'duties', 'id', withColumns(DUTY_ROW_JSON, [...PLANNING_COLUMNS, ...DUTY_TEMPLATE_COLUMNS]));
+const DUTY_SYNC_TRIGGER_NAMES = triggerNames(DUTY_SYNC_TRIGGERS_011);
+
+/** The triggers a fully migrated workspace has. */
+export const WORKSPACE_TRIGGER_STATEMENTS: readonly string[] = [
+  ...TRIGGER_STATEMENTS_009.filter(sql => !DUTY_SYNC_TRIGGER_NAMES.includes(triggerNames([sql])[0]!)),
+  ...DUTY_SYNC_TRIGGERS_011,
 ];
 export const WORKSPACE_TRIGGER_NAMES = triggerNames(WORKSPACE_TRIGGER_STATEMENTS);
 
@@ -903,7 +914,23 @@ const PROJECTS_TAGS_FILTERS_MIGRATION: readonly string[] = [
     updated_at TEXT NOT NULL CHECK (length(updated_at) > 0)
   ) STRICT`,
   ...rebuildSyncTables('009', `${VERSIONED_ENTITIES},'tag','filter'`, `${SYNC_ENTITIES},'tag','filter'`),
-  ...WORKSPACE_TRIGGER_STATEMENTS,
+  ...TRIGGER_STATEMENTS_009,
+];
+
+/**
+ * 011 gives duties what sets need: steps, notice, what a missed one does, repeating from completion, and reminders
+ * (docs/shared/schema.md). Existing rows keep today's behavior: every column has a default or is null, no revision moves
+ * and nothing is re-sent. No table is rebuilt; only the two triggers that write a duty's image to the feed are replaced,
+ * so that it carries the new columns.
+ */
+const DUTY_SETS_MIGRATION: readonly string[] = [
+  "ALTER TABLE duties ADD COLUMN steps TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(steps) AND json_type(steps) = 'array')",
+  'ALTER TABLE duties ADD COLUMN lead_days INTEGER NOT NULL DEFAULT 0 CHECK (lead_days BETWEEN 0 AND 60)',
+  "ALTER TABLE duties ADD COLUMN overlap TEXT NOT NULL DEFAULT 'keep' CHECK (overlap IN ('keep','roll'))",
+  "ALTER TABLE duties ADD COLUMN after_done TEXT CHECK (after_done IS NULL OR (json_valid(after_done) AND json_type(after_done) = 'object'))",
+  "ALTER TABLE duties ADD COLUMN remind TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(remind) AND json_type(remind) = 'array')",
+  ...DUTY_SYNC_TRIGGER_NAMES.map(name => `DROP TRIGGER IF EXISTS ${name}`),
+  ...DUTY_SYNC_TRIGGERS_011,
 ];
 
 export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
@@ -919,6 +946,8 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '007_drop_push', statements: DROP_PUSH_STATEMENTS },
   { id: '008_strict_domain_tables', statements: STRICT_DOMAIN_TABLES_MIGRATION },
   { id: '009_projects_tags_filters', statements: PROJECTS_TAGS_FILTERS_MIGRATION },
+  // 010 is the Google Calendar migration, in its own pull request. The two are independent, so either may land first.
+  { id: '011_duty_sets', statements: DUTY_SETS_MIGRATION },
 ];
 
 export function applyWorkspaceMigrations(driver: SqlDriver): void {

@@ -25,7 +25,7 @@ describe('Slice 1 REST/MCP foundation', () => {
         timezoneSource: 'fallback_utc',
         setupRequired: true,
         features: { reliableCommands: true, taskDates: true, reminders: true, deltaSync: true },
-        clientProtocol: { current: 10, minimumWrite: 10, minimumSyncRead: 10 },
+        clientProtocol: { current: 11, minimumWrite: 11, minimumSyncRead: 11 },
         delivery: { inbox: 'available', backgroundEnabled: true },
       });
     } finally { ws.close(); }

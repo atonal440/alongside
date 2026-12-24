@@ -5,6 +5,7 @@ import { subtreeIds } from '@shared/hierarchy';
 import { taskQueryText } from '@shared/taskQuery';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
 import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
+import { EMPTY_DUTY_TEMPLATE_FIELDS } from '@shared/dutyTemplate';
 import { EMPTY_PLANNING_FIELDS, tagIdsText } from '@shared/wire/rows';
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
@@ -198,7 +199,7 @@ function applyDutyIntent(duties: Map<string, Duty>, tasks: Map<string, Task>, in
     duties.set(intent.id, {
       id: intent.id, title: intent.title, notes: intent.notes, kickoff_note: intent.kickoffNote, task_type: intent.taskType,
       project_id: intent.projectId, rrule: intent.rrule, dtstart: intent.dtstart, timezone: intent.timezone, status: 'active',
-      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at, ...EMPTY_PLANNING_FIELDS, ...dutyPlanning(intent),
+      catch_up: intent.catchUp, last_spawned_at: null, next_occurrence_at: firstOccurrence(schedule), created_at: at, updated_at: at, ...EMPTY_PLANNING_FIELDS, ...EMPTY_DUTY_TEMPLATE_FIELDS, ...dutyPlanning(intent),
     });
     return { kind: 'applied' };
   }

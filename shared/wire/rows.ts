@@ -2,6 +2,7 @@ import * as v from 'valibot';
 import type { InferOutput } from 'valibot';
 import { REMINDER_MAX_EXPIRY_MINUTES, REMINDER_PAST_DUE, REMINDER_STATUSES, ReminderTriggerTextSchema } from '../reminders';
 import type { Brand } from '../brand';
+import { dutyTemplateEntries } from '../dutyTemplate';
 import { err, type Result } from '../result';
 import { TemporalPointTextSchema } from '../temporal';
 import {
@@ -207,6 +208,7 @@ export const DutyRowSchema = v.strictObject({
   last_spawned_at: v.nullable(MinuteInstantSchema), next_occurrence_at: v.nullable(MinuteInstantSchema),
   created_at: IsoDateTimeSchema, updated_at: IsoDateTimeSchema,
   ...planningEntries,
+  ...dutyTemplateEntries,
 });
 export type ParsedDutyRow = InferOutput<typeof DutyRowSchema>;
 export const REMINDER_TITLE_MAX = 200;
