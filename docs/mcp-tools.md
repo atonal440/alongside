@@ -2,7 +2,7 @@
 
 Alongside exposes two Streamable HTTP / JSON-RPC 2.0 MCP endpoints:
 
-- **`POST /mcp`** — **13 daily tools** for reading, searching, planning, duties, reminders, and task workflows. Accepts either `AUTH_TOKEN` or a `/mcp`-scoped OAuth 2.1 access token.
+- **`POST /mcp`** — **14 daily tools** for reading, searching, planning, duties, reminders, and task workflows. Accepts either `AUTH_TOKEN` or a `/mcp`-scoped OAuth 2.1 access token.
 - **`POST /mcp/admin`** — **4 backup & restore tools** (accepts `AUTH_TOKEN` or an OAuth 2.1 access token granted the `mcp:admin` scope; `mcp`-only tokens receive `403 insufficient_scope`).
 
 Both endpoints also accept `GET` (SSE endpoint announcement) and `DELETE` (`204`), and enforce `MAINTENANCE_READ_ONLY="true"` (`503` with `Retry-After: 5` on mutating tool calls).
@@ -11,13 +11,13 @@ Both endpoints also accept `GET` (SSE endpoint announcement) and `DELETE` (`204`
 
 ## Tool Inventory
 
-### Default `/mcp` Endpoint (13 Tools)
+### Default `/mcp` Endpoint (14 Tools)
 
 | Group | Tools | Purpose |
 | --- | --- | --- |
 | Foundation | `get_capabilities`, `resolve_time` | Temporal capabilities, workspace timezone/hours, natural-time resolution |
 | Reliable Planner | `preview_changes`, `apply_changes` | Compile loose intents or execute validated standalone/batched commands with receipts |
-| Reads | `find`, `get_context`, `get_history`, `describe_commands` | Cursor-paged queries, entity neighborhoods, audit log, live command schemas |
+| Reads | `catch_up`, `find`, `get_context`, `get_history`, `describe_commands` | What changed and what is stuck, cursor-paged queries, entity neighborhoods, audit log, live command schemas |
 | Convenience Verbs | `add_task`, `complete_task`, `defer_task`, `update_task`, `focus_task` | Single-step task mutations compiling into the same planner + `command_audit` |
 
 ### Admin `/mcp/admin` Endpoint (4 Tools)
@@ -44,6 +44,30 @@ Resolves relative date/time expressions (such as `"tomorrow morning"`, `"end of 
 ---
 
 ## Read Tools
+
+### `catch_up`
+A compact picture of the workspace, for a conversation that is starting or an agent that checks in through the day. Titles, IDs and counts only, never notes or whole rows.
+
+- `since`: the `cursor` of an earlier result, or any ISO 8601 instant with an offset. Defaults to 7 days ago. `quiet: true` means nothing changed since then.
+- `project_id`: only this project and its subprojects.
+
+It returns `changes` (one line per actor and thing, with `did` in words and the last `reason` given), `counts`, `focused`, `ready` (the 10 that score highest), `projects` with open tasks, and `signals`. `changes_omitted` (over 40) and `signals_omitted` (over 12) say what was left out. It reads at most the newest 1,000 commands; `history_from` appears when there were more.
+
+Signals state what is true and leave the response to the caller:
+
+| Signal | Meaning |
+| --- | --- |
+| `put_off_past_deadline` | It comes back on or after its deadline, or is put off to someday and has one |
+| `overdue` | The deadline has passed, or the due date has and the task isn't put off |
+| `deadline_soon` | The deadline is within 7 days |
+| `steps_all_done` | Every subtask is done and the task is open |
+| `blocked_by_put_off` | The first task waits for the second, which is put off |
+| `focused_repeatedly`, `put_off_repeatedly` | 3 or more `times` in the last 30 days; moving a task sooner doesn't count |
+| `returns_together` | 4 or more put-off tasks come back on one day |
+| `plan_without_steps` | A ready `plan` task with no subtasks |
+| `untouched` | A ready task unchanged for 21 `days` or more |
+
+A step of a put-off task counts as put off here, although `find` with preset `ready` still returns it. Tasks in archived projects are left out of everything but `changes`. Days are in the planning time zone, or UTC without one. The rules live in `shared/catchUp.ts`.
 
 ### `find`
 Deterministic, cursor-paged search (`limit` `1..200`, default `50`; opaque `nextCursor`).

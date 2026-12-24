@@ -21,14 +21,14 @@ shared/
   palettes.json    Canonical source for the 7 weekday palettes (`npm run themes:generate` -> `shared/theme.ts` & Android)
   domain/          Validated domain models (TaskDomain, DutyDomain, ProjectDomain, ReminderDomain) and `taskFromRow`, shared by Worker and PWA
   quickadd/        Pure-TypeScript natural-language parser and cross-platform parity fixture
-  parse/, wire/, temporal/, readiness.ts, reminders.ts, hierarchy.ts, projects.ts, result.ts
+  parse/, wire/, temporal/, catchUp.ts, readiness.ts, reminders.ts, hierarchy.ts, projects.ts, result.ts
 
 worker/
   src/index.ts     Worker entrypoint, routing, CORS, auth dispatch
   src/workspace/   WorkspaceDO (SQLite Durable Object), migrations, scheduler, reminders, OAuth/quota stores, export/restore
   src/commands.ts  REST /api/v2 command endpoints + change/sync/export/restore schemas
   src/foundation.ts Capabilities and time-resolution tools/endpoints
-  src/reads.ts     Read MCP tools (find, get_context, get_history, describe_commands)
+  src/reads.ts     Read MCP tools (catch_up, find, get_context, get_history, describe_commands)
   src/mcp.ts       MCP JSON-RPC handler (/mcp and /mcp/admin) and verb tools
   src/oauth.ts     Single-owner OAuth 2.1 authorization server for MCP clients
   src/quickAdd.ts  Workers AI quick-add interpretation + quota tracking
@@ -125,7 +125,7 @@ Then reload the PWA.
 - `AUTH_TOKEN` is the owner's single static bearer token and opens everything; the PWA and Android app use it. External MCP connectors (Claude.ai, Gemini) go through the single-owner OAuth server in `worker/src/oauth.ts` (backed by `WorkspaceDO` SQLite): they get their own expiring access tokens, valid for `/mcp` (and `/mcp/admin` when granted the `mcp:admin` scope), never `/api/*`. See `docs/worker/oauth.md`.
 - Recurrence lives exclusively on duties (`duty.create`, `docs/worker/duties.md`) using `SeriesRrule` in `@shared/parse/recurrence`: `DAILY|WEEKLY|MONTHLY|YEARLY` with optional date/time filters and `COUNT` or `UNTIL` bounds, plus unfiltered `HOURLY|MINUTELY` intervals. It rejects `SECONDLY`, `BYSECOND`, recurrence sets, and exceptions. `COUNT` and `UNTIL` are mutually exclusive; `UNTIL` is basic UTC datetime text normalized to minute UTC. Zoned series expansion uses deterministic, host-independent `Intl` wall-clock conversion (spring gaps skip, fall folds choose the earliest UTC instant), with a 10,000-occurrence guard. Duty `dtstart` is always timed — no bare-date/all-day/noon inference. See `docs/shared/parse/recurrence.md`.
 - Tasks are strictly non-recurring: `task.create`, `update_task`, `add_task`, and both apps refuse or never write task recurrence, and completion never mints recurring successor tasks. A task's due date target is written with `task.due.set`; explicit availability and hard deadline dates are written with `task.dates.set`.
-- The MCP endpoints are `/mcp` (13 daily tools) and `/mcp/admin` (4 backup/restore tools), expecting JSON-RPC `POST` requests.
+- The MCP endpoints are `/mcp` (14 daily tools) and `/mcp/admin` (4 backup/restore tools), expecting JSON-RPC `POST` requests.
 - Theme palettes and launcher icon colors are defined once in `shared/palettes.json` and generated into `shared/theme.ts` and Android's `Palettes.kt` via `npm run themes:generate` (`npm run themes:check` validates both outputs).
 - Quick-add date/time/recurrence parsing is implemented in pure TypeScript (`shared/quickadd/parser.ts`), matched by Android (`QuickAddParser.kt`), and tested against shared cases in `shared/quickadd/quickadd-parse-cases.json`. Remaining phrasing is interpreted by Workers AI (`POST /api/v2/quick-add/interpret`) or on-device Gemini Nano on Android.
 - PWA sync is local-first: every user write is queued as a pending command-only op (`sync/envelope.ts`), the UI shows the stored canonical workspace with the queue replayed on top (`sync/view.ts`), non-structural edits build context locally without a network pre-fetch when cached canonical matches `op.base` (except a `duty.content` edit on a routine with a project, which reads the project's current revision from the server), and the single-flight flush sends ops in order. Reads come from `pullWorkspace` (snapshot + fixed-watermark deltas); refused ops are retained for Retry/Discard review, not silently dropped. See `docs/pwa/sync/canonical-workspace.md`.

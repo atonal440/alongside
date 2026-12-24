@@ -96,7 +96,7 @@ worker/
   src/index.ts     Entry point: routing, auth, CORS dispatch
   src/mcp.ts       MCP protocol handler and tools
   src/commands.ts  REST /api/v2 command endpoints
-  src/reads.ts     Read tools (find, get_context, get_history)
+  src/reads.ts     Read tools (catch_up, find, get_context, get_history)
   src/workspace/   WorkspaceDO: SQLite migrations, scheduler, reminders, OAuth/quota stores
   wrangler.toml    Cloudflare Worker config
 
