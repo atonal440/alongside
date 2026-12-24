@@ -169,3 +169,8 @@ export function getActionLogSync(driver: SqlDriver, limit = 50): ActionLog[] {
 export function listCommandAuditSync(driver: SqlDriver, limit = 50): SyncAuditRow[] {
   return COMMAND_AUDIT_TABLE.selectAllLenient(driver, 'ORDER BY created_at DESC, command_id DESC LIMIT ?', limit);
 }
+
+/** Commands recorded after an instant, newest first, at most `limit`. */
+export function listCommandAuditSinceSync(driver: SqlDriver, since: string, limit: number): SyncAuditRow[] {
+  return COMMAND_AUDIT_TABLE.selectAllLenient(driver, 'WHERE created_at > ? ORDER BY created_at DESC, command_id DESC LIMIT ?', since, limit);
+}

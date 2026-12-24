@@ -25,6 +25,7 @@ import {
   getTaskSync,
   listAllLinksSync,
   listAllTasksSync,
+  listCommandAuditSinceSync,
   listCommandAuditSync,
   listDutiesSync,
   listDutyInstancesSync,
@@ -56,7 +57,7 @@ import {
 } from './reminderDispatcher';
 import { queryExists } from './db';
 import type { SqlDriver } from './sqlDriver';
-import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
+import { readSyncCursorSync, readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from './syncStore';
 
 /** `next` is the reminder's firing after a snooze, so the Android app can set its alarm without another fetch. */
 export type ReminderActionResult = { result: 'acknowledged' | 'snoozed' | 'unchanged'; reason?: string; next?: UpcomingReminder | null };
@@ -241,6 +242,15 @@ export class WorkspaceEngine {
 
   async listCommandAudit(limit = 50) {
     return listCommandAuditSync(this.driver, limit);
+  }
+
+  async listCommandAuditSince(since: string, limit: number) {
+    return listCommandAuditSinceSync(this.driver, since, limit);
+  }
+
+  /** Goes up by one each time a restore replaces the workspace. */
+  async getEpoch(): Promise<number> {
+    return readSyncCursorSync(this.driver).epoch;
   }
 
   async getPlanningSettings(): Promise<PlanningSettings | null> {

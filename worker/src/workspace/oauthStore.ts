@@ -113,7 +113,7 @@ export interface OAuthRpcResultMap {
 }
 
 const RECEIPT_RETENTION_MS = 30 * 24 * 3600 * 1000;
-const AUDIT_RETENTION_MS = 90 * 24 * 3600 * 1000;
+export const AUDIT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 const AUDIT_MIN_KEEP = 500;
 const SYNC_FEED_MAX_ROWS = 2000;
 const FIRINGS_RETENTION_MS = 90 * 24 * 3600 * 1000;

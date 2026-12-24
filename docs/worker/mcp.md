@@ -15,7 +15,7 @@ Model Context Protocol (MCP) handler. Exposes the workspace as MCP tools that Cl
 | Tool | Purpose |
 |------|---------|
 | `get_capabilities`, `resolve_time` | Temporal foundation (`foundation.ts`) |
-| `find`, `get_context`, `get_history`, `describe_commands` | Reads (`reads.ts`); see `docs/mcp-tools.md` |
+| `catch_up`, `find`, `get_context`, `get_history`, `describe_commands` | Reads (`reads.ts`); see `docs/mcp-tools.md` |
 | `preview_changes`, `apply_changes` | Plan a batch of commands, then apply it atomically |
 | `add_task` | Creates a task in pending status |
 | `complete_task` | Marks a task done (requires subtasks done; never creates a successor task) |

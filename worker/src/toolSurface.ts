@@ -27,6 +27,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
   export_planning_settings: READ,
   export_workspace: READ,
   // Reads
+  catch_up: READ,
   find: READ,
   get_context: READ,
   get_history: READ,
