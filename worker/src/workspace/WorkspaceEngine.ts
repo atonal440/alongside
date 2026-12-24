@@ -24,6 +24,7 @@ import {
   getTaskSync,
   listAllLinksSync,
   listAllTasksSync,
+  listCommandAuditSinceSync,
   listCommandAuditSync,
   listDutiesSync,
   listDutyInstancesSync,
@@ -240,6 +241,10 @@ export class WorkspaceEngine {
 
   async listCommandAudit(limit = 50) {
     return listCommandAuditSync(this.driver, limit);
+  }
+
+  async listCommandAuditSince(since: string, limit: number) {
+    return listCommandAuditSinceSync(this.driver, since, limit);
   }
 
   async getPlanningSettings(): Promise<PlanningSettings | null> {

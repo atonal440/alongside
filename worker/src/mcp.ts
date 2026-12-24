@@ -49,7 +49,7 @@ function mcpError(id: string | number | null | undefined, code: number, message:
 const SERVER_INSTRUCTIONS = `
 Alongside stores tasks, projects, tags, saved filters, links, focus windows and a change history. It does not prescribe a workflow; follow the user's own.
 
-Reading: find lists tasks, projects or tags (sort, order and filters such as focused, tags and priority are arguments), get_context reads one entity with its neighborhood, get_history reads past changes. A saved filter is a named question that both apps show as a view; find runs one with filter_id, or an unsaved one with query.
+Reading: catch_up says what changed since an earlier call and where things stand, find lists tasks, projects or tags (sort, order and filters such as focused, tags and priority are arguments), get_context reads one entity with its neighborhood, get_history reads past changes. A saved filter is a named question that both apps show as a view; find runs one with filter_id, or an unsaved one with query.
 Writing: the verbs (add_task, complete_task, and so on) and apply_changes all go through the same planner. Pass a commandId so a retry replays the first result instead of repeating the change.
 Preferences are stored values the user has set; get_context({ entity: "preferences" }) reads them and apply_changes with a preference.set command changes one when the user asks.
 `.trim();
