@@ -31,6 +31,20 @@
             android:windowSoftInputMode="adjustResize">
         </activity>
 
+        <!-- The share menu's "Alongside". It lives in the sharing app's task, so closing it goes back there. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Alongside"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- One launcher entry per palette; appearance/LauncherIcon.kt enables the one for today and hides the rest. -->
 
         <activity-alias

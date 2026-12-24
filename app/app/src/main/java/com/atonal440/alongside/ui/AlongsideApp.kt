@@ -334,22 +334,7 @@ fun AlongsideApp(vm: AppViewModel) {
                 initialProject = (openProjects.lastOrNull() ?: filter.query?.onlyProject.takeIf { tab == Tab.Tasks })
                     ?.takeIf { it == INBOX || (board.ws.project(it) != null && !board.ws.isHidden(it)) },
                 quickAdd = vm.quickAdd,
-                onCreate = { d, onCreated ->
-                    vm.create(
-                        d.title,
-                        d.notes,
-                        d.projectId,
-                        d.plan,
-                        d.date,
-                        d.time.takeIf { d.date != null || d.recurrence != null },
-                        d.kickoff,
-                        d.availableFrom,
-                        d.waitingOn,
-                        d.recurrence,
-                        d.planning,
-                        onCreated = onCreated,
-                    )
-                },
+                onCreate = { d, onCreated -> vm.create(d, onCreated) },
                 onUndoCreate = { vm.delete(it) },
                 onCreateProject = { vm.createProject(it) },
                 onDismiss = { newTaskOpen = false },

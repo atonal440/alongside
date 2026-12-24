@@ -20,6 +20,7 @@ import com.atonal440.alongside.domain.ChosenFilter
 import com.atonal440.alongside.domain.INBOX_QUERY
 import com.atonal440.alongside.domain.QUERY_TEXT_MAX
 import com.atonal440.alongside.domain.QueryShow
+import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.domain.READY
 import com.atonal440.alongside.domain.TaskQuery
 import com.atonal440.alongside.domain.changedTo
@@ -244,6 +245,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!repo.hasSubtasks(taskId)) _detail.update { stack -> stack.filterNot { it == taskId } }
         repo.delete(taskId)
     }
+
+    /** Saves what the new-task sheet holds. */
+    fun create(d: QuickAddDraft, onCreated: (String?) -> Unit = {}) = create(
+        d.title,
+        d.notes,
+        d.projectId,
+        d.plan,
+        d.date,
+        d.time.takeIf { d.date != null || d.recurrence != null },
+        d.kickoff,
+        d.availableFrom,
+        d.waitingOn,
+        d.recurrence,
+        d.planning,
+        onCreated,
+    )
 
     fun create(
         title: String,

@@ -106,6 +106,8 @@ fun QuickAddSheet(
     onUndoCreate: (String) -> Unit = {},
     onCreateProject: (String) -> String,
     onDismiss: () -> Unit,
+    /** What the sheet starts filled in with. The keyboard then stays down, so all of it shows and can be saved at once. */
+    initialDraft: QuickAddDraft? = null,
 ) {
     val scope = rememberCoroutineScope()
     var availability by remember { mutableStateOf<Pair<ModelAvailability, String?>?>(null) }
@@ -135,6 +137,8 @@ fun QuickAddSheet(
         onUndoCreate = onUndoCreate,
         onCreateProject = onCreateProject,
         onDismiss = onDismiss,
+        initialDraft = initialDraft,
+        autoFocus = initialDraft == null,
     )
 }
 
