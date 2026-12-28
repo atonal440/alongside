@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.window.OnBackInvokedDispatcher
+import android.window.SystemOnBackInvokedCallbacks
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -23,9 +26,35 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (LauncherIcon.opened(this)) {
+            // This task was opened from an icon by a version before LauncherActivity, so changing the icon would close it.
+            val open = LauncherActivity.openApp(this).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            if (savedInstanceState == null) intent.extras?.let(open::putExtras)
+            startActivity(open)
+            finish()
+            return
+        }
         enableEdgeToEdge()
+        leaveOpenOnBack()
         if (savedInstanceState == null) handle(intent)
         setAlongsideContent(vm) { AlongsideApp(vm) }
+    }
+
+    /**
+     * Back on the first screen puts the app in the background, where the icon finds it as it was. Android 12 and later do
+     * this by themselves only for an activity the home screen opened, and [LauncherActivity] opens this one.
+     * Set before the content, so that the screens' own back handling comes first.
+     */
+    private fun leaveOpenOnBack() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            // The system's own callback keeps the back-to-home preview.
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                SystemOnBackInvokedCallbacks.moveTaskToBackCallback(this),
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

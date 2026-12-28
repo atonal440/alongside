@@ -85,7 +85,15 @@ adaptive icon (`mipmap-anydpi-v26/ic_launcher_<id>.xml`). `MainActivity` itself 
 so a launcher entry always exists). It runs when the app opens, from a midnight alarm (`IconRefreshReceiver`) and after
 reboots, updates, and clock or time zone changes. "Match launcher icon" is off by default, which keeps the lavender icon; turning it on opts in to the daily switching.
 
+The aliases open `LauncherActivity`, not `MainActivity`. When an alias is disabled, Android removes every task that was
+started through it, even the one on screen, and `DONT_KILL_APP` does not prevent that: the app vanishes as if it had
+crashed. `LauncherActivity` shows nothing, sits outside the app's task (empty `taskAffinity`), starts `MainActivity` in
+a new task and finishes, so the task the app runs in never belongs to an alias. Tapping the icon later brings that task
+back as it was, and Back on the first screen only puts it in the background (`leaveOpenOnBack`), since Android stops doing
+that by itself for a task the home screen didn't start. `MainActivity` moves itself out of a task that an alias started, which an update from an older version leaves behind.
+
 Sharp edges: launchers refresh after a few seconds to minutes; some launchers drop a home-screen shortcut when
 the enabled alias changes (the first update after this change also replaces the old `MainActivity` launcher
-entry, so the home-screen icon may need to be dragged back from the app drawer); the themed monochrome icon
+entry, so the home-screen icon may need to be dragged back from the app drawer); the splash screen and Recents show
+`MainActivity`'s own icon, the lavender one, whatever the launcher shows; the themed monochrome icon
 takes the wallpaper's tint, not the palette's.
