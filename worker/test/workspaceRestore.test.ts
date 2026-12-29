@@ -1,3 +1,4 @@
+import { EMPTY_DUTY_TEMPLATE_FIELDS } from '@shared/dutyTemplate';
 import { describe, expect, it, vi } from 'vitest';
 import { handleCommandRequest } from '../src/commands';
 import { handleMcpRequest } from '../src/mcp';
@@ -184,6 +185,24 @@ describe('version 2 workspace restore', () => {
       const response = (await handleCommandRequest(new Request('https://x/api/v2/restore', { method: 'POST', body: JSON.stringify(input(old, cursorOf(sql))) }), new URL('https://x/api/v2/restore'), engine))!;
       expect(response.status).toBe(200);
       expect(portable(await engine.exportWorkspace())).toEqual(portable(exported));
+    } finally { ws.close(); }
+  });
+
+  it('round-trips a routine with steps, and restores an export made before routines had them', async () => {
+    const ws = createTestWorkspace();
+    const { sql, engine } = ws;
+    try {
+      sql.exec(seed);
+      sql.exec(`UPDATE duties SET steps='[{"title":"Agenda","notes":null,"estimateMinutes":15,"dayOffset":-4}]',lead_days=7,overlap='roll',
+        after_done='{"unit":"day","count":4,"timezone":"UTC","time":null}',remind='[{"kind":"elapsed_minutes","minutes":-30}]';`);
+      const exported = await engine.exportWorkspace();
+      sql.exec("UPDATE duties SET steps='[]',lead_days=0,overlap='keep',remind='[]'");
+      await engine.restoreWorkspace(input(exported, cursorOf(sql)) as never);
+      expect(portable(await engine.exportWorkspace())).toEqual(portable(exported));
+      const old = { ...exported, duties: exported.duties.map(({ steps: _s, lead_days: _l, overlap: _o, after_done: _a, remind: _r, ...row }) => row) };
+      const response = (await handleCommandRequest(new Request('https://x/api/v2/restore', { method: 'POST', body: JSON.stringify(input(old, cursorOf(sql))) }), new URL('https://x/api/v2/restore'), engine))!;
+      expect(response.status).toBe(200);
+      expect((await engine.exportWorkspace()).duties).toEqual(exported.duties.map(row => ({ ...row, ...EMPTY_DUTY_TEMPLATE_FIELDS })));
     } finally { ws.close(); }
   });
 

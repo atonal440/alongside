@@ -17,6 +17,7 @@ import {
   listRemindersSync,
 } from '../../src/workspace/queryService';
 import { dispatchDueRemindersSync, listReminderFiringsSync, nextReminderDueMs } from '../../src/workspace/reminderDispatcher';
+import { EMPTY_DUTY_TEMPLATE_FIELDS } from '@shared/dutyTemplate';
 import { EMPTY_PLANNING_FIELDS } from '@shared/wire/rows';
 import { WORKSPACE_TABLE_COLUMN_SPEC } from '../../src/workspace/tables';
 import { readWorkspaceDeltaSync, readWorkspaceSnapshotSync } from '../../src/workspace/syncStore';
@@ -47,6 +48,7 @@ describe('workspace SQLite migrations', () => {
       '007_drop_push',
       '008_strict_domain_tables',
       '009_projects_tags_filters',
+      '011_duty_sets',
     ]);
 
     const tables = queryRows(
@@ -233,9 +235,9 @@ describe('workspace SQLite migrations', () => {
 
     applyWorkspaceMigrations(driver);
 
-    // Every old value survives; the columns 009 adds start empty.
+    // Every old value survives; the columns 009 and 011 add start empty.
     expect(driver.exec('SELECT * FROM projects ORDER BY id')).toEqual(beforeProjects.map(row => ({ ...row, parent_id: null, position: null })));
-    expect(driver.exec('SELECT * FROM duties ORDER BY id')).toEqual(beforeDuties.map(row => ({ ...row, ...EMPTY_PLANNING_FIELDS })));
+    expect(driver.exec('SELECT * FROM duties ORDER BY id')).toEqual(beforeDuties.map(row => ({ ...row, ...EMPTY_PLANNING_FIELDS, ...EMPTY_DUTY_TEMPLATE_FIELDS })));
     expect(driver.exec('SELECT * FROM tasks ORDER BY id')).toEqual(beforeTasks.map(row => ({ ...row, ...EMPTY_PLANNING_FIELDS })));
     expect(driver.exec('SELECT * FROM task_links ORDER BY from_task_id, to_task_id, link_type')).toEqual(beforeLinks);
     expect(driver.exec('SELECT * FROM reminders ORDER BY id')).toEqual(beforeReminders);
@@ -305,6 +307,50 @@ describe('workspace SQLite migrations', () => {
       { sequence: 54, entity: { entity: 'filter', key: 'f_calls1', row: { query_json: '{"version":1}' } } },
       { sequence: 55, entity: { entity: 'tag', key: 'g_out001', revision: 2, row: null } },
     ]);
+  });
+
+  it('adds the 011 duty columns to a live workspace without touching a row, a revision or the feed', () => {
+    const driver = new NodeSqlDriver();
+    driver.run('CREATE TABLE _schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    for (const migration of WORKSPACE_MIGRATIONS.filter(m => m.id < '011')) {
+      for (const sql of migration.statements) driver.run(sql);
+      driver.run('INSERT INTO _schema_migrations VALUES (?, ?)', migration.id, '2026-12-20T00:00:00Z');
+    }
+    const ts = "'2026-12-01T00:00:00Z'";
+    driver.run(`INSERT INTO duties (id, title, rrule, dtstart, priority, tag_ids, next_occurrence_at, created_at, updated_at)
+      VALUES ('d_old001', 'Water', 'FREQ=DAILY', ${ts}, 'high', '["g_out001"]', ${ts}, ${ts}, ${ts}), ('d_old002', 'Rent', 'FREQ=MONTHLY', ${ts}, 'none', '[]', ${ts}, ${ts}, ${ts})`);
+    driver.run(`INSERT INTO tasks (id, title, duty_id, occurrence_at, created_at, updated_at) VALUES ('t_old001', 'Water', 'd_old001', ${ts}, ${ts}, ${ts})`);
+    const duties = driver.exec('SELECT * FROM duties ORDER BY id');
+    const read = () => [
+      'SELECT * FROM tasks', 'SELECT * FROM sync_feed ORDER BY seq', 'SELECT * FROM entity_versions ORDER BY entity, entity_key',
+      'SELECT * FROM sync_metadata', 'SELECT * FROM workspace_versions',
+    ].map(sql => driver.exec(sql));
+    const before = read();
+
+    applyWorkspaceMigrations(driver);
+    expect(driver.exec('SELECT * FROM duties ORDER BY id')).toEqual(duties.map(row => ({ ...row, ...EMPTY_DUTY_TEMPLATE_FIELDS })));
+    expect(read()).toEqual(before);
+    expect(driver.exec('PRAGMA foreign_key_check')).toEqual([]);
+
+    // The image already in the feed lacks the new fields and still reads; the next one carries them.
+    const steps = '[{"title":"Agenda","notes":null,"estimateMinutes":15,"dayOffset":-4}]';
+    driver.run('UPDATE duties SET steps=?, lead_days=7 WHERE id=?', steps, 'd_old002');
+    const images = readWorkspaceDeltaSync(driver, { cursor: { epoch: 0 as Revision, sequence: 0 as Revision } }).changes
+      .flatMap(change => (change.entity.entity === 'duty' ? [change.entity] : []));
+    expect(images).toMatchObject([
+      { key: 'd_old001', revision: 1, row: EMPTY_DUTY_TEMPLATE_FIELDS }, { key: 'd_old002', revision: 1, row: EMPTY_DUTY_TEMPLATE_FIELDS },
+      { key: 'd_old002', revision: 2, row: { ...EMPTY_DUTY_TEMPLATE_FIELDS, steps, lead_days: 7 } },
+    ]);
+  });
+
+  it('refuses values outside the 011 checks', () => {
+    const driver = new NodeSqlDriver();
+    applyWorkspaceMigrations(driver);
+    const ts = "'2026-12-01T00:00:00Z'";
+    driver.run(`INSERT INTO duties (id, title, rrule, dtstart, created_at, updated_at) VALUES ('d_one001', 'One', 'FREQ=DAILY', ${ts}, ${ts}, ${ts})`);
+    for (const set of ["steps='{}'", "steps='x'", 'steps=NULL', 'lead_days=-1', 'lead_days=61', "overlap='merge'", "after_done='[]'", "remind='{}'"]) {
+      expect(() => driver.run(`UPDATE duties SET ${set}`), set).toThrow(/constraint/i);
+    }
   });
 
   it('refuses values outside the 009 checks', () => {
