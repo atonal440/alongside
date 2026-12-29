@@ -30,6 +30,12 @@ describe('restore points', () => {
     expect(choiceAt(local('2026-12-20T00:00:00Z'), { ...state, newer: ['011_x'] }, now)!.newer).toEqual(['011_x']);
   });
 
+  test('does not call a change new because it ran again after a rollback', () => {
+    const undo = { bookmark: 'b', at: '2026-12-20T00:00:00.000Z', reason: 'rollback', migrations: [], reapplies: [], newer: [] } as unknown as RestorePoints['points'][number];
+    const again = { ...state, points: [undo], migrations: [{ ...state.migrations[0]!, at: '2026-12-20T00:00:01.000Z' }] } as RestorePoints;
+    expect(choiceAt(local('2026-12-18T00:00:00Z'), again, now)!.reapplies).toEqual([]);
+  });
+
   test('refuses times it cannot go back to', () => {
     for (const value of ['', 'nonsense', local('2026-11-30T00:00:00Z'), local('2026-12-30T00:00:00Z')]) expect(choiceAt(value, state, now)).toBeNull();
   });

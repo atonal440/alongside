@@ -1,5 +1,6 @@
 import { checkClientGate, checkSyncReadGate } from './clientGate';
 import { handleCommandRequest } from './commands';
+import { CommandError } from './domain/commands';
 import { handleInboundEmail } from './emailCapture';
 import { handleFoundationRequest } from './foundation';
 import { handleMcpRequest } from './mcp';
@@ -49,93 +50,106 @@ function maintenanceReadOnlyResponse(): Response {
   );
 }
 
+async function route(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+
+  // CORS headers for PWA
+  if (request.method === 'OPTIONS') {
+    return new Response(null, {
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Alongside-Client',
+      },
+    });
+  }
+
+  const backend = new DoWorkspaceBackend(resolveWorkspaceStub(env));
+  const oauthStore = backend.oauthStore();
+
+  // OAuth routes bypass auth (they ARE the auth flow)
+  const oauthResponse = await handleOAuthRequest(request, url, env, oauthStore);
+  if (oauthResponse) return oauthResponse;
+
+  // Auth check
+  const authHeader = request.headers.get('Authorization');
+  const token = authHeader?.replace('Bearer ', '');
+  // AUTH_TOKEN opens everything. Tokens issued through OAuth only open /mcp, and /mcp/admin needs the admin scope.
+  const isOwner = await isOwnerToken(env, token);
+  let authorized = isOwner;
+  let insufficientScope = false;
+  if (!authorized && token && url.pathname.startsWith('/mcp')) {
+    const check = await checkAccessToken(env, oauthStore, token, requiredScopeFor(url.pathname));
+    authorized = check === 'ok';
+    insufficientScope = check === 'insufficient_scope';
+  }
+  if (!authorized) {
+    return new Response(JSON.stringify({ error: insufficientScope ? 'insufficient_scope' : 'Unauthorized' }), {
+      status: insufficientScope ? 403 : 401,
+      headers: {
+        'Content-Type': 'application/json',
+        'WWW-Authenticate': bearerChallenge(url, insufficientScope),
+      },
+    });
+  }
+
+  const readOnly = env.MAINTENANCE_READ_ONLY === 'true';
+  let response: Response;
+
+  if (url.pathname === '/api/v2/quick-add/interpret') {
+    response = await handleQuickAddInterpret(request, env, backend.quickAddQuota());
+  } else if (isReminderPath(url.pathname)) {
+    response = (await handleReminderRequest(request, url, env, isOwner))!;
+  } else if (isRestorePointPath(url.pathname)) {
+    // Ahead of the client gates: rolling back is how to recover from a version the app cannot talk to.
+    response = await handleRestorePointRequest(request, url, env, ctx);
+  } else if (url.pathname.startsWith('/api/')) {
+    if (
+      readOnly &&
+      request.method === 'POST' &&
+      (url.pathname === '/api/v2/changes' || url.pathname === '/api/v2/restore')
+    ) {
+      response = maintenanceReadOnlyResponse();
+    } else {
+      response =
+        checkClientGate(request) ??
+        checkSyncReadGate(request, url) ??
+        (await handleFoundationRequest(request, url, backend)) ??
+        (await handleCommandRequest(request, url, backend, { readOnly })) ??
+        new Response(JSON.stringify({ error: 'Not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+    }
+  } else if (url.pathname.startsWith('/mcp')) {
+    response = await handleMcpRequest(
+      request,
+      backend,
+      url.pathname.replace(/\/+$/, '') === '/mcp/admin' ? 'admin' : 'default',
+      { readOnly },
+    );
+  } else {
+    response = new Response(JSON.stringify({ name: 'alongside', version: '1.0.0' }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  response.headers.set('Access-Control-Allow-Origin', '*');
+  return response;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-
-    // CORS headers for PWA
-    if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        headers: {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Alongside-Client',
-        },
+    try {
+      return await route(request, env, ctx);
+    } catch (error) {
+      // Most routes answer these themselves. Sign-in and token checks do not, and a rollback closes the workspace to them too.
+      if (!(error instanceof CommandError)) throw error;
+      return new Response(JSON.stringify({ contractVersion: 2, error: error.detail }), {
+        status: error.status,
+        headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', ...(error.status === 503 ? { 'Retry-After': '5' } : {}) },
       });
     }
-
-    const backend = new DoWorkspaceBackend(resolveWorkspaceStub(env));
-    const oauthStore = backend.oauthStore();
-
-    // OAuth routes bypass auth (they ARE the auth flow)
-    const oauthResponse = await handleOAuthRequest(request, url, env, oauthStore);
-    if (oauthResponse) return oauthResponse;
-
-    // Auth check
-    const authHeader = request.headers.get('Authorization');
-    const token = authHeader?.replace('Bearer ', '');
-    // AUTH_TOKEN opens everything. Tokens issued through OAuth only open /mcp, and /mcp/admin needs the admin scope.
-    const isOwner = await isOwnerToken(env, token);
-    let authorized = isOwner;
-    let insufficientScope = false;
-    if (!authorized && token && url.pathname.startsWith('/mcp')) {
-      const check = await checkAccessToken(env, oauthStore, token, requiredScopeFor(url.pathname));
-      authorized = check === 'ok';
-      insufficientScope = check === 'insufficient_scope';
-    }
-    if (!authorized) {
-      return new Response(JSON.stringify({ error: insufficientScope ? 'insufficient_scope' : 'Unauthorized' }), {
-        status: insufficientScope ? 403 : 401,
-        headers: {
-          'Content-Type': 'application/json',
-          'WWW-Authenticate': bearerChallenge(url, insufficientScope),
-        },
-      });
-    }
-
-    const readOnly = env.MAINTENANCE_READ_ONLY === 'true';
-    let response: Response;
-
-    if (url.pathname === '/api/v2/quick-add/interpret') {
-      response = await handleQuickAddInterpret(request, env, backend.quickAddQuota());
-    } else if (isReminderPath(url.pathname)) {
-      response = (await handleReminderRequest(request, url, env, isOwner))!;
-    } else if (isRestorePointPath(url.pathname)) {
-      // Ahead of the client gates: rolling back is how to recover from a version the app cannot talk to.
-      response = await handleRestorePointRequest(request, url, env, ctx);
-    } else if (url.pathname.startsWith('/api/')) {
-      if (
-        readOnly &&
-        request.method === 'POST' &&
-        (url.pathname === '/api/v2/changes' || url.pathname === '/api/v2/restore')
-      ) {
-        response = maintenanceReadOnlyResponse();
-      } else {
-        response =
-          checkClientGate(request) ??
-          checkSyncReadGate(request, url) ??
-          (await handleFoundationRequest(request, url, backend)) ??
-          (await handleCommandRequest(request, url, backend, { readOnly })) ??
-          new Response(JSON.stringify({ error: 'Not found' }), {
-            status: 404,
-            headers: { 'Content-Type': 'application/json' },
-          });
-      }
-    } else if (url.pathname.startsWith('/mcp')) {
-      response = await handleMcpRequest(
-        request,
-        backend,
-        url.pathname.replace(/\/+$/, '') === '/mcp/admin' ? 'admin' : 'default',
-        { readOnly },
-      );
-    } else {
-      response = new Response(JSON.stringify({ name: 'alongside', version: '1.0.0' }), {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
-    response.headers.set('Access-Control-Allow-Origin', '*');
-    return response;
   },
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

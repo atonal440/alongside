@@ -48,10 +48,10 @@ workspace did not answer after its restart: look again in 15 minutes, because a 
 Cloudflare restores the database when the object restarts, and the restore covers everything in it,
 including the list of restore points. The Worker therefore carries some rows across:
 
-1. **Prepare**: stop serving other requests, read what must survive (`RollbackCarry`), write a marker, and ask the
-   storage to go back at the next start.
+1. **Prepare**: stop serving other requests, read what must survive (`RollbackCarry`), and write a marker.
 2. **Journal**: write the carry to a second object of the same class (`owner:default:rollback`), which the restore does not touch.
-3. **Restart**: abort the object.
+3. **Restart**: ask the storage to go back at the next start, and abort the object at once. Cloudflare takes such a
+   request once per session and it cannot be withdrawn, so nothing may come between the two.
 4. **Finish**, on the restored database. The object does this from the journal while it starts, before it answers
    anyone, and the Worker then asks for it once more to learn the outcome:
    - raise the sync epoch above every epoch used before, so each app drops its copy and loads everything again;
@@ -64,7 +64,7 @@ What an interruption leaves behind:
 
 | Interrupted | Result |
 | --- | --- |
-| before the restart | The object calls the rollback off after 10 seconds. Nothing changed. |
+| before the restart | The object answers requests again after 10 seconds. Nothing changed. |
 | after the restart | The data went back, and the object finished it while starting. If it could not read the journal, the next cron run (within 15 minutes) or the next rollback finishes it. |
 
 The marker tells the cases apart. Still `pending` in the database: it did not go back, and the last step does nothing.
@@ -82,5 +82,7 @@ items are refused as conflicts, because their revisions moved, and wait for Retr
 
 - The local runtime keeps no history, so `available` is false there. The tests stand in for it with
   copies of the database (`worker/test/workspace/restorePoints.test.ts`).
-- Times are approximate; the points kept before a change are exact.
+- Times are approximate: a rehearsal on Cloudflare (2026-12-29) landed up to about two minutes before the time
+  asked for, never after it. The points kept before a change are exact.
+- In its first minutes a new database has points but no times to go back to.
 - `_restore_points` is created outside the numbered migrations, because a point is written before they run.

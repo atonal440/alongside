@@ -57,6 +57,8 @@ export interface RestoreState {
 const AnyRowSchema = v.record(v.string(), v.union([v.string(), v.number(), v.null()]));
 const RollbackCarrySchema = v.object({
   marker: v.string(),
+  /** The moment to go back to. */
+  bookmark: v.string(),
   startedAt: v.string(),
   epoch: v.number(),
   /** The highest revision and structural revision handed out so far. */
@@ -102,11 +104,11 @@ function insertPoint(driver: SqlDriver, point: StoredRestorePoint): void {
     point.bookmark, point.at, point.reason, JSON.stringify(point.migrations), JSON.stringify(point.schema_ids));
 }
 
-/** The bookmark for this moment, or null where the storage keeps no history: local development answers with zeros. */
+/** The bookmark for this moment, or null where the storage keeps no history: local development counts writes but leaves the last part zero. */
 export async function usableBookmark(storage: PointInTimeStorage): Promise<string | null> {
   try {
     const bookmark = await storage.getCurrentBookmark();
-    return /[^0-]/.test(bookmark) ? bookmark : null;
+    return /[^0-][^-]*$/.test(bookmark) ? bookmark : null;
   } catch (cause) {
     console.error('restore points: no bookmark for this moment', cause);
     return null;
@@ -158,13 +160,9 @@ export async function readRestoreState(driver: SqlDriver, storage: PointInTimeSt
   const applied = appliedWorkspaceMigrations(driver);
   // Before its first migration this object was empty, so an older time would restore nothing at all.
   const first = applied[0]?.applied_at;
-  let available = first !== undefined;
-  try {
-    await storage.getBookmarkForTime(now.getTime() - 1000);
-  } catch {
-    available = false;
-  }
-  if (!available || first === undefined) return { available: false, earliest: null, points: [], applied };
+  // Not asked with `getBookmarkForTime`: that refuses even the present while a database is only minutes old.
+  const available = first !== undefined && await usableBookmark(storage) !== null;
+  if (!available) return { available: false, earliest: null, points: [], applied };
   // An hour inside the limit, so the oldest time on offer is still there when it is chosen.
   const oldest = new Date(now.getTime() - HISTORY_MS + 60 * 60 * 1000).toISOString();
   return { available, earliest: first > oldest ? first : oldest, points: listPoints(driver, now), applied };
@@ -175,8 +173,9 @@ function refused(code: string, message: string, recoveryHint: string, status = 4
 }
 
 /**
- * Collects what has to survive a rollback, then asks the storage to go back at the next start. The caller
- * must keep every other request out from before this runs until the restart, or their writes are lost.
+ * Collects what has to survive a rollback. It does not ask the storage to go back yet: Cloudflare allows that
+ * once per session and offers no way to take it back, so `goBack` does it right before the restart. The caller
+ * must keep every other request out from before this runs until then, or their writes are lost.
  */
 export async function prepareRollback(
   driver: SqlDriver,
@@ -207,6 +206,7 @@ export async function prepareRollback(
   const startedAt = now.toISOString();
   const carry = {
     marker,
+    bookmark,
     startedAt,
     epoch,
     ...highest,
@@ -217,15 +217,18 @@ export async function prepareRollback(
   driver.run(MARKER_TABLE);
   driver.run('DELETE FROM _rollback_marker');
   driver.run('INSERT INTO _rollback_marker (marker, state) VALUES (?, \'pending\')', marker);
-  // Last, because from here on the next start goes back: nothing after it may fail.
-  let undo: string;
+  const undo = await storage.getCurrentBookmark();
+  const point: StoredRestorePoint = { bookmark: undo, at: startedAt, reason: 'rollback', migrations: [], schema_ids: state.applied.map(row => row.id) };
+  return { ...carry, undo, points: [point, ...carry.points] };
+}
+
+/** Once this resolves, the next start goes back, whatever happens: restart at once. */
+export async function goBack(storage: PointInTimeStorage, carry: RollbackCarry): Promise<void> {
   try {
-    undo = await storage.onNextSessionRestoreBookmark(bookmark);
+    await storage.onNextSessionRestoreBookmark(carry.bookmark);
   } catch (cause) {
     throw unknownPoint(cause);
   }
-  const point: StoredRestorePoint = { bookmark: undo, at: startedAt, reason: 'rollback', migrations: [], schema_ids: state.applied.map(row => row.id) };
-  return { ...carry, undo, points: [point, ...carry.points] };
 }
 
 function unknownPoint(cause: unknown): CommandError {

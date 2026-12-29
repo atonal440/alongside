@@ -9,6 +9,7 @@ import type { ReminderDispatchSummary } from './reminderDispatcher';
 import { DEFAULT_WORKSPACE_NAME, ROLLBACK_JOURNAL_NAME, resolveWorkspaceStub } from './doBackend';
 import {
   finishRollback,
+  goBack,
   joinCarry,
   migrateWithRestorePoint,
   prepareRollback,
@@ -24,7 +25,7 @@ import { DoSqlDriver } from './sqlDriver';
 import { WorkspaceEngine } from './WorkspaceEngine';
 
 const ALARM_BACKOFF_MS = 5 * 60 * 1000;
-/** How long a prepared rollback waits for the Worker to go on with it before it is called off. */
+/** How long a prepared rollback waits for the Worker to go on with it before other requests are let in again. */
 const ROLLBACK_WAIT_MS = 10_000;
 /** How long a start waits to hear whether a rollback needs finishing. The cron asks again later. */
 const JOURNAL_WAIT_MS = 3_000;
@@ -56,6 +57,13 @@ function rollingBackCommandError(): CommandError {
   );
 }
 
+function rollbackCalledOffCommandError(): CommandError {
+  return new CommandError(
+    { code: 'rollback_not_done', path: [], message: 'The rollback took too long to start and was called off. Nothing was changed.', retryable: false, recoveryHint: 'Try again.' },
+    500,
+  );
+}
+
 /** Log a reminder dispatch that recorded anything, and return how many firings it recorded. */
 function logReminderDispatch(fired: ReminderDispatchSummary): number {
   const total = fired.notify + fired.inbox_only + fired.skipped + fired.missed;
@@ -69,7 +77,9 @@ export class WorkspaceDO extends DurableObject<Env> {
   private readonly driver: DoSqlDriver;
   private readonly engine: WorkspaceEngine;
   /** Set from the moment a rollback is prepared until the restart, because anything written then would be lost. */
-  private rollingBack = false;
+  private rollingBack: RollbackCarry | null = null;
+  private preparing = false;
+  private restarting = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -155,7 +165,7 @@ export class WorkspaceDO extends DurableObject<Env> {
 
   private async serve<T>(fn: () => Promise<T> | T): Promise<WorkspaceRpcEnvelope<T>> {
     return captureRpc(() => {
-      if (this.rollingBack) throw rollingBackCommandError();
+      if (this.rollingBack !== null || this.preparing) throw rollingBackCommandError();
       return fn();
     });
   }
@@ -166,34 +176,40 @@ export class WorkspaceDO extends DurableObject<Env> {
     return this.serve(() => readRestoreState(this.driver, this.ctx.storage));
   }
 
-  /** Schedules the rollback for the next start and returns what must survive it. Then the Worker calls `rpcRestart`. */
+  /** Closes the workspace and returns what must survive the rollback. Then the Worker calls `rpcRestart`. */
   async rpcPrepareRollback(target: RollbackTarget): Promise<WorkspaceRpcEnvelope<RollbackCarry>> {
     return this.serve(async () => {
-      this.rollingBack = true;
+      this.preparing = true;
       try {
         const carry = await prepareRollback(this.driver, this.ctx.storage, target);
-        setTimeout(() => void this.callOffRollback(), ROLLBACK_WAIT_MS);
+        this.rollingBack = carry;
+        setTimeout(() => {
+          // The Worker went away. Nothing was scheduled yet, so opening up again is all it takes.
+          if (this.rollingBack === carry && !this.restarting) this.rollingBack = null;
+        }, ROLLBACK_WAIT_MS);
         return carry;
-      } catch (cause) {
-        this.rollingBack = false;
-        throw cause;
+      } finally {
+        this.preparing = false;
       }
     });
   }
 
-  /** The Worker went away. Aim the next start at this moment instead, then start again to clear the request. */
-  private async callOffRollback(): Promise<void> {
-    try {
-      await this.ctx.storage.onNextSessionRestoreBookmark(await this.ctx.storage.getCurrentBookmark());
-    } catch (cause) {
-      console.error('rollback: could not call it off, so it goes ahead', cause);
-    }
-    this.ctx.abort('Restarting after a rollback was called off.');
-  }
-
-  /** Never returns: the call fails with the abort. */
-  rpcRestart(): void {
-    this.ctx.abort('Restarting to roll back.');
+  /** Goes back and never returns: the call fails with the abort. It answers only when the rollback cannot go ahead. */
+  async rpcRestart(marker: string): Promise<WorkspaceRpcEnvelope<never>> {
+    return captureRpc(async () => {
+      const carry = this.rollingBack;
+      if (carry === null || carry.marker !== marker || this.restarting) throw rollbackCalledOffCommandError();
+      this.restarting = true;
+      try {
+        await goBack(this.ctx.storage, carry);
+      } catch (cause) {
+        this.restarting = false;
+        this.rollingBack = null;
+        throw cause;
+      }
+      this.ctx.abort('Restarting to roll back.');
+      throw new Error('Restarting to roll back.');
+    });
   }
 
   /** False when the database did not go back. */
@@ -310,7 +326,11 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    if (this.rollingBack) return; // The restart sets the alarm again.
+    if (this.rollingBack !== null || this.preparing) {
+      // By then the workspace has either restarted, which sets the alarm again, or opened up without going back.
+      await this.ctx.storage.setAlarm(Date.now() + ROLLBACK_WAIT_MS);
+      return;
+    }
     if (!this.isBackgroundEnabled()) {
       await this.scheduleNextAlarm();
       return;

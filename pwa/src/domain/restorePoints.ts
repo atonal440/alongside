@@ -37,8 +37,9 @@ export function choiceAt(value: string, state: RestorePoints, now: Date): Choice
   if (!at.ok) return null;
   // Every event that changes the database's shape leaves a point, so the next point after this time has the shape it had then.
   const next = state.points.filter(point => Date.parse(point.at) >= time).at(-1);
+  // Without one, go by when each change ran. That is no use otherwise: a change made again after a rollback has the later date.
   const later = state.migrations.filter(migration => Date.parse(migration.at) > time).map(migration => migration.id);
-  return { target: { at: at.value }, at: at.value, reapplies: [...new Set([...(next?.reapplies ?? []), ...later])], newer: next?.newer ?? state.newer };
+  return { target: { at: at.value }, at: at.value, reapplies: next?.reapplies ?? later, newer: next?.newer ?? state.newer };
 }
 
 export function rollbackLines(choice: Choice): string[] {

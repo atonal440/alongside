@@ -7,7 +7,7 @@ import { describeRestoreState, finishAbandonedRollback, rollBack, type RollbackO
 import { CommandError } from '../../src/domain/commands';
 import { WORKSPACE_MIGRATIONS, applyWorkspaceMigrations } from '../../src/workspace/migrations';
 import {
-  finishRollback, joinCarry, migrateWithRestorePoint, prepareRollback, readRestoreState, recordRestorePoint, splitCarry, usableBookmark,
+  finishRollback, goBack, joinCarry, migrateWithRestorePoint, prepareRollback, readRestoreState, recordRestorePoint, splitCarry, usableBookmark,
   type PointInTimeStorage, type RollbackCarry,
 } from '../../src/workspace/restorePoints';
 import { captureRpc } from '../../src/workspace/rpc';
@@ -50,10 +50,14 @@ class FakeObject implements PointInTimeStorage {
   }
 
   async getBookmarkForTime(time: number | Date): Promise<string> {
-    return this.times.filter(entry => entry.at <= Number(time)).at(-1)?.bookmark ?? '0000000a-none';
+    const found = this.times.filter(entry => entry.at <= Number(time)).at(-1);
+    if (!found) throw new Error('Requested time is before this database existed.'); // Also for the present, in its first minutes.
+    return found.bookmark;
   }
 
   async onNextSessionRestoreBookmark(bookmark: string): Promise<string> {
+    if (this.next !== null) throw new Error('A restore is already scheduled for this session.'); // As Cloudflare does.
+    if (bookmark === 'nonsense') throw new Error('Invalid bookmark.');
     const undo = await this.getCurrentBookmark();
     this.next = bookmark;
     return undo;
@@ -76,10 +80,21 @@ class FakeObject implements PointInTimeStorage {
   }
 
   journal: RollbackCarry | null = null;
+  open: RollbackCarry | null = null;
   objects: RollbackObjects = {
     workspace: () => ({
-      rpcPrepareRollback: (target: RollbackTarget) => captureRpc(async () => structuredClone(await prepareRollback(this.driver, this, target))),
-      rpcRestart: (async () => { await this.start(); throw new Error('aborted'); }) as unknown as () => void,
+      rpcPrepareRollback: (target: RollbackTarget) => captureRpc(async () => structuredClone(this.open = await prepareRollback(this.driver, this, target))),
+      rpcRestart: async (marker: string) => {
+        const answer = await captureRpc<null>(async () => {
+          if (this.open?.marker !== marker) throw new CommandError({ code: 'rollback_not_done', path: [], message: '', retryable: false, recoveryHint: '' }, 500);
+          await goBack(this, this.open);
+          return null;
+        });
+        this.open = null;
+        if (!answer.ok) return answer;
+        await this.start();
+        throw new Error('aborted');
+      },
       rpcFinishRollback: (carry: RollbackCarry) => captureRpc(() => finishRollback(this.driver, carry)),
     }),
     journal: () => ({
@@ -256,7 +271,7 @@ describe('rolling back', () => {
     const bookmark = await object.getCurrentBookmark();
     await object.addTask('kept');
     const epoch = object.epoch();
-    await expect(rollBack(object.failing({ rpcRestart: () => undefined }), { bookmark } as RollbackTarget, 0)).rejects.toMatchObject({ detail: { code: 'rollback_not_done' } });
+    await expect(rollBack(object.failing({ rpcRestart: async () => { throw new Error('lost'); } }), { bookmark } as RollbackTarget, 0)).rejects.toMatchObject({ detail: { code: 'rollback_not_done' } });
     expect([object.titles(), object.epoch(), object.journal]).toEqual([['kept'], epoch, null]);
   });
 
@@ -267,7 +282,7 @@ describe('rolling back', () => {
     let calls = 0;
     const real = object.objects.workspace();
     const lossy = object.failing({
-      rpcRestart: (async () => { if (++calls > 1) await object.start(); }) as unknown as () => void,
+      rpcRestart: async marker => { if (++calls > 1) return real.rpcRestart(marker); throw new Error('lost'); },
       rpcFinishRollback: async carry => calls > 1 ? real.rpcFinishRollback(carry)
         : captureRpc(() => { throw new CommandError({ code: 'rollback_in_progress', path: [], message: '', retryable: true, recoveryHint: '' }, 503); }),
     });
@@ -275,10 +290,38 @@ describe('rolling back', () => {
     expect([calls, object.titles()]).toEqual([2, []]);
   });
 
+  it('believes the database, not a repeated restart call that the restarted workspace refused', async () => {
+    const object = await started();
+    const bookmark = await object.getCurrentBookmark();
+    await object.addTask('gone');
+    const real = object.objects.workspace();
+    const repeated = object.failing({ rpcRestart: async marker => { await real.rpcRestart(marker).catch(() => null); return real.rpcRestart(marker); } });
+    await expect(rollBack(repeated, { bookmark } as RollbackTarget, 0)).resolves.toMatchObject({ rolledBack: true });
+    expect(object.titles()).toEqual([]);
+  });
+
+  it('refuses an unknown point without restarting, and leaves nothing behind', async () => {
+    const object = await started();
+    await object.addTask('kept');
+    await expect(rollBack(object.objects, { bookmark: 'nonsense' } as RollbackTarget, 0)).rejects.toMatchObject({ detail: { code: 'restore_point_not_found' } });
+    await object.start();
+    expect([object.titles(), object.journal]).toEqual([['kept'], null]);
+  });
+
+  it('schedules nothing before the restart, so a rollback given up on never happens', async () => {
+    const object = await started();
+    const bookmark = await object.getCurrentBookmark();
+    await object.addTask('kept');
+    await prepareRollback(object.driver, object, { bookmark } as RollbackTarget);
+    await object.start();
+    expect(object.titles()).toEqual(['kept']);
+  });
+
   it('can run the last step twice without bringing back access revoked in between', async () => {
     const object = await started();
     token(object.driver, 'later-revoked');
     const carry = await prepareRollback(object.driver, object, { bookmark: await object.getCurrentBookmark() } as RollbackTarget);
+    await goBack(object, carry);
     await object.start();
     expect(finishRollback(object.driver, carry)).toBe(true);
     const epoch = object.epoch();

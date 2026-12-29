@@ -114,13 +114,16 @@ export function DataCard() {
     setPending(null);
     // Even a lost answer can mean it happened, so look again either way.
     requestSync();
+    const listed = (await loadPoints()).kind === 'ok';
+    // An old list would lack the newest point, and its place would be taken by one from an earlier rollback.
+    if (!listed) setPoints(null);
+    const undo = listed ? 'To undo it, use the newest “Before going back” point.' : 'The restore points could not be loaded. Open Settings again to see them.';
     if (result.kind === 'ok') {
       setTime('');
-      setStatus({ text: what.kind === 'file' ? 'Restored from the file.' : `Went back to ${pointTime(what.choice.at)}. To undo it, use the newest “Before going back” point.`, failed: false });
+      setStatus({ text: what.kind === 'file' ? 'Restored from the file.' : `Went back to ${pointTime(what.choice.at)}. ${undo}`, failed: false });
     } else {
       fail(`${what.kind === 'file' ? "Couldn't confirm the restore." : "Couldn't confirm going back."} ${problem(result)}`);
     }
-    await loadPoints();
   });
 
   const typed = points ? choiceAt(time, points, new Date()) : null;
@@ -158,7 +161,7 @@ export function DataCard() {
               ))}
             </ul>
           )}
-          <label className="settings-help" htmlFor="restore-time">Or choose any time since {points.earliest ? pointTime(points.earliest) : 'then'}</label>
+          <label className="settings-help" htmlFor="restore-time">Or choose any time since {points.earliest ? pointTime(points.earliest) : 'then'}. It can land a few minutes earlier.</label>
           <div className="settings-actions">
             <input
               id="restore-time" className="tag-input" type="datetime-local" value={time} disabled={busy}

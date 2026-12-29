@@ -240,6 +240,7 @@ async function capture(mail: CapturedEmail, identity: string, connect: () => Wor
   // Mail can be delivered twice. The task's id comes from the message, so the second delivery finds the first one's
   // task, even one finished or deleted since.
   const id = `t_mail${identity.slice(0, 24)}`;
+  let waits = 0;
   for (let attempt = 0; ; attempt++) {
     try {
       // A connection that failed stays broken, so each try makes its own.
@@ -248,7 +249,9 @@ async function capture(mail: CapturedEmail, identity: string, connect: () => Wor
       // Something else was written between the read and the write, or the workspace was restarting. Its id keeps a try
       // whose answer was lost from being filed again.
       const rollingBack = cause instanceof CommandError && cause.detail.code === 'rollback_in_progress';
-      if (rollingBack && attempt < ROLLBACK_TRIES) {
+      if (rollingBack && waits < ROLLBACK_TRIES) {
+        waits++;
+        attempt--; // Waiting does not use up a try.
         await new Promise(resolve => setTimeout(resolve, ROLLBACK_RETRY_MS));
         continue;
       }

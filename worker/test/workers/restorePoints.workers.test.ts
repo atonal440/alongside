@@ -1,4 +1,4 @@
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import worker, { type Env } from '../../src/index';
 import { DoWorkspaceBackend, ROLLBACK_JOURNAL_NAME, resolveWorkspaceStub } from '../../src/workspace/doBackend';
@@ -31,13 +31,17 @@ describe('restore points on the Workers runtime', () => {
     const stub = () => resolveWorkspaceStub(testEnv, 'test:rollback-restart');
     const read = () => new DoWorkspaceBackend(stub()).callCommandTool('get_workspace_snapshot', {});
     await read();
-    await runInDurableObject(stub(), instance => { (instance as unknown as { rollingBack: boolean }).rollingBack = true; });
+    const carry = { marker: 'm', bookmark: 'b', startedAt: new Date().toISOString(), epoch: 7, revision: 40, structuralRevision: 40, undo: 'undo-bookmark', points: [], oauth: {}, firings: [] };
+    expect(await stub().rpcRestart('m')).toMatchObject({ ok: false, error: { detail: { code: 'rollback_not_done' } } });
+    await runInDurableObject(stub(), (instance, state) => {
+      (instance as unknown as { rollingBack: unknown }).rollingBack = carry;
+      state.storage.onNextSessionRestoreBookmark = async () => 'undo';
+    });
     await expect(read()).rejects.toMatchObject({ status: 503, detail: { code: 'rollback_in_progress' } });
     let restarted = false;
-    try { await stub().rpcRestart(); } catch { restarted = true; }
+    try { await stub().rpcRestart('m'); } catch { restarted = true; }
     expect(restarted).toBe(true);
 
-    const carry = { marker: 'm', startedAt: new Date().toISOString(), epoch: 7, revision: 40, structuralRevision: 40, undo: 'undo-bookmark', points: [], oauth: {}, firings: [] };
     expect(await stub().rpcFinishRollback(carry)).toEqual({ ok: true, value: true });
     expect(await read()).toMatchObject({ cursor: { epoch: 8 } });
 
@@ -53,13 +57,29 @@ describe('restore points on the Workers runtime', () => {
     const stub = () => resolveWorkspaceStub(testEnv);
     const read = () => new DoWorkspaceBackend(stub()).callCommandTool('get_workspace_snapshot', {}) as Promise<{ cursor: { epoch: number } }>;
     const { cursor } = await read();
-    const carry = { marker: 'start', startedAt: new Date().toISOString(), epoch: cursor.epoch + 5, revision: 9, structuralRevision: 9, undo: 'u', points: [], oauth: {}, firings: [] };
+    const carry = { marker: 'start', bookmark: 'b', startedAt: new Date().toISOString(), epoch: cursor.epoch + 5, revision: 9, structuralRevision: 9, undo: 'u', points: [], oauth: {}, firings: [] };
     const journal = resolveWorkspaceStub(testEnv, ROLLBACK_JOURNAL_NAME);
     await journal.rpcWriteRollbackJournal(carry);
-    try { await stub().rpcRestart(); } catch { /* How a restart ends. */ }
+    await runInDurableObject(stub(), (_, state) => { state.abort(); }).catch(() => undefined);
     expect((await read()).cursor.epoch).toBe(cursor.epoch + 6);
     expect(await stub().rpcFinishRollback(carry)).toEqual({ ok: true, value: true });
     expect((await read()).cursor.epoch).toBe(cursor.epoch + 6);
     await journal.rpcWriteRollbackJournal(null);
+  });
+
+  it('answers sign-ins with a retry while closed, and keeps the alarm for when it opens again', async () => {
+    const stub = resolveWorkspaceStub(testEnv);
+    const close = (value: unknown) => runInDurableObject(stub, async (instance, state) => {
+      (instance as unknown as { rollingBack: unknown }).rollingBack = value;
+      await state.storage.setAlarm(Date.now() + 60_000);
+    });
+    await close({ marker: 'closed' });
+    const answer = await call('/mcp', { method: 'POST', body: '{}' }, 'some-oauth-token');
+    expect(answer.status).toBe(503);
+    expect(answer.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(await answer.json()).toMatchObject({ error: { code: 'rollback_in_progress' } });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).not.toBeNull();
+    await close(null);
   });
 });

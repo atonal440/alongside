@@ -79,6 +79,17 @@ describe('DataCard', () => {
     expect(sync).toHaveBeenCalled();
   });
 
+  test('shows no list, rather than an old one, when it cannot be loaded after going back', async () => {
+    renderWithState(<DataCard />);
+    await screen.findByText('Before the database change: duty sets');
+    click(/^Go back to .*duty sets$/);
+    json('/rollback', { contractVersion: 2, rolledBack: true, undo: { bookmark: '0000000a-00000009' } });
+    json('/restore-points', {}, 500);
+    click('Go back');
+    await status(/^Went back to .* could not be loaded/);
+    expect(screen.queryByText('Before the database change: duty sets')).toBeNull();
+  });
+
   test('passes on what the server says to do next', async () => {
     renderWithState(<DataCard />);
     await screen.findByText('Before the database change: duty sets');

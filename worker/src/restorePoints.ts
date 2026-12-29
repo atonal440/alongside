@@ -75,19 +75,27 @@ export async function finishAbandonedRollbackQuietly(env: Env): Promise<void> {
   }
 }
 
+const clearJournal = (journal: RollbackObjects['journal']): Promise<void> =>
+  journal().rpcWriteRollbackJournal(null).catch((cause: unknown) => console.error('rollback: journal not cleared; finishing twice is harmless', cause));
+
 /** Prepare, write the journal, restart, finish. See docs/worker/restore-points.md for what each failure leaves behind. */
 export async function rollBack(objects: RollbackObjects, target: RollbackTarget, waitMs = 250): Promise<RollbackResult> {
   const { workspace, journal } = objects;
   await finishAbandonedRollback(objects);
   const carry = unwrapRpc(await workspace().rpcPrepareRollback(target));
   console.warn(`rollback: started; undo bookmark ${carry.undo}`);
-  // If this fails there is no restart, and the workspace calls the rollback off by itself.
+  // If this fails there is no restart, and the workspace opens again by itself.
   await journal().rpcWriteRollbackJournal(carry);
   let restart = true;
+  let refusal: unknown = failure('rollback_not_done', 'The workspace did not go back. Nothing was changed.', 'Try again.', 500);
   for (let attempt = 0; attempt < 6; attempt++) {
     if (attempt > 0) await new Promise(resolve => setTimeout(resolve, waitMs * 2 ** (attempt - 1)));
     if (restart) {
-      try { await workspace().rpcRestart(); } catch { /* How a restart always ends for its caller. */ }
+      const answer = await workspace().rpcRestart(carry.marker).catch(() => null); // How a restart ends for its caller.
+      // Not the last word: the platform can repeat a call that broke off, and then the restarted workspace refuses it.
+      if (answer !== null && !answer.ok) {
+        try { unwrapRpc(answer); } catch (cause) { refusal = cause; }
+      }
     }
     let finished: boolean;
     try {
@@ -98,9 +106,9 @@ export async function rollBack(objects: RollbackObjects, target: RollbackTarget,
       restart = cause instanceof CommandError && cause.detail.code === 'rollback_in_progress';
       continue;
     }
-    await journal().rpcWriteRollbackJournal(null).catch((cause: unknown) => console.error('rollback: journal not cleared; finishing twice is harmless', cause));
+    await clearJournal(journal);
     if (finished) return { contractVersion: 2, rolledBack: true, undo: { bookmark: carry.undo } };
-    throw failure('rollback_not_done', 'The workspace did not go back. Nothing was changed.', 'Try again.', 500);
+    throw refusal;
   }
   throw failure('rollback_unfinished', 'The workspace did not answer after its restart, so it is not clear yet whether your data went back.',
     `Look again in 15 minutes: a rollback that did happen is finished by itself. The undo bookmark is ${carry.undo}.`, 500);

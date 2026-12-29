@@ -195,6 +195,7 @@ it('waits for a rollback instead of bouncing', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout'] });
   try {
     let busy = 5;
+    let conflicts = 2; // Waiting must not use up the tries for these.
     const real = backend();
     const { message, rejected } = mail();
     const outcome = handleInboundEmail(message, ws.env, () => ({
@@ -203,7 +204,9 @@ it('waits for a rollback instead of bouncing', async () => {
       materializeDueDuties: at => real.materializeDueDuties(at),
       callCommandTool: (...args) => busy-- > 0
         ? Promise.reject(new CommandError({ code: 'rollback_in_progress', path: [], message: '', retryable: true, recoveryHint: '' }, 503))
-        : real.callCommandTool(...args),
+        : args[0] === 'apply_changes' && conflicts-- > 0
+          ? Promise.reject(new CommandError({ code: 'revision_conflict', path: [], message: '', retryable: true, recoveryHint: '' }, 409))
+          : real.callCommandTool(...args),
     }));
     for (let i = 0; i < 5; i++) await vi.waitFor(() => vi.advanceTimersToNextTimerAsync());
     await vi.advanceTimersByTimeAsync(20_000);
