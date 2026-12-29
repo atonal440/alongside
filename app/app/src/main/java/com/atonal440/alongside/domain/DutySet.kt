@@ -40,11 +40,15 @@ fun stepsFrom(tasks: List<Task>, day: LocalDate?, zone: ZoneId = Clock.zone): Li
     DutyStep(task.title, task.notes, task.estimate_minutes, offset?.takeIf { abs(it) <= StepLimits.DAYS_MAX })
 }
 
-/** The steps of a task its series made, as the series would keep them. Null when it has none, or they are the series' already. */
+/**
+ * The steps of a task its series made, as the series would keep them. Null when it has none, or they are the series' already,
+ * or the server has yet to make the task: its own steps are not here until then, and would be lost.
+ */
 fun stepsForSeries(task: Task, ws: Workspace): Pair<Duty, List<DutyStep>>? {
     val duty = ws.duty(task.duty_id)?.takeIf { !it.isEnded } ?: return null
+    if ((duty.last_spawned_at ?: return null) < (task.occurrence_at ?: return null)) return null
     val children = ws.children(task.id).ifEmpty { return null }
-    val day = occurrenceDay(duty, task.occurrence_at ?: return null) ?: return null
+    val day = occurrenceDay(duty, task.occurrence_at) ?: return null
     val zone = duty.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: Clock.zone
     val steps = stepsFrom(children, day, zone)
     return if (writeSteps(steps) == duty.steps) null else duty to steps
@@ -92,9 +96,20 @@ enum class Rhythm(val label: String, private val freq: String, private val unit:
 
     val rrule get() = "FREQ=$freq" + if (every == 1) "" else ";INTERVAL=$every"
 
-    /** The first day after [day] in step with it. The 31st waits for the next month that has one, as the rule does. */
-    fun after(day: LocalDate): LocalDate =
-        generateSequence(1L) { it + 1 }.map { day.plus(it * every, unit) }.first { unit == ChronoUnit.DAYS || unit == ChronoUnit.WEEKS || it.dayOfMonth == day.dayOfMonth }
+    fun after(day: LocalDate): LocalDate = nextInStep(day, unit, every)!!
+
+    companion object {
+        /** For a rule that only counts, such as every three months: the first day after [day] in step with it. Null for any other. */
+        fun plainAfter(rrule: String, day: LocalDate): LocalDate? {
+            val (freq, every) = Regex("FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=(\\d+))?").matchEntire(rrule)?.destructured ?: return null
+            val unit = entries.first { it.freq == freq }.unit
+            return nextInStep(day, unit, every.ifEmpty { "1" }.toIntOrNull()?.coerceIn(1, 999) ?: return null)
+        }
+
+        /** The 31st waits for the next month that has one, as the rule does. */
+        private fun nextInStep(day: LocalDate, unit: ChronoUnit, every: Int): LocalDate? =
+            (1L..100L).asSequence().map { day.plus(it * every, unit) }.firstOrNull { unit == ChronoUnit.DAYS || unit == ChronoUnit.WEEKS || it.dayOfMonth == day.dayOfMonth }
+    }
 }
 
 /** The quick-add sheet filled in to make [task] repeat from here on. The task itself stays as it is, so the series starts after it. */

@@ -23,9 +23,20 @@ export function draftFrom(task: Task, steps: readonly Task[]): RoutineDraft {
   };
 }
 
-/** The steps of a task its routine made, as the routine would keep them. Null when it has none, or they are the routine's already. */
+/** The day of the last occurrence a routine has made or passed, when that is today or later. */
+export function madeThrough(routine: Duty, tasks: readonly Task[]): string | null {
+  const last = [routine.last_spawned_at, ...tasks.filter(t => t.duty_id === routine.id).map(t => t.occurrence_at)].reduce((a, b) => (a !== null && (b === null || a > b) ? a : b), null);
+  const day = last === null ? null : occurrenceDate(routine.timezone, last);
+  return day !== null && day >= todayLocal() ? day : null;
+}
+
+/**
+ * The steps of a task its routine made, as the routine would keep them. Null when it has none, or they are the routine's
+ * already, or the server has yet to make the task: its own steps are not here until then, and would be lost.
+ */
 export function stepsForRoutine(task: Task, steps: readonly Task[], routine: Duty): DutyStep[] | null {
   if (steps.length === 0 || task.occurrence_at === null || routine.status === 'ended') return null;
+  if (routine.last_spawned_at === null || routine.last_spawned_at < task.occurrence_at) return null;
   const listed = stepsFromTasks(steps, occurrenceDate(routine.timezone, task.occurrence_at), routine.timezone ?? browserZone());
   return dutyStepsText(listed) === routine.steps ? null : listed;
 }

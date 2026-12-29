@@ -195,12 +195,12 @@ export function occurrenceOnOrAfter(schedule: Schedule, day: string, now: Date =
 }
 
 /** The next few occurrences, for the preview under the schedule picker. */
-export function upcoming(schedule: Schedule, count: number): IsoDateTime[] {
+export function upcoming(schedule: Schedule, count: number, after: IsoDateTime | null = null): IsoDateTime[] {
   const rule = parseSeriesRrule(schedule.rrule);
   if (!rule.ok) return [];
   const out: IsoDateTime[] = [];
   try {
-    let next = nextOccurrenceAfter(rule.value.parts, schedule.dtstart, schedule.timezone, null);
+    let next = nextOccurrenceAfter(rule.value.parts, schedule.dtstart, schedule.timezone, after);
     while (next !== null && out.length < count) {
       out.push(next);
       next = nextOccurrenceAfter(rule.value.parts, schedule.dtstart, schedule.timezone, next);

@@ -14,6 +14,8 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.writeSteps
+import com.atonal440.alongside.data.ai.ModelFields
+import com.atonal440.alongside.domain.QuickAddParser
 import com.atonal440.alongside.domain.Rhythm
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.buildSeriesIntents
@@ -36,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w392dp-h852dp-420dpi", application = android.app.Application::class)
@@ -43,7 +46,7 @@ class DutySetTest {
     @get:Rule val rule = createComposeRule()
 
     // Monday evenings in Los Angeles, which are Tuesdays in UTC.
-    private val meeting = Duty(id = "d_meet01", title = "Meeting", rrule = "FREQ=WEEKLY", dtstart = "2027-01-12T02:00:00Z", timezone = "America/Los_Angeles")
+    private val meeting = Duty(id = "d_meet01", title = "Meeting", rrule = "FREQ=WEEKLY", dtstart = "2027-01-12T02:00:00Z", timezone = "America/Los_Angeles", last_spawned_at = "2027-01-12T02:00:00Z")
     private val listed = listOf(DutyStep("Agenda", estimateMinutes = 30, dayOffset = -4), DutyStep("Notes", dayOffset = 2), DutyStep("Some day"))
     private val made = Task(id = "t_meet01", title = "Meeting", duty_id = "d_meet01", occurrence_at = "2027-01-12T02:00:00Z", due_date = "2027-01-13T12:00:00Z", due_all_day = true)
     private val steps = listOf(
@@ -62,6 +65,8 @@ class DutySetTest {
     @Test fun `a task's steps are offered to its series when they differ, counted from the occurrence`() {
         assertEquals(listed, stepsForSeries(made, Workspace(listOf(made) + steps, duties = listOf(meeting)))?.second)
         assertNull(stepsForSeries(made, Workspace(listOf(made) + steps, duties = listOf(meeting.copy(steps = writeSteps(listed))))))
+        // Made here and not yet on the server, which will add the series' own steps.
+        assertNull(stepsForSeries(made, Workspace(listOf(made) + steps, duties = listOf(meeting.copy(last_spawned_at = null)))))
         assertNull(stepsForSeries(made, Workspace(listOf(made), duties = listOf(meeting))))
     }
 
@@ -76,6 +81,17 @@ class DutySetTest {
         assertFalse(draft.repeatsItself)
         assertTrue(draft.withDate(LocalDate.of(2027, 1, 31)).repeatsItself)
         assertEquals("FREQ=WEEKLY;INTERVAL=2", draft.withRhythm(Rhythm.TWO_WEEKS).recurrence)
+    }
+
+    @Test fun `a phrase changes a repeat made from a task without losing what came from it`() {
+        val task = Task(id = "t_bill01", title = "Pay the bill", notes = "Account in the blue folder", due_date = "2027-01-05T12:00:00Z", due_all_day = true)
+        val draft = repeatDraft(task, Workspace(listOf(task)))
+        val quarterly = draft.applyParsed(QuickAddParser.parse("every 3 months", LocalDateTime.now()))
+        assertEquals("FREQ=MONTHLY;INTERVAL=3", quarterly.recurrence)
+        assertEquals(LocalDate.of(2027, 4, 5), quarterly.date)
+        assertEquals("Pay the bill", quarterly.title)
+        val read = quarterly.applyModel(ModelFields("Pay it", null, false), quarterly.title, quarterly.notes, quarterly.plan)
+        assertEquals("Account in the blue folder", read.notes)
     }
 
     @Test fun `an edit sends steps only when they changed`() {

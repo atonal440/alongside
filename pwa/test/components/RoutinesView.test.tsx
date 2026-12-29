@@ -76,16 +76,34 @@ describe('RoutinesView', () => {
   });
 
   test('starts from a task, on the occurrence after it', async () => {
-    const task = makeTask({ id: 't_meet01', title: 'Committee', notes: 'Hall B', due_date: '2030-01-07T12:00:00Z', due_all_day: true, priority: 'high' });
+    const task = makeTask({ id: 't_meet01', title: 'Committee', notes: 'Hall B', kickoff_note: 'Last minutes first', due_date: '2030-01-07T12:00:00Z', due_all_day: true, priority: 'high' });
     const step = makeTask({ id: 't_step01', title: 'Agenda', parent_id: 't_meet01', due_date: '2030-01-03T12:00:00Z', due_all_day: true });
     renderWithState(<RoutinesView />, { tasks: [task, step], routineDraft: draftFrom(task, [step]) });
     fireEvent.change(screen.getByLabelText('Every'), { target: { value: '2' } });
     await waitFor(() => expect((screen.getByLabelText('Starting') as HTMLInputElement).value).toBe('2030-01-21'));
+    fireEvent.change(screen.getByLabelText('Repeats'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Repeat rule (RRULE)'), { target: { value: 'FREQ=DAILY;BYHOUR=9,12,17' } });
+    expect((screen.getByLabelText('Starting') as HTMLInputElement).value).toBe('2030-01-08');
+    fireEvent.change(screen.getByLabelText('Repeats'), { target: { value: 'weekly' } });
     fireEvent.click(screen.getByText('Start routine'));
     await waitFor(() => expect(createRoutineAction).toHaveBeenCalledOnce());
     const [template, schedule] = vi.mocked(createRoutineAction).mock.calls[0]!;
-    expect(template).toMatchObject({ title: 'Committee', notes: 'Hall B', priority: 'high', steps: [{ title: 'Agenda', dayOffset: -4 }] });
+    expect(template).toMatchObject({ title: 'Committee', notes: 'Hall B', kickoffNote: 'Last minutes first', priority: 'high', steps: [{ title: 'Agenda', dayOffset: -4 }] });
     expect(schedule).toEqual({ rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO', dtstart: '2030-01-21T12:00:00Z', timezone: null });
+  });
+
+  test('changes a schedule after the tasks already made, and not to one its steps rule out', async () => {
+    const steps = dutyStepsText([{ title: 'Agenda', notes: null, estimateMinutes: null, dayOffset: -3 }]);
+    renderWithState(<RoutinesView />, { duties: [duty('d_water1', { title: 'Meeting', steps, lead_days: 0, last_spawned_at: '2090-01-04T12:00:00Z', next_occurrence_at: '2090-01-05T12:00:00Z' })], selectedRoutineId: 'd_water1' });
+    fireEvent.click(screen.getByText('Change schedule'));
+    await waitFor(() => expect((screen.getByLabelText('Starting') as HTMLInputElement).value).toBe('2090-01-05'));
+    const confirm = () => screen.getByText('End this and start the new schedule') as HTMLButtonElement;
+    expect(confirm().disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('Starting'), { target: { value: '2090-01-04' } });
+    expect(screen.getByText(/There is already one for 2090-01-04/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Repeats'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Repeat rule (RRULE)'), { target: { value: 'FREQ=HOURLY;INTERVAL=4' } });
+    await waitFor(() => expect(confirm().disabled).toBe(true));
   });
 
   test('accepts a raw rule and refuses one the engine does not support', async () => {

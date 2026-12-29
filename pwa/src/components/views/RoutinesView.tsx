@@ -4,7 +4,7 @@ import {
   changeRoutineScheduleAction, createRoutineAction, setRoutineStatusAction, updateRoutineAction, type RoutineTemplate,
 } from '../../context/actions';
 import { endedRoutines, liveRoutines, nextLabel, ruleLabel, type Schedule } from '../../domain/routines';
-import type { RoutineDraft } from '../../domain/routineSteps';
+import { madeThrough, type RoutineDraft } from '../../domain/routineSteps';
 import { stepsOf as dutySteps } from '@shared/domain/dutySet';
 import { dutyStepsText } from '@shared/dutyTemplate';
 import { projectColor } from '../../utils/design';
@@ -132,6 +132,8 @@ function RoutineEditor({ duty, from, onDone, onCancel }: { duty: Duty | null; /*
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saves]);
 
+  /** Tasks already made for days ahead stay, so a new schedule starts after them. */
+  const made = duty ? madeThrough(duty, state.tasks) : null;
   const ended = duty?.status === 'ended';
   const trimmedTitle = title.trim();
   const trimmedNotes = notes.trim();
@@ -140,7 +142,10 @@ function RoutineEditor({ duty, from, onDone, onCancel }: { duty: Duty | null; /*
   const titleError = trimmedTitle.length > TASK_TITLE_MAX ? `Titles can be up to ${TASK_TITLE_MAX} characters.` : null;
   const notesError = trimmedNotes.length > TASK_NOTES_MAX ? `Notes can be up to ${TASK_NOTES_MAX} characters.` : null;
   const planned = changedPlanning(planning, state.tags, opened);
-  const listed = readSteps(steps, leadDays, duty ? duty.rrule : schedule.ok ? schedule.value.rrule : null);
+  const picked = schedule.ok ? schedule.value.rrule : null;
+  const own = readSteps(steps, leadDays, duty ? duty.rrule : picked);
+  // A new schedule has to suit the steps too, or the old routine would end and the new one be refused.
+  const listed = own.ok && changingSchedule ? readSteps(steps, leadDays, picked) : own;
   const template: RoutineTemplate | null = titleParsed.ok && (notesParsed === null || notesParsed.ok) && planned.ok && listed.ok
     ? {
       title: titleParsed.value, notes: notesParsed?.ok ? notesParsed.value : null, taskType, catchUp,
@@ -173,7 +178,7 @@ function RoutineEditor({ duty, from, onDone, onCancel }: { duty: Duty | null; /*
       }
       parsedProjectId = parsed.value;
     }
-    const id = await createRoutineAction({ ...template, projectId: parsedProjectId }, schedule.value, config, dispatch);
+    const id = await createRoutineAction({ ...template, kickoffNote: from?.task.kickoff_note ?? null, projectId: parsedProjectId }, schedule.value, config, dispatch);
     if (id === null) return;
     dispatch({ type: 'SET_TOAST', message: 'Routine started' });
     onDone(id);
@@ -252,7 +257,7 @@ function RoutineEditor({ duty, from, onDone, onCancel }: { duty: Duty | null; /*
 
       {duty && !ended && changingSchedule && (
         <div className="routine-reschedule">
-          <SchedulePicker initialRrule={duty.rrule} onChange={setSchedule} idPrefix="routine-change" />
+          <SchedulePicker initialRrule={duty.rrule} after={made === null ? undefined : { day: made }} onChange={setSchedule} idPrefix="routine-change" />
           <p className="field-hint">This ends the current routine and starts a new one with the same details. Tasks it already made stay.</p>
         </div>
       )}

@@ -6,7 +6,7 @@ import { makeTask } from '../helpers/fixtures';
 import { dutyRow } from '../helpers/syncFixtures';
 import type { Duty } from '../../src/types';
 
-const routine = (extra: Record<string, unknown> = {}) => dutyRow('d_meet01', { timezone: 'America/Los_Angeles', steps: '[]', lead_days: 0, ...extra }) as unknown as Duty;
+const routine = (extra: Record<string, unknown> = {}) => dutyRow('d_meet01', { timezone: 'America/Los_Angeles', steps: '[]', lead_days: 0, last_spawned_at: '2027-01-12T02:00:00Z', ...extra }) as unknown as Duty;
 // Monday evening in Los Angeles is Tuesday in UTC. The task is due with its last step, so its own due date can't be counted from.
 const task = makeTask({ id: 't_meet01', duty_id: 'd_meet01', occurrence_at: '2027-01-12T02:00:00Z', due_date: '2027-01-13T12:00:00Z', due_all_day: true });
 const steps = [
@@ -26,6 +26,8 @@ describe('steps for a routine', () => {
   });
   test('has nothing to offer when they are the same, there are none, or the routine has ended', () => {
     expect(stepsForRoutine(task, steps, routine({ steps: dutyStepsText(listed) }))).toBeNull();
+    // Made here and not yet on the server, which will add the routine's own steps.
+    expect(stepsForRoutine(task, steps, routine({ last_spawned_at: null }))).toBeNull();
     expect(stepsForRoutine(task, [], routine())).toBeNull();
     expect(stepsForRoutine(task, steps, routine({ status: 'ended' }))).toBeNull();
   });

@@ -51,13 +51,20 @@ data class QuickAddDraft(
         // "friday 2pm" says when, not what.
         title = parsed.rest.ifBlank { title },
         // A phrase about a repeat made from a task changes what it names; it doesn't turn it back into a task.
-        date = parsed.date ?: date.takeIf { repeatAfter != null },
+        date = countedFromTask(parsed) ?: parsed.date ?: date.takeIf { repeatAfter != null },
         time = parsed.time ?: time.takeIf { repeatAfter != null },
         recurrence = parsed.recurrence ?: recurrence.takeIf { repeatAfter != null },
         approx = parsed.approx,
     ).let {
         // A new name for something shared leaves the old one in the notes.
         if (sharedNotes != null && parsed.rest.isNotBlank() && !notesSay(title)) it.noting(title) else it
+    }
+
+    /** "Every 3 months" names no day, so the parser starts it today. A repeat made from a task counts from that task instead. */
+    private fun countedFromTask(parsed: QuickAddParser.Parsed): LocalDate? {
+        val today = Clock.today()
+        if (repeatAfter == null || parsed.recurrence == null || (parsed.date != null && parsed.date !in today..today.plusDays(1))) return null
+        return Rhythm.plainAfter(parsed.recurrence, repeatAfter)
     }
 
     /**
@@ -71,7 +78,7 @@ data class QuickAddDraft(
         planAtStart: Boolean,
     ): QuickAddDraft = copy(
         title = if (title == titleAtStart) fields.title else title,
-        notes = if (notes == notesAtStart && sharedNotes == null) fields.notes.orEmpty() else notes,
+        notes = if (notes == notesAtStart && sharedNotes == null && repeatAfter == null) fields.notes.orEmpty() else notes,
         plan = if (plan == planAtStart) fields.plan else plan,
     ).let { if (sharedNotes != null && notes == notesAtStart && fields.notes != null) it.noting(fields.notes) else it }
 

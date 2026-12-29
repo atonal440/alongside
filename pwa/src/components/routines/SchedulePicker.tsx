@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Timezone } from '@shared/parse';
+import type { IsoDateTime, Timezone } from '@shared/parse';
 import {
   WEEKDAYS, browserZone, choiceFor, occurrenceLabel, ruleLabel, rruleFor, scheduleFor, todayLocal, upcoming, weekdayShort,
   type RepeatChoice, type Schedule, type Weekday,
@@ -21,7 +21,7 @@ const weekdayOf = (day: string): Weekday => WEEKDAYS[(new Date(`${day}T12:00:00Z
 /** The day of the first occurrence after `day` for a rule that starts on it, so that "every two weeks" stays in step. */
 function dayAfterFirst(rrule: string, day: string): string {
   const series = scheduleFor(rrule, day, null, browserZone());
-  return (series.ok ? upcoming(series.value, 2).find(at => at.slice(0, 10) > day)?.slice(0, 10) : undefined) ?? day;
+  return (series.ok ? upcoming(series.value, 1, `${day}T23:59:00Z` as IsoDateTime)[0]?.slice(0, 10) : undefined) ?? day;
 }
 
 /**
@@ -32,7 +32,7 @@ function dayAfterFirst(rrule: string, day: string): string {
 export function SchedulePicker({ initialRrule, after, onChange, idPrefix = 'routine' }: {
   initialRrule?: string;
   /** What this repeats already happened on this day, so the series starts with the one after it unless another start is picked. */
-  after?: { day: string; time: string } | undefined;
+  after?: { day: string; time?: string } | undefined;
   onChange: (schedule: Result<Schedule, string>) => void;
   idPrefix?: string;
 }) {
@@ -115,6 +115,7 @@ export function SchedulePicker({ initialRrule, after, onChange, idPrefix = 'rout
 
       {!schedule.ok && <span className="field-error" role="alert">{schedule.error}</span>}
       {empty && <span className="field-error" role="alert">That rule has no occurrence on or after the start date.</span>}
+      {after && start <= after.day && <span className="field-hint" role="status">There is already one for {after.day}. Start later, or some days will have two.</span>}
       {preview.length > 0 && (
         <p className="schedule-preview">
           Next: {preview.map(at => occurrenceLabel(at, time === '')).join(' · ')}

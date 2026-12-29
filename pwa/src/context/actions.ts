@@ -378,6 +378,8 @@ export interface RoutineTemplate {
   priority?: Priority;
   estimateMinutes?: number | null;
   tags?: TagChange;
+  /** Only for a new routine: an edit keeps the one there is. */
+  kickoffNote?: Task['kickoff_note'];
   steps?: DutyStep[];
   leadDays?: number;
 }
@@ -405,7 +407,7 @@ export async function createRoutineAction(
     const written = routineFields(template, EMPTY_PLANNING_FIELDS, (await loadView(config.apiBase)).tags, dispatch);
     if (!written) return null;
     const id = genId('d');
-    await commit([...written.before, { kind: 'duty.create', id, projectId: template.projectId, ...written.fields, kickoffNote: null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
+    await commit([...written.before, { kind: 'duty.create', id, projectId: template.projectId, ...written.fields, kickoffNote: template.kickoffNote ?? null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
     return id;
   });
 }

@@ -1,6 +1,7 @@
 package com.atonal440.alongside.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +38,7 @@ internal fun StepsEditor(steps: List<DutyStep>, leadDays: Int, problem: String?,
             Surface(shape = RoundedCornerShape(20.dp), color = c.soft, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Field(step.title, { change(index, step.copy(title = it)) }, "Step ${index + 1}", Type.body, Modifier.weight(1f))
+                        Box(Modifier.weight(1f)) { Field(step.title, { change(index, step.copy(title = it)) }, "Step ${index + 1}", Type.body) }
                         if (index > 0) IconBtn(AppIcons.ArrowUp, "Move $name up", { move(index, -1) }, size = 18.dp)
                         if (index < steps.lastIndex) IconBtn(AppIcons.ArrowDown, "Move $name down", { move(index, 1) }, size = 18.dp)
                         IconBtn(AppIcons.Close, "Remove $name", { onSteps(steps.filterIndexed { i, _ -> i != index }) }, size = 18.dp)

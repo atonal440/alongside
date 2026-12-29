@@ -29,7 +29,8 @@ each with an interval where it makes sense) or an Advanced box for a raw RRULE. 
 without a time the series is all-day (`timezone` null, `dtstart` at 12:00Z, the documented all-day convention), with
 one it repeats at that clock time in the browser's zone, starting the next day if spring-forward skips the time. It
 previews the next three occurrences with the shared series engine (`@shared/parse/recurrence`), so an unsupported or
-empty rule is caught before anything is queued; the worker still validates.
+empty rule is caught before anything is queued; the worker still validates. When tasks are already made for today or later, a changed
+schedule starts after them, and picking an earlier start says that some days will have two.
 
 ## Writes
 
@@ -42,6 +43,7 @@ overlay replays them (`sync/overlay.ts`), computing a new routine's next occurre
 
 When a routine's task has other steps than the routine, its details offer *Use these steps from now on*
 (`components/task/UseSteps.tsx`, `setRoutineStepsAction`), counted from the occurrence's date. Only later ones get them.
+It waits until the server has made the task, since the routine's own steps are not there before that.
 
 Tasks made by a routine show "Routine" in their meta line, and the detail view has a chip that opens the routine.
 There, *Skip this one* (`components/task/SkipOccurrence.tsx`, `skipOccurrenceAction`) lets go of an open task after asking:
