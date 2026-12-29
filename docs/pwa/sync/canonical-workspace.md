@@ -181,8 +181,9 @@ identity it was made against.
   command moves from the queue to the ledger in one transaction, together with the revision the server
   gave each identity it wrote (from the response's `changes`). `opsAhead(canonical)` (`sync/ledger.ts`)
   reads the ledger and queue in one snapshot and returns the queue plus every landed command canonical
-  has not caught up to, i.e. some written identity is still below its recorded revision. Revisions only
-  grow, so this is exact: a pull that overlaps the landing, a crash before the ledger is tidied, or a
+  has not caught up to, i.e. some written identity is still below its recorded revision. Each entry
+  also keeps the epoch known when it was sent: an identity that is missing in a later epoch was removed by a rollback, so it
+  no longer counts. Revisions only grow, also across an import or a rollback, so this is exact: a pull that overlaps the landing, a crash before the ledger is tidied, or a
   concurrent cycle can neither double count a command nor hide one. The view replays that list and
   `predictBase` counts it. `refreshFromCanonical` deletes entries one pull after canonical shows them (so
   a reader holding an older canonical read still finds the entry); logout clears the ledger. A command

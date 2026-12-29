@@ -13,6 +13,7 @@ import { messageFromResult, heldBehind, ATTEMPTS_CAP } from './syncPolicy';
 import { intentEntityId, intentWrites, isCreateIntent, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, withTagReplaced, type Intent } from '../sync/intent';
 import { currentWorkspace } from '../sync/pull';
 import { idbGetRetainedOps, idbPutRetainedOp, idbRetainOp } from '../idb/retainedOps';
+import { idbReadCanonicalCursor } from '../idb/canonical';
 import { idbLandOp } from '../idb/landedOps';
 import { idbGetPendingOps, idbDeletePendingOp, idbPutPendingOp } from '../idb/pendingOps';
 
@@ -91,9 +92,9 @@ function revisionsWritten(result: ChangesResult): Record<string, number> {
   return out;
 }
 
-async function settleAccepted(op: StoredPendingOp, accepted: ChangesResult | null): Promise<boolean> {
+async function settleAccepted(op: StoredPendingOp, accepted: ChangesResult | null, epoch: number | undefined): Promise<boolean> {
   if (accepted) {
-    await idbLandOp(op, revisionsWritten(accepted));
+    await idbLandOp(op, revisionsWritten(accepted), epoch);
     return true;
   }
   await idbDeletePendingOp(op.id);
@@ -314,19 +315,21 @@ async function flushQueue(config: ApiConfig): Promise<FlushSummary> {
     if (skippedIds.has(queued.id)) continue;
     const op = rewritten.get(queued.id) ?? queued;
 
+    // Read before sending: a rollback can happen while the reply is on its way, and must count as later than this command.
+    const epoch = (await idbReadCanonicalCursor(config.apiBase))?.epoch;
     const { result, op: live } = await sendCommand(op, config);
 
     if (result.kind === 'contract') {
       // 2xx response whose body failed the schema check. The server already applied the write.
       console.error('[sync] contract violation on queued op; dropping', op.intent.kind);
       _unreconciled = true;
-      await settleAccepted(live, null);
+      await settleAccepted(live, null, epoch);
       flushed++;
       continue;
     }
 
     if (result.kind === 'ok') {
-      if (!await settleAccepted(live, result.value as ChangesResult)) _unreconciled = true;
+      if (!await settleAccepted(live, result.value as ChangesResult, epoch)) _unreconciled = true;
       flushed++;
       continue;
     }

@@ -232,10 +232,15 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Together a little longer than the 10 seconds after which a stuck rollback is called off. */
+const ROLLBACK_TRIES = 6;
+const ROLLBACK_RETRY_MS = 2_000;
+
 async function capture(mail: CapturedEmail, identity: string, connect: () => WorkspaceClient): Promise<'created' | 'redelivered' | 'duplicate'> {
   // Mail can be delivered twice. The task's id comes from the message, so the second delivery finds the first one's
   // task, even one finished or deleted since.
   const id = `t_mail${identity.slice(0, 24)}`;
+  let waits = 0;
   for (let attempt = 0; ; attempt++) {
     try {
       // A connection that failed stays broken, so each try makes its own.
@@ -243,6 +248,13 @@ async function capture(mail: CapturedEmail, identity: string, connect: () => Wor
     } catch (cause) {
       // Something else was written between the read and the write, or the workspace was restarting. Its id keeps a try
       // whose answer was lost from being filed again.
+      const rollingBack = cause instanceof CommandError && cause.detail.code === 'rollback_in_progress';
+      if (rollingBack && waits < ROLLBACK_TRIES) {
+        waits++;
+        attempt--; // Waiting does not use up a try.
+        await new Promise(resolve => setTimeout(resolve, ROLLBACK_RETRY_MS));
+        continue;
+      }
       if (attempt >= 2 || (cause instanceof CommandError && cause.status !== 409)) throw cause;
     }
   }

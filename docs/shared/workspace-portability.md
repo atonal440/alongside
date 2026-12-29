@@ -102,5 +102,6 @@ returned only when the apply step itself fails and the epoch moved during that s
 
 Staged restores for larger workspaces, archival storage of incoming audit and v1
 input with migration diagnostics remain separate increments; the legacy
-`POST /api/import` is unchanged. The PWA does not yet call restore from any UI; it
-rebases onto the new epoch through its normal canonical pull.
+`POST /api/import` is unchanged. The PWA's Settings ("Your data") downloads an export and
+restores one: preflight, then a confirmation with the counts, then apply. A [restore point](../worker/restore-points.md)
+is kept before every apply.

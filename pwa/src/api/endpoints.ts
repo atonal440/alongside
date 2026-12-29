@@ -2,6 +2,10 @@ import { parseFoundationErrorEnvelope } from '@shared/wire/planning';
 import { parseWorkspaceSnapshot, parseWorkspaceDelta, type WorkspaceSnapshot, type WorkspaceDelta, type WorkspaceDeltaInput } from '@shared/wire/sync';
 import { parseChangesResult, type ChangesResult, type CommandEnvelope } from '@shared/wire/commands';
 import { parseEntitySnapshot, type EntityReadKey, type EntitySnapshot } from '@shared/wire/versions';
+import { parseRestorePoints, parseRollbackResult, type RestorePoints, type RollbackResult, type RollbackTarget } from '@shared/wire/restorePoints';
+import { parseWorkspaceRestoreResult, type WorkspaceRestoreResult } from '@shared/wire/workspaceRestore';
+import type { WorkspaceExport } from '@shared/wire/workspaceExport';
+import type { SyncCursor } from '@shared/wire/syncCursor';
 import * as v from 'valibot';
 import { parseSchema, type ValidationError } from '@shared/parse';
 import type { Result } from '@shared/result';
@@ -44,6 +48,9 @@ const QuickAddInterpretationSchema = v.object({
 });
 export type QuickAddInterpretation = v.InferOutput<typeof QuickAddInterpretationSchema>;
 
+// A download is saved as it came: a part this build does not know must reach the file, not block it.
+const DownloadSchema = v.looseObject({ version: v.number(), exported_at: v.string(), tasks: v.array(v.unknown()) });
+
 export const api = {
   workspaceSnapshot(config: ApiConfig): Promise<ApiResult<WorkspaceSnapshot>> {
     return apiRequest('/api/v2/sync/snapshot', {}, config, parseWorkspaceSnapshot, parseFoundationError);
@@ -81,5 +88,26 @@ export const api = {
   /** Title, notes and task type for the text the quick-add parser left over (Workers AI). Any non-ok result means: keep the parser's own reading. */
   interpretQuickAdd(rest: string, config: ApiConfig, signal?: AbortSignal): Promise<ApiResult<QuickAddInterpretation>> {
     return apiRequest('/api/v2/quick-add/interpret', { ...jsonBody({ rest }), ...(signal ? { signal } : {}) }, config, raw => parseSchema(QuickAddInterpretationSchema, raw));
+  },
+
+  exportWorkspace(config: ApiConfig): Promise<ApiResult<v.InferOutput<typeof DownloadSchema>>> {
+    return apiRequest('/api/v2/export', {}, config, raw => parseSchema(DownloadSchema, raw), parseFoundationError);
+  },
+
+  /** Replace the whole workspace with an export, or only check that it would work. Refused if anything changed after `expectedCursor`. */
+  restoreWorkspace(mode: 'preflight' | 'apply', document: WorkspaceExport, expectedCursor: SyncCursor, config: ApiConfig): Promise<ApiResult<WorkspaceRestoreResult>> {
+    return apiRequest('/api/v2/restore', jsonBody({ contractVersion: 2, mode, expectedCursor, document }), config, raw => {
+      const parsed = parseWorkspaceRestoreResult(raw);
+      return !parsed.ok || parsed.value.mode === mode ? parsed
+        : { ok: false, error: [{ code: 'restore_mode_mismatch', path: ['mode'], message: 'The restore result is for another mode.' }] };
+    }, parseFoundationError);
+  },
+
+  restorePoints(config: ApiConfig): Promise<ApiResult<RestorePoints>> {
+    return apiRequest('/api/v2/restore-points', {}, config, parseRestorePoints, parseFoundationError);
+  },
+
+  rollBack(target: RollbackTarget, config: ApiConfig): Promise<ApiResult<RollbackResult>> {
+    return apiRequest('/api/v2/rollback', jsonBody({ contractVersion: 2, target }), config, parseRollbackResult, parseFoundationError);
   },
 };

@@ -13,6 +13,8 @@ import { unwrapRpc } from './rpc';
 import type { WorkspaceDO } from './WorkspaceDO';
 
 export const DEFAULT_WORKSPACE_NAME = 'owner:default';
+/** The object that remembers a rollback while the workspace restarts. */
+export const ROLLBACK_JOURNAL_NAME = 'owner:default:rollback';
 export const DEFAULT_LOCATION_HINT = 'wnam' as const;
 
 export interface WorkspaceClient {

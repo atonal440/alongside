@@ -1,3 +1,4 @@
+import * as v from 'valibot';
 import { IdRowSchema, queryFirst, queryRows } from '../db';
 import type { SqlDriver } from '../sqlDriver';
 import { DUTIES_TABLE, PROJECTS_TABLE, REMINDERS_TABLE_DEF, TASKS_TABLE } from '../tables';
@@ -921,16 +922,21 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
   { id: '009_projects_tags_filters', statements: PROJECTS_TAGS_FILTERS_MIGRATION },
 ];
 
-export function applyWorkspaceMigrations(driver: SqlDriver): void {
+const AppliedMigrationRowSchema = v.strictObject({ id: v.string(), applied_at: v.string() });
+
+/** The database changes that have run on this workspace, oldest first. */
+export function appliedWorkspaceMigrations(driver: SqlDriver): { id: string; applied_at: string }[] {
   driver.run(
     `CREATE TABLE IF NOT EXISTS _schema_migrations (
       id TEXT PRIMARY KEY,
       applied_at TEXT NOT NULL
     )`,
   );
-  const applied = new Set(
-    queryRows(driver, IdRowSchema, '_schema_migrations', 'SELECT id FROM _schema_migrations').map(row => row.id),
-  );
+  return queryRows(driver, AppliedMigrationRowSchema, '_schema_migrations', 'SELECT id, applied_at FROM _schema_migrations ORDER BY applied_at, id');
+}
+
+export function applyWorkspaceMigrations(driver: SqlDriver): void {
+  const applied = new Set(appliedWorkspaceMigrations(driver).map(row => row.id));
   for (const migration of WORKSPACE_MIGRATIONS) {
     if (applied.has(migration.id)) continue;
     driver.transactionSync(() => {

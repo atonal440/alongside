@@ -33,6 +33,7 @@ worker/
   src/oauth.ts     Single-owner OAuth 2.1 authorization server for MCP clients
   src/quickAdd.ts  Workers AI quick-add interpretation + quota tracking
   src/emailCapture.ts Files forwarded email as tasks (docs/worker/email-capture.md)
+  src/restorePoints.ts Restore points and rollback endpoints (docs/worker/restore-points.md)
   src/reminders.ts Upcoming reminders and reminder action endpoints for Android
   src/scheduled.ts Cron backstop triggering WorkspaceDO housekeeping
   wrangler.toml    Worker configuration and WorkspaceDO migrations
@@ -131,6 +132,7 @@ Then reload the PWA.
 - Quick-add date/time/recurrence parsing is implemented in pure TypeScript (`shared/quickadd/parser.ts`), matched by Android (`QuickAddParser.kt`), and tested against shared cases in `shared/quickadd/quickadd-parse-cases.json`. Remaining phrasing is interpreted by Workers AI (`POST /api/v2/quick-add/interpret`) or on-device Gemini Nano on Android.
 - PWA sync is local-first: every user write is queued as a pending command-only op (`sync/envelope.ts`), the UI shows the stored canonical workspace with the queue replayed on top (`sync/view.ts`), non-structural edits build context locally without a network pre-fetch when cached canonical matches `op.base` (except a `duty.content` edit on a routine with a project, which reads the project's current revision from the server), and the single-flight flush sends ops in order. Reads come from `pullWorkspace` (snapshot + fixed-watermark deltas); refused ops are retained for Retry/Discard review, not silently dropped. See `docs/pwa/sync/canonical-workspace.md`.
 - The PWA and Android sync engines must both pass `shared/sync-parity-cases.json`; change shared sync behavior there first, then in both engines. See `docs/shared/sync-parity.md`.
+- A restore point is kept automatically before every workspace migration, import and rollback, so a migration PR needs no manual export. To undo one: revert the PR, deploy, then go back in Settings. See `docs/worker/restore-points.md`.
 - Task queries (saved filters) are evaluated in `shared/taskQuery.ts` and ported in the Android app; both must pass `shared/task-query-cases.json`. See `docs/shared/task-query.md`.
 - State management is `useReducer` plus React context. Async ops are plain async functions in `pwa/src/context/actions.ts` that take `dispatch` as a parameter.
 - IndexedDB is a module layer, not hooks: pure async I/O functions with no React dependency.

@@ -35,6 +35,16 @@ describe('landed ledger', () => {
     expect(ids(await opsAhead({ entities: new Map() }) as never)).toEqual(['c_one0001', 'c_two0002']);
   });
 
+  it('forgets a command whose item a rollback removed, but not one that is only newer than the copy', async () => {
+    await idbQueueOp({ op: 'command', commandId: 'c_one0001' as CommandId, intent: { kind: 'task.reopen', id: 't_abc001' as TaskId }, base: 7 });
+    await idbLandOp((await idbGetPendingOps())[0]!, { 'task:t_abc001': 8 }, 1);
+    const canonical = (epoch: number, entities: unknown) => ({ entities, cursor: { epoch, sequence: 9 } }) as never;
+    expect(ids(await opsAhead(canonical(1, new Map())) as never)).toEqual(['c_one0001']);
+    expect(ids(await opsAhead(canonical(2, at(7).entities)) as never)).toEqual(['c_one0001']);
+    expect(await opsAhead(canonical(2, new Map()))).toEqual([]);
+    expect(await opsAhead(canonical(2, at(9).entities))).toEqual([]);
+  });
+
   it('clears only the entries it is told about', async () => {
     const first = await land('c_one0001');
     await land('c_two0002');
