@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -120,6 +121,21 @@ data class Task(
 fun readTagIds(text: String): List<String> =
     if (text == "[]") emptyList() else runCatching { Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.content } }.getOrDefault(emptyList())
 
+/** One step of the set a series makes. [dayOffset] counts days from the occurrence, null for no date. */
+@Immutable
+@Serializable
+data class DutyStep(val title: String, val notes: String? = null, val estimateMinutes: Int? = null, val dayOffset: Int? = null) {
+    /** Every field is written out, as the worker asks. */
+    fun toJson() = JsonObject(linkedMapOf("title" to JsonPrimitive(title), "notes" to JsonPrimitive(notes), "estimateMinutes" to JsonPrimitive(estimateMinutes), "dayOffset" to JsonPrimitive(dayOffset)))
+}
+
+/** One this app can't read shows as none; edits that leave the steps alone never send it back. */
+fun readSteps(text: String): List<DutyStep> =
+    if (text == "[]") emptyList() else runCatching { Json.decodeFromString<List<DutyStep>>(text) }.getOrDefault(emptyList())
+
+/** `dutyStepsText` in shared/dutyTemplate.ts: the one spelling a list of steps is stored in. */
+fun writeSteps(steps: List<DutyStep>): String = JsonArray(steps.map { it.toJson() }).toString()
+
 /** `tagIdsText` in shared/wire/rows.ts: the one spelling a set of tags is stored in. */
 fun writeTagIds(ids: Iterable<String>): String = JsonArray(ids.toSortedSet().map(::JsonPrimitive)).toString()
 
@@ -182,6 +198,10 @@ data class Duty(
     val estimate_minutes: Int? = null,
     /** JSON array of tag ids, ascending, as stored. */
     val tag_ids: String = "[]",
+    /** JSON array of [DutyStep], in order, as stored. */
+    val steps: String = "[]",
+    /** How many days ahead its task appears; more if a step needs it. */
+    val lead_days: Int = 0,
     /** The server has not seen this series yet, so [next_occurrence_at] is only its start day, which the rule may not fall on. Never stored. */
     @kotlinx.serialization.Transient val firstUnknown: Boolean = false,
 ) {
@@ -189,6 +209,7 @@ data class Duty(
     val isAllDay get() = timezone == null && (next_occurrence_at ?: dtstart).endsWith("T12:00:00Z")
     val isEnded get() = status == DutyStatus.ENDED
     val isPaused get() = status == DutyStatus.PAUSED
+    val stepList: List<DutyStep> get() = readSteps(steps)
     val tagIds: List<String> get() = readTagIds(tag_ids)
 }
 

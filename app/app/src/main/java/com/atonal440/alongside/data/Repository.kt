@@ -19,7 +19,10 @@ import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dropIntents
+import com.atonal440.alongside.domain.STEPS_ON_THEIR_WAY
+import com.atonal440.alongside.domain.awaitsSteps
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.trimmed
 import com.atonal440.alongside.domain.finishIntents
 import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.placeAt
@@ -161,17 +164,18 @@ class Repository private constructor(private val context: Context) {
         scope.launch { syncAndSetAlarms() }
     }
 
-    /** Marks a task done. */
-    suspend fun complete(id: String): String? {
+    /** Marks a task done. False when it was not; the person has been told why. */
+    suspend fun complete(id: String): Boolean {
         ensureLoaded()
         val ws = workspace.value
-        ws.task(id) ?: return null
+        val task = ws.task(id) ?: return false
+        if (stepsOnTheirWay(task)) return false
         if (ws.tasks.any { it.parent_id == id && it.status == TaskStatus.PENDING }) {
             extraMessages.tryEmit(OPEN_SUBTASKS_BLOCK_COMPLETE)
-            return null
+            return false
         }
         write(Intent.Complete(id, null))
-        return null
+        return true
     }
 
     /** Undo for [complete]: reopen the task and drop the successor it spawned, if any. */
@@ -204,9 +208,13 @@ class Repository private constructor(private val context: Context) {
             extraMessages.tryEmit(SUBTASKS_BLOCK_DELETE)
             return false
         }
+        if (workspace.value.task(id)?.let(::stepsOnTheirWay) == true) return false
         write(Intent.Delete(id))
         return true
     }
+
+    /** The server would refuse to finish or delete a task whose steps it has yet to make. Says so. */
+    private fun stepsOnTheirWay(task: Task): Boolean = awaitsSteps(task, workspace.value).also { if (it) extraMessages.tryEmit(STEPS_ON_THEIR_WAY) }
 
     fun hasSubtasks(id: String) = workspace.value.tasks.any { it.parent_id == id }
 
@@ -222,6 +230,8 @@ class Repository private constructor(private val context: Context) {
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
         planning: PlanningDraft = PlanningDraft(),
+        steps: List<DutyStep> = emptyList(),
+        leadDays: Int = 0,
     ): String? {
         ensureLoaded()
         val planned = planningChanges(PlanningDraft(), planning, workspace.value.tags)
@@ -232,6 +242,7 @@ class Repository private constructor(private val context: Context) {
             val series = Intent.CreateDuty(
                 mintId("d"), title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, projectId, DutyCatchUp.NEXT, s.rrule, s.dtstart, s.timezone, kickoffNote,
                 planned.priority, planned.setEstimate, planned.estimateMinutes, planned.tagIdsFor(emptyList()),
+                steps.trimmed().ifEmpty { null }, leadDays.takeIf { it > 0 },
             )
             write(*(planned.creates + series).toTypedArray())
             return null
@@ -264,6 +275,14 @@ class Repository private constructor(private val context: Context) {
         ensureLoaded()
         val ws = workspace.value
         ws.duty(id)?.let { write(*buildSeriesIntents(it, initial, draft, ws.tags).toTypedArray()) }
+    }
+
+    /** Gives a series other steps, and nothing else. False when it has ended or is gone. */
+    suspend fun setSeriesSteps(id: String, steps: List<DutyStep>): Boolean {
+        ensureLoaded()
+        val duty = workspace.value.duty(id)?.takeIf { !it.isEnded } ?: return false
+        write(Intent.SetDutyContent(id, duty.title, duty.notes, duty.task_type, duty.catch_up, steps = steps))
+        return true
     }
 
     /** Makes a tag, or renames [id]. A name another tag has is refused here, as the server would. */
@@ -318,7 +337,10 @@ class Repository private constructor(private val context: Context) {
     /** Queues minimal guarded commands for every changed task field and link. */
     suspend fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) {
         val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now(), engine.workspace.value.links, engine.workspace.value.tags)
-        if (intents.isNotEmpty()) write(*intents.toTypedArray())
+        // A move has to name every step, and the server is about to make some. The rest of the edit is saved.
+        val held = intents.any { it is Intent.SetProject } && stepsOnTheirWay(task)
+        val sent = if (held) intents.filterNot { it is Intent.SetProject } else intents
+        if (sent.isNotEmpty()) write(*sent.toTypedArray())
     }
 
     /** Pauses, resumes or ends a series. Ending is final. */
@@ -349,6 +371,7 @@ class Repository private constructor(private val context: Context) {
         ensureLoaded()
         val tasks = workspace.value.tasks
         val task = tasks.find { it.id == id && it.status == TaskStatus.PENDING } ?: return@withLock
+        if (stepsOnTheirWay(task)) return@withLock
         write(*(if (finish) finishIntents(task, tasks) else dropIntents(task, tasks)).toTypedArray())
     }
 
@@ -377,6 +400,7 @@ class Repository private constructor(private val context: Context) {
 
     /** Deletes a project without subprojects; its tasks and routines stay, with no project. */
     suspend fun deleteProject(id: String) {
+        if (workspace.value.tasks.any { it.project_id == id && stepsOnTheirWay(it) }) return
         if (workspace.value.projects.none { it.parent_id == id }) write(Intent.DeleteProject(id))
     }
 

@@ -1,3 +1,4 @@
+import { DUTY_DAYS_MAX, DUTY_STEP_NOTES_MAX, DUTY_STEP_TITLE_MAX, DUTY_STEPS_MAX } from '@shared/dutyTemplate';
 import { PREFERENCE_KEYS, PRIORITIES } from '@shared/parse';
 import { QUERY_GROUPS, QUERY_IDS_MAX, QUERY_KINDS, QUERY_SHOW, QUERY_SORTS, QUERY_TEXT_MAX, QUERY_WHEN, TASK_QUERY_VERSION } from '@shared/taskQuery';
 import { ESTIMATE_MINUTES_MAX, FILTER_TITLE_MAX, TAG_TITLE_MAX, TASK_TAGS_MAX } from '@shared/wire/rows';
@@ -128,6 +129,12 @@ const dutyContentProperties = { ...creationProperties,
   project: pinSchema('project'),
   catchUp: { enum: ['next', 'all'], description: 'After a long gap: "next" creates only the newest missed occurrence (older open ones stay), "all" creates the backlog oldest first, 50 per run.' },
   priority: prioritySchema, estimateMinutes: estimateSchema, tagIds: tagIdsSchema,
+  steps: { type: 'array', maxItems: DUTY_STEPS_MAX, description: 'The whole list of steps, in order. Each occurrence makes its task with these as subtasks. [] clears it; left out, an existing list is kept.', items: {
+    type: 'object', additionalProperties: false, required: ['title', 'notes', 'estimateMinutes', 'dayOffset'], properties: {
+      title: { type: 'string', minLength: 1, maxLength: DUTY_STEP_TITLE_MAX }, notes: { type: ['string', 'null'], maxLength: DUTY_STEP_NOTES_MAX }, estimateMinutes: estimateSchema,
+      dayOffset: { type: ['integer', 'null'], minimum: -DUTY_DAYS_MAX, maximum: DUTY_DAYS_MAX, description: 'The step\'s day, counted from the occurrence: -4 is four days before, 2 is two days after, null has no date. The task appears in time for its earliest step and is due with its last.' },
+    } } },
+  leadDays: { type: 'integer', minimum: 0, maximum: DUTY_DAYS_MAX, description: 'Days before each occurrence that its task appears, if its steps do not need it sooner. 0 is on time.' },
 };
 const dutyContentRequired = ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp'];
 const dutySchemas = [

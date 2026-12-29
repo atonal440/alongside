@@ -146,3 +146,11 @@ wake-up picks up reminders made elsewhere while the app is closed. Details in
 
 - A series' schedule and project can't be edited (the worker fixes the schedule; end the series and start another). Series made on other devices appear, and can be paused, resumed, ended and have their template edited.
 - The Ready now widget has no chips: Glance can't scroll horizontally.
+
+## Repeats with steps
+
+A series can bring steps with each occurrence ([sets](../worker/duties.md#sets)). `StepsEditor` edits them in the series sheet and
+in New task once it has a repeat: a day earlier or later at a time, or no day. *Make this repeat* in a task's menu opens New task
+filled in from it (`repeatDraft`), with a few rhythms to pick from. The phone can't work out dates for every rule, so for any other one,
+typed as a phrase, it warns when the first date is not after the task's own. *Use these steps from now on* shows under a task's subtasks
+when they differ from its series'. The rules are in `domain/DutySet.kt`, held to the PWA's by the shared sync cases.

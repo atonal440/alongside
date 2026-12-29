@@ -214,6 +214,32 @@
         { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
       ], "ends": "idle" }
     ] },
+    { "name": "a routine takes steps and shows up early, keeps both when an edit leaves them out, and its early task is due with the last step", "start": [{ "$like": "duty", "revision": 2 }], "steps": [
+      { "commit": [
+        { "kind": "duty.create", "id": "d_new001", "title": "Meet", "notes": null, "kickoffNote": null, "taskType": "action", "projectId": null, "catchUp": "next", "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T01:00:00Z", "timezone": "America/Los_Angeles",
+          "steps": [{ "title": "Fill the can", "notes": null, "estimateMinutes": 5, "dayOffset": -1 }, { "title": "Check the leaves", "notes": "Both sides", "estimateMinutes": null, "dayOffset": 2 }], "leadDays": 3 },
+        { "kind": "duty.content", "id": "d_water1", "title": "Water", "notes": null, "taskType": "action", "catchUp": "next", "steps": [{ "title": "Fill the can", "notes": null, "estimateMinutes": 5, "dayOffset": -1 }, { "title": "Check the leaves", "notes": "Both sides", "estimateMinutes": null, "dayOffset": 2 }], "leadDays": 4 },
+        { "kind": "duty.content", "id": "d_water1", "title": "Water all", "notes": null, "taskType": "action", "catchUp": "next" },
+        { "kind": "duty.start", "id": "d_water1", "taskId": "t_early1", "occurrenceAt": "2026-10-02T12:00:00Z", "next": "2026-10-03T12:00:00Z", "ends": false },
+        { "kind": "duty.start", "id": "d_new001", "taskId": "t_early2", "occurrenceAt": "2026-10-05T01:00:00Z", "next": "2026-10-06T01:00:00Z", "ends": false }
+      ] },
+      { "expect": { "duties": { "d_new001": { "steps": "[{\"title\":\"Fill the can\",\"notes\":null,\"estimateMinutes\":5,\"dayOffset\":-1},{\"title\":\"Check the leaves\",\"notes\":\"Both sides\",\"estimateMinutes\":null,\"dayOffset\":2}]", "lead_days": 3 }, "d_water1": { "title": "Water all", "steps": "[{\"title\":\"Fill the can\",\"notes\":null,\"estimateMinutes\":5,\"dayOffset\":-1},{\"title\":\"Check the leaves\",\"notes\":\"Both sides\",\"estimateMinutes\":null,\"dayOffset\":2}]", "lead_days": 4 } },
+        "tasks": { "t_early1": { "due_date": "2026-10-04T12:00:00Z", "due_all_day": true, "occurrence_at": "2026-10-02T12:00:00Z" }, "t_early2": { "due_date": "2026-10-06T12:00:00Z", "due_all_day": true, "occurrence_at": "2026-10-05T01:00:00Z" } } } }
+    ] },
+    { "name": "steps and early days are sent with a new routine and with an edit", "start": [{ "$like": "duty", "revision": 2 }], "steps": [
+      { "commit": [
+        { "kind": "duty.create", "id": "d_new001", "title": "Meet", "notes": null, "kickoffNote": null, "taskType": "action", "projectId": null, "catchUp": "next", "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T01:00:00Z", "timezone": "America/Los_Angeles",
+          "steps": [{ "title": "Fill the can", "notes": null, "estimateMinutes": 5, "dayOffset": -1 }, { "title": "Check the leaves", "notes": "Both sides", "estimateMinutes": null, "dayOffset": 2 }], "leadDays": 3 },
+        { "kind": "duty.content", "id": "d_water1", "title": "Water", "notes": null, "taskType": "action", "catchUp": "next", "steps": [{ "title": "Fill the can", "notes": null, "estimateMinutes": 5, "dayOffset": -1 }, { "title": "Check the leaves", "notes": "Both sides", "estimateMinutes": null, "dayOffset": 2 }], "leadDays": 4 }
+      ] },
+      { "sync": [
+        { "call": "entity", "entity": "duty", "id": "d_new001", "reply": { "found": null, "structural": 7 } },
+        { "call": "changes", "command": 1, "commands": [{ "kind": "duty.create", "id": "d_new001", "expectedRevision": null, "expectedStructuralRevision": 7, "values": { "title": "Meet", "notes": null, "kickoffNote": null, "taskType": "action",
+          "project": null, "catchUp": "next", "schedule": { "rrule": "FREQ=DAILY", "dtstart": "2026-10-05T01:00:00Z", "timezone": "America/Los_Angeles" }, "steps": [{ "title": "Fill the can", "notes": null, "estimateMinutes": 5, "dayOffset": -1 }, { "title": "Check the leaves", "notes": "Both sides", "estimateMinutes": null, "dayOffset": 2 }], "leadDays": 3 } }], "reply": "applied" },
+        { "call": "changes", "command": 2, "commands": [{ "kind": "duty.content.set", "id": "d_water1", "expectedRevision": 2, "values": { "title": "Water", "notes": null, "kickoffNote": "Fill the can", "taskType": "action", "project": null, "catchUp": "next", "steps": [{ "title": "Fill the can", "notes": null, "estimateMinutes": 5, "dayOffset": -1 }, { "title": "Check the leaves", "notes": "Both sides", "estimateMinutes": null, "dayOffset": 2 }], "leadDays": 4 } }], "reply": "applied" },
+        { "call": "delta", "from": 10, "reply": { "delta": [], "to": 10, "watermark": 10 } }
+      ], "ends": "idle" }
+    ] },
     { "name": "a routine is skipped ahead and one of its tasks is made early; the task can be worked on before the server has it", "start": [{ "$like": "duty" }], "steps": [
       { "commit": [
         { "kind": "duty.next", "id": "d_water1", "notBefore": "2026-10-03T12:00:00Z", "next": "2026-10-03T12:00:00Z" },

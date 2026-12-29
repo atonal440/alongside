@@ -4,10 +4,14 @@ import {
   changeRoutineScheduleAction, createRoutineAction, setRoutineStatusAction, updateRoutineAction, type RoutineTemplate,
 } from '../../context/actions';
 import { endedRoutines, liveRoutines, nextLabel, ruleLabel, type Schedule } from '../../domain/routines';
+import { madeThrough, type RoutineDraft } from '../../domain/routineSteps';
+import { stepsOf as dutySteps } from '@shared/domain/dutySet';
+import { dutyStepsText } from '@shared/dutyTemplate';
 import { projectColor } from '../../utils/design';
 import { changedPlanning, formatEstimate, planningInput, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
 import { PlanningFields } from '../common/PlanningFields';
 import { NextOccurrence } from '../routines/NextOccurrence';
+import { readSteps, RoutineSteps, stepDrafts, type StepDraft } from '../routines/RoutineSteps';
 import { SchedulePicker } from '../routines/SchedulePicker';
 import type { Duty, Project, Tag } from '../../types';
 import { archivedBy } from '@shared/readiness';
@@ -25,6 +29,7 @@ export function RoutinesView() {
   const [showEnded, setShowEnded] = useState(false);
   const live = liveRoutines(state.duties);
   const ended = endedRoutines(state.duties);
+  const draft = state.routineDraft;
   const selected = state.duties.find(d => d.id === state.selectedRoutineId) ?? null;
 
   function open(id: string | null) {
@@ -54,8 +59,12 @@ export function RoutinesView() {
           {showEnded && ended.map(duty => <RoutineRow key={duty.id} duty={duty} projects={state.projects} tags={state.tags} active={duty.id === selected?.id} onOpen={() => open(duty.id)} />)}
         </div>
 
-        {creating && <RoutineEditor key="new" duty={null} onDone={id => { setCreating(false); dispatch({ type: 'SET_ROUTINE', id }); }} onCancel={() => setCreating(false)} />}
-        {!creating && selected && <RoutineEditor key={selected.id} duty={selected} onDone={id => dispatch({ type: 'SET_ROUTINE', id })} onCancel={() => open(null)} />}
+        {draft && (
+          <RoutineEditor key={`repeat-${draft.task.id}`} duty={null} from={draft}
+            onDone={id => dispatch({ type: 'SET_ROUTINE', id })} onCancel={() => dispatch({ type: 'SET_ROUTINE', id: null })} />
+        )}
+        {!draft && creating && <RoutineEditor key="new" duty={null} onDone={id => { setCreating(false); dispatch({ type: 'SET_ROUTINE', id }); }} onCancel={() => setCreating(false)} />}
+        {!draft && !creating && selected && <RoutineEditor key={selected.id} duty={selected} onDone={id => dispatch({ type: 'SET_ROUTINE', id })} onCancel={() => open(null)} />}
       </div>
     </section>
   );
@@ -68,6 +77,7 @@ function isStopped(duty: Duty, projects: readonly Project[]): boolean {
 const STOPPED = 'Stopped by an archived project';
 
 function RoutineRow({ duty, projects, tags, active, onOpen }: { duty: Duty; projects: Project[]; tags: Tag[]; active: boolean; onOpen: () => void }) {
+  const steps = dutySteps(duty).length;
   const project = duty.project_id ? projects.find(p => p.id === duty.project_id) : undefined;
   const stopped = isStopped(duty, projects);
   const next = stopped ? null : nextLabel(duty);
@@ -80,6 +90,7 @@ function RoutineRow({ duty, projects, tags, active, onOpen }: { duty: Duty; proj
         {duty.status === 'ended' && <span className="routine-chip ended">Ended</span>}
         {stopped && <span className="routine-chip ended">{STOPPED}</span>}
         {duty.status === 'active' && next && <span>Next {next}</span>}
+        {steps > 0 && <span>{steps === 1 ? '1 step' : `${steps} steps`}</span>}
         {duty.priority !== 'none' && <span>{PRIORITY_LABELS[duty.priority]}</span>}
         {duty.estimate_minutes !== null && <span>{formatEstimate(duty.estimate_minutes)}</span>}
         {tagsOn(duty, tags).map(tag => <span key={tag.id}>@{tag.title}</span>)}
@@ -89,18 +100,20 @@ function RoutineRow({ duty, projects, tags, active, onOpen }: { duty: Duty; proj
   );
 }
 
-function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: (id: string | null) => void; onCancel: () => void }) {
+function RoutineEditor({ duty, from, onDone, onCancel }: { duty: Duty | null; /** For a new routine, the task it is made from. */ from?: RoutineDraft; onDone: (id: string | null) => void; onCancel: () => void }) {
   const { state, dispatch } = useAppState();
   const config = { apiBase: state.apiBase, authToken: state.authToken };
   const hidden = useMemo(() => archivedBy(state.projects), [state.projects]);
   const openProjects = state.projects.filter(p => !hidden.has(p.id));
   const stopped = duty !== null && isStopped(duty, state.projects);
-  const [title, setTitle] = useState(duty?.title ?? '');
-  const [notes, setNotes] = useState(duty?.notes ?? '');
-  const [taskType, setTaskType] = useState<RoutineTemplate['taskType']>(duty?.task_type === 'plan' ? 'plan' : 'action');
+  const [title, setTitle] = useState(duty?.title ?? from?.task.title ?? '');
+  const [notes, setNotes] = useState(duty?.notes ?? from?.task.notes ?? '');
+  const [taskType, setTaskType] = useState<RoutineTemplate['taskType']>((duty ?? from?.task)?.task_type === 'plan' ? 'plan' : 'action');
   const [catchUp, setCatchUp] = useState<RoutineTemplate['catchUp']>(duty?.catch_up === 'all' ? 'all' : 'next');
-  const [projectId, setProjectId] = useState<string>(duty?.project_id ?? openProjects.find(p => p.id === state.selectedProjectId)?.id ?? '');
-  const [planning, setPlanning] = useState(() => planningInput(duty ?? undefined));
+  const [projectId, setProjectId] = useState<string>(duty?.project_id ?? (from ? from.task.project_id ?? '' : undefined) ?? openProjects.find(p => p.id === state.selectedProjectId)?.id ?? '');
+  const [planning, setPlanning] = useState(() => planningInput(duty ?? from?.task));
+  const [steps, setSteps] = useState<StepDraft[]>(() => stepDrafts(duty ? dutySteps(duty) : from?.steps ?? []));
+  const [leadDays, setLeadDays] = useState(duty?.lead_days ?? 0);
   /** What the three fields were when the editor opened or last saved, so a sync underneath isn't taken for an edit. */
   const [opened, setOpened] = useState(duty ?? undefined);
   const [saves, setSaves] = useState(0);
@@ -114,9 +127,13 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
     if (saves === 0 || !duty) return;
     setOpened(duty);
     setPlanning(planningInput(duty));
+    setSteps(stepDrafts(dutySteps(duty)));
+    setLeadDays(duty.lead_days);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saves]);
 
+  /** Tasks already made for days ahead stay, so a new schedule starts after them. */
+  const made = duty ? madeThrough(duty, state.tasks) : null;
   const ended = duty?.status === 'ended';
   const trimmedTitle = title.trim();
   const trimmedNotes = notes.trim();
@@ -125,18 +142,25 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
   const titleError = trimmedTitle.length > TASK_TITLE_MAX ? `Titles can be up to ${TASK_TITLE_MAX} characters.` : null;
   const notesError = trimmedNotes.length > TASK_NOTES_MAX ? `Notes can be up to ${TASK_NOTES_MAX} characters.` : null;
   const planned = changedPlanning(planning, state.tags, opened);
-  const template: RoutineTemplate | null = titleParsed.ok && (notesParsed === null || notesParsed.ok) && planned.ok
+  const picked = schedule.ok ? schedule.value.rrule : null;
+  const own = readSteps(steps, leadDays, duty ? duty.rrule : picked);
+  // A new schedule has to suit the steps too, or the old routine would end and the new one be refused.
+  const listed = own.ok && changingSchedule ? readSteps(steps, leadDays, picked) : own;
+  const template: RoutineTemplate | null = titleParsed.ok && (notesParsed === null || notesParsed.ok) && planned.ok && listed.ok
     ? {
       title: titleParsed.value, notes: notesParsed?.ok ? notesParsed.value : null, taskType, catchUp,
       ...(planned.value.priority !== undefined ? { priority: planned.value.priority } : {}),
       ...(planned.value.estimate_minutes !== undefined ? { estimateMinutes: planned.value.estimate_minutes } : {}),
       ...(planned.value.tags ? { tags: planned.value.tags } : {}),
+      ...(dutyStepsText(listed.value) !== (opened?.steps ?? '[]') ? { steps: listed.value } : {}),
+      ...(leadDays !== (opened?.lead_days ?? 0) ? { leadDays } : {}),
     }
     : null;
   const templateValid = template !== null;
   const templateChanged = duty !== null && template !== null && (template.title !== duty.title || template.notes !== (duty.notes ?? null)
     || template.taskType !== duty.task_type || template.catchUp !== duty.catch_up
-    || template.priority !== undefined || template.estimateMinutes !== undefined || template.tags !== undefined);
+    || template.priority !== undefined || template.estimateMinutes !== undefined || template.tags !== undefined
+    || template.steps !== undefined || template.leadDays !== undefined);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -154,7 +178,7 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
       }
       parsedProjectId = parsed.value;
     }
-    const id = await createRoutineAction({ ...template, projectId: parsedProjectId }, schedule.value, config, dispatch);
+    const id = await createRoutineAction({ ...template, kickoffNote: from?.task.kickoff_note ?? null, projectId: parsedProjectId }, schedule.value, config, dispatch);
     if (id === null) return;
     dispatch({ type: 'SET_TOAST', message: 'Routine started' });
     onDone(id);
@@ -193,6 +217,8 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
       )}
       {duty && !ended && !stopped && !changingSchedule && duty.next_occurrence_at && <NextOccurrence duty={duty} next={duty.next_occurrence_at} />}
 
+      {from && <p className="field-hint">The task you started from stays as it is. The routine makes the ones after it.</p>}
+
       <label htmlFor="routine-title">What repeats</label>
       <input id="routine-title" type="text" value={title} disabled={ended} onChange={e => setTitle(e.target.value)} />
       {titleError && <span className="field-error" role="alert">{titleError}</span>}
@@ -201,7 +227,9 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
       <textarea id="routine-notes" value={notes} disabled={ended} onChange={e => setNotes(e.target.value)} />
       {notesError && <span className="field-error" role="alert">{notesError}</span>}
 
-      {duty === null && <SchedulePicker onChange={setSchedule} idPrefix="routine-new" />}
+      {duty === null && <SchedulePicker onChange={setSchedule} idPrefix="routine-new" after={from && { day: from.day, time: from.time }} />}
+
+      <RoutineSteps steps={steps} leadDays={leadDays} error={listed.ok ? null : listed.error} disabled={ended || busy} onSteps={setSteps} onLeadDays={setLeadDays} />
 
       <label htmlFor="routine-kind">Kind</label>
       <select id="routine-kind" value={taskType} disabled={ended} onChange={e => setTaskType(e.target.value as RoutineTemplate['taskType'])}>
@@ -229,7 +257,7 @@ function RoutineEditor({ duty, onDone, onCancel }: { duty: Duty | null; onDone: 
 
       {duty && !ended && changingSchedule && (
         <div className="routine-reschedule">
-          <SchedulePicker initialRrule={duty.rrule} onChange={setSchedule} idPrefix="routine-change" />
+          <SchedulePicker initialRrule={duty.rrule} after={made === null ? undefined : { day: made }} onChange={setSchedule} idPrefix="routine-change" />
           <p className="field-hint">This ends the current routine and starts a new one with the same details. Tasks it already made stay.</p>
         </div>
       )}

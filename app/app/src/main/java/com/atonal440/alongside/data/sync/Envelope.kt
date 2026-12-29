@@ -1,6 +1,7 @@
 package com.atonal440.alongside.data.sync
 
 import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.DutyStep
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.ProjectStatus
 import com.atonal440.alongside.data.SavedFilter
@@ -13,6 +14,7 @@ import com.atonal440.alongside.domain.toJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -162,6 +164,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                     put("timezone", intent.timezone.json())
                 })
                 putPlanning(intent.priority, intent.setEstimate, intent.estimateMinutes, intent.tagIds)
+                putSet(intent.steps, intent.leadDays)
             })
         })
     }
@@ -273,6 +276,7 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
                         put("project", project(duty.project_id))
                         put("catchUp", intent.catchUp.wireValue)
                         putPlanning(intent.priority, intent.setEstimate, intent.estimateMinutes, intent.tagIds)
+                        putSet(intent.steps, intent.leadDays)
                     })
                 }
                 else -> error("handled above")
@@ -380,4 +384,10 @@ fun buildEnvelope(op: QueuedOp, ctx: BuildContext): JsonObject {
             }
         },
     )
+}
+
+/** A series' steps and early days, left out when they are not part of the change. */
+private fun JsonObjectBuilder.putSet(steps: List<DutyStep>?, leadDays: Int?) {
+    steps?.let { put("steps", JsonArray(it.map(DutyStep::toJson))) }
+    leadDays?.let { put("leadDays", it) }
 }

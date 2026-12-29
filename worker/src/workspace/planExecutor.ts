@@ -280,6 +280,13 @@ function executeOpSync(driver: SqlDriver, op: Op): void {
       }
       TASKS_TABLE.insert(driver, op.row);
       return;
+    case 'task.insert_step':
+      driver.run(
+        `INSERT INTO tasks (${TASKS_TABLE.columns.join(',')}) SELECT ${TASKS_TABLE.columns.map(() => '?').join(',')} WHERE EXISTS (SELECT 1 FROM tasks WHERE id=?)`,
+        ...TASKS_TABLE.encodeRow(op.row),
+        op.row.parent_id,
+      );
+      return;
     case 'task.replace': {
       assertTaskDutyIdentity(op.row);
       const res = TASKS_TABLE.replaceById(driver, 'id', op.row, TASK_UPDATE_COLUMNS);

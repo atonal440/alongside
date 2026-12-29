@@ -62,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import com.atonal440.alongside.data.Duty
+import com.atonal440.alongside.data.DutyStep
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.domain.Board
@@ -78,6 +80,8 @@ import com.atonal440.alongside.domain.friendlyTime
 import com.atonal440.alongside.domain.label
 import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.recurrenceLabel
+import com.atonal440.alongside.domain.stepsForSeries
+import com.atonal440.alongside.domain.stepsProblem
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.ExpressiveBadge
 import com.atonal440.alongside.ui.components.FilterChip
@@ -118,6 +122,10 @@ fun DetailScreen(
     onAddSubtask: (String) -> Unit = {},
     onMoveSubtask: (id: String, by: Int) -> Unit = { _, _ -> },
     onDetach: () -> Unit = {},
+    /** Starts a new repeat filled in from this task. */
+    onRepeat: () -> Unit = {},
+    /** Makes these the steps of the series that made this task. */
+    onUseSteps: (dutyId: String, steps: List<DutyStep>) -> Unit = { _, _ -> },
 ) {
     val c = LocalColors.current
     val facts = board.facts(taskId)
@@ -139,6 +147,7 @@ fun DetailScreen(
     var skipping by remember(taskId) { mutableStateOf(false) }
     // The worker refuses new tasks in an archived project; what is already there can still be ordered or detached.
     val canAddSteps = !facts.isDone && !board.ws.isHidden(task.project_id)
+    val newSteps = remember(board, taskId) { stepsForSeries(task, board.ws) }
     var reordering by remember(taskId) { mutableStateOf(false) }
 
     if (skipping) SkipDialog(task, board.ws.tasks, onSkip) { skipping = false }
@@ -191,6 +200,13 @@ fun DetailScreen(
                             text = { Text("Edit repeat", style = Type.label) },
                             leadingIcon = { Icon(AppIcons.Repeat, null, Modifier.size(18.dp)) },
                             onClick = { menu = false; onEditSeries(series.id) },
+                        )
+                    }
+                    if (canAddSteps && task.duty_id == null && parent == null && task.recurrence == null) {
+                        DropdownMenuItem(
+                            text = { Text("Make this repeat", style = Type.label) },
+                            leadingIcon = { Icon(AppIcons.Repeat, null, Modifier.size(18.dp)) },
+                            onClick = { menu = false; onRepeat() },
                         )
                     }
                     if (task.duty_id != null && !facts.isDone) {
@@ -413,6 +429,7 @@ fun DetailScreen(
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (facts.subtasks.isEmpty()) 0.dp else 8.dp)) {
                     NameField("Add a subtask", "Add", onAddSubtask)
                 }
+                newSteps?.let { (series, steps) -> UseSteps(series, steps, onUseSteps) }
             }
 
             if (waitingOn.isNotEmpty()) {
@@ -588,6 +605,16 @@ fun DetailScreen(
 }
 
 private const val SETTLE_MS = 600L
+
+/** Shown when a task's steps are not the ones its series makes: from now on they can be. */
+@Composable
+internal fun UseSteps(series: Duty, steps: List<DutyStep>, onUse: (dutyId: String, steps: List<DutyStep>) -> Unit) {
+    val problem = remember(series, steps) { stepsProblem(steps, series.lead_days, series.rrule) }
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("These steps differ from the ones this repeat makes.", style = Type.meta, color = LocalColors.current.muted)
+        if (problem != null) LimitNote(problem) else TonalButton("Use these steps from now on", icon = AppIcons.Repeat, onClick = { onUse(series.id, steps) })
+    }
+}
 
 @Composable
 private fun SectionHeaderWithAction(

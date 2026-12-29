@@ -66,6 +66,7 @@ import com.atonal440.alongside.domain.QuickAddDraft
 import com.atonal440.alongside.domain.QuickAddMarks
 import com.atonal440.alongside.domain.QuickAddMarks.Name
 import com.atonal440.alongside.domain.QuickAddParser
+import com.atonal440.alongside.domain.Rhythm
 import com.atonal440.alongside.domain.friendlyDay
 import com.atonal440.alongside.domain.friendlyLocalTime
 import com.atonal440.alongside.domain.recurrenceLabel
@@ -467,6 +468,18 @@ internal fun QuickAddCanvas(
                             )
                         }
                     }
+                    if (draft.repeatAfter != null) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Rhythm.entries.forEach { rhythm ->
+                                FilterChip(rhythm.label, selected = draft.recurrence == rhythm.rrule, onClick = { draft = draft.withRhythm(rhythm) })
+                            }
+                        }
+                        Text(
+                            if (draft.repeatsItself) "The task you started from is on ${friendlyDay(draft.repeatAfter!!, withDayNumber = true)} already. Pick a later day, or there will be two."
+                            else "The task you started from stays as it is. The repeat makes the ones after it.",
+                            style = Type.meta, color = if (draft.repeatsItself) c.urgentFg else c.muted,
+                        )
+                    }
                     draft.recurrence?.let { rule ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -486,6 +499,14 @@ internal fun QuickAddCanvas(
                                 modifier = Modifier.clickable { draft = draft.copy(recurrence = null) },
                             )
                         }
+                    }
+                }
+            }
+
+            if (draft.recurrence != null) {
+                Surface(shape = RoundedCornerShape(22.dp), color = c.card, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.padding(16.dp)) {
+                        StepsEditor(draft.steps, draft.leadDays, draft.stepsProblem, { draft = draft.copy(steps = it) }, { draft = draft.copy(leadDays = it) })
                     }
                 }
             }

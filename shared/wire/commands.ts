@@ -1,3 +1,4 @@
+import { DutyLeadDaysSchema, DutyStepsSchema } from '../dutyTemplate';
 import * as v from 'valibot';
 import { PREFERENCE_KEYS, DutyIdSchema, FilterIdSchema, ReminderIdSchema, TagIdSchema, SeriesRruleSchema, TimezoneSchema, CommandIdSchema, EventInstantSchema, MinuteInstantSchema, DueDateTimeSchema, RevisionSchema, ProjectIdSchema, TaskIdSchema, TaskTypeSchema, LinkTypeSchema, PrioritySchema, boundedStringSchema, nonEmptyStringSchema, parseSchema } from '../parse';
 import { TemporalPointSchema } from '../temporal';
@@ -52,6 +53,8 @@ export const DutyContentValuesSchema = v.strictObject({
   ...taskTemplateEntries, catchUp: v.picklist(DUTY_CATCH_UP),
   /** Copied to each occurrence. Left out, a new routine gets the defaults and an edited one keeps what it has. */
   priority: v.optional(PrioritySchema), estimateMinutes: v.optional(v.nullable(EstimateMinutesSchema)), tagIds: v.optional(TagIdsSchema),
+  /** The steps made under each occurrence's task, and how many days ahead it appears; the same rule when left out. */
+  steps: v.optional(DutyStepsSchema), leadDays: v.optional(DutyLeadDaysSchema),
 });
 export const PlanningCommandSchema = v.strictObject({
   kind: v.literal('planning.set'), expectedRevision: v.nullable(RevisionSchema), values: PlanningValuesSchema,
@@ -276,10 +279,11 @@ function validProjectMove(root: Extract<ChangeDiff, { entity: 'task' }>, effects
     return Object.entries(effect.after.row).every(([field, stored]) => expected[field] === stored);
   });
 }
-/** Starting an occurrence early makes that one task, and leaves the routine past it. */
+/** Starting an occurrence early makes that one task with its steps, and leaves the routine past it. */
 function validOccurrenceStart(root: Extract<ChangeDiff, { entity: 'duty' }>, effects: ChangeDiff[]): boolean {
-  const [made] = effects;
-  if (effects.length !== 1 || made?.entity !== 'task' || made.before !== null || !('row' in made.after) || root.before === null || !('row' in root.after)) return false;
+  const [made, ...steps] = effects;
+  if (made?.entity !== 'task' || made.before !== null || !('row' in made.after) || root.before === null || !('row' in root.after)) return false;
+  if (!steps.every(step => step.entity === 'task' && step.before === null && 'row' in step.after && step.after.row.parent_id === made.id && step.after.row.duty_id === null)) return false;
   const occurrence = root.before.row.next_occurrence_at;
   return occurrence !== null && made.after.row.duty_id === root.id && made.after.row.occurrence_at === occurrence && root.after.row.last_spawned_at === occurrence;
 }

@@ -58,10 +58,12 @@ export function buildEnvelope(op: CommandOp, ctx: BuildContext): Result<CommandE
     return wrap({ kind: 'project.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S,
       values: { title: intent.title, parent: parent(intent.parentId), position: intent.position } });
   }
-  const planning = (from: { priority?: unknown; estimateMinutes?: unknown; tagIds?: unknown }) => ({
+  const planning = (from: { priority?: unknown; estimateMinutes?: unknown; tagIds?: unknown; steps?: unknown; leadDays?: unknown }) => ({
     ...(from.priority === undefined ? {} : { priority: from.priority }),
     ...(from.estimateMinutes === undefined ? {} : { estimateMinutes: from.estimateMinutes }),
     ...(from.tagIds === undefined ? {} : { tagIds: from.tagIds }),
+    ...(from.steps === undefined ? {} : { steps: from.steps }),
+    ...(from.leadDays === undefined ? {} : { leadDays: from.leadDays }),
   });
   if (intent.kind === 'tag.create') {
     return wrap({ kind: 'tag.create', id: intent.id, expectedRevision: null, expectedStructuralRevision: S, values: { title: intent.title, position: null } });

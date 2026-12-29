@@ -3,6 +3,7 @@ package com.atonal440.alongside.data.sync
 import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
+import com.atonal440.alongside.data.DutyStep
 import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.ProjectStatus
@@ -128,6 +129,9 @@ sealed interface Intent {
         val setEstimate: Boolean = false,
         val estimateMinutes: Int? = null,
         val tagIds: List<String>? = null,
+        /** Null keeps what the server has, or for a new series means none. */
+        val steps: List<DutyStep>? = null,
+        val leadDays: Int? = null,
     ) : Intent {
         override val entity get() = "duty"
         override val tagsUsed get() = tagIds.orEmpty()
@@ -139,7 +143,7 @@ sealed interface Intent {
 
     /**
      * Rewrites a series' template (`duty.content.set`): future occurrences only; the schedule, project and kickoff note
-     * are kept as the server has them, and so are the priority, estimate and tags when they are left out. [taskId] is
+     * are kept as the server has them, and so are the priority, estimate, tags and steps when they are left out. [taskId] is
      * the duty's id.
      */
     @Serializable @SerialName("duty.content")
@@ -153,6 +157,9 @@ sealed interface Intent {
         val setEstimate: Boolean = false,
         val estimateMinutes: Int? = null,
         val tagIds: List<String>? = null,
+        /** Null keeps what the server has, or for a new series means none. */
+        val steps: List<DutyStep>? = null,
+        val leadDays: Int? = null,
     ) : Intent {
         override val entity get() = "duty"
         override val tagsUsed get() = tagIds.orEmpty()

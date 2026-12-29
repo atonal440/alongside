@@ -209,6 +209,8 @@
           "rrule": "FREQ=WEEKLY;BYDAY=MO",
           "dtstart": "2026-11-02T17:00:00Z",
           "timezone": "America/Los_Angeles",
+          "steps": "[{\"title\":\"Walk round\",\"notes\":null,\"estimateMinutes\":15,\"dayOffset\":-2},{\"title\":\"Write it up\",\"notes\":\"One page\",\"estimateMinutes\":null,\"dayOffset\":null}]",
+          "lead_days": 5,
           "status": "paused",
           "catch_up": "all",
           "last_spawned_at": "2026-11-02T17:00:00Z",

@@ -1,3 +1,4 @@
+import { unsafeBrand } from '@shared/brand';
 import { nanoid } from 'nanoid';
 import { parseCommandId, parseEventInstant, parseSchema, parseTagId, type CommandId, type EventInstant } from '@shared/parse';
 import { MAX_PROJECT_DEPTH, MAX_TASK_DEPTH } from '@shared/hierarchy';
@@ -103,6 +104,11 @@ function defaultSyncReader(driver: SqlDriver): SyncCommandReader {
     subprojects: ids => readSubprojectsSync(driver, ids),
   };
 }
+
+/** Loose steps may leave out everything but the title. */
+const dutySteps = (steps: unknown): unknown => (Array.isArray(steps)
+  ? steps.map(step => (step !== null && typeof step === 'object' && !Array.isArray(step) ? { notes: null, estimateMinutes: null, dayOffset: null, ...step } : step))
+  : steps);
 
 /** Reads the parent, its ancestors and the depth of what moves; bounded even if stored data loops. */
 function readPlacement(reader: SyncCommandReader, entity: TreeSnapshot['entity'], movedId: string, pin: ParentPin | null): Placement | null {
@@ -260,6 +266,7 @@ function planOneCommandSync(driver: SqlDriver, input: CommandEnvelope, hash: str
         const key = parseEntityReadKey({ entity: 'task', id });
         return !key.ok || reader.entity(key.value).version !== null;
       },
+      mintTaskId: () => unsafeBrand<string, 'TaskId'>(`t_${nanoid(5)}`),
     };
     return planDutyCommand(input, current, project, tags, instances, hash, clock);
   }
@@ -600,7 +607,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           keys('clientRef', 'values');
           standalone();
           const input = values();
-          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'schedule', 'priority', 'estimateMinutes', 'tagIds'], [...at, 'values']);
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'schedule', 'priority', 'estimateMinutes', 'tagIds', 'steps', 'leadDays'], [...at, 'values']);
           if (input.schedule === null || typeof input.schedule !== 'object' || Array.isArray(input.schedule)) {
             throw fail([...at, 'values', 'schedule'], 'schedule must be an object with rrule and dtstart.');
           }
@@ -625,6 +632,8 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
               priority: input.priority ?? 'none',
               estimateMinutes: input.estimateMinutes ?? null,
               tagIds: tagRefs(input.tagIds ?? [], [...at, 'values', 'tagIds']),
+              steps: dutySteps(input.steps ?? []),
+              leadDays: input.leadDays ?? 0,
             },
           });
           register('duty', id);
@@ -635,7 +644,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
           standalone();
           const id = idOf('duty');
           const input = values();
-          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'priority', 'estimateMinutes', 'tagIds'], [...at, 'values']);
+          only(input, ['title', 'notes', 'kickoffNote', 'taskType', 'project', 'catchUp', 'priority', 'estimateMinutes', 'tagIds', 'steps', 'leadDays'], [...at, 'values']);
           const row = liveRow('duty', id, [...at, 'id']);
           const current: Json = {
             title: row.title,
@@ -646,7 +655,7 @@ export function pinIntentSync(driver: SqlDriver, args: Json): Json {
             priority: row.priority,
             estimateMinutes: row.estimate_minutes,
           };
-          const merged = { ...current, ...input, ...(input.tagIds === undefined ? {} : { tagIds: tagRefs(input.tagIds, [...at, 'values', 'tagIds']) }) };
+          const merged = { ...current, ...input, ...(input.tagIds === undefined ? {} : { tagIds: tagRefs(input.tagIds, [...at, 'values', 'tagIds']) }), ...(input.steps === undefined ? {} : { steps: dutySteps(input.steps) }) };
           const selected = input.project !== undefined ? input.project : (row.project_id ?? null);
           commands.push({
             kind: command.kind,

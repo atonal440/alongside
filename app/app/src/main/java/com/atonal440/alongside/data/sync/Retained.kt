@@ -157,7 +157,7 @@ fun Intent.dependsOnOutcomeOf(earlier: Intent): Boolean {
 }
 
 /** The parts of an edit that can be kept or left out one by one ([narrowedTo]). */
-enum class EditPart { TITLE, NOTES, KICKOFF, SESSION_LOG, AVAILABLE_FROM, DEADLINE, KIND, CATCH_UP, PRIORITY, ESTIMATE, TAGS, QUERY }
+enum class EditPart { TITLE, NOTES, KICKOFF, SESSION_LOG, AVAILABLE_FROM, DEADLINE, KIND, CATCH_UP, PRIORITY, ESTIMATE, TAGS, STEPS, LEAD_DAYS, QUERY }
 
 /** This edit with only [parts] of it. What is left out stays as [ws] has it, also where the command replaces it all. */
 fun Intent.narrowedTo(parts: Set<EditPart>, ws: Workspace): Intent = when (this) {
@@ -181,6 +181,8 @@ fun Intent.narrowedTo(parts: Set<EditPart>, ws: Workspace): Intent = when (this)
             setEstimate = setEstimate && EditPart.ESTIMATE in parts,
             estimateMinutes = estimateMinutes.takeIf { EditPart.ESTIMATE in parts },
             tagIds = tagIds.takeIf { EditPart.TAGS in parts },
+            steps = steps.takeIf { EditPart.STEPS in parts },
+            leadDays = leadDays.takeIf { EditPart.LEAD_DAYS in parts },
         )
     } ?: this
     is Intent.EditFilter -> copy(title = title.takeIf { EditPart.TITLE in parts }, query = query.takeIf { EditPart.QUERY in parts })

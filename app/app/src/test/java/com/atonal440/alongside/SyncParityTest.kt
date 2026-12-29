@@ -230,6 +230,7 @@ class SyncParityTest {
         fun catchUp() = json.decodeFromJsonElement<DutyCatchUp>(raw.getValue("catchUp"))
         fun priority() = raw["priority"]?.let { json.decodeFromJsonElement<Priority>(it) }
         fun estimate() = raw["estimateMinutes"]?.jsonPrimitive?.intOrNull
+        fun steps() = raw["steps"]?.let { json.decodeFromJsonElement<List<com.atonal440.alongside.data.DutyStep>>(it) }
         fun ids(key: String) = raw[key]?.jsonArray?.map { it.jsonPrimitive.content }
         fun position() = raw["position"]?.jsonPrimitive?.doubleOrNull
         fun query() = raw["query"]?.let { (readStoredQuery(it.toString()) as StoredQuery.Read).query }
@@ -267,8 +268,8 @@ class SyncParityTest {
             "task.delete" -> Intent.Delete(id)
             "link.add" -> Intent.AddLink(text("from")!!, text("from")!!, text("to")!!, linkType())
             "link.remove" -> Intent.RemoveLink(text("from")!!, text("from")!!, text("to")!!, linkType())
-            "duty.create" -> Intent.CreateDuty(id, text("title")!!, text("notes"), type(), text("projectId"), catchUp(), text("rrule")!!, text("dtstart")!!, text("timezone"), text("kickoffNote"), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"))
-            "duty.content" -> Intent.SetDutyContent(id, text("title")!!, text("notes"), type(), catchUp(), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"))
+            "duty.create" -> Intent.CreateDuty(id, text("title")!!, text("notes"), type(), text("projectId"), catchUp(), text("rrule")!!, text("dtstart")!!, text("timezone"), text("kickoffNote"), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"), steps(), text("leadDays")?.toInt())
+            "duty.content" -> Intent.SetDutyContent(id, text("title")!!, text("notes"), type(), catchUp(), priority(), "estimateMinutes" in raw, estimate(), ids("tagIds"), steps(), text("leadDays")?.toInt())
             "duty.status" -> Intent.SetDutyStatus(id, json.decodeFromJsonElement<DutyStatus>(raw.getValue("status")))
             "duty.next" -> Intent.SetDutyNext(id, text("notBefore")!!, text("next"))
             "duty.start" -> Intent.StartDuty(id, text("taskId")!!, text("occurrenceAt")!!, text("next"), text("ends").toBoolean())

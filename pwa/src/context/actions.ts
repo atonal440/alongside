@@ -1,3 +1,5 @@
+import type { DutyStep } from '@shared/dutyTemplate';
+import { awaitsSteps, stepsOf as dutySteps } from '@shared/domain/dutySet';
 import type { Dispatch } from 'react';
 import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
 import { EMPTY_PLANNING_FIELDS, TASK_TAGS_MAX } from '@shared/wire/rows';
@@ -195,16 +197,30 @@ export async function updateTaskAction(
   let found = false;
   const saved = await mutate(id, config, dispatch, (task, view) => {
     found = true;
+    // The move has to name every step, and the server is about to make some.
+    if (updates.project_id !== undefined && updates.project_id !== task.project_id && awaitsSteps(task, view.duties.find(d => d.id === task.duty_id))) {
+      return err({ code: 'invalid', message: STEPS_ON_THEIR_WAY });
+    }
     return applyEdit(task, updates, view.tags);
   });
   if (!found) dispatch({ type: 'SET_TOAST', message: 'That task no longer exists.' });
   return saved;
 }
 
+const STEPS_ON_THEIR_WAY = 'Its steps are still on their way. Try again once this device has synced.';
+
+/** A task made early can't be finished or deleted before the server has made its steps, which would refuse it. The user has been told. */
+function stepsOnTheirWay(task: Task, duties: readonly Duty[], dispatch: Dispatch<AppAction>): boolean {
+  if (!awaitsSteps(task, duties.find(duty => duty.id === task.duty_id))) return false;
+  dispatch({ type: 'SET_TOAST', message: STEPS_ON_THEIR_WAY });
+  return true;
+}
+
 export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   return serialized(async () => {
-    const { tasks } = await loadView(config.apiBase);
-    if (!tasks.some(t => t.id === id)) return;
+    const { tasks, duties } = await loadView(config.apiBase);
+    const task = tasks.find(t => t.id === id);
+    if (!task || stepsOnTheirWay(task, duties, dispatch)) return;
     if (subtasksOf(tasks, id).length > 0) {
       dispatch({ type: 'SET_TOAST', message: 'This task has subtasks; delete or detach them first.' });
       return;
@@ -215,9 +231,9 @@ export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispat
 
 export function completeTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string | null> {
   return serialized(async () => {
-    const { tasks } = await loadView(config.apiBase);
+    const { tasks, duties } = await loadView(config.apiBase);
     const task = tasks.find(t => t.id === id);
-    if (!task) return null;
+    if (!task || stepsOnTheirWay(task, duties, dispatch)) return null;
     if (subtasksOf(tasks, id).some(child => child.status === 'pending')) {
       dispatch({ type: 'SET_TOAST', message: 'Complete the open subtasks first.' });
       return null;
@@ -354,8 +370,9 @@ export async function reopenProjectAction(id: ProjectId, config: ApiConfig, disp
 /** Delete a project without subprojects. Its tasks and routines stay, with no project. False when it could not be. */
 export function deleteProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
   return serialized(async () => {
-    const { projects } = await loadView(config.apiBase);
+    const { projects, tasks, duties } = await loadView(config.apiBase);
     if (!projects.some(p => p.id === id)) return true;
+    if (tasks.some(task => task.project_id === id && stepsOnTheirWay(task, duties, dispatch))) return false;
     if (subprojectsOf(projects, id).length > 0) {
       dispatch({ type: 'SET_TOAST', message: 'This project has subprojects; move or delete them first.' });
       return false;
@@ -376,6 +393,10 @@ export interface RoutineTemplate {
   priority?: Priority;
   estimateMinutes?: number | null;
   tags?: TagChange;
+  /** Only for a new routine: an edit keeps the one there is. */
+  kickoffNote?: Task['kickoff_note'];
+  steps?: DutyStep[];
+  leadDays?: number;
 }
 
 /** The template as a queued command carries it, with the commands that make its new tags. Null when it can't be saved; the user has been told. */
@@ -401,7 +422,7 @@ export async function createRoutineAction(
     const written = routineFields(template, EMPTY_PLANNING_FIELDS, (await loadView(config.apiBase)).tags, dispatch);
     if (!written) return null;
     const id = genId('d');
-    await commit([...written.before, { kind: 'duty.create', id, projectId: template.projectId, ...written.fields, kickoffNote: null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
+    await commit([...written.before, { kind: 'duty.create', id, projectId: template.projectId, ...written.fields, kickoffNote: template.kickoffNote ?? null, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone }], config, dispatch);
     return id;
   });
 }
@@ -413,6 +434,16 @@ export async function updateRoutineAction(id: DutyId, template: RoutineTemplate,
     const written = routineFields(template, view.duties.find(d => d.id === id) ?? EMPTY_PLANNING_FIELDS, view.tags, dispatch);
     if (!written) return false;
     await commit([...written.before, { kind: 'duty.content', id, ...written.fields }], config, dispatch);
+    return true;
+  });
+}
+
+/** Give a routine other steps, and nothing else. False when it has ended or is gone; the user has been told. */
+export function setRoutineStepsAction(id: DutyId, steps: DutyStep[], config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const duty = (await loadView(config.apiBase)).duties.find(d => d.id === id);
+    if (!duty || duty.status === 'ended') return movedOn(dispatch);
+    await commit([{ kind: 'duty.content', id, title: duty.title, notes: duty.notes, taskType: duty.task_type, catchUp: duty.catch_up, steps }], config, dispatch);
     return true;
   });
 }
@@ -465,9 +496,9 @@ export function startRoutineEarlyAction(id: DutyId, occurrenceAt: MinuteInstant,
  */
 export function skipOccurrenceAction(id: TaskId, how: 'drop' | 'finish', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
   return serialized(async () => {
-    const { tasks } = await loadView(config.apiBase);
+    const { tasks, duties } = await loadView(config.apiBase);
     const task = tasks.find(t => t.id === id);
-    if (task?.status !== 'pending') return false;
+    if (task?.status !== 'pending' || stepsOnTheirWay(task, duties, dispatch)) return false;
     await commit(how === 'drop' ? dropIntents(task, tasks) : finishIntents(task, tasks), config, dispatch);
     return true;
   });
@@ -499,7 +530,7 @@ export async function changeRoutineScheduleAction(opened: Duty, schedule: Schedu
     { kind: 'duty.status', id: duty.id, status: 'ended' },
     { kind: 'duty.create', id, title: duty.title, notes: duty.notes, kickoffNote: duty.kickoff_note, taskType: duty.task_type, projectId: duty.project_id,
       catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id,
-      priority: duty.priority, estimateMinutes: duty.estimate_minutes, tagIds: tagIdsOf(duty) },
+      priority: duty.priority, estimateMinutes: duty.estimate_minutes, tagIds: tagIdsOf(duty), steps: dutySteps(duty), leadDays: duty.lead_days },
   ], config, dispatch);
   return id;
 }

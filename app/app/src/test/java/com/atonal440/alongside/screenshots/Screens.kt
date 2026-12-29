@@ -30,7 +30,9 @@ import com.atonal440.alongside.domain.ChosenFilter
 import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.EditSection
 import com.atonal440.alongside.domain.PlanningDraft
+import com.atonal440.alongside.data.DutyStep
 import com.atonal440.alongside.domain.QuickAddDraft
+import com.atonal440.alongside.domain.Rhythm
 import com.atonal440.alongside.domain.on
 import com.atonal440.alongside.domain.sharedDraft
 import com.atonal440.alongside.domain.taggedWith
@@ -45,6 +47,7 @@ import com.atonal440.alongside.ui.screens.ProjectActions
 import com.atonal440.alongside.ui.screens.ProjectScreen
 import com.atonal440.alongside.ui.screens.ProjectsScreen
 import com.atonal440.alongside.ui.screens.QuickAddCanvas
+import com.atonal440.alongside.ui.screens.StepsEditor
 import com.atonal440.alongside.ui.screens.ReviewActions
 import com.atonal440.alongside.ui.screens.ReviewScreen
 import com.atonal440.alongside.ui.screens.RoutinesScreen
@@ -169,6 +172,33 @@ val screenCases: List<ScreenCase> = listOf(
                 kickoff = "Vouchers are in the blue folder. Pay from savings, not checking.",
                 planning = PlanningDraft(estimate = "30m", tagIds = listOf("g_errand")),
             ),
+            autoFocus = false,
+        )
+    },
+    ScreenCase("routine-steps") {
+        Column(Modifier.padding(16.dp)) {
+            StepsEditor(
+                listOf(DutyStep("Write the agenda", dayOffset = -4), DutyStep("Remind everyone", dayOffset = -1), DutyStep("Send the minutes", dayOffset = 2), DutyStep("Book the hall")),
+                leadDays = 0, problem = null, onSteps = {}, onLeadDays = {},
+            )
+        }
+    },
+    ScreenCase("make-repeat") {
+        QuickAddCanvas(
+            board = board,
+            initialProject = null,
+            availability = ModelAvailability.Available to null,
+            downloadLine = null,
+            onInterpret = { ModelOutcome(null, "", 0, 0) },
+            onDownload = {},
+            onCreate = { _, cb -> cb("t_preview") },
+            onUndoCreate = {},
+            onCreateProject = { "p_new" },
+            onDismiss = {},
+            initialDraft = QuickAddDraft(
+                title = "Garden club meeting", time = LocalTime.of(18, 0), repeatAfter = Clock.today().plusDays(5),
+                steps = listOf(DutyStep("Write the agenda", dayOffset = -4), DutyStep("Remind everyone", dayOffset = -1), DutyStep("Send the minutes", dayOffset = 2), DutyStep("Book the hall")),
+            ).withRhythm(Rhythm.TWO_WEEKS),
             autoFocus = false,
         )
     },

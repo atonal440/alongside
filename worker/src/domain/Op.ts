@@ -34,6 +34,8 @@ export type PreCheck =
 
 export type Op =
   | { kind: 'task.insert'; row: TaskRow }
+  /** A routine's step. Does nothing when its parent was not made, because that occurrence already had a task. */
+  | { kind: 'task.insert_step'; row: TaskRow }
   | { kind: 'task.replace'; row: TaskRow }
   | { kind: 'task.complete'; id: TaskId; completedAt: IsoDateTime }
   | { kind: 'task.delete'; id: TaskId }

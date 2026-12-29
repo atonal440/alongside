@@ -23,6 +23,7 @@ const DEFAULT_STATE: AppState = {
   editingTaskId: null,
   detailTaskId: null,
   selectedRoutineId: null,
+    routineDraft: null,
   syncStatus: 'idle',
   toastMessage: null,
   apiBase: 'http://test.example',

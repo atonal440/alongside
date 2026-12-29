@@ -40,7 +40,9 @@ import com.atonal440.alongside.domain.nextOccurrenceLabel
 import com.atonal440.alongside.domain.occurrenceLabel
 import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.recurrenceLabel
+import com.atonal440.alongside.domain.setDueLabel
 import com.atonal440.alongside.domain.skipUntil
+import com.atonal440.alongside.domain.stepsProblem
 import com.atonal440.alongside.ui.components.AppIcons
 import com.atonal440.alongside.ui.components.DatePickerModal
 import com.atonal440.alongside.ui.components.OutlineButton
@@ -74,12 +76,15 @@ fun SeriesSheet(
     var plan by remember(duty.id) { mutableStateOf(initial.plan) }
     var catchUpAll by remember(duty.id) { mutableStateOf(initial.catchUpAll) }
     var planning by remember(duty.id) { mutableStateOf(initial.planning) }
+    var steps by remember(duty.id) { mutableStateOf(initial.steps) }
+    var leadDays by remember(duty.id) { mutableStateOf(initial.leadDays) }
+    val stepsProblem = stepsProblem(steps, leadDays, duty.rrule)
     var confirmEnd by remember(duty.id) { mutableStateOf(false) }
     val titleTooLong = title.trim().length > TaskLimits.TITLE_MAX
     val notesTooLong = notes.trim().length > TaskLimits.NOTES_MAX
     val changed = title.trim() != initial.title.trim() || notes.trim() != initial.notes.trim() || plan != initial.plan || catchUpAll != initial.catchUpAll ||
-        !planning.isSameAs(initial.planning)
-    val canSave = title.isNotBlank() && !titleTooLong && !notesTooLong && planning.isValid && changed
+        !planning.isSameAs(initial.planning) || steps != initial.steps || leadDays != initial.leadDays
+    val canSave = title.isNotBlank() && !titleTooLong && !notesTooLong && planning.isValid && stepsProblem == null && changed
 
     AlongsideSheet(onDismiss) {
         Column(
@@ -110,6 +115,7 @@ fun SeriesSheet(
             Field(notes, { notes = it }, "Notes (optional)", Type.body, singleLine = false)
             if (notesTooLong) LimitNote("Notes can be up to ${TaskLimits.NOTES_MAX} characters (these are ${notes.trim().length}).")
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                StepsEditor(steps, leadDays, stepsProblem, { steps = it }, { leadDays = it })
                 Column {
                     SheetLabel("Kind")
                     Segmented(listOf("Action", "Plan"), if (plan) 1 else 0) { plan = it == 1 }
@@ -124,7 +130,7 @@ fun SeriesSheet(
             PrimaryButton(
                 text = "Save changes",
                 icon = AppIcons.Check,
-                onClick = { onSave(initial, SeriesDraft(title, notes, plan, catchUpAll, planning)); onDismiss() },
+                onClick = { onSave(initial, SeriesDraft(title, notes, plan, catchUpAll, planning, steps, leadDays)); onDismiss() },
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
             )
@@ -182,7 +188,7 @@ internal fun NextOccurrence(duty: Duty, onNext: (from: String?, notBefore: Strin
                 TonalButton("Skip this one", onClick = { justAfterNext(duty)?.let(::skipTo) })
                 TonalButton("Skip until…", onClick = { picking = true })
                 if (!duty.isPaused) {
-                    TonalButton("Do it early", onClick = { skipped = null; note = "Added to your tasks, due ${occurrenceLabel(next, duty)}."; onStartEarly(next) })
+                    TonalButton("Do it early", onClick = { skipped = null; note = "Added to your tasks, due ${setDueLabel(duty, next)}."; onStartEarly(next) })
                 }
             }
         }
