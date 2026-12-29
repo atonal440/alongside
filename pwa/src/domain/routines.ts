@@ -55,7 +55,7 @@ export function choiceFor(rrule: string): RepeatChoice {
   return { kind: 'custom', rrule };
 }
 
-function ruleParts(rrule: string): Record<string, string> {
+export function ruleParts(rrule: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const piece of rrule.replace(/^RRULE:/i, '').split(';')) {
     const [key, value = ''] = piece.split('=', 2);

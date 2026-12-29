@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atonal440.alongside.data.Project
+import com.atonal440.alongside.domain.QuickAddDraft
+import com.atonal440.alongside.domain.repeatDraft
 import com.atonal440.alongside.domain.INBOX
 import com.atonal440.alongside.domain.on
 import com.atonal440.alongside.domain.onlyProject
@@ -123,6 +125,8 @@ fun AlongsideApp(vm: AppViewModel) {
     // A sync can put a filter this app can't read under the open sheet, which must not come back with the next one.
     LaunchedEffect(filter.query == null) { if (filter.query == null) filtersOpen = false }
     var newTaskOpen by remember { mutableStateOf(false) }
+    /** What New task starts filled in with, when it is opened to make a task repeat. */
+    var newTaskDraft by remember { mutableStateOf<QuickAddDraft?>(null) }
     var napFor by remember { mutableStateOf<String?>(null) }
     var seriesFor by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
@@ -131,7 +135,7 @@ fun AlongsideApp(vm: AppViewModel) {
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(newTaskRequested) {
-        if (newTaskRequested) { newTaskOpen = true; vm.newTaskRequested.value = false }
+        if (newTaskRequested) { newTaskDraft = null; newTaskOpen = true; vm.newTaskRequested.value = false }
     }
     LaunchedEffect(Unit) {
         vm.undo.collect { item ->
@@ -203,7 +207,7 @@ fun AlongsideApp(vm: AppViewModel) {
         ExpressiveBottomDock(
             tab = tab,
             onSelect = vm::selectTab,
-            onNewTask = { newTaskOpen = true },
+            onNewTask = { newTaskDraft = null; newTaskOpen = true },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -237,7 +241,7 @@ fun AlongsideApp(vm: AppViewModel) {
                         ),
                     )
                     Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)) {
-                        ExpressiveNewTaskFab(onClick = { newTaskOpen = true })
+                        ExpressiveNewTaskFab(onClick = { newTaskDraft = null; newTaskOpen = true })
                     }
                 }
             }
@@ -269,6 +273,8 @@ fun AlongsideApp(vm: AppViewModel) {
                     onAddSubtask = { vm.addSubtask(taskId, it) },
                     onMoveSubtask = { id, by -> vm.moveSubtask(id, by) },
                     onDetach = { vm.detachSubtask(taskId) },
+                    onRepeat = { board.ws.task(taskId)?.let { newTaskDraft = repeatDraft(it, board.ws); newTaskOpen = true } },
+                    onUseSteps = { id, steps -> vm.setSeriesSteps(id, steps) },
                 )
             }
         }
@@ -339,6 +345,7 @@ fun AlongsideApp(vm: AppViewModel) {
                 onUndoCreate = { vm.delete(it) },
                 onCreateProject = { vm.createProject(it) },
                 onDismiss = { newTaskOpen = false },
+                initialDraft = newTaskDraft,
             )
         }
 

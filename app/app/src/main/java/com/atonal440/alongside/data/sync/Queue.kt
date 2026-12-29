@@ -10,7 +10,9 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskLink
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.archivedBy
+import com.atonal440.alongside.data.writeSteps
 import com.atonal440.alongside.data.writeTagIds
+import com.atonal440.alongside.domain.setDue
 import com.atonal440.alongside.domain.storedText
 import com.atonal440.alongside.domain.tagTitleKey
 import kotlinx.serialization.SerialName
@@ -281,6 +283,7 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                     task_type = intent.taskType, project_id = intent.projectId, rrule = intent.rrule, dtstart = intent.dtstart, timezone = intent.timezone,
                     catch_up = intent.catchUp, next_occurrence_at = intent.dtstart, created_at = at, updated_at = at,
                     priority = intent.priority ?: Priority.NONE, estimate_minutes = intent.estimateMinutes, tag_ids = writeTagIds(intent.tagIds.orEmpty()),
+                    steps = writeSteps(intent.steps.orEmpty()), lead_days = intent.leadDays ?: 0,
                     firstUnknown = true,
                 )
                 null
@@ -292,6 +295,7 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                     priority = intent.priority ?: duty.priority,
                     estimate_minutes = if (intent.setEstimate) intent.estimateMinutes else duty.estimate_minutes,
                     tag_ids = intent.tagIds?.let(::writeTagIds) ?: duty.tag_ids,
+                    steps = intent.steps?.let(::writeSteps) ?: duty.steps, lead_days = intent.leadDays ?: duty.lead_days,
                 )
                 null
             }
@@ -316,10 +320,11 @@ fun overlay(base: CanonicalView?, ops: List<QueuedOp>, syncedAtMillis: Long?): O
                 val duty = duties[intent.taskId] ?: return@map SkipReason.TaskMissing
                 if (intent.madeId in tasks) return@map SkipReason.TaskExists
                 if (duty.status != DutyStatus.ACTIVE || duty.next_occurrence_at != intent.occurrenceAt) return@map SkipReason.Invalid
-                // As the worker makes it, except that it may carry a note over from the last one.
+                // As the worker makes it, except for its steps, and that it may carry a note over from the last one.
+                val due = setDue(duty, intent.occurrenceAt)
                 tasks[intent.madeId] = Task(
                     id = intent.madeId, title = duty.title, notes = duty.notes, kickoff_note = duty.kickoff_note, task_type = duty.task_type, project_id = duty.project_id,
-                    due_date = intent.occurrenceAt, due_all_day = duty.isAllDay, duty_id = duty.id, occurrence_at = intent.occurrenceAt, created_at = at, updated_at = at,
+                    due_date = due.dueDate, due_all_day = due.allDay, duty_id = duty.id, occurrence_at = intent.occurrenceAt, created_at = at, updated_at = at,
                     priority = duty.priority, estimate_minutes = duty.estimate_minutes, tag_ids = duty.tag_ids,
                 )
                 duties[intent.taskId] = duty.copy(next_occurrence_at = intent.next, status = if (intent.ends) DutyStatus.ENDED else duty.status, updated_at = at)

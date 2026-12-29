@@ -1,3 +1,4 @@
+import { DutyLeadDaysSchema, DutyStepsSchema } from '@shared/dutyTemplate';
 import { TemporalPointTextSchema } from '@shared/temporal';
 import * as v from 'valibot';
 import {
@@ -63,7 +64,9 @@ const dutyStatusSchema = v.picklist(DUTY_STATUSES);
 const estimateSchema = v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(ESTIMATE_MINUTES_MAX)));
 const tagIdsSchema = v.pipe(v.array(TagIdSchema), v.maxLength(TASK_TAGS_MAX));
 /** What a routine gives each task it makes. Left out of an edit, the server keeps what the routine has. */
-const dutyPlanning = { priority: v.optional(PrioritySchema), estimateMinutes: v.optional(estimateSchema), tagIds: v.optional(tagIdsSchema) };
+/** A routine's steps and how early it appears; left out, an edit keeps what the server has. */
+const dutySet = { steps: v.optional(DutyStepsSchema), leadDays: v.optional(DutyLeadDaysSchema) };
+const dutyPlanning = { ...dutySet, priority: v.optional(PrioritySchema), estimateMinutes: v.optional(estimateSchema), tagIds: v.optional(tagIdsSchema) };
 /** A reminder's own text; null shows the task's title. */
 const reminderTitleSchema = v.nullable(rowTitleSchema(REMINDER_TITLE_MAX));
 

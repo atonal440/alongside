@@ -1,3 +1,5 @@
+import type { DutyStep } from '@shared/dutyTemplate';
+import { stepsOf as dutySteps } from '@shared/domain/dutySet';
 import type { Dispatch } from 'react';
 import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
 import { EMPTY_PLANNING_FIELDS, TASK_TAGS_MAX } from '@shared/wire/rows';
@@ -376,6 +378,8 @@ export interface RoutineTemplate {
   priority?: Priority;
   estimateMinutes?: number | null;
   tags?: TagChange;
+  steps?: DutyStep[];
+  leadDays?: number;
 }
 
 /** The template as a queued command carries it, with the commands that make its new tags. Null when it can't be saved; the user has been told. */
@@ -413,6 +417,16 @@ export async function updateRoutineAction(id: DutyId, template: RoutineTemplate,
     const written = routineFields(template, view.duties.find(d => d.id === id) ?? EMPTY_PLANNING_FIELDS, view.tags, dispatch);
     if (!written) return false;
     await commit([...written.before, { kind: 'duty.content', id, ...written.fields }], config, dispatch);
+    return true;
+  });
+}
+
+/** Give a routine other steps, and nothing else. False when it has ended or is gone; the user has been told. */
+export function setRoutineStepsAction(id: DutyId, steps: DutyStep[], config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
+  return serialized(async () => {
+    const duty = (await loadView(config.apiBase)).duties.find(d => d.id === id);
+    if (!duty || duty.status === 'ended') return movedOn(dispatch);
+    await commit([{ kind: 'duty.content', id, title: duty.title, notes: duty.notes, taskType: duty.task_type, catchUp: duty.catch_up, steps }], config, dispatch);
     return true;
   });
 }
@@ -499,7 +513,7 @@ export async function changeRoutineScheduleAction(opened: Duty, schedule: Schedu
     { kind: 'duty.status', id: duty.id, status: 'ended' },
     { kind: 'duty.create', id, title: duty.title, notes: duty.notes, kickoffNote: duty.kickoff_note, taskType: duty.task_type, projectId: duty.project_id,
       catchUp: duty.catch_up, rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, replaces: duty.id,
-      priority: duty.priority, estimateMinutes: duty.estimate_minutes, tagIds: tagIdsOf(duty) },
+      priority: duty.priority, estimateMinutes: duty.estimate_minutes, tagIds: tagIdsOf(duty), steps: dutySteps(duty), leadDays: duty.lead_days },
   ], config, dispatch);
   return id;
 }

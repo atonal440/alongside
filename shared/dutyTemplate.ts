@@ -33,6 +33,8 @@ export const DutyStepSchema = v.strictObject({
 export type DutyStep = v.InferOutput<typeof DutyStepSchema>;
 export const DutyStepsSchema = v.pipe(v.array(DutyStepSchema), v.maxLength(DUTY_STEPS_MAX));
 
+export const DutyLeadDaysSchema = whole(0, DUTY_DAYS_MAX);
+
 /** Counts the next occurrence from when the last one was finished: the gap, and the local time it lands on (null for all day). */
 export const DutyAfterDoneSchema = v.strictObject({
   unit: v.picklist(DUTY_GAP_UNITS),
@@ -89,7 +91,7 @@ export const EMPTY_DUTY_TEMPLATE_FIELDS = {
 /** Rows from before these columns stay in the feed, receipts, exports and each app's copy, so a missing field reads as empty. */
 export const dutyTemplateEntries = {
   steps: v.optional(storedText(parseDutyStepsText, dutyStepsText, `at most ${DUTY_STEPS_MAX} steps`), EMPTY_DUTY_TEMPLATE_FIELDS.steps),
-  lead_days: v.optional(whole(0, DUTY_DAYS_MAX), EMPTY_DUTY_TEMPLATE_FIELDS.lead_days),
+  lead_days: v.optional(DutyLeadDaysSchema, EMPTY_DUTY_TEMPLATE_FIELDS.lead_days),
   overlap: v.optional(v.picklist(DUTY_OVERLAP), EMPTY_DUTY_TEMPLATE_FIELDS.overlap),
   after_done: v.optional(v.nullable(storedText(parseDutyAfterDoneText, dutyAfterDoneText, 'a gap to repeat after')), EMPTY_DUTY_TEMPLATE_FIELDS.after_done),
   remind: v.optional(storedText(parseDutyRemindText, dutyRemindText, `at most ${DUTY_REMINDERS_MAX} reminder offsets`), EMPTY_DUTY_TEMPLATE_FIELDS.remind),

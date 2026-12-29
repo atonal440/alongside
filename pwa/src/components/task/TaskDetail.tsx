@@ -5,6 +5,8 @@ import { useNow } from '../../hooks/useNow';
 import { useNavigate } from '../../hooks/useNavigate';
 import { Markdown } from '../common/Markdown';
 import { dueDateLabel, formatDue, isFocused, localDateOf, projectColor } from '../../utils/design';
+import { UseSteps } from './UseSteps';
+import { draftFrom, stepsForRoutine } from '../../domain/routineSteps';
 import { SkipOccurrence } from './SkipOccurrence';
 import { ruleLabel } from '../../domain/routines';
 import { formatEstimate, PRIORITY_LABELS, tagsOn } from '../../domain/planning';
@@ -73,6 +75,14 @@ export function TaskDetail({ task, actions, onClose }: Props) {
   // Nothing new goes into an archived project.
   const canEditSteps = open && !hiddenBy.has(task.project_id ?? '');
 
+  const repeatable = canEditSteps && task.duty_id === null && task.parent_id === null && task.recurrence === null;
+  const newSteps = canEditSteps && routine ? stepsForRoutine(task, steps, routine) : null;
+
+  function repeat() {
+    dispatch({ type: 'DRAFT_ROUTINE', draft: draftFrom(task, steps) });
+    goTo('routines');
+  }
+
   function openRoutine() {
     dispatch({ type: 'SET_ROUTINE', id: task.duty_id });
     goTo('routines');
@@ -138,6 +148,8 @@ export function TaskDetail({ task, actions, onClose }: Props) {
         <StepList steps={steps} onComplete={actions.completeStep} onOpen={actions.open}
           edit={canEditSteps ? { add: title => actions.addStep(task.id, title), move: actions.moveStep } : undefined} />
 
+        {routine && newSteps && <UseSteps key={task.id} routine={routine} steps={newSteps} />}
+
         <ReminderList items={reminders} nowIso={nowIso} onAdd={open ? () => actions.remind(task.id) : undefined} onEdit={id => actions.remind(task.id, id)} onDismiss={actions.dismissReminder} onResume={actions.resumeReminder} />
 
         {blocking.length > 0 && <TaskLinks label="Unlocks" tasks={blocking} onOpen={actions.open} />}
@@ -151,6 +163,7 @@ export function TaskDetail({ task, actions, onClose }: Props) {
         {open && <button className="btn-skip" onClick={() => actions.toggleFocus(task)}>{focused ? 'Unfocus' : 'Focus'}</button>}
         {open && <button className="btn-skip" onClick={() => actions.defer(task.id)}>Defer</button>}
         <button className="btn-skip" onClick={() => actions.edit(task.id)}>Edit</button>
+        {repeatable && <button className="btn-skip" onClick={repeat}>Make this repeat</button>}
         {open && task.duty_id && <SkipOccurrence task={task} />}
       </div>
     </section>

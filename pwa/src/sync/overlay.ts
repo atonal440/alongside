@@ -5,13 +5,14 @@ import { subtreeIds } from '@shared/hierarchy';
 import { taskQueryText } from '@shared/taskQuery';
 import { REMINDER_DEFAULT_EXPIRY_MINUTES, reminderTriggerText } from '@shared/reminders';
 import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
-import { EMPTY_DUTY_TEMPLATE_FIELDS } from '@shared/dutyTemplate';
+import { dutyStepsText, EMPTY_DUTY_TEMPLATE_FIELDS } from '@shared/dutyTemplate';
+import { setDue } from '@shared/domain/dutySet';
 import { EMPTY_PLANNING_FIELDS, tagIdsText } from '@shared/wire/rows';
 import type { PendingOp } from '../api/pendingOps';
 import { newLocalTask, subtasksOf } from '../domain/taskMutations';
 import type { CanonicalWorkspace } from './canonical';
 import { applyIntentToTask, isDutyIntent, isFilterIntent, isProjectIntent, isReminderIntent, isTagIntent, linkEndpoints, type DutyIntent, type FilterIntent, type ProjectIntent, type ReminderIntent, type TagIntent } from './intent';
-import { firstOccurrence, isAllDay } from '../domain/routines';
+import { firstOccurrence } from '../domain/routines';
 
 /**
  * What the user sees: the canonical workspace with the ordered pending-op queue
@@ -220,7 +221,7 @@ function applyDutyIntent(duties: Map<string, Duty>, tasks: Map<string, Task>, in
     if (duty.status !== 'active' || duty.next_occurrence_at !== intent.occurrenceAt) return skipped('invalid', 'That is not the next one any more.');
     // As the worker makes it, except that it may carry a note over from the last one.
     tasks.set(intent.taskId, { ...newLocalTask(duty.title, at, intent.taskId), notes: duty.notes, kickoff_note: duty.kickoff_note, task_type: duty.task_type, project_id: duty.project_id,
-      due_date: intent.occurrenceAt, due_all_day: isAllDay({ timezone: duty.timezone, dtstart: intent.occurrenceAt }), duty_id: duty.id, occurrence_at: intent.occurrenceAt,
+      ...setDue(duty, intent.occurrenceAt), duty_id: duty.id, occurrence_at: intent.occurrenceAt,
       priority: duty.priority, estimate_minutes: duty.estimate_minutes, tag_ids: duty.tag_ids });
     duties.set(intent.id, { ...duty, next_occurrence_at: intent.next, ...(intent.ends ? { status: 'ended' as const } : {}), updated_at: at });
     return { kind: 'applied' };
@@ -231,6 +232,8 @@ function applyDutyIntent(duties: Map<string, Duty>, tasks: Map<string, Task>, in
 }
 
 const dutyPlanning = (intent: Extract<DutyIntent, { kind: 'duty.create' | 'duty.content' }>): Partial<Duty> => ({
+  ...(intent.steps === undefined ? {} : { steps: dutyStepsText(intent.steps) }),
+  ...(intent.leadDays === undefined ? {} : { lead_days: intent.leadDays }),
   ...(intent.priority === undefined ? {} : { priority: intent.priority }),
   ...(intent.estimateMinutes === undefined ? {} : { estimate_minutes: intent.estimateMinutes }),
   ...(intent.tagIds === undefined ? {} : { tag_ids: tagIdsText(intent.tagIds) }),

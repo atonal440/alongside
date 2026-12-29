@@ -18,23 +18,32 @@ const PRESETS: { id: Preset; label: string }[] = [
 
 const weekdayOf = (day: string): Weekday => WEEKDAYS[(new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7]!;
 
+/** The day of the first occurrence after `day` for a rule that starts on it, so that "every two weeks" stays in step. */
+function dayAfterFirst(rrule: string, day: string): string {
+  const series = scheduleFor(rrule, day, null, browserZone());
+  return (series.ok ? upcoming(series.value, 2).find(at => at.slice(0, 10) > day)?.slice(0, 10) : undefined) ?? day;
+}
+
 /**
  * The schedule half of a routine: a preset (or a raw RRULE), a start date and an optional time. Reports the
  * resulting schedule, or why there is none, on every change; previews the next few occurrences with the same
  * series engine the worker uses.
  */
-export function SchedulePicker({ initialRrule, onChange, idPrefix = 'routine' }: {
+export function SchedulePicker({ initialRrule, after, onChange, idPrefix = 'routine' }: {
   initialRrule?: string;
+  /** What this repeats already happened on this day, so the series starts with the one after it unless another start is picked. */
+  after?: { day: string; time: string } | undefined;
   onChange: (schedule: Result<Schedule, string>) => void;
   idPrefix?: string;
 }) {
   const initial = useMemo(() => (initialRrule ? choiceFor(initialRrule) : null), [initialRrule]);
-  const [preset, setPreset] = useState<Preset>(initial?.kind ?? 'daily');
+  const [preset, setPreset] = useState<Preset>(initial?.kind ?? (after ? 'weekly' : 'daily'));
   const [every, setEvery] = useState(initial && 'interval' in initial ? initial.interval : 1);
-  const [start, setStart] = useState(todayLocal());
-  const [days, setDays] = useState<Weekday[]>(initial?.kind === 'weekly' && initial.days.length > 0 ? initial.days : [weekdayOf(todayLocal())]);
+  const [picked, setStart] = useState<string | null>(null);
+  const first = after?.day ?? todayLocal();
+  const [days, setDays] = useState<Weekday[]>(initial?.kind === 'weekly' && initial.days.length > 0 ? initial.days : [weekdayOf(first)]);
   const [custom, setCustom] = useState(initial?.kind === 'custom' ? initial.rrule : '');
-  const [time, setTime] = useState('');
+  const [time, setTime] = useState(after?.time ?? '');
   const zone: Timezone = useMemo(browserZone, []);
 
   const choice: RepeatChoice = preset === 'daily' ? { kind: 'daily', interval: every }
@@ -43,6 +52,7 @@ export function SchedulePicker({ initialRrule, onChange, idPrefix = 'routine' }:
         : preset === 'custom' ? { kind: 'custom', rrule: custom }
           : { kind: preset };
   const rrule = rruleFor(choice);
+  const start = picked ?? (after ? dayAfterFirst(rrule, after.day) : first);
   const schedule = preset === 'custom' && custom.trim() === '' ? { ok: false as const, error: 'Type a rule, for example FREQ=MONTHLY;BYDAY=2TU.' } : scheduleFor(rrule, start, time || null, zone);
   const preview = schedule.ok ? upcoming(schedule.value, 3) : [];
   const empty = schedule.ok && preview.length === 0;

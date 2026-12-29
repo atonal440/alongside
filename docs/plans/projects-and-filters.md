@@ -294,6 +294,9 @@ Tags, priority and estimates are the other half of this round and need the same 
 
 ## Recurring sets
 
+> Built since, as steps on the routine: [sets](../worker/duties.md#sets). They hang off the occurrence's one task, so the
+> unique index stayed as it is. What follows is how things stood before.
+
 Checked against the code on 2026-12-22. A routine (duty) makes **one** task per occurrence, copying its title,
 notes, kind and project. It cannot carry steps, links, reminders or relative dates, so a set of tasks that
 recur together is not possible today. Missing:

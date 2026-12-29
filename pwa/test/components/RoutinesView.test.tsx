@@ -4,7 +4,9 @@ import 'fake-indexeddb/auto';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithState } from '../helpers/renderWithState';
 import { RoutinesView } from '../../src/components/views/RoutinesView';
-import { makeProject } from '../helpers/fixtures';
+import { dutyStepsText } from '@shared/dutyTemplate';
+import { draftFrom } from '../../src/domain/routineSteps';
+import { makeProject, makeTask } from '../helpers/fixtures';
 import { dutyRow } from '../helpers/syncFixtures';
 import type { Duty } from '../../src/types';
 
@@ -49,6 +51,41 @@ describe('RoutinesView', () => {
     await waitFor(() => expect(createRoutineAction).toHaveBeenCalledOnce());
     expect(vi.mocked(createRoutineAction).mock.calls[0]?.[0]).toMatchObject({ title: 'Stretch', taskType: 'action', catchUp: 'next', projectId: null });
     expect(vi.mocked(createRoutineAction).mock.calls[0]?.[1]).toEqual({ rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', dtstart: '2030-01-07T12:00:00Z', timezone: null });
+  });
+
+  test('edits steps: their days, order and names, and how early the task shows up', async () => {
+    const steps = dutyStepsText([{ title: 'Book the room', notes: 'Hall B', estimateMinutes: 10, dayOffset: -4 }, { title: 'Send notes', notes: null, estimateMinutes: null, dayOffset: 2 }]);
+    renderWithState(<RoutinesView />, { duties: [duty('d_water1', { title: 'Meeting', steps, lead_days: 0 })], selectedRoutineId: 'd_water1' });
+    expect(screen.getByText('Shows up 4 days before, in time for its first step. Due with its last step, 2 days after.')).toBeTruthy();
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Move Send notes up'));
+    fireEvent.change(screen.getByLabelText('When Send notes is due'), { target: { value: 'none' } });
+    fireEvent.change(screen.getByLabelText('Days for Book the room'), { target: { value: '3' } });
+    fireEvent.click(screen.getByText('Add a step'));
+    expect(screen.getByText('Give every step a name, or remove it.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Step 3'), { target: { value: 'Unlock the door' } });
+    fireEvent.change(screen.getByLabelText('When Unlock the door is due'), { target: { value: 'on' } });
+    fireEvent.change(screen.getByLabelText(/Show it early by/), { target: { value: '7' } });
+    fireEvent.click(screen.getByText('Save changes'));
+    await waitFor(() => expect(updateRoutineAction).toHaveBeenCalledOnce());
+    expect(vi.mocked(updateRoutineAction).mock.calls[0]?.[1]).toEqual({ title: 'Meeting', notes: null, taskType: 'action', catchUp: 'next', leadDays: 7, steps: [
+      { title: 'Send notes', notes: null, estimateMinutes: null, dayOffset: null },
+      { title: 'Book the room', notes: 'Hall B', estimateMinutes: 10, dayOffset: -3 },
+      { title: 'Unlock the door', notes: null, estimateMinutes: null, dayOffset: 0 },
+    ] });
+  });
+
+  test('starts from a task, on the occurrence after it', async () => {
+    const task = makeTask({ id: 't_meet01', title: 'Committee', notes: 'Hall B', due_date: '2030-01-07T12:00:00Z', due_all_day: true, priority: 'high' });
+    const step = makeTask({ id: 't_step01', title: 'Agenda', parent_id: 't_meet01', due_date: '2030-01-03T12:00:00Z', due_all_day: true });
+    renderWithState(<RoutinesView />, { tasks: [task, step], routineDraft: draftFrom(task, [step]) });
+    fireEvent.change(screen.getByLabelText('Every'), { target: { value: '2' } });
+    await waitFor(() => expect((screen.getByLabelText('Starting') as HTMLInputElement).value).toBe('2030-01-21'));
+    fireEvent.click(screen.getByText('Start routine'));
+    await waitFor(() => expect(createRoutineAction).toHaveBeenCalledOnce());
+    const [template, schedule] = vi.mocked(createRoutineAction).mock.calls[0]!;
+    expect(template).toMatchObject({ title: 'Committee', notes: 'Hall B', priority: 'high', steps: [{ title: 'Agenda', dayOffset: -4 }] });
+    expect(schedule).toEqual({ rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO', dtstart: '2030-01-21T12:00:00Z', timezone: null });
   });
 
   test('accepts a raw rule and refuses one the engine does not support', async () => {

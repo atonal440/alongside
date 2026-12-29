@@ -1,3 +1,4 @@
+import type { RoutineDraft } from '../domain/routineSteps';
 import type { Timezone } from '@shared/parse';
 import type { Task, Project, TaskLink, Duty, Reminder, SavedFilter, Tag } from '../types';
 import type { TaskQuery } from '@shared/taskQuery';
@@ -34,6 +35,8 @@ export interface AppState {
   detailTaskId: string | null;
   /** The routine open in the Routines view. */
   selectedRoutineId: string | null;
+  /** A new routine being made from a task, as the task was then: a sync underneath doesn't change the form. */
+  routineDraft: RoutineDraft | null;
   syncStatus: 'idle' | 'syncing' | 'online' | 'offline';
   toastMessage: string | null;
   apiBase: string;
@@ -48,6 +51,7 @@ export type AppAction =
   | { type: 'SET_EDITING'; id: string | null }
   | { type: 'SET_DETAIL'; id: string | null }
   | { type: 'SET_ROUTINE'; id: string | null }
+  | { type: 'DRAFT_ROUTINE'; draft: RoutineDraft }
   | { type: 'SET_LAYOUT'; layout: TaskLayout }
   | { type: 'SET_GROUPING'; grouping: TaskGrouping }
   | { type: 'SET_OUTLINE_SCOPE'; scope: OutlineScope }
@@ -95,6 +99,7 @@ export function getInitialState(): AppState {
     editingTaskId: null,
     detailTaskId: null,
     selectedRoutineId: null,
+    routineDraft: null,
     syncStatus: 'idle',
     toastMessage: null,
     apiBase,
@@ -110,7 +115,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
     }
 
     case 'SET_VIEW':
-      return { ...state, currentView: action.view, editingTaskId: null, detailTaskId: null };
+      return { ...state, currentView: action.view, editingTaskId: null, detailTaskId: null, routineDraft: action.view === 'routines' ? state.routineDraft : null };
 
     case 'SET_PLACE':
       return {
@@ -127,7 +132,10 @@ export function reducer(state: AppState, action: AppAction): AppState {
       return { ...state, detailTaskId: action.id, cursorTaskId: action.id ?? state.cursorTaskId };
 
     case 'SET_ROUTINE':
-      return { ...state, selectedRoutineId: action.id };
+      return { ...state, selectedRoutineId: action.id, routineDraft: null };
+
+    case 'DRAFT_ROUTINE':
+      return { ...state, selectedRoutineId: null, routineDraft: action.draft };
 
     case 'SET_LAYOUT':
       return { ...state, taskLayout: action.layout };
@@ -180,6 +188,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
         editingTaskId: null,
         detailTaskId: null,
         selectedRoutineId: null,
+        routineDraft: null,
         syncStatus: 'idle',
         toastMessage: 'Logged out',
         apiBase: '',

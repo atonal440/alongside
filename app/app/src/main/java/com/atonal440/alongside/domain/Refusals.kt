@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import com.atonal440.alongside.data.DeferKind
 import com.atonal440.alongside.data.DutyCatchUp
 import com.atonal440.alongside.data.DutyStatus
+import com.atonal440.alongside.data.DutyStep
+import com.atonal440.alongside.data.writeSteps
 import com.atonal440.alongside.data.LinkType
 import com.atonal440.alongside.data.Priority
 import com.atonal440.alongside.data.ProjectStatus
@@ -106,6 +108,7 @@ private fun shown(point: TemporalPoint?, stored: String?) = when (point) {
     is TemporalPoint.At -> friendlyStamp(point.at, point.zone)
     null -> shown(stored)
 }
+private fun shown(steps: List<DutyStep>) = shown(steps.joinToString(", ") { if (it.dayOffset == null) it.title else "${it.title} (${stepDayLabel(it.dayOffset).replaceFirstChar(Char::lowercase)})" })
 private fun shown(kind: TaskType) = if (kind == TaskType.PLAN) "Plan" else "Action"
 private fun shown(catchUp: DutyCatchUp) = if (catchUp == DutyCatchUp.ALL) "Every one" else "Only the latest"
 private fun shownDue(date: String?, allDay: Boolean?): String {
@@ -179,7 +182,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                 intent.projectId?.let { made("Project", project(it)) },
                 intent.parentId?.let { made("Step of", task(it)) },
             )
-            is Intent.CreateDuty -> return listOfNotNull(made("Notes", intent.notes), intent.projectId?.let { made("Project", project(it)) })
+            is Intent.CreateDuty -> return listOfNotNull(made("Notes", intent.notes), intent.steps?.takeIf { it.isNotEmpty() }?.let { made("Steps", shown(it)) }, intent.projectId?.let { made("Project", project(it)) })
             is Intent.SetDutyContent -> {
                 val duty = ws.duty(intent.taskId) ?: return emptyList()
                 return listOfNotNull(
@@ -190,6 +193,8 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                     intent.priority?.let { field("Priority", duty.priority.label, it.label, EditPart.PRIORITY) },
                     if (intent.setEstimate) field("Estimate", shown(duty.estimate_minutes), shown(intent.estimateMinutes), EditPart.ESTIMATE) else null,
                     intent.tagIds?.let { tagField(duty.tagIds, it) },
+                    intent.steps?.let { field("Steps", shown(duty.stepList), shown(it), EditPart.STEPS, differs = writeSteps(it) != duty.steps) },
+                    intent.leadDays?.let { field("Days early", duty.lead_days.toString(), it.toString(), EditPart.LEAD_DAYS) },
                 )
                     // The command carries all of them, so the ones that are the same say nothing.
                     .let { all -> all.filter { it.differs }.ifEmpty { all.take(1) } }

@@ -8,6 +8,7 @@ import com.atonal440.alongside.data.Task
 import com.atonal440.alongside.data.TaskType
 import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.DutyCatchUp
+import com.atonal440.alongside.data.DutyStep
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.sync.mintId
 
@@ -165,11 +166,13 @@ fun planningChanges(initial: PlanningDraft, draft: PlanningDraft, tags: List<Tag
 
 /** A routine's template as its sheet holds it. */
 @Immutable
-data class SeriesDraft(val title: String, val notes: String, val plan: Boolean, val catchUpAll: Boolean, val planning: PlanningDraft) {
+data class SeriesDraft(val title: String, val notes: String, val plan: Boolean, val catchUpAll: Boolean, val planning: PlanningDraft, val steps: List<DutyStep> = emptyList(), val leadDays: Int = 0) {
     companion object {
-        fun from(duty: Duty, ws: Workspace) = SeriesDraft(duty.title, duty.notes.orEmpty(), duty.task_type == TaskType.PLAN, duty.catch_up == DutyCatchUp.ALL, PlanningDraft.from(duty, ws))
+        fun from(duty: Duty, ws: Workspace) = SeriesDraft(duty.title, duty.notes.orEmpty(), duty.task_type == TaskType.PLAN, duty.catch_up == DutyCatchUp.ALL, PlanningDraft.from(duty, ws), duty.stepList, duty.lead_days)
     }
 }
+
+fun List<DutyStep>.trimmed() = map { it.copy(title = it.title.trim()) }
 
 /** Rewrites the template of [duty], the routine as it is now, with what changed between [initial] and [draft]. */
 fun buildSeriesIntents(duty: Duty, initial: SeriesDraft, draft: SeriesDraft, tags: List<Tag>, mint: () -> String = ::mintTag): List<Intent> {
@@ -189,5 +192,7 @@ fun buildSeriesIntents(duty: Duty, initial: SeriesDraft, draft: SeriesDraft, tag
         setEstimate = planning.setEstimate,
         estimateMinutes = planning.estimateMinutes.takeIf { planning.setEstimate },
         tagIds = planning.tagIdsFor(duty.tagIds),
+        steps = draft.steps.trimmed().takeIf { it != initial.steps },
+        leadDays = draft.leadDays.takeIf { it != initial.leadDays },
     )
 }

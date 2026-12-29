@@ -30,6 +30,7 @@ import com.atonal440.alongside.domain.showing
 import com.atonal440.alongside.domain.tidied
 import com.atonal440.alongside.domain.NapChoice
 import com.atonal440.alongside.domain.PlanningDraft
+import com.atonal440.alongside.data.DutyStep
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.taggedWith
 import com.atonal440.alongside.domain.TaskEditDraft
@@ -262,6 +263,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         d.waitingOn,
         d.recurrence,
         d.planning,
+        d.steps,
+        d.leadDays,
         onCreated,
     )
 
@@ -277,19 +280,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
         planning: PlanningDraft = PlanningDraft(),
+        steps: List<DutyStep> = emptyList(),
+        leadDays: Int = 0,
         onCreated: (String?) -> Unit = {},
     ) = viewModelScope.launch {
         // Closing the share sheet right after the tap ends this scope, and must not take the task with it.
         val id = withContext(NonCancellable) {
             repo.create(
                 title.trim(), notes?.trim()?.takeIf { it.isNotEmpty() }, projectId, plan, due, dueTime,
-                kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning,
+                kickoffNote?.trim()?.takeIf { it.isNotEmpty() }, availableFrom, waitingOn, repeat, planning, steps, leadDays,
             )
         }
         onCreated(id)
     }
 
     fun editSeries(id: String, initial: SeriesDraft, draft: SeriesDraft) = viewModelScope.launch { repo.editSeries(id, initial, draft) }
+
+    fun setSeriesSteps(id: String, steps: List<DutyStep>) = viewModelScope.launch { repo.setSeriesSteps(id, steps) }
 
     fun saveTag(id: String?, title: String) = viewModelScope.launch { repo.saveTag(id, title) }
     fun deleteTag(id: String) = viewModelScope.launch { repo.deleteTag(id) }

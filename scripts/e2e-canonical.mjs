@@ -491,6 +491,49 @@ try {
   assert.equal((await daily()).status, 'active');
   step('a routine can be skipped, unskipped and started early, and its open task skipped');
 
+  // Sets: a routine whose task comes with dated steps, early enough for the first; its steps changed from the task; and a task made to repeat.
+  const dayFrom = days => { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const duty = async label => (await serverDuties()).find(d => d.title === name(label));
+  await open();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('g');
+  await page.keyboard.press('o');
+  await page.getByRole('button', { name: 'New routine' }).click();
+  await page.getByLabel('What repeats').fill(name('meeting'));
+  await page.getByLabel('Starting').fill(dayFrom(2));
+  await page.getByRole('button', { name: 'Add a step' }).click();
+  await page.getByLabel('Step 1', { exact: true }).fill(name('Agenda'));
+  await page.getByLabel(`When ${name('Agenda')} is due`).selectOption('before');
+  await page.getByLabel(`Days for ${name('Agenda')}`).fill('4');
+  await page.getByRole('button', { name: 'Add a step' }).click();
+  await page.getByLabel('Step 2', { exact: true }).fill(name('Minutes'));
+  await page.getByLabel(`When ${name('Minutes')} is due`).selectOption('after');
+  await page.getByLabel('Repeats', { exact: true }).selectOption('yearly');
+  await page.getByRole('button', { name: 'Start routine' }).click();
+  const meeting = async () => (await serverTasks()).filter(t => t.duty_id !== null && t.title === name('meeting'));
+  const stepsOfMeeting = async () => { const [task] = await meeting(); return task ? (await serverTasks()).filter(t => t.parent_id === task.id).sort((a, b) => a.position - b.position) : []; };
+  await waitFor('set made early', async () => (await stepsOfMeeting()).length === 2);
+  assert.equal((await meeting()).length, 1);
+  assert.equal((await meeting())[0].due_date, `${dayFrom(3)}T12:00:00Z`);
+  assert.deepEqual((await stepsOfMeeting()).map(t => [t.title, t.due_date]), [[name('Agenda'), `${dayFrom(-2)}T12:00:00Z`], [name('Minutes'), `${dayFrom(3)}T12:00:00Z`]]);
+  await open();
+  await page.locator(`.task-row[data-task-id="${(await meeting())[0].id}"]`).click();
+  await page.getByLabel('Add a step').fill(name('Tidy up'));
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Use these steps from now on' }).click();
+  await waitFor('steps kept by the routine', async () => JSON.parse((await duty('meeting')).steps).map(s => s.dayOffset).join('/') === '-4/1/');
+  await page.getByRole('button', { name: 'Use these steps from now on' }).waitFor({ state: 'detached' });
+  await open();
+  await add(`${name('club')} tomorrow`);
+  await waitFor('task to repeat', async () => (await serverTasks()).some(t => t.title === name('club')));
+  await open();
+  await page.locator(`.task-row[data-task-id="${(await serverTasks()).find(t => t.title === name('club')).id}"]`).click();
+  await page.getByRole('button', { name: 'Make this repeat' }).click();
+  await page.getByRole('button', { name: 'Start routine' }).click();
+  await waitFor('routine from a task', async () => (await duty('club'))?.next_occurrence_at === `${dayFrom(8)}T12:00:00Z`);
+  assert.equal((await serverTasks()).filter(t => t.title === name('club')).length, 1);
+  step('a routine makes its task with dated steps, takes steps back from it, and can start from a task');
+
   // 9. Reminders: an all-day due date needs a workspace time zone first; the worker must accept each edit.
   const serverReminders = async taskId => (await snapshot()).entities.filter(e => e.entity === 'reminder' && e.row?.task_id === taskId).map(e => e.row);
   await open();

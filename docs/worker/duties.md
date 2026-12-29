@@ -12,6 +12,18 @@ A duty is a recurring series: `rrule` + `dtstart` + `timezone` define its calend
 
 An instance copies the duty's title, notes, task type, project, priority, estimate and tags; is due at the occurrence (a timed `due_date`, not all-day); starts with the duty's kickoff note, or the `session_log` of the latest completed instance (the re-entry ramp the legacy spawner carried forward); and carries `duty_id` and `occurrence_at`. Completing an instance never creates the next one: calendar generation is independent of completion.
 
+## Sets
+
+A duty's `steps` (at most 50, each with a title, notes, an estimate and a `dayOffset`) come with every occurrence as subtasks, so a meeting can bring its agenda four days before and its minutes two days after. The rules are in `shared/domain/dutySet.ts`, which the PWA also uses and Android ports (`domain/DutySet.kt`).
+
+- **Notice.** The task is made `max(lead_days, days before the earliest step)` days ahead, so that the first step is not late. With a zone, that is when the day begins there; without one, the same clock time that many days earlier. Without notice it is made on time, as ever.
+- **Several at once.** Occurrences still to come whose notice has begun are each made, oldest first and in either `catch_up` mode: only what has passed counts as a backlog. The cursor can therefore be ahead of now.
+- **Dates.** A step is all-day and counted from the occurrence's own date in the duty's zone, so a clock change does not move it. `dayOffset: null` has no date. The task is due at the occurrence, or all day on its last step's date when that is later. `occurrence_at` is always the occurrence.
+- **Rows.** Only the task carries `duty_id` and `occurrence_at`. Steps have its `parent_id`, a `position` in order, and the duty's project. They go in with `task.insert_step`, which does nothing when the parent was not inserted, so a replay leaves no strays.
+- **Edits** reach sets that have not been made yet. Tasks already made keep the steps they have.
+- A rule that repeats within a day (`HOURLY`, `MINUTELY`) cannot have notice, and is refused as `invalid_input`.
+- **Gate and alarm.** The due gate looks up to 62 days ahead for duties with steps or `lead_days`, and the planner then decides. The alarm is set for when the earliest of them appears.
+
 ## Triggers
 
 All three call the same idempotent function; cadence is a latency knob, not a correctness one.
@@ -28,11 +40,11 @@ All three call the same idempotent function; cadence is a latency knob, not a co
 
 Five standalone commands (`domain/dutyCommands.ts`; they cannot join a batch):
 
-- `duty.create` with `values: { title, notes, kickoffNote, taskType, project, catchUp, schedule: { rrule, dtstart, timezone } }` and `expectedStructuralRevision`. The first occurrence at or after `dtstart` becomes `next_occurrence_at`; a schedule with no occurrence, an unsupported rule or an unknown zone is `invalid_input`. `dtstart` is the series anchor instant; `timezone` governs rule expansion. Loose intent defaults `timezone` to the workspace planning zone.
-- `duty.content.set` edits the template (title, notes, kickoff, type, project, `catchUp`). It affects future instances only; generated tasks and the schedule are untouched. To change the schedule, end the duty and create a new one.
+- `duty.create` with `values: { title, notes, kickoffNote, taskType, project, catchUp, schedule: { rrule, dtstart, timezone }, steps?, leadDays? }` and `expectedStructuralRevision`. The first occurrence at or after `dtstart` becomes `next_occurrence_at`; a schedule with no occurrence, an unsupported rule or an unknown zone is `invalid_input`. `dtstart` is the series anchor instant; `timezone` governs rule expansion. Loose intent defaults `timezone` to the workspace planning zone.
+- `duty.content.set` edits the template (title, notes, kickoff, type, project, `catchUp`, and `steps` and `leadDays`, which are kept when left out). It affects future instances only; generated tasks and the schedule are untouched. To change the schedule, end the duty and create a new one.
 - `duty.status.set` moves between `active` and `paused`, or to `ended` (clears the next occurrence). `ended` is final and a same-status change is `invalid_transition`. Resuming does not backfill: the cursor and next occurrence are unchanged, so the catch-up mode decides what the next run creates.
 - `duty.next.set` with `notBefore` makes the next occurrence the first one at or after that instant, and puts the cursor on the occurrence before it. An instant just after `next_occurrence_at` skips one; a later one skips until then; the instant of a skipped occurrence takes the skip back. It works on active and paused duties, and writes nothing but those two columns, so there is no list of skipped dates. It is `invalid_transition` when the series has nothing from then on (end it instead), when nothing would change, when the occurrence or a later one already has a task (going back to before it would make that one again), and when going back would land on one that has passed, which the next run would make at once.
-- `duty.occurrence.start` makes the next occurrence's task now, with its usual due date, and moves the series on, ending it after the last one. `occurrenceAt` must be the current `next_occurrence_at`, so a series that has moved on is refused rather than starting the wrong one; `taskId` is a new ID from the caller. The duty must be active and its project not hidden by archiving. Loose intent fills in both.
+- `duty.occurrence.start` makes the next occurrence's task now, with its steps and usual due date, and moves the series on, ending it after the last one. `occurrenceAt` must be the current `next_occurrence_at`, so a series that has moved on is refused rather than starting the wrong one; `taskId` is a new ID from the caller. The duty must be active and its project not hidden by archiving. Loose intent fills in both.
 - To skip an occurrence that already has a task, delete the task (steps first). The cursor is past it, so it does not come back, unless the series is moved back to before it.
 - **Archived projects.** A duty in a project hidden by archiving makes nothing: the run and the alarm both skip it. Its own status and cursor do not change, so reopening the project resumes it as after a pause. Deleting a hidden project pauses its active duties in the same command, because without a project nothing would hold them back.
 

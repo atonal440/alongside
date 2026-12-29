@@ -65,7 +65,8 @@ After reminders and routines in the PWA, work goes in this order:
    [email](../worker/email-capture.md).
 4. **Calendar events on the timeline**, read-only.
 5. **Recurrence gaps** (§7), in this order: skip one occurrence or start it early
-   ([built](../worker/duties.md#commands-and-reads-r2)), routines that make a task with dated steps, a missed one moving to
+   ([built](../worker/duties.md#commands-and-reads-r2)), routines that make a task with dated steps
+   ([built](../worker/duties.md#sets)), a missed one moving to
    its next date, repeat from completion, and reminders on routines. Steps are followed by a pause to try them for real.
 
 Projects do not hold their own notes. Task links are rarely used, so they are kept but not extended.

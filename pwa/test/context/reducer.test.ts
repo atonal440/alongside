@@ -21,6 +21,7 @@ function baseState(): AppState {
     editingTaskId: null,
     detailTaskId: null,
     selectedRoutineId: null,
+    routineDraft: null,
     syncStatus: 'idle',
     toastMessage: null,
     apiBase: 'http://localhost:8787',

@@ -20,6 +20,7 @@ import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dropIntents
 import com.atonal440.alongside.domain.dutySchedule
+import com.atonal440.alongside.domain.trimmed
 import com.atonal440.alongside.domain.finishIntents
 import com.atonal440.alongside.domain.isReadable
 import com.atonal440.alongside.domain.placeAt
@@ -222,6 +223,8 @@ class Repository private constructor(private val context: Context) {
         waitingOn: List<String> = emptyList(),
         repeat: String? = null,
         planning: PlanningDraft = PlanningDraft(),
+        steps: List<DutyStep> = emptyList(),
+        leadDays: Int = 0,
     ): String? {
         ensureLoaded()
         val planned = planningChanges(PlanningDraft(), planning, workspace.value.tags)
@@ -232,6 +235,7 @@ class Repository private constructor(private val context: Context) {
             val series = Intent.CreateDuty(
                 mintId("d"), title, notes, if (plan) TaskType.PLAN else TaskType.ACTION, projectId, DutyCatchUp.NEXT, s.rrule, s.dtstart, s.timezone, kickoffNote,
                 planned.priority, planned.setEstimate, planned.estimateMinutes, planned.tagIdsFor(emptyList()),
+                steps.trimmed().ifEmpty { null }, leadDays.takeIf { it > 0 },
             )
             write(*(planned.creates + series).toTypedArray())
             return null
@@ -264,6 +268,14 @@ class Repository private constructor(private val context: Context) {
         ensureLoaded()
         val ws = workspace.value
         ws.duty(id)?.let { write(*buildSeriesIntents(it, initial, draft, ws.tags).toTypedArray()) }
+    }
+
+    /** Gives a series other steps, and nothing else. False when it has ended or is gone. */
+    suspend fun setSeriesSteps(id: String, steps: List<DutyStep>): Boolean {
+        ensureLoaded()
+        val duty = workspace.value.duty(id)?.takeIf { !it.isEnded } ?: return false
+        write(Intent.SetDutyContent(id, duty.title, duty.notes, duty.task_type, duty.catch_up, steps = steps))
+        return true
     }
 
     /** Makes a tag, or renames [id]. A name another tag has is refused here, as the server would. */

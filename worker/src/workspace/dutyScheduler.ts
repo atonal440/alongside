@@ -2,6 +2,8 @@ import * as v from 'valibot';
 import { unsafeBrand } from '@shared/brand';
 import { parseSchema } from '@shared/parse';
 import { parseIsoDateTime, parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
+import { appearsAt } from '@shared/domain/dutySet';
+import { DUTY_DAYS_MAX } from '@shared/dutyTemplate';
 import { RowTextSchema } from '@shared/wire/rows';
 import { nanoid } from 'nanoid';
 import { dutyFromRow } from '../domain/duty';
@@ -32,6 +34,14 @@ const HIDDEN_PROJECTS = `WITH RECURSIVE hidden(id) AS (
 )`;
 const RUNNING = `status = 'active' AND next_occurrence_at IS NOT NULL
   AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM hidden))`;
+
+/**
+ * Routines that may have something to make by the first instant given: plain ones that are due, and ones with notice (or
+ * steps, which can need it) as far ahead as notice reaches. Which of those have begun depends on each one's zone, so the
+ * planner decides.
+ */
+const MAYBE_DUE = "next_occurrence_at <= CASE WHEN lead_days = 0 AND steps = '[]' THEN ? ELSE ? END";
+const farthestNotice = (now: IsoDateTime): string => `${new Date(Date.parse(now) + (DUTY_DAYS_MAX + 2) * 86_400_000).toISOString().slice(0, 16)}:00Z`;
 
 export interface MaterializeSummary {
   duties: number;
@@ -103,10 +113,12 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
   try {
     const now = at ?? clockNow(parseIsoDateTimeMinute);
     const stamp = at ?? clockNow(parseIsoDateTime);
+    const horizon = farthestNotice(now);
     const hasDue = queryExists(
       driver,
-      `${HIDDEN_PROJECTS} SELECT 1 AS due FROM duties WHERE ${RUNNING} AND next_occurrence_at <= ? LIMIT 1`,
+      `${HIDDEN_PROJECTS} SELECT 1 AS due FROM duties WHERE ${RUNNING} AND ${MAYBE_DUE} LIMIT 1`,
       now,
+      horizon,
     );
     if (!hasDue) return summary;
 
@@ -114,9 +126,9 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
     for (let page = 0; page < MAX_PAGES; page += 1) {
       // Decode each duty row individually so one corrupt row never aborts the page.
       const due = driver.exec(
-        `${HIDDEN_PROJECTS} SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE ${RUNNING} AND next_occurrence_at <= ?
+        `${HIDDEN_PROJECTS} SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE ${RUNNING} AND ${MAYBE_DUE}
          ${after ? 'AND (next_occurrence_at > ? OR (next_occurrence_at = ? AND id > ?))' : ''} ORDER BY next_occurrence_at ASC, id ASC LIMIT ?`,
-        ...(after ? [now, after.next, after.next, after.id] : [now]),
+        ...(after ? [now, horizon, after.next, after.next, after.id] : [now, horizon]),
         DUTIES_PER_RUN,
       );
       for (const raw of due) materializeOneSync(driver, raw, now, stamp, summary);
@@ -133,15 +145,21 @@ export function materializeDueDutiesSync(driver: SqlDriver, at?: IsoDateTime): M
   return summary;
 }
 
-/** Earliest scheduled duty occurrence across all running duties, or null if none. */
+/** When the next task of any running duty is to be made, or null if none. */
 export function computeNextAlarmMs(driver: SqlDriver): number | null {
   const row = queryFirst(
     driver,
     MinNextOccurrenceRowSchema,
     'duties:next_alarm',
-    `${HIDDEN_PROJECTS} SELECT MIN(next_occurrence_at) AS at FROM duties WHERE ${RUNNING}`,
+    `${HIDDEN_PROJECTS} SELECT MIN(next_occurrence_at) AS at FROM duties WHERE ${RUNNING} AND lead_days = 0 AND steps = '[]'`,
   );
-  if (!row?.at) return null;
-  const ms = Date.parse(row.at);
-  return Number.isFinite(ms) ? ms : null;
+  let earliest = row?.at ? Date.parse(row.at) : NaN;
+  for (const raw of driver.exec(`${HIDDEN_PROJECTS} SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE ${RUNNING} AND NOT (lead_days = 0 AND steps = '[]')`)) {
+    // One that cannot be read is not made either, so it must not hold the alarm.
+    const duty = DUTIES_TABLE.safeDecodeSqlRow(raw);
+    if (!duty.ok || duty.value.next_occurrence_at === null) continue;
+    const ms = Date.parse(appearsAt(duty.value, duty.value.next_occurrence_at));
+    if (!(earliest <= ms)) earliest = ms;
+  }
+  return Number.isFinite(earliest) ? earliest : null;
 }

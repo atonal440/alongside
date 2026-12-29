@@ -4,6 +4,8 @@ import type { ParsedTaskId } from '@shared/parse/ids';
 import type { StoredText } from '@shared/parse/primitives';
 import type { EntitySnapshot } from '@shared/wire/versions';
 import { DutyRowSchema, tagIdsText } from '@shared/wire/rows';
+import { noticeDays, repeatsWithinDay } from '@shared/domain/dutySet';
+import { dutyStepsText } from '@shared/dutyTemplate';
 import { parseSchema } from '@shared/parse';
 import { nextOccurrenceAfter, parseSeriesRrule } from '@shared/parse/recurrence';
 import { parseIsoDateTimeMinute } from '@shared/parse/primitives';
@@ -36,6 +38,8 @@ export interface DutyInstances {
   priorSessionLog: StoredText | null;
   /** Whether this task ID has been used before, also by something deleted since. */
   taskIdUsed: (id: string) => boolean;
+  /** A new ID for a step. */
+  mintTaskId: () => TaskRow['id'];
 }
 
 /** The row the command would store, as a wire row, after the series invariants hold. */
@@ -44,6 +48,9 @@ function validRow(candidate: unknown, path: string[]) {
   if (!row.ok) throw new CommandError(invalidInput(row.error.map(issue => ({ ...issue, path: [...path, ...issue.path] }))), 400);
   const series = dutyFromRow(row.value);
   if (!series.ok) throw new CommandError(invalidInput(series.error.map(issue => ({ ...issue, path: [...path, ...issue.path] }))), 400);
+  if (row.value.status !== 'ended' && noticeDays(row.value) > 0 && repeatsWithinDay(series.value.parts.freq)) {
+    throw new CommandError(invalidInput([{ path: [...path, 'leadDays'], code: 'notice_within_day', message: 'A routine that repeats within a day cannot appear days ahead, for leadDays or for a step before its day.' }]), 400);
+  }
   return row.value;
 }
 
@@ -69,7 +76,7 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
     const conflict = creationConflict(input, current);
     if (conflict) throw conflict;
     if (!parseRevision(current.structuralRevision + 1).ok) throw exhausted(['commands', '0', 'expectedStructuralRevision']);
-    const { schedule, project: selected, title, notes, kickoffNote, taskType, catchUp, priority = 'none', estimateMinutes = null, tagIds = [] } = command.values;
+    const { schedule, project: selected, title, notes, kickoffNote, taskType, catchUp, priority = 'none', estimateMinutes = null, tagIds = [], steps = [], leadDays = 0 } = command.values;
     const rule = parseSeriesRrule(schedule.rrule);
     if (!rule.ok) throw new CommandError(invalidInput(rule.error), 400);
     const start = parseIsoDateTimeMinute(schedule.dtstart);
@@ -80,7 +87,7 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
     if (first === null) throw new CommandError(invalidInput([{ path: ['commands', '0', 'values', 'schedule', 'rrule'], code: 'empty_series', message: 'The schedule has no occurrence at or after its start.' }]), 400);
     const row = validRow({ id: command.id, title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null,
       rrule: schedule.rrule, dtstart: schedule.dtstart, timezone: schedule.timezone, status: 'active', catch_up: catchUp,
-      last_spawned_at: null, next_occurrence_at: first, priority, estimate_minutes: estimateMinutes, tag_ids: tagIdsText(tagIds), created_at: now, updated_at: now }, ['commands', '0', 'values']);
+      last_spawned_at: null, next_occurrence_at: first, priority, estimate_minutes: estimateMinutes, tag_ids: tagIdsText(tagIds), steps: dutyStepsText(steps), lead_days: leadDays, created_at: now, updated_at: now }, ['commands', '0', 'values']);
     const assertions: Plan['assertions'] = [{ kind: 'entity.revision', key, expected: null },
       { kind: 'workspace.structural_revision', expected: command.expectedStructuralRevision },
       ...projectAssertions(project, selected, ['commands', '0', 'values', 'project']),
@@ -100,13 +107,14 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
   const reject = (message: string): never => { throw new CommandError({ code: 'invalid_transition', path: ['commands', '0'], message, retryable: false, currentEntity: current,
     recoveryHint: 'Keep the intended change and inspect currentEntity before choosing a valid transition with a new command ID.' }); };
   let candidate: DutyRow;
-  let made: { id: ParsedTaskId; row: TaskRow } | null = null;
+  let made: { id: ParsedTaskId; row: TaskRow }[] = [];
   let assertions: Plan['assertions'] = [{ kind: 'entity.revision', key, expected: command.expectedRevision }];
   if (command.kind === 'duty.content.set') {
-    const { title, notes, kickoffNote, taskType, project: selected, catchUp, priority, estimateMinutes, tagIds } = command.values;
+    const { title, notes, kickoffNote, taskType, project: selected, catchUp, priority, estimateMinutes, tagIds, steps, leadDays } = command.values;
     candidate = { ...before, title, notes, kickoff_note: kickoffNote, task_type: taskType, project_id: selected?.id ?? null, catch_up: catchUp, updated_at: now,
       priority: priority ?? before.priority, estimate_minutes: estimateMinutes === undefined ? before.estimate_minutes : estimateMinutes,
-      tag_ids: tagIds === undefined ? before.tag_ids : tagIdsText(tagIds) };
+      tag_ids: tagIds === undefined ? before.tag_ids : tagIdsText(tagIds),
+      steps: steps === undefined ? before.steps : dutyStepsText(steps), lead_days: leadDays ?? before.lead_days };
     assertions = [...assertions, ...assertTagsExist(tagIds ?? [], before, tags, ['commands', '0', 'values', 'tagIds'])];
     if (selected !== null && selected.id !== before.project_id) assertions = [...assertions, ...projectAssertions(project, selected, ['commands', '0', 'values', 'project'])];
   } else if (command.kind === 'duty.next.set' || command.kind === 'duty.occurrence.start') {
@@ -130,7 +138,10 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
       if (instances.taskIdUsed(command.taskId)) reject(`Task ID ${command.taskId} has been used before; choose a new one.`);
       const position = positionAfterNext(series.value);
       if (!position.ok) throw new CommandError(invalidInput(position.error), 400);
-      made = { id: command.taskId, row: instanceFromTemplate(series.value, command.occurrenceAt, { stamp: now, priorSessionLog: instances.priorSessionLog, mintTaskId: () => command.taskId }) };
+      let asked: TaskRow['id'] | null = command.taskId;
+      const mintTaskId = () => { const id = asked ?? instances.mintTaskId(); asked = null; return id; };
+      made = instanceFromTemplate(series.value, command.occurrenceAt, { stamp: now, priorSessionLog: instances.priorSessionLog, mintTaskId })
+        .map(row => ({ id: row.id as ParsedTaskId, row }));
       candidate = { ...before, ...position.value, updated_at: now, ...(position.value.next_occurrence_at === null ? { status: 'ended' as const } : {}) };
     }
   } else {
@@ -143,7 +154,7 @@ export function planDutyCommand(input: CommandEnvelope, current: EntitySnapshot,
   const row = validRow(candidate, ['commands', '0']);
   const result: ChangesResult = { contractVersion: 2, commandId: input.commandId, payloadHash: hash, serverNow: now, applied: true,
     changes: [{ entity: 'duty', id: current.id, before: { revision: current.version.revision, row: before }, after: { revision: next.value, row } },
-      ...(made === null ? [] : [{ entity: 'task' as const, id: made.id, before: null, after: { revision: firstRevision(), row: made.row } }])], warnings: [], refs: {} };
+      ...made.map(({ id, row }) => ({ entity: 'task' as const, id, before: null, after: { revision: firstRevision(), row } }))], warnings: [], refs: {} };
   // The task goes in first: the insert only takes an occurrence the series has not passed yet.
-  return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result }, ...(made === null ? [] : [{ kind: 'task.insert' as const, row: made.row }]), { kind: 'duty.replace', row }, ...bookkeeping(result).slice(1)] } };
+  return { result, plan: { assertions, ops: [{ kind: 'receipt.insert', result }, ...made.map(({ row }, index) => ({ kind: index === 0 ? 'task.insert' as const : 'task.insert_step' as const, row })), { kind: 'duty.replace', row }, ...bookkeeping(result).slice(1)] } };
 }
