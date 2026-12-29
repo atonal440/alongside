@@ -19,6 +19,8 @@ import com.atonal440.alongside.domain.PositionWrite
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.dueSchedule
 import com.atonal440.alongside.domain.dropIntents
+import com.atonal440.alongside.domain.STEPS_ON_THEIR_WAY
+import com.atonal440.alongside.domain.awaitsSteps
 import com.atonal440.alongside.domain.dutySchedule
 import com.atonal440.alongside.domain.trimmed
 import com.atonal440.alongside.domain.finishIntents
@@ -166,7 +168,8 @@ class Repository private constructor(private val context: Context) {
     suspend fun complete(id: String): String? {
         ensureLoaded()
         val ws = workspace.value
-        ws.task(id) ?: return null
+        val task = ws.task(id) ?: return null
+        if (stepsOnTheirWay(task)) return null
         if (ws.tasks.any { it.parent_id == id && it.status == TaskStatus.PENDING }) {
             extraMessages.tryEmit(OPEN_SUBTASKS_BLOCK_COMPLETE)
             return null
@@ -205,9 +208,13 @@ class Repository private constructor(private val context: Context) {
             extraMessages.tryEmit(SUBTASKS_BLOCK_DELETE)
             return false
         }
+        if (workspace.value.task(id)?.let(::stepsOnTheirWay) == true) return false
         write(Intent.Delete(id))
         return true
     }
+
+    /** The server would refuse to finish or delete a task whose steps it has yet to make. Says so. */
+    private fun stepsOnTheirWay(task: Task): Boolean = awaitsSteps(task, workspace.value).also { if (it) extraMessages.tryEmit(STEPS_ON_THEIR_WAY) }
 
     fun hasSubtasks(id: String) = workspace.value.tasks.any { it.parent_id == id }
 
@@ -361,6 +368,7 @@ class Repository private constructor(private val context: Context) {
         ensureLoaded()
         val tasks = workspace.value.tasks
         val task = tasks.find { it.id == id && it.status == TaskStatus.PENDING } ?: return@withLock
+        if (stepsOnTheirWay(task)) return@withLock
         write(*(if (finish) finishIntents(task, tasks) else dropIntents(task, tasks)).toTypedArray())
     }
 

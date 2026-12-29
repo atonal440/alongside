@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 import { unsafeBrand } from '@shared/brand';
-import { parseSchema } from '@shared/parse';
+import { parseSchema, TimezoneSchema, type Timezone } from '@shared/parse';
 import { parseIsoDateTime, parseIsoDateTimeMinute, type IsoDateTime } from '@shared/parse/primitives';
 import { appearsAt } from '@shared/domain/dutySet';
 import { DUTY_DAYS_MAX } from '@shared/dutyTemplate';
@@ -42,6 +42,11 @@ const RUNNING = `status = 'active' AND next_occurrence_at IS NOT NULL
  */
 const MAYBE_DUE = "next_occurrence_at <= CASE WHEN lead_days = 0 AND steps = '[]' THEN ? ELSE ? END";
 const farthestNotice = (now: IsoDateTime): string => `${new Date(Date.parse(now) + (DUTY_DAYS_MAX + 2) * 86_400_000).toISOString().slice(0, 16)}:00Z`;
+
+const HomeZoneRowSchema = v.object({ timezone: TimezoneSchema });
+/** The workspace's planning zone, null before setup. */
+const readHomeZone = (driver: SqlDriver): Timezone | null =>
+  queryFirst(driver, HomeZoneRowSchema, 'planning_settings', 'SELECT timezone FROM planning_settings WHERE id = 1')?.timezone ?? null;
 
 export interface MaterializeSummary {
   duties: number;
@@ -87,6 +92,7 @@ function materializeOneSync(driver: SqlDriver, raw: SqlRow, now: IsoDateTime, st
       priorSessionLog: readPriorSessionLogSync(driver, row.id),
       mintTaskId: () => unsafeBrand<string, 'TaskId'>(`t_${nanoid(5)}`),
       maxPerRun: INSTANCES_PER_DUTY,
+      homeZone: readHomeZone(driver),
     });
     if (!plan.ok) {
       summary.failed += 1;
@@ -153,12 +159,13 @@ export function computeNextAlarmMs(driver: SqlDriver): number | null {
     'duties:next_alarm',
     `${HIDDEN_PROJECTS} SELECT MIN(next_occurrence_at) AS at FROM duties WHERE ${RUNNING} AND lead_days = 0 AND steps = '[]'`,
   );
+  const homeZone = readHomeZone(driver);
   let earliest = row?.at ? Date.parse(row.at) : NaN;
   for (const raw of driver.exec(`${HIDDEN_PROJECTS} SELECT ${DUTIES_TABLE.selectSql} FROM duties WHERE ${RUNNING} AND NOT (lead_days = 0 AND steps = '[]')`)) {
     // One that cannot be read is not made either, so it must not hold the alarm.
     const duty = DUTIES_TABLE.safeDecodeSqlRow(raw);
     if (!duty.ok || duty.value.next_occurrence_at === null) continue;
-    const ms = Date.parse(appearsAt(duty.value, duty.value.next_occurrence_at));
+    const ms = Date.parse(appearsAt(duty.value, duty.value.next_occurrence_at, homeZone));
     if (!(earliest <= ms)) earliest = ms;
   }
   return Number.isFinite(earliest) ? earliest : null;

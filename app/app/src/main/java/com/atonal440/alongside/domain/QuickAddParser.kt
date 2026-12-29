@@ -27,6 +27,8 @@ object QuickAddParser {
         /** The input with the claimed spans removed; this is what the model gets. */
         val rest: String,
         val spans: List<Span>,
+        /** The day was typed. Otherwise a repeat's [date] is only the first that fits from today. */
+        val dayTyped: Boolean = false,
     )
 
     data class Span(val kind: String, val text: String)
@@ -140,6 +142,7 @@ object QuickAddParser {
             approx = approx,
             rest = cleaned,
             spans = used.map { Span(it.kind.name.lowercase(), it.text) },
+            dayTyped = firstDate != null,
         )
     }
 

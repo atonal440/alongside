@@ -25,13 +25,16 @@ export const occurrenceDate = (timezone: Timezone | null, occurrenceAt: string):
 const DAY_MS = 86_400_000;
 const minute = (ms: number) => `${new Date(ms).toISOString().slice(0, 16)}:00Z` as MinuteInstant;
 
-/** When the task of an occurrence is made: on time without notice, else as the first day of the notice begins. */
-export function appearsAt(duty: SetFields, occurrenceAt: string): MinuteInstant {
+/**
+ * When the task of an occurrence is made: on time without notice, else as the first day of the notice begins. An all-day
+ * routine has no zone of its own, so its days begin in `home`, the workspace's zone.
+ */
+export function appearsAt(duty: SetFields, occurrenceAt: string, home: Timezone | null): MinuteInstant {
   const days = noticeDays(duty);
   const elapsed = minute(Date.parse(occurrenceAt) - days * DAY_MS);
-  if (days === 0 || duty.timezone === null) return elapsed;
-  const zone = duty.timezone as Timezone;
-  const first = addCalendarDays(occurrenceDate(zone, occurrenceAt), -days);
+  const zone = duty.timezone as Timezone | null ?? (allDay(duty.timezone, occurrenceAt) ? home : null);
+  if (days === 0 || zone === null) return elapsed;
+  const first = addCalendarDays(occurrenceDate(duty.timezone as Timezone | null, occurrenceAt), -days);
   const start = first.ok ? zonedDateStart(first.value, zone) : first;
   return start.ok ? start.value : elapsed;
 }
@@ -57,6 +60,13 @@ export function setDue(duty: Pick<Duty, 'steps' | 'timezone'>, occurrenceAt: Min
 export const repeatsWithinDay = (freq: string | undefined): boolean => freq === 'HOURLY' || freq === 'MINUTELY';
 
 const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+
+/**
+ * Whether a task's own steps are still to come: "do it early" shows the task at once, and the server makes the steps with
+ * it. Until then the routine's cursor, which only the server moves, is before the task.
+ */
+export const awaitsSteps = (task: Pick<Task, 'occurrence_at'>, duty: Pick<Duty, 'steps' | 'last_spawned_at'> | undefined): boolean =>
+  duty !== undefined && task.occurrence_at !== null && duty.steps !== '[]' && (duty.last_spawned_at === null || duty.last_spawned_at < task.occurrence_at);
 
 /** The day a due date falls on: an all-day one is its own date, a timed one is read in `zone`. */
 export const dueDay = (task: { due_date: string; due_all_day: boolean | null }, zone: Timezone): LocalDate =>

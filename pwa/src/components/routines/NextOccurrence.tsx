@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { MinuteInstant } from '@shared/parse';
 import { setRoutineNextAction, startRoutineEarlyAction } from '../../context/actions';
 import { isAllDay, occurrenceAfter, occurrenceLabel, occurrenceOnOrAfter } from '../../domain/routines';
+import { setDue } from '@shared/domain/dutySet';
 import { useAppState } from '../../hooks/useAppState';
 import type { Duty } from '../../types';
 
@@ -15,6 +16,7 @@ export function NextOccurrence({ duty, next }: { duty: Duty; next: MinuteInstant
   const [skipped, setSkipped] = useState<MinuteInstant | null>(null);
   const [busy, setBusy] = useState(false);
   const label = (at: string) => occurrenceLabel(at, isAllDay({ timezone: duty.timezone, dtstart: at }));
+  const due = setDue(duty, next);
   const picked = day ? occurrenceOnOrAfter(duty, day) : null;
   // The worker refuses one that has passed.
   const canUndo = skipped !== null && skipped !== next && Date.parse(skipped) > Date.now();
@@ -40,7 +42,7 @@ export function NextOccurrence({ duty, next }: { duty: Duty; next: MinuteInstant
   const start = () => run(async () => {
     if (!await startRoutineEarlyAction(duty.id, next, config, dispatch)) return;
     setSkipped(null);
-    dispatch({ type: 'SET_TOAST', message: `Added to your tasks, due ${label(next)}` });
+    dispatch({ type: 'SET_TOAST', message: `Added to your tasks, due ${occurrenceLabel(due.due_date, due.due_all_day)}` });
   });
 
   return (

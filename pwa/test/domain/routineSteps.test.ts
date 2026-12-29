@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { awaitsSteps } from '@shared/domain/dutySet';
 import { dutyStepsText } from '@shared/dutyTemplate';
 import { stepsForRoutine } from '../../src/domain/routineSteps';
 import { readSteps, stepDrafts } from '../../src/components/routines/RoutineSteps';
@@ -30,6 +31,12 @@ describe('steps for a routine', () => {
     expect(stepsForRoutine(task, steps, routine({ last_spawned_at: null }))).toBeNull();
     expect(stepsForRoutine(task, [], routine())).toBeNull();
     expect(stepsForRoutine(task, steps, routine({ status: 'ended' }))).toBeNull();
+  });
+  test('a task made early waits for the steps the server makes with it', () => {
+    const steps = dutyStepsText(listed);
+    expect(awaitsSteps(task, routine({ steps, last_spawned_at: null }))).toBe(true);
+    expect(awaitsSteps(task, routine({ steps }))).toBe(false);
+    expect(awaitsSteps(task, routine({ last_spawned_at: null }))).toBe(false);
   });
   test('says what a routine cannot keep', () => {
     expect(readSteps(stepDrafts([{ ...listed[0]!, notes: 'x'.repeat(2001) }]), 0, null)).toMatchObject({ ok: false });

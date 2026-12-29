@@ -206,7 +206,7 @@ private class Names(ops: List<RetainedOp>, private val ws: Workspace) {
                 val differs = if (intent.next != null) duty.next_occurrence_at != intent.next else duty.next_occurrence_at.let { it == null || it < intent.notBefore }
                 field("Next", duty.next_occurrence_at?.let { occurrenceLabel(it, duty) } ?: "None", yours, differs = differs)
             })
-            is Intent.StartDuty -> return listOfNotNull(ws.duty(intent.taskId)?.let { made("Due", occurrenceLabel(intent.occurrenceAt, it)) })
+            is Intent.StartDuty -> return listOfNotNull(ws.duty(intent.taskId)?.let { made("Due", setDueLabel(it, intent.occurrenceAt)) })
             is Intent.RenameProject -> return listOfNotNull(ws.project(intent.taskId)?.let { field("Name", it.title, intent.title) })
             is Intent.SetProjectStatus -> return listOfNotNull(ws.project(intent.taskId)?.let {
                 fun shown(status: ProjectStatus) = if (status == ProjectStatus.ARCHIVED) "Archived" else "Open"

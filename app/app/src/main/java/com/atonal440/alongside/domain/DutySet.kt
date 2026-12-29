@@ -31,6 +31,26 @@ fun setDue(duty: Duty, occurrenceAt: String): DueSchedule {
     return if (day == null) DueSchedule(occurrenceAt, allDay = duty.isAllDay) else DueSchedule("${day}T12:00:00Z", allDay = true)
 }
 
+/** Said when a task made early can't be finished or let go yet. */
+const val STEPS_ON_THEIR_WAY = "Its steps are still on their way. Try again once this phone has synced."
+
+/**
+ * Whether [task]'s own steps are still to come: "Do it early" shows the task at once, and the server makes the steps with
+ * it. Until then the series' cursor, which only the server moves, is before the task.
+ */
+fun awaitsSteps(task: Task, ws: Workspace): Boolean {
+    val duty = ws.duty(task.duty_id) ?: return false
+    val at = task.occurrence_at ?: return false
+    return duty.steps != "[]" && (duty.last_spawned_at ?: "") < at
+}
+
+/** When an occurrence's task will be due, in words. */
+fun setDueLabel(duty: Duty, occurrenceAt: String): String {
+    val due = setDue(duty, occurrenceAt)
+    val at = parseInstant(due.dueDate)
+    return if (at == null || due.dueDate == occurrenceAt) occurrenceLabel(occurrenceAt, duty) else friendlyDay(dueDayOf(at, true), withDayNumber = true)
+}
+
 /** The day a task is due, null without a date. */
 private fun Task.dueDay(zone: ZoneId): LocalDate? = parseInstant(due_date)?.let { dueDayOf(it, due_all_day != false, zone) }
 
@@ -96,7 +116,8 @@ enum class Rhythm(val label: String, private val freq: String, private val unit:
 
     val rrule get() = "FREQ=$freq" + if (every == 1) "" else ";INTERVAL=$every"
 
-    fun after(day: LocalDate): LocalDate = nextInStep(day, unit, every)!!
+    /** The first day after [day] in step with it, and not before today: what is late already is not made up for. */
+    fun after(day: LocalDate): LocalDate = nextInStep(day, unit, every) ?: Clock.today()
 
     companion object {
         /** For a rule that only counts, such as every three months: the first day after [day] in step with it. Null for any other. */
@@ -108,7 +129,8 @@ enum class Rhythm(val label: String, private val freq: String, private val unit:
 
         /** The 31st waits for the next month that has one, as the rule does. */
         private fun nextInStep(day: LocalDate, unit: ChronoUnit, every: Int): LocalDate? =
-            (1L..100L).asSequence().map { day.plus(it * every, unit) }.firstOrNull { unit == ChronoUnit.DAYS || unit == ChronoUnit.WEEKS || it.dayOfMonth == day.dayOfMonth }
+            (1L..5_000L).asSequence().map { day.plus(it * every, unit) }
+                .firstOrNull { it >= Clock.today() && (unit == ChronoUnit.DAYS || unit == ChronoUnit.WEEKS || it.dayOfMonth == day.dayOfMonth) }
     }
 }
 

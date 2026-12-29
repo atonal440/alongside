@@ -40,6 +40,7 @@ import com.atonal440.alongside.domain.nextOccurrenceLabel
 import com.atonal440.alongside.domain.occurrenceLabel
 import com.atonal440.alongside.domain.parseInstant
 import com.atonal440.alongside.domain.recurrenceLabel
+import com.atonal440.alongside.domain.setDueLabel
 import com.atonal440.alongside.domain.skipUntil
 import com.atonal440.alongside.domain.stepsProblem
 import com.atonal440.alongside.ui.components.AppIcons
@@ -187,7 +188,7 @@ internal fun NextOccurrence(duty: Duty, onNext: (from: String?, notBefore: Strin
                 TonalButton("Skip this one", onClick = { justAfterNext(duty)?.let(::skipTo) })
                 TonalButton("Skip until…", onClick = { picking = true })
                 if (!duty.isPaused) {
-                    TonalButton("Do it early", onClick = { skipped = null; note = "Added to your tasks, due ${occurrenceLabel(next, duty)}."; onStartEarly(next) })
+                    TonalButton("Do it early", onClick = { skipped = null; note = "Added to your tasks, due ${setDueLabel(duty, next)}."; onStartEarly(next) })
                 }
             }
         }

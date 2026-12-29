@@ -1,5 +1,5 @@
 import type { DutyStep } from '@shared/dutyTemplate';
-import { stepsOf as dutySteps } from '@shared/domain/dutySet';
+import { awaitsSteps, stepsOf as dutySteps } from '@shared/domain/dutySet';
 import type { Dispatch } from 'react';
 import { tagIdsOf, tagTitleKey, withTags } from '@shared/tags';
 import { EMPTY_PLANNING_FIELDS, TASK_TAGS_MAX } from '@shared/wire/rows';
@@ -203,10 +203,18 @@ export async function updateTaskAction(
   return saved;
 }
 
+/** A task made early can't be finished or deleted before the server has made its steps, which would refuse it. The user has been told. */
+function stepsOnTheirWay(task: Task, duties: readonly Duty[], dispatch: Dispatch<AppAction>): boolean {
+  if (!awaitsSteps(task, duties.find(duty => duty.id === task.duty_id))) return false;
+  dispatch({ type: 'SET_TOAST', message: 'Its steps are still on their way. Try again once this device has synced.' });
+  return true;
+}
+
 export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<void> {
   return serialized(async () => {
-    const { tasks } = await loadView(config.apiBase);
-    if (!tasks.some(t => t.id === id)) return;
+    const { tasks, duties } = await loadView(config.apiBase);
+    const task = tasks.find(t => t.id === id);
+    if (!task || stepsOnTheirWay(task, duties, dispatch)) return;
     if (subtasksOf(tasks, id).length > 0) {
       dispatch({ type: 'SET_TOAST', message: 'This task has subtasks; delete or detach them first.' });
       return;
@@ -217,9 +225,9 @@ export function deleteTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispat
 
 export function completeTaskAction(id: TaskId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<string | null> {
   return serialized(async () => {
-    const { tasks } = await loadView(config.apiBase);
+    const { tasks, duties } = await loadView(config.apiBase);
     const task = tasks.find(t => t.id === id);
-    if (!task) return null;
+    if (!task || stepsOnTheirWay(task, duties, dispatch)) return null;
     if (subtasksOf(tasks, id).some(child => child.status === 'pending')) {
       dispatch({ type: 'SET_TOAST', message: 'Complete the open subtasks first.' });
       return null;
@@ -481,9 +489,9 @@ export function startRoutineEarlyAction(id: DutyId, occurrenceAt: MinuteInstant,
  */
 export function skipOccurrenceAction(id: TaskId, how: 'drop' | 'finish', config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
   return serialized(async () => {
-    const { tasks } = await loadView(config.apiBase);
+    const { tasks, duties } = await loadView(config.apiBase);
     const task = tasks.find(t => t.id === id);
-    if (task?.status !== 'pending') return false;
+    if (task?.status !== 'pending' || stepsOnTheirWay(task, duties, dispatch)) return false;
     await commit(how === 'drop' ? dropIntents(task, tasks) : finishIntents(task, tasks), config, dispatch);
     return true;
   });

@@ -1,5 +1,5 @@
 import { err, ok, type Result } from '@shared/result';
-import type { MinuteInstant } from '@shared/parse';
+import type { MinuteInstant, Timezone } from '@shared/parse';
 import {
   isSeriesExhausted,
   latestOccurrenceAtOrBefore,
@@ -20,6 +20,8 @@ export interface MaterializeCtx {
   /** session_log of the duty's most recently completed instance, carried into the next kickoff note. */
   priorSessionLog: StoredText | null;
   mintTaskId: () => TaskId;
+  /** The workspace's zone, where the days of an all-day routine begin. */
+  homeZone: Timezone | null;
   /** When the instances are really made, to the millisecond; `now` is the minute being caught up to. */
   stamp: IsoDateTime;
   /** Bounds the instances one run creates under `catch_up: 'all'`. */
@@ -71,7 +73,7 @@ export function materializeDutyPlan(series: DutySeries, ctx: MaterializeCtx): Re
     const missed = latest !== null && (cursor === null || Date.parse(latest) > Date.parse(cursor));
     const from = missed && duty.catch_up === 'next' ? latest : cursor;
     const early = noticeDays(duty) === 0 ? [] : occurrencesBetween(parts, dtstart, timezone, from, noticeHorizon(duty, ctx.now), ctx.maxPerRun)
-      .filter(at => Date.parse(at) > Date.parse(ctx.now) && Date.parse(appearsAt(duty, at)) <= Date.parse(ctx.now));
+      .filter(at => Date.parse(at) > Date.parse(ctx.now) && Date.parse(appearsAt(duty, at, ctx.homeZone)) <= Date.parse(ctx.now));
     if (!missed && early.length === 0) {
       if (!isSeriesExhausted(parts, dtstart, timezone, cursor)) return ok(emptyPlan());
       return ok({ assertions: [{ kind: 'duty.exists', id: duty.id }], ops: [

@@ -62,8 +62,7 @@ data class QuickAddDraft(
 
     /** "Every 3 months" names no day, so the parser starts it today. A repeat made from a task counts from that task instead. */
     private fun countedFromTask(parsed: QuickAddParser.Parsed): LocalDate? {
-        val today = Clock.today()
-        if (repeatAfter == null || parsed.recurrence == null || (parsed.date != null && parsed.date !in today..today.plusDays(1))) return null
+        if (repeatAfter == null || parsed.recurrence == null || parsed.dayTyped) return null
         return Rhythm.plainAfter(parsed.recurrence, repeatAfter)
     }
 

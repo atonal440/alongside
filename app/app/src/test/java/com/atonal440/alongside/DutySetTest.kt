@@ -15,12 +15,15 @@ import com.atonal440.alongside.data.Workspace
 import com.atonal440.alongside.data.sync.Intent
 import com.atonal440.alongside.data.writeSteps
 import com.atonal440.alongside.data.ai.ModelFields
+import com.atonal440.alongside.domain.Clock
 import com.atonal440.alongside.domain.QuickAddParser
 import com.atonal440.alongside.domain.Rhythm
 import com.atonal440.alongside.domain.SeriesDraft
 import com.atonal440.alongside.domain.buildSeriesIntents
 import com.atonal440.alongside.domain.repeatDraft
+import com.atonal440.alongside.domain.awaitsSteps
 import com.atonal440.alongside.domain.setDue
+import com.atonal440.alongside.domain.setDueLabel
 import com.atonal440.alongside.domain.setSummary
 import com.atonal440.alongside.domain.stepsForSeries
 import com.atonal440.alongside.domain.stepsProblem
@@ -71,27 +74,42 @@ class DutySetTest {
     }
 
     @Test fun `making a task repeat starts after it and keeps its steps`() {
-        val task = Task(id = "t_meet01", title = "Meeting", due_date = "2027-01-31T12:00:00Z", due_all_day = true)
-        val step = Task(id = "t_step01", title = "Agenda", parent_id = "t_meet01", due_date = "2027-01-27T12:00:00Z", due_all_day = true)
+        val task = Task(id = "t_meet01", title = "Meeting", due_date = "2090-01-31T12:00:00Z", due_all_day = true)
+        val step = Task(id = "t_step01", title = "Agenda", parent_id = "t_meet01", due_date = "2090-01-27T12:00:00Z", due_all_day = true)
         val draft = repeatDraft(task, Workspace(listOf(task, step)))
-        assertEquals(LocalDate.of(2027, 2, 7), draft.date)
+        assertEquals(LocalDate.of(2090, 2, 7), draft.date)
         assertEquals(listOf(DutyStep("Agenda", dayOffset = -4)), draft.steps)
         // February has no 31st, and the rule skips it.
-        assertEquals(LocalDate.of(2027, 3, 31), draft.withRhythm(Rhythm.MONTH).date)
+        assertEquals(LocalDate.of(2090, 3, 31), draft.withRhythm(Rhythm.MONTH).date)
         assertFalse(draft.repeatsItself)
-        assertTrue(draft.withDate(LocalDate.of(2027, 1, 31)).repeatsItself)
+        assertTrue(draft.withDate(LocalDate.of(2090, 1, 31)).repeatsItself)
         assertEquals("FREQ=WEEKLY;INTERVAL=2", draft.withRhythm(Rhythm.TWO_WEEKS).recurrence)
     }
 
     @Test fun `a phrase changes a repeat made from a task without losing what came from it`() {
-        val task = Task(id = "t_bill01", title = "Pay the bill", notes = "Account in the blue folder", due_date = "2027-01-05T12:00:00Z", due_all_day = true)
+        val task = Task(id = "t_bill01", title = "Pay the bill", notes = "Account in the blue folder", due_date = "2090-01-05T12:00:00Z", due_all_day = true)
         val draft = repeatDraft(task, Workspace(listOf(task)))
         val quarterly = draft.applyParsed(QuickAddParser.parse("every 3 months", LocalDateTime.now()))
         assertEquals("FREQ=MONTHLY;INTERVAL=3", quarterly.recurrence)
-        assertEquals(LocalDate.of(2027, 4, 5), quarterly.date)
+        assertEquals(LocalDate.of(2090, 4, 5), quarterly.date)
+        val tomorrow = Clock.today().plusDays(1)
+        assertEquals(tomorrow, draft.applyParsed(QuickAddParser.parse("every 2 weeks starting tomorrow", LocalDateTime.now())).date)
         assertEquals("Pay the bill", quarterly.title)
         val read = quarterly.applyModel(ModelFields("Pay it", null, false), quarterly.title, quarterly.notes, quarterly.plan)
         assertEquals("Account in the blue folder", read.notes)
+    }
+
+    @Test fun `a late task repeats from today at the earliest, in step`() {
+        assertEquals(Clock.today().plusDays(6), Rhythm.WEEK.after(Clock.today().minusDays(15)))
+        assertEquals(Clock.today(), Rhythm.DAY.after(Clock.today().minusDays(15)))
+    }
+
+    @Test fun `a task made early waits for its steps, and says when it is really due`() {
+        val series = meeting.copy(steps = writeSteps(listed), last_spawned_at = null)
+        assertTrue(awaitsSteps(made, Workspace(listOf(made), duties = listOf(series))))
+        assertFalse(awaitsSteps(made, Workspace(listOf(made), duties = listOf(series.copy(last_spawned_at = made.occurrence_at)))))
+        assertFalse(awaitsSteps(made, Workspace(listOf(made), duties = listOf(series.copy(steps = "[]")))))
+        assertTrue(setDueLabel(series, "2027-01-12T02:00:00Z").contains("13"))
     }
 
     @Test fun `an edit sends steps only when they changed`() {

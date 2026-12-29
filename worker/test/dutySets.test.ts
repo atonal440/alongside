@@ -27,14 +27,18 @@ describe('set dates', () => {
     // Monday 15 March, 6 PM Pacific daylight time. Four days before is the 11th, when midnight is still at 08:00 UTC.
     const monday = '2027-03-16T01:00:00Z' as never;
     expect(stepsOf(duty()).map(s => stepDue(duty(), monday, s))).toEqual(['2027-03-11T12:00:00Z', '2027-03-14T12:00:00Z', '2027-03-17T12:00:00Z']);
-    expect(appearsAt(duty(), monday)).toBe('2027-03-11T08:00:00Z');
+    expect(appearsAt(duty(), monday, null)).toBe('2027-03-11T08:00:00Z');
     expect(setDue(duty(), monday)).toEqual({ due_date: '2027-03-17T12:00:00Z', due_all_day: true });
   });
   it('keeps the occurrence as the due date when no step comes after it, and appears on time without notice', () => {
     const plain = duty({ steps: dutyStepsText([step('Sweep', null), step('Mop', 0)]) });
     expect(setDue(plain, '2027-01-12T02:00:00Z' as never)).toEqual({ due_date: '2027-01-12T02:00:00Z', due_all_day: false });
-    expect(appearsAt(plain, '2027-01-12T02:00:00Z')).toBe('2027-01-12T02:00:00Z');
-    expect(appearsAt(duty({ steps: '[]', lead_days: 7, timezone: null }), '2027-01-12T12:00:00Z')).toBe('2027-01-05T12:00:00Z');
+    expect(appearsAt(plain, '2027-01-12T02:00:00Z', null)).toBe('2027-01-12T02:00:00Z');
+    const wholeDay = duty({ steps: '[]', lead_days: 7, timezone: null });
+    expect(appearsAt(wholeDay, '2027-01-12T12:00:00Z', null)).toBe('2027-01-05T12:00:00Z');
+    // An all-day routine's days begin where the workspace is: midnight on the 5th in Auckland is still the 4th in UTC.
+    expect(appearsAt(wholeDay, '2027-01-12T12:00:00Z', 'Pacific/Auckland' as never)).toBe('2027-01-04T11:00:00Z');
+    expect(appearsAt(wholeDay, '2027-01-12T12:00:00Z', 'America/Los_Angeles' as never)).toBe('2027-01-05T08:00:00Z');
   });
 });
 
@@ -55,6 +59,14 @@ describe('a routine with steps', () => {
     ]);
     for (const row of steps) expect(row).toMatchObject({ parent_id: parent!.id, duty_id: null, occurrence_at: null, project_id: null, status: 'pending' });
     expect(ws.sql.prepare('SELECT last_spawned_at AS cursor, next_occurrence_at AS next FROM duties').get()).toEqual({ cursor: '2027-01-12T02:00:00Z', next: '2027-01-26T02:00:00Z' });
+  }));
+
+  it('begins the days of an all-day routine where the workspace is', () => withWorkspace(async ws => {
+    ws.sql.prepare("INSERT INTO planning_settings(id,timezone,buffer_minutes,revision,created_at,updated_at) VALUES(1,'Pacific/Auckland',0,1,'2027-01-01T00:00:00Z','2027-01-01T00:00:00Z')").run();
+    await create(ws, { steps: MEETING, schedule: { rrule: 'FREQ=WEEKLY', dtstart: '2027-01-12T12:00:00Z', timezone: null } });
+    expect(new Date(computeNextAlarmMs(ws.driver)!).toISOString()).toBe('2027-01-07T11:00:00.000Z');
+    expect(run(ws, '2027-01-07T10:59:00Z').instances).toBe(0);
+    expect(run(ws, '2027-01-07T11:00:00Z').instances).toBe(1);
   }));
 
   it('inserts no steps when the occurrence already has a task', () => withWorkspace(async ws => {

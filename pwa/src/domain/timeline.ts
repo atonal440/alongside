@@ -1,3 +1,4 @@
+import { setDue } from '@shared/domain/dutySet';
 import type { DutyId, IsoDateTime, MinuteInstant, ReminderId, TaskId, Timezone } from '@shared/parse';
 import { occurrencesBetween, parseSeriesRrule } from '@shared/parse/recurrence';
 import { archivedBy } from '@shared/readiness';
@@ -84,9 +85,9 @@ export function comingOccurrences(duties: readonly Duty[], filter: BoardFilter, 
 }
 
 /** The task as the routine will make it, so that the filter treats it like any other. */
-const taskToCome = (duty: Duty, { key, at, allDay }: ComingOccurrence): Task => ({
+const taskToCome = (duty: Duty, { key, at }: ComingOccurrence): Task => ({
   id: key as TaskId, title: duty.title, notes: duty.notes, kickoff_note: duty.kickoff_note, session_log: null,
   status: 'pending', task_type: duty.task_type, project_id: duty.project_id, parent_id: null, position: null, duty_id: duty.id, occurrence_at: at, recurrence: null,
-  due_date: at, due_all_day: allDay, deadline: null, available_from: null, defer_kind: 'none', defer_until: null, focused_until: null,
+  ...setDue(duty, at as MinuteInstant), deadline: null, available_from: null, defer_kind: 'none', defer_until: null, focused_until: null,
   priority: duty.priority, estimate_minutes: duty.estimate_minutes, tag_ids: duty.tag_ids, created_at: duty.created_at, updated_at: duty.updated_at,
 });

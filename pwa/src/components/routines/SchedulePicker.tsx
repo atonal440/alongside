@@ -18,10 +18,14 @@ const PRESETS: { id: Preset; label: string }[] = [
 
 const weekdayOf = (day: string): Weekday => WEEKDAYS[(new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7]!;
 
+const dayBefore = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
 /** The day of the first occurrence after `day` for a rule that starts on it, so that "every two weeks" stays in step. */
 function dayAfterFirst(rrule: string, day: string): string {
+  // Late already, what it repeats is not made up for: the next one is today at the earliest.
+  const passed = [day, dayBefore(todayLocal())].sort()[1]!;
   const series = scheduleFor(rrule, day, null, browserZone());
-  return (series.ok ? upcoming(series.value, 1, `${day}T23:59:00Z` as IsoDateTime)[0]?.slice(0, 10) : undefined) ?? day;
+  return (series.ok ? upcoming(series.value, 1, `${passed}T23:59:00Z` as IsoDateTime)[0]?.slice(0, 10) : undefined) ?? day;
 }
 
 /**
