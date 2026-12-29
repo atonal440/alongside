@@ -482,6 +482,12 @@ button.tag-name:hover { color: var(--focus-accent); }
 .settings-help { color: var(--muted); margin: 0; }
 .settings-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; }
 .settings-status { font-weight: 700; }
+.settings-status:empty, .settings-error:empty { display: none; }
+.settings-card h3 { font-size: var(--text-lg); margin: 8px 0 0; }
+.restore-points { display: flex; flex-direction: column; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.restore-points li { align-items: center; background: var(--soft); border-radius: var(--r-md); display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: space-between; padding: 10px 14px; }
+.restore-points span { display: flex; flex: 1 1 200px; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.restore-points em { color: var(--muted); font-size: var(--text-md); font-style: normal; }
 .appearance-seg { background: var(--soft); border-radius: var(--r-pill); display: flex; gap: 4px; padding: 4px; }
 .appearance-seg button { background: transparent; border: 0; border-radius: var(--r-pill); color: var(--muted); flex: 1; font-weight: 700; min-height: 40px; padding: 0 14px; transition: background var(--effects), border-radius var(--spring-fast); }
 .appearance-seg button.on { background: var(--ink); border-radius: var(--r-sm); color: var(--surface); }

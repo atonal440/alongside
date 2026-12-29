@@ -4,9 +4,10 @@ import { idbQuarantineUnreadable } from './retainedOps';
 
 /**
  * A command the server accepted. `revisions` maps each identity it wrote (`task:t_…`, `link:[…]`) to the
- * revision the server gave it, which is how a reader can tell exactly when canonical has caught up.
+ * revision the server gave it, which is how a reader can tell exactly when canonical has caught up. `epoch` is
+ * the sync epoch of the canonical copy when it was sent, if there was one.
  */
-export interface LandedOp { op: StoredPendingOp; revisions: Record<string, number> }
+export interface LandedOp { op: StoredPendingOp; revisions: Record<string, number>; epoch?: number }
 
 const parseRevisions = (value: unknown): Record<string, number> | null => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -16,14 +17,14 @@ const parseRevisions = (value: unknown): Record<string, number> | null => {
 };
 
 const parseLanded = (raw: unknown[]): LandedOp[] => raw.flatMap(item => {
-  const record = (typeof item === 'object' && item !== null ? item : {}) as { op?: unknown; revisions?: unknown };
+  const record = (typeof item === 'object' && item !== null ? item : {}) as { op?: unknown; revisions?: unknown; epoch?: unknown };
   const parsed = parseStoredPendingOp(record.op);
   const revisions = parseRevisions(record.revisions);
   if (!parsed.ok || revisions === null) {
     console.error('[idb] unreadable landed op ignored; it will be absorbed by the next full refresh', item, parsed.ok ? 'bad revisions' : parsed.error);
     return [];
   }
-  return [{ op: parsed.value, revisions }];
+  return [{ op: parsed.value, revisions, ...(typeof record.epoch === 'number' ? { epoch: record.epoch } : {}) }];
 });
 
 const parseQueue = (raw: unknown[]): StoredPendingOp[] => raw.flatMap(item => {
@@ -40,11 +41,11 @@ const parseQueue = (raw: unknown[]): StoredPendingOp[] => raw.flatMap(item => {
 });
 
 /** Move an accepted command from the queue to the ledger in one transaction, so it is never in both or neither. */
-export async function idbLandOp(op: StoredPendingOp, revisions: Record<string, number>): Promise<void> {
+export async function idbLandOp(op: StoredPendingOp, revisions: Record<string, number>, epoch?: number): Promise<void> {
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['pending_ops', 'landed_ops'], 'readwrite');
-    tx.objectStore('landed_ops').put({ id: op.id, op, revisions });
+    tx.objectStore('landed_ops').put({ id: op.id, op, revisions, ...(epoch === undefined ? {} : { epoch }) });
     tx.objectStore('pending_ops').delete(op.id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);

@@ -22,7 +22,7 @@ Browser clients identify themselves with `X-Alongside-Client: <name>/<protocol>`
 
 When `MAINTENANCE_READ_ONLY="true"` is configured on the Worker:
 
-- Mutating endpoints (`POST /api/v2/changes`, `POST /api/v2/restore`, `POST /api/v2/reminders/actions`) and mutating MCP tools return `503 Service Unavailable` with `Retry-After: 5` and `{ error: { code: "maintenance_read_only", retryable: true, ... } }`.
+- Mutating endpoints (`POST /api/v2/changes`, `POST /api/v2/restore`, `POST /api/v2/rollback`, `POST /api/v2/reminders/actions`) and mutating MCP tools return `503 Service Unavailable` with `Retry-After: 5` and `{ error: { code: "maintenance_read_only", retryable: true, ... } }`.
 - Read endpoints continue normally and skip lazy duty materialization.
 
 ## Endpoints
@@ -45,6 +45,8 @@ When `MAINTENANCE_READ_ONLY="true"` is configured on the Worker:
 | `POST` | `/api/v2/changes` | — | Atomically execute a standalone command or mixed batch of 2–100 commands |
 | `GET` | `/api/v2/export` | — | Export portable v2 workspace backup JSON |
 | `POST` | `/api/v2/restore` | — | `preflight` or `apply` atomic full-workspace restore from a v2 export |
+| `GET` | `/api/v2/restore-points` | — | Moments the workspace can go back to, kept before each database change, import and rollback |
+| `POST` | `/api/v2/rollback` | — | Take the whole workspace back to a restore point or a time in the last 30 days |
 | `*` | `/oauth/*` | — | OAuth 2.1 metadata, dynamic client registration, PKCE authorize/token endpoints |
 | `POST`/`GET`/`DELETE` | `/mcp` | — | Daily MCP JSON-RPC endpoint (13 tools) |
 | `POST`/`GET`/`DELETE` | `/mcp/admin` | — | Admin MCP JSON-RPC endpoint (4 backup/restore tools, `AUTH_TOKEN` or `mcp:admin` OAuth scope) |
@@ -114,6 +116,7 @@ Commands sent to `POST /api/v2/changes` use contract v2:
 - `POST /api/v2/restore`: takes `{ contractVersion: 2, mode: "preflight" | "apply", expectedCursor, document }`.
   - Always run `"preflight"` first to verify schema and counts without writing.
   - `"apply"` replaces all user data in a single `WorkspaceDO` SQLite transaction and increments the sync `epoch` so connected clients discard cached images and re-bootstrap.
+- `GET /api/v2/restore-points` and `POST /api/v2/rollback`: see [Restore points and rollback](worker/restore-points.md).
 
 ## Error Format
 

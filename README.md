@@ -12,7 +12,8 @@ A lightweight task manager built around conversational workflow. Tasks live in a
 - **Action log** — append-only audit trail of every create, update, complete, defer, and delete
 - **Quick-add** — natural-language dates and times parsed by a shared TypeScript/Kotlin spec, with Workers AI (or on-device Gemini Nano on Android) reading the rest
 - **Recurrence** — duties: an iCal RRULE series (`duty.create`) that the worker turns into a task for each occurrence, independent of completion
-- **Import / export** — full v2 JSON snapshot export (`GET /api/v2/export`) and atomic restore (`POST /api/v2/restore`, with `"preflight"` validation before `"apply"`)
+- **Import / export** — full v2 JSON snapshot export (`GET /api/v2/export`) and atomic restore (`POST /api/v2/restore`, with `"preflight"` validation before `"apply"`), both in the web app's Settings
+- **Rollback** — go back to the moment before any database change, or any time in the last 30 days, from Settings ([how it works](docs/worker/restore-points.md))
 - **MCP integration** — JSON-RPC tool server at `/mcp` (conversational task/planning tools) and `/mcp/admin` (export, restore, and snapshot/delta tools) for Claude and other MCP clients
 - **OAuth 2.1 / PKCE** — external MCP clients (Claude.ai, Gemini) connect through a single-owner authorization server with their own expiring, revocable tokens; no static token sharing required (see `docs/worker/oauth.md`)
 - **User preferences** — per-user settings for sort order, urgency display, kickoff nudges, and session behavior

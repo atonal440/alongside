@@ -6,6 +6,7 @@ import { handleMcpRequest } from './mcp';
 import { bearerChallenge, checkAccessToken, handleOAuthRequest, isOwnerToken, requiredScopeFor } from './oauth';
 import { handleQuickAddInterpret, type QuickAddAi } from './quickAdd';
 import { handleReminderRequest, isReminderPath } from './reminders';
+import { handleRestorePointRequest, isRestorePointPath } from './restorePoints';
 import { handleScheduled } from './scheduled';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
 import { WorkspaceDO } from './workspace/WorkspaceDO';
@@ -49,7 +50,7 @@ function maintenanceReadOnlyResponse(): Response {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     // CORS headers for PWA
@@ -99,6 +100,9 @@ export default {
       response = await handleQuickAddInterpret(request, env, backend.quickAddQuota());
     } else if (isReminderPath(url.pathname)) {
       response = (await handleReminderRequest(request, url, env, isOwner))!;
+    } else if (isRestorePointPath(url.pathname)) {
+      // Ahead of the client gates: rolling back is how to recover from a version the app cannot talk to.
+      response = await handleRestorePointRequest(request, url, env, ctx);
     } else if (url.pathname.startsWith('/api/')) {
       if (
         readOnly &&

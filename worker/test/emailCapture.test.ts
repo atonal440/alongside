@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BODY_MAX, handleInboundEmail, htmlToText, ownResults, passedDmarc, type InboundEmail } from '../src/emailCapture';
+import { CommandError } from '../src/domain/commands';
 import worker from '../src/index';
 import type { Task } from '@shared/types';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from '../src/workspace/doBackend';
@@ -188,6 +189,29 @@ it('tries again when an answer is lost, without filing twice', async () => {
   expect(await handleInboundEmail(message, ws.env, flaky)).toBe('redelivered');
   expect(rejected).toEqual([]);
   expect(await tasks()).toHaveLength(1);
+});
+
+it('waits for a rollback instead of bouncing', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    let busy = 5;
+    const real = backend();
+    const { message, rejected } = mail();
+    const outcome = handleInboundEmail(message, ws.env, () => ({
+      callFoundationTool: (...args) => real.callFoundationTool(...args),
+      callMcpTool: (...args) => real.callMcpTool(...args),
+      materializeDueDuties: at => real.materializeDueDuties(at),
+      callCommandTool: (...args) => busy-- > 0
+        ? Promise.reject(new CommandError({ code: 'rollback_in_progress', path: [], message: '', retryable: true, recoveryHint: '' }, 503))
+        : real.callCommandTool(...args),
+    }));
+    for (let i = 0; i < 5; i++) await vi.waitFor(() => vi.advanceTimersToNextTimerAsync());
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await outcome).toBe('created');
+    expect(rejected).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('stays quick on broken HTML and long runs of spaces', async () => {

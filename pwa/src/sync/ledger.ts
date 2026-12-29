@@ -2,17 +2,22 @@ import type { PendingOp } from '../api/pendingOps';
 import type { CanonicalWorkspace } from './canonical';
 import { idbReadLedgerAndQueue, type LandedOp } from '../idb/landedOps';
 
-type Canonical = Pick<CanonicalWorkspace, 'entities'>;
+type Canonical = Pick<CanonicalWorkspace, 'entities'> & Partial<Pick<CanonicalWorkspace, 'cursor'>>;
 
 /**
  * Whether canonical already reflects an accepted command: every identity it wrote is at (or past) the
- * revision the server gave it. Revisions only grow, so this is exact and stateless: a pull that ran
+ * revision the server gave it. Revisions only grow, also when the workspace is replaced or rolled back, so this is exact and stateless: a pull that ran
  * while the command landed, a crash before the ledger was tidied, or a concurrent cycle cannot make the
- * command count twice or vanish.
+ * command count twice or vanish. The exception is an identity that is missing altogether in a later epoch: a
+ * rollback undid the command that made it.
  */
-export function isAbsorbed({ revisions }: LandedOp, canonical: Canonical | null): boolean {
+export function isAbsorbed({ revisions, epoch }: LandedOp, canonical: Canonical | null): boolean {
   if (canonical === null) return false;
-  return Object.entries(revisions).every(([identity, revision]) => (canonical.entities.get(identity)?.revision ?? 0) >= revision);
+  const replaced = epoch !== undefined && canonical.cursor !== undefined && canonical.cursor.epoch > epoch;
+  return Object.entries(revisions).every(([identity, revision]) => {
+    const current = canonical.entities.get(identity);
+    return current === undefined ? replaced || revision === 0 : current.revision >= revision;
+  });
 }
 
 /**

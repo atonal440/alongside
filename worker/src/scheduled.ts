@@ -1,4 +1,5 @@
 import type { Env } from './index';
+import { finishAbandonedRollbackQuietly } from './restorePoints';
 import { DoWorkspaceBackend, resolveWorkspaceStub } from './workspace/doBackend';
 
 /**
@@ -10,6 +11,7 @@ export async function handleScheduled(env: Env): Promise<void> {
     console.log('scheduled housekeeping skipped: MAINTENANCE_READ_ONLY=true');
     return;
   }
+  await finishAbandonedRollbackQuietly(env);
   try {
     const summary = await new DoWorkspaceBackend(resolveWorkspaceStub(env)).materializeDueDuties();
     if (summary.duties > 0 || summary.failed > 0) {
