@@ -235,8 +235,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun complete(taskId: String) = viewModelScope.launch {
         val title = repo.workspace.value.task(taskId)?.title ?: return@launch
-        val spawned = repo.complete(taskId)
-        undo.tryEmit(UndoableCompletion(taskId, title, spawned))
+        if (repo.complete(taskId)) undo.tryEmit(UndoableCompletion(taskId, title, null))
     }
 
     fun undoComplete(item: UndoableCompletion) = viewModelScope.launch { repo.reopen(item.taskId, item.spawnedId) }

@@ -60,7 +60,11 @@ describe('RoutinesView', () => {
     expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('Move Send notes up'));
     fireEvent.change(screen.getByLabelText('When Send notes is due'), { target: { value: 'none' } });
-    fireEvent.change(screen.getByLabelText('Days for Book the room'), { target: { value: '3' } });
+    const days = screen.getByLabelText('Days for Book the room') as HTMLInputElement;
+    fireEvent.change(days, { target: { value: '' } });
+    expect(days.value).toBe('');
+    fireEvent.change(days, { target: { value: '3' } });
+    fireEvent.blur(days);
     fireEvent.click(screen.getByText('Add a step'));
     expect(screen.getByText('Give every step a name, or remove it.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Step 3'), { target: { value: 'Unlock the door' } });

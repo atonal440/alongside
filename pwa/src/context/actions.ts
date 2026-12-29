@@ -197,16 +197,22 @@ export async function updateTaskAction(
   let found = false;
   const saved = await mutate(id, config, dispatch, (task, view) => {
     found = true;
+    // The move has to name every step, and the server is about to make some.
+    if (updates.project_id !== undefined && updates.project_id !== task.project_id && awaitsSteps(task, view.duties.find(d => d.id === task.duty_id))) {
+      return err({ code: 'invalid', message: STEPS_ON_THEIR_WAY });
+    }
     return applyEdit(task, updates, view.tags);
   });
   if (!found) dispatch({ type: 'SET_TOAST', message: 'That task no longer exists.' });
   return saved;
 }
 
+const STEPS_ON_THEIR_WAY = 'Its steps are still on their way. Try again once this device has synced.';
+
 /** A task made early can't be finished or deleted before the server has made its steps, which would refuse it. The user has been told. */
 function stepsOnTheirWay(task: Task, duties: readonly Duty[], dispatch: Dispatch<AppAction>): boolean {
   if (!awaitsSteps(task, duties.find(duty => duty.id === task.duty_id))) return false;
-  dispatch({ type: 'SET_TOAST', message: 'Its steps are still on their way. Try again once this device has synced.' });
+  dispatch({ type: 'SET_TOAST', message: STEPS_ON_THEIR_WAY });
   return true;
 }
 
@@ -364,8 +370,9 @@ export async function reopenProjectAction(id: ProjectId, config: ApiConfig, disp
 /** Delete a project without subprojects. Its tasks and routines stay, with no project. False when it could not be. */
 export function deleteProjectAction(id: ProjectId, config: ApiConfig, dispatch: Dispatch<AppAction>): Promise<boolean> {
   return serialized(async () => {
-    const { projects } = await loadView(config.apiBase);
+    const { projects, tasks, duties } = await loadView(config.apiBase);
     if (!projects.some(p => p.id === id)) return true;
+    if (tasks.some(task => task.project_id === id && stepsOnTheirWay(task, duties, dispatch))) return false;
     if (subprojectsOf(projects, id).length > 0) {
       dispatch({ type: 'SET_TOAST', message: 'This project has subprojects; move or delete them first.' });
       return false;

@@ -164,18 +164,18 @@ class Repository private constructor(private val context: Context) {
         scope.launch { syncAndSetAlarms() }
     }
 
-    /** Marks a task done. */
-    suspend fun complete(id: String): String? {
+    /** Marks a task done. False when it was not; the person has been told why. */
+    suspend fun complete(id: String): Boolean {
         ensureLoaded()
         val ws = workspace.value
-        val task = ws.task(id) ?: return null
-        if (stepsOnTheirWay(task)) return null
+        val task = ws.task(id) ?: return false
+        if (stepsOnTheirWay(task)) return false
         if (ws.tasks.any { it.parent_id == id && it.status == TaskStatus.PENDING }) {
             extraMessages.tryEmit(OPEN_SUBTASKS_BLOCK_COMPLETE)
-            return null
+            return false
         }
         write(Intent.Complete(id, null))
-        return null
+        return true
     }
 
     /** Undo for [complete]: reopen the task and drop the successor it spawned, if any. */
@@ -337,7 +337,10 @@ class Repository private constructor(private val context: Context) {
     /** Queues minimal guarded commands for every changed task field and link. */
     suspend fun editTask(task: Task, initial: TaskEditDraft, draft: TaskEditDraft) {
         val intents = buildEditIntents(task, initial, draft, Clock.zone, Clock.now(), engine.workspace.value.links, engine.workspace.value.tags)
-        if (intents.isNotEmpty()) write(*intents.toTypedArray())
+        // A move has to name every step, and the server is about to make some. The rest of the edit is saved.
+        val held = intents.any { it is Intent.SetProject } && stepsOnTheirWay(task)
+        val sent = if (held) intents.filterNot { it is Intent.SetProject } else intents
+        if (sent.isNotEmpty()) write(*sent.toTypedArray())
     }
 
     /** Pauses, resumes or ends a series. Ending is final. */
@@ -397,6 +400,7 @@ class Repository private constructor(private val context: Context) {
 
     /** Deletes a project without subprojects; its tasks and routines stay, with no project. */
     suspend fun deleteProject(id: String) {
+        if (workspace.value.tasks.any { it.project_id == id && stepsOnTheirWay(it) }) return
         if (workspace.value.projects.none { it.parent_id == id }) write(Intent.DeleteProject(id))
     }
 

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { repeatsWithinDay } from '@shared/domain/dutySet';
 import { DUTY_DAYS_MAX, DUTY_STEP_NOTES_MAX, DUTY_STEP_TITLE_MAX, DUTY_STEPS_MAX, type DutyStep } from '@shared/dutyTemplate';
 import { err, ok, type Result } from '@shared/result';
@@ -27,7 +28,25 @@ export function readSteps(drafts: readonly StepDraft[], leadDays: number, rrule:
 
 type When = 'none' | 'before' | 'on' | 'after';
 const whenOf = (offset: number | null): When => (offset === null ? 'none' : offset < 0 ? 'before' : offset > 0 ? 'after' : 'on');
-const days = (typed: string, least: number): number => Math.max(least, Math.min(DUTY_DAYS_MAX, Math.trunc(Number(typed)) || least));
+
+/** A number of days. What is typed stays as it is until the box is left, so it can be cleared to type another. */
+function Days({ value, least, label, onChange }: { value: number; least: number; label?: string; onChange: (days: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const read = (text: string) => (/^\d+$/.test(text) ? Number(text) : null);
+  return (
+    <input type="number" min={least} max={DUTY_DAYS_MAX} aria-label={label} value={typed ?? value}
+      onChange={event => {
+        setTyped(event.target.value);
+        const days = read(event.target.value);
+        if (days !== null && days >= least && days <= DUTY_DAYS_MAX) onChange(days);
+      }}
+      onBlur={() => {
+        const days = typed === null ? null : read(typed);
+        if (days !== null) onChange(Math.max(least, Math.min(DUTY_DAYS_MAX, days)));
+        setTyped(null);
+      }} />
+  );
+}
 
 interface Props {
   steps: StepDraft[];
@@ -69,8 +88,7 @@ export function RoutineSteps({ steps, leadDays, error, disabled, onSteps, onLead
             <input type="text" className="routine-step-title" aria-label={`Step ${index + 1}`} value={step.title} onChange={e => change(step.key, { title: e.target.value })} />
             <span className="routine-step-when">
               {(when === 'before' || when === 'after') && (
-                <input type="number" min={1} max={DUTY_DAYS_MAX} aria-label={`Days for ${name}`} value={Math.abs(step.dayOffset!)}
-                  onChange={e => change(step.key, { dayOffset: days(e.target.value, 1) * (when === 'before' ? -1 : 1) })} />
+                <Days least={1} label={`Days for ${name}`} value={Math.abs(step.dayOffset!)} onChange={n => change(step.key, { dayOffset: when === 'before' ? -n : n })} />
               )}
               <select aria-label={`When ${name} is due`} value={when} onChange={e => setWhen(step, e.target.value as When)}>
                 <option value="before">{Math.abs(step.dayOffset ?? 0) === 1 ? 'day before' : 'days before'}</option>
@@ -92,7 +110,7 @@ export function RoutineSteps({ steps, leadDays, error, disabled, onSteps, onLead
       )}
       <label className="routine-early">
         <span>Show it early by</span>
-        <input type="number" min={0} max={DUTY_DAYS_MAX} value={leadDays} onChange={e => onLeadDays(days(e.target.value, 0))} />
+        <Days least={0} value={leadDays} onChange={onLeadDays} />
         <span>{leadDays === 1 ? 'day' : 'days'}</span>
       </label>
       {(early > 0 || last > 0) && (
